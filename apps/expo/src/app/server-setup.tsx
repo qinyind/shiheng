@@ -8,9 +8,11 @@ export default function ServerSetupScreen() {
   const serverURL = useMealStore((state) => state.serverURL);
   const syncState = useMealStore((state) => state.syncState);
   const syncMessage = useMealStore((state) => state.syncMessage);
+  const persistState = useMealStore((state) => state.persistState);
   const pair = useMealStore((state) => state.pair);
   const syncNow = useMealStore((state) => state.syncNow);
   const disconnectServer = useMealStore((state) => state.disconnectServer);
+  const retryPersist = useMealStore((state) => state.retryPersist);
 
   const [urlInput, setUrlInput] = useState(serverURL);
   const [codeInput, setCodeInput] = useState("");
@@ -55,13 +57,17 @@ export default function ServerSetupScreen() {
   }
 
   const statusTitle =
-    syncState === "synced"
-      ? "已与服务器同步"
-      : syncState === "syncing"
-        ? "正在同步…"
-        : syncState === "error"
-          ? syncMessage || "同步失败"
-          : "仅保存在本机";
+    persistState === "error"
+      ? "保存失败，点按重试"
+      : syncState === "synced"
+        ? "已与服务器同步"
+        : syncState === "syncing"
+          ? "正在同步…"
+          : syncState === "dirty"
+            ? "有更改待同步"
+            : syncState === "error"
+              ? syncMessage || "同步失败"
+              : "仅保存在本机";
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -97,10 +103,14 @@ export default function ServerSetupScreen() {
         </>
       )}
 
-      <View style={styles.statusRow}>
-        <View style={[styles.dot, syncState === "synced" ? styles.dotGreen : syncState === "error" ? styles.dotRed : styles.dotMuted]} />
+      <Pressable
+        style={styles.statusRow}
+        onPress={persistState === "error" ? () => retryPersist() : undefined}
+        accessibilityLabel={persistState === "error" ? "重试保存" : undefined}
+      >
+        <View style={[styles.dot, persistState === "error" ? styles.dotRed : syncState === "synced" ? styles.dotGreen : syncState === "error" ? styles.dotRed : styles.dotMuted]} />
         <Text style={styles.statusText}>{statusTitle}</Text>
-      </View>
+      </Pressable>
       {syncMessage ? <Text style={styles.error}>{syncMessage}</Text> : null}
 
       {!paired ? (
@@ -113,7 +123,7 @@ export default function ServerSetupScreen() {
             <Text style={styles.primaryBtnText}>{busy ? "正在同步…" : "立即同步"}</Text>
           </Pressable>
           <Pressable style={styles.dangerBtn} onPress={handleDisconnect}>
-            <Text style={styles.dangerBtnText}>断开连接（仅删除本机 token）</Text>
+            <Text style={styles.dangerBtnText}>断开连接（清除配对并删除本机 token）</Text>
           </Pressable>
         </>
       )}

@@ -37,7 +37,7 @@ export {
   normalizeStoredState,
 } from "./migrations.ts";
 export type { WebState } from "./migrations.ts";
-export { merge } from "./sync.ts";
+export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

@@ -5,6 +5,7 @@ import {
   REST_MEALS,
   calculate,
   foodNameKey,
+  isSameState,
   maybeMigrateEntries,
   merge,
   normalizeStoredState,
@@ -25,7 +26,8 @@ import {
 import * as ServerAPI from "../api/serverClient";
 import { SERVER_URL_KEY, STATE_KEY, WEB_STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 
-export type SyncState = "local" | "syncing" | "synced" | "error";
+export type PersistState = "saving" | "saved" | "error";
+export type SyncState = "local" | "dirty" | "syncing" | "synced" | "error";
 
 // 本地 id 生成：与 Web 版 Date.now()+随机数 一致，够用即可。
 export function uuid(): string {
@@ -94,9 +96,12 @@ export type MealStoreState = PersistedState & {
   selectedDate: string;
   syncState: SyncState;
   syncMessage: string | null;
+  persistState: PersistState;
+  persistMessage: string | null;
   hydrated: boolean;
 
   hydrate: () => Promise<void>;
+  retryPersist: () => Promise<void>;
   setDate: (date: string) => void;
   setDayType: (type: DayType) => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
@@ -112,7 +117,23 @@ export type MealStoreState = PersistedState & {
   syncNow: () => Promise<void>;
 };
 
-export const useMealStore = create<MealStoreState>((set, get) => {
+// ---- 保存/同步状态机：模块级单例与纯函数 ----
+let lastServerURL: string | null = null;
+let persistSeq = 0;
+let persistChain: Promise<void> = Promise.resolve();
+
+// 本地编辑后的同步状态：未配对 → local；syncing/error 保留原信号（交给 syncNow 收尾或重试）；其余 → dirty。
+function nextSyncOnLocalEdit(prev: SyncState, serverURL: string): SyncState {
+  if (!serverURL) return "local";
+  if (prev === "syncing" || prev === "error") return prev;
+  return "dirty";
+}
+
+function persistErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "保存失败，请检查设备存储空间。";
+}
+
+export const useMealStore = create<MealStoreState>((set, get, api) => {
   function applyState(state: SavedState) {
     const tombstonedEntries = new Set(state.deletedEntryIDs);
     const tombstonedFoods = new Set(state.deletedFoodIDs);
@@ -131,6 +152,53 @@ export const useMealStore = create<MealStoreState>((set, get) => {
     });
   }
 
+  // 所有本地 CRUD 走这里：一次 set 完成 数据变更 + 标 dirty + 标 saving。
+  // 同值 no-op（如重复点已选中的 segment）数据无语义变化 → 只返回数据更新，
+  // 不标 saving/dirty；否则 subscribe 的 isSameState 早退不排队写盘，saving 会永久卡住。
+  const commit = (updater: (state: MealStoreState) => Partial<MealStoreState>) =>
+    set((state) => {
+      const update = updater(state);
+      const dataChanged = !isSameState(snapshotState(state), snapshotState({ ...state, ...update }));
+      if (!dataChanged) return update;
+      return {
+        ...update,
+        syncState: nextSyncOnLocalEdit(state.syncState, state.serverURL),
+        persistState: "saving",
+        persistMessage: null,
+      };
+    });
+
+  // 串行写盘链 + 递增 seq：只认最新一次；成功/失败由 seq 守卫决定是否 set 状态。
+  // 写盘成功/失败后的 set 只改 persistState，subscribe 的 isSameState 早退保证不递归。
+  const enqueuePersist = (snapshot: SavedState): Promise<void> => {
+    const seq = ++persistSeq;
+    persistChain = persistChain
+      .catch(() => undefined)
+      .then(async () => {
+        if (seq !== persistSeq) return; // 已被更新写覆盖，跳过
+        try {
+          await jsonStore.write(STATE_KEY, JSON.stringify(snapshot));
+          if (seq === persistSeq) set({ persistState: "saved", persistMessage: null });
+        } catch (error) {
+          if (seq === persistSeq) set({ persistState: "error", persistMessage: persistErrorMessage(error) });
+        }
+      });
+    return persistChain;
+  };
+
+  // 每次状态变更自动持久化（等价 Swift didSet { save() }）。hydration 完成前不写，避免覆盖磁盘状态。
+  // 处理器内绝不调用 set（否则触发 subscribe 无限递归）；只按数据是否变化排队写盘。
+  api.subscribe((state, prevState) => {
+    if (!state.hydrated) return;
+    if (lastServerURL !== state.serverURL) {
+      lastServerURL = state.serverURL;
+      jsonStore.write(SERVER_URL_KEY, state.serverURL).catch(() => undefined);
+    }
+    const next = snapshotState(state);
+    if (isSameState(snapshotState(prevState), next)) return; // 仅状态字段变化 → 不写盘
+    enqueuePersist(next);
+  });
+
   return {
     profile: DEFAULT_PROFILE,
     entries: [],
@@ -142,6 +210,8 @@ export const useMealStore = create<MealStoreState>((set, get) => {
     selectedDate: todayString(),
     syncState: "local",
     syncMessage: null,
+    persistState: "saved",
+    persistMessage: null,
     hydrated: false,
 
     hydrate: async () => {
@@ -165,7 +235,11 @@ export const useMealStore = create<MealStoreState>((set, get) => {
         if (webRaw) {
           try {
             const parsed = normalizeStoredState(JSON.parse(webRaw));
-            if (parsed && parsed.kind === "web") applyState(parsed.state);
+            if (parsed && parsed.kind === "web") {
+              applyState(parsed.state);
+              // 迁移后写回 canonical 状态，避免每次启动重复迁移（subscribe 的 isSameState 早退不触发）。
+              enqueuePersist(snapshotState(get()));
+            }
           } catch {
             // 忽略迁移失败
           }
@@ -180,16 +254,16 @@ export const useMealStore = create<MealStoreState>((set, get) => {
 
     setDate: (date) => set({ selectedDate: date }),
     setDayType: (type) =>
-      set((state) => ({ dayTypes: { ...state.dayTypes, [state.selectedDate]: type } })),
+      commit((state) => ({ dayTypes: { ...state.dayTypes, [state.selectedDate]: type } })),
 
     updateProfile: (key, value) =>
-      set((state) => ({ profile: { ...state.profile, [key]: value } })),
+      commit((state) => ({ profile: { ...state.profile, [key]: value } })),
 
     changePlan: (goal, timing) =>
-      set((state) => ({ profile: { ...state.profile, goal, timing } })),
+      commit((state) => ({ profile: { ...state.profile, goal, timing } })),
 
     addFood: (food, grams, mealID) =>
-      set((state) => ({
+      commit((state) => ({
         entries: [
           ...state.entries,
           { id: uuid(), dateKey: state.selectedDate, mealID, foodName: food.name, grams, per100: food.per100 },
@@ -197,13 +271,13 @@ export const useMealStore = create<MealStoreState>((set, get) => {
       })),
 
     removeEntry: (id) =>
-      set((state) => ({
+      commit((state) => ({
         deletedEntryIDs: [...state.deletedEntryIDs, id],
         entries: state.entries.filter((entry) => entry.id !== id),
       })),
 
     clearDay: () =>
-      set((state) => {
+      commit((state) => {
         const today = state.selectedDate;
         const removedIds = state.entries.filter((entry) => entry.dateKey === today).map((entry) => entry.id);
         return {
@@ -214,18 +288,18 @@ export const useMealStore = create<MealStoreState>((set, get) => {
       }),
 
     addCustomFood: (name, category, per100) =>
-      set((state) => ({
+      commit((state) => ({
         customFoods: [...state.customFoods, { id: `custom-${uuid()}`, name, category, per100 }],
       })),
 
     removeCustomFood: (id) =>
-      set((state) => ({
+      commit((state) => ({
         deletedFoodIDs: [...state.deletedFoodIDs, id],
         customFoods: state.customFoods.filter((food) => food.id !== id),
       })),
 
     addEstimate: (estimate, mealID, saveFlags) =>
-      set((state) => {
+      commit((state) => {
         let customFoods = state.customFoods;
         let deletedFoodIDs = state.deletedFoodIDs;
         const additions: SavedEntry[] = [];
@@ -249,6 +323,11 @@ export const useMealStore = create<MealStoreState>((set, get) => {
         return { entries: [...state.entries, ...additions], customFoods, deletedFoodIDs };
       }),
 
+    retryPersist: async () => {
+      set({ persistState: "saving", persistMessage: null });
+      await enqueuePersist(snapshotState(get()));
+    },
+
     pair: async (serverURL, pairingCode) => {
       set({ syncState: "syncing", syncMessage: null });
       try {
@@ -264,7 +343,9 @@ export const useMealStore = create<MealStoreState>((set, get) => {
 
     disconnectServer: async () => {
       await ServerAPI.disconnect();
-      set({ syncState: "local", syncMessage: null });
+      // 同时清除 serverURL：配对完全解除，之后编辑按「未配对」处理（local），
+      // 否则 nextSyncOnLocalEdit 只看 serverURL 会把断开后的编辑误判为 dirty（syncNow 又会因无 token 抛 notPaired）。
+      set({ serverURL: "", syncState: "local", syncMessage: null });
     },
 
     syncNow: async () => {
@@ -287,10 +368,13 @@ export const useMealStore = create<MealStoreState>((set, get) => {
             throw error;
           }
         }
-        // apply 前再次用最新本地状态合并（含 push 在途的新操作），避免同步结果覆盖丢失。
+        // apply 前用最新本地状态合并（含 push 在途的新操作），避免同步结果覆盖丢失。
         // merge 的 tombstone 语义保证同步期间删除的条目也不会被复活。
-        applyState(merge(snapshotState(get()), remote.state ?? merged));
-        set({ syncState: "synced" });
+        const pushed = remote.state ?? merged; // 服务端现持有的状态
+        const applied = merge(snapshotState(get()), pushed);
+        const stillDirty = !isSameState(applied, pushed); // 同步在途有本地改动 → 保持 dirty，不谎报已同步
+        applyState(applied);
+        set({ syncState: stillDirty ? "dirty" : "synced" });
       } catch (error) {
         const message = error instanceof Error ? error.message : "同步失败，请检查网络。";
         set({ syncState: "error", syncMessage: message });
@@ -298,18 +382,6 @@ export const useMealStore = create<MealStoreState>((set, get) => {
       }
     },
   };
-});
-
-// 每次状态变更自动持久化（等价 Swift didSet { save() }）。hydration 完成前不写，避免覆盖磁盘状态。
-let lastServerURL: string | null = null;
-useMealStore.subscribe((state) => {
-  if (!state.hydrated) return;
-  const persisted = snapshotState(state);
-  jsonStore.write(STATE_KEY, JSON.stringify(persisted)).catch(() => undefined);
-  if (lastServerURL !== state.serverURL) {
-    lastServerURL = state.serverURL;
-    jsonStore.write(SERVER_URL_KEY, state.serverURL).catch(() => undefined);
-  }
 });
 
 // ---- 派生选择器（不进 store，保持状态精简）----

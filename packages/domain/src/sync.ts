@@ -58,3 +58,66 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     deletedFoodIDs: [...foodTombstones],
   };
 }
+
+// ---- isSameState：语义相等，用于同步 dirty 判定与本地写盘 diff ----
+// merge 会按 dateKey 排序 entries、用 Set 重排 tombstone，因此不能按数组下标比较，
+// 必须按 id / 键 / 集合做顺序无关的比较，否则内容相同的状态会被误判为不同。
+
+function macrosEqual(a: Macro, b: Macro): boolean {
+  return a.carbs === b.carbs && a.protein === b.protein && a.fat === b.fat && a.kcal === b.kcal;
+}
+
+function profilesEqual(a: Profile, b: Profile): boolean {
+  return (
+    a.sex === b.sex &&
+    a.age === b.age &&
+    a.height === b.height &&
+    a.weight === b.weight &&
+    a.goal === b.goal &&
+    a.timing === b.timing &&
+    a.level === b.level &&
+    a.cardioDaily === b.cardioDaily
+  );
+}
+
+function entriesEqual(a: SavedEntry, b: SavedEntry): boolean {
+  return (
+    a.id === b.id &&
+    a.dateKey === b.dateKey &&
+    a.mealID === b.mealID &&
+    a.foodName === b.foodName &&
+    a.grams === b.grams &&
+    macrosEqual(a.per100, b.per100)
+  );
+}
+
+function foodsEqual(a: SavedCustomFood, b: SavedCustomFood): boolean {
+  return a.id === b.id && a.name === b.name && a.category === b.category && macrosEqual(a.per100, b.per100);
+}
+
+function byIdEqual<T extends { id: string }>(a: T[], b: T[], eq: (x: T, y: T) => boolean): boolean {
+  if (a.length !== b.length) return false;
+  const bById = new Map(b.map((item) => [item.id, item]));
+  return a.every((item) => {
+    const match = bById.get(item.id);
+    return !!match && eq(item, match);
+  });
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const bSet = new Set(b);
+  return a.every((item) => bSet.has(item));
+}
+
+export function isSameState(a: SavedState, b: SavedState): boolean {
+  return (
+    profilesEqual(a.profile, b.profile) &&
+    byIdEqual(a.entries, b.entries, entriesEqual) &&
+    byIdEqual(a.customFoods, b.customFoods, foodsEqual) &&
+    Object.keys(a.dayTypes).length === Object.keys(b.dayTypes).length &&
+    Object.entries(a.dayTypes).every(([key, value]) => b.dayTypes[key] === value) &&
+    sameStringSet(a.deletedEntryIDs, b.deletedEntryIDs) &&
+    sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs)
+  );
+}

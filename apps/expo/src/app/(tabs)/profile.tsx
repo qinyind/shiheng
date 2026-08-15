@@ -129,7 +129,7 @@ export default function ProfileScreen() {
           <Text style={styles.serverBody}>
             {serverURL ? serverURL : "未配对，数据仅保存在当前设备"}
             {"\n"}
-            {syncState === "synced" ? "已与服务器同步" : syncState === "syncing" ? "正在同步…" : "仅保存在本机"}
+            {syncState === "synced" ? "已与服务器同步" : syncState === "syncing" ? "正在同步…" : syncState === "dirty" ? "有更改待同步" : "仅保存在本机"}
           </Text>
         </View>
         <Pressable style={styles.serverBtn} onPress={() => router.push("/server-setup")}>

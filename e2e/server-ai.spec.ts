@@ -29,6 +29,14 @@ const SERVER_URL_KEY = 'meal-meter-server-url'
 const SERVER_URL = 'https://server.test'
 const TOKEN = 'test-token-abc123'
 
+// 被替换前的原始 localStorage.setItem（2f 测试恢复用）。避免 any。
+type SetItem = (key: string, value: string) => void
+declare global {
+  interface Window {
+    __origSetItem: SetItem
+  }
+}
+
 // 本地当天（与浏览器同机时区）。
 function todayKey(): string {
   const d = new Date()
@@ -354,6 +362,67 @@ test('同步：push 在途时新记录的餐不被同步结果覆盖丢失', asy
   const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}'), STATE_KEY)
   const names = (stored.entries ?? []).map((e: { foodName: string }) => e.foodName)
   expect(names).toContain('熟米饭')
+})
+
+// ---------------------------------------------------------------------------
+// 2e. 同步流：配对后本地加餐 → dirty「有更改待同步」，不谎报「云端已同步」
+// ---------------------------------------------------------------------------
+test('同步：配对后本地加餐显示「有更改待同步」，不显示「云端已同步」', async ({ page }) => {
+  await seedPaired(page, emptyState())
+
+  // 先确认 auto-sync 已收尾（PUT 已发出），避免在 syncNow 在途时加餐：
+  // 那会走 nextSyncOnLocalEdit 保留 "syncing"，随后 syncNow 把新餐推上去又回到 "synced"。
+  const requests: string[] = []
+  await stubServer(page, {
+    onRequest: (method, path) => requests.push(`${method} ${path}`),
+  })
+
+  await gotoHome(page)
+  await expect.poll(() => requests.some((r) => r === 'PUT /v1/sync')).toBe(true)
+  await expect(page.getByText('云端已同步').first()).toBeVisible()
+
+  // 本地加餐（SPA 导航，不重跑 seed）→ commit 标 dirty
+  await addLunchRice(page)
+
+  await expect(page.getByText('有更改待同步').first()).toBeVisible()
+  await expect(page.getByText('云端已同步')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 2f. 本地写失败：显示「保存失败，点按重试」，恢复存储后可重试成功
+// ---------------------------------------------------------------------------
+test('本地写失败显示「保存失败」，点击状态区重试后恢复「已保存在当前设备」', async ({ page }) => {
+  // 让 localStorage.setItem 对 STATE_KEY 抛错（模拟配额超限/磁盘满），原方法存到 window.__origSetItem 供恢复。
+  // 未配对流程：无配对则不触发 sync，恢复后状态为「已保存在当前设备」。
+  await page.addInitScript(
+    (stateKey) => {
+      const orig = localStorage.setItem.bind(localStorage)
+      window.__origSetItem = orig
+      localStorage.setItem = (key: string, value: string) => {
+        if (key === stateKey) throw new DOMException('QuotaExceededError', 'QuotaExceededError')
+        return orig(key, value)
+      }
+    },
+    STATE_KEY,
+  )
+
+  await gotoHome(page)
+  // 未配对基线
+  await expect(page.getByText('已保存在当前设备').first()).toBeVisible()
+
+  // 加餐触发写盘 → 失败 → 首页状态区显示保存失败（persistState error）
+  await addLunchRice(page)
+  await expect(page.getByLabel('重试保存')).toBeVisible()
+  await expect(page.getByText('保存失败，点按重试').first()).toBeVisible()
+
+  // 恢复 localStorage.setItem，点击状态区重试
+  await page.evaluate(() => {
+    localStorage.setItem = window.__origSetItem
+  })
+  await page.getByLabel('重试保存').click()
+
+  // 重试成功 → 恢复「已保存在当前设备」
+  await expect(page.getByText('已保存在当前设备').first()).toBeVisible()
 })
 
 // ---------------------------------------------------------------------------

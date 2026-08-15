@@ -8,15 +8,39 @@ import { DayToolbar } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
-import { calcFor, dailyTarget, effectiveDayType, mealsFor, planLabel, sumSaved, useMealStore } from "../../store/mealStore";
+import {
+  calcFor,
+  dailyTarget,
+  effectiveDayType,
+  mealsFor,
+  planLabel,
+  sumSaved,
+  useMealStore,
+  type PersistState,
+  type SyncState,
+} from "../../store/mealStore";
 import { colors, radius, spacing } from "../../theme/tokens";
 
-const SYNC_TITLES: Record<string, string> = {
-  synced: "云端已同步",
-  syncing: "正在同步…",
-  local: "已保存在当前设备",
-  error: "同步失败",
-};
+// 状态区推导：本地保存（saving/saved/error）与远端同步（dirty/syncing/synced/error）两维度合一。
+// 保存失败优先级最高（数据落盘失败是最高信任风险）；dirty 需 serverURL 才显示「待同步」。
+function syncStatus(state: { persistState: PersistState; syncState: SyncState; serverURL: string }) {
+  if (state.persistState === "error") return { title: "保存失败，点按重试", color: styles.syncDotRed };
+  if (state.persistState === "saving") return { title: "正在保存…", color: styles.syncDotMuted };
+  switch (state.syncState) {
+    case "synced":
+      return { title: "云端已同步", color: styles.syncDotGreen };
+    case "syncing":
+      return { title: "正在同步…", color: styles.syncDotMuted };
+    case "error":
+      return { title: "同步失败", color: styles.syncDotRed };
+    case "dirty":
+      return state.serverURL
+        ? { title: "有更改待同步", color: styles.syncDotAmber }
+        : { title: "已保存在当前设备", color: styles.syncDotMuted };
+    default:
+      return { title: "已保存在当前设备", color: styles.syncDotMuted };
+  }
+}
 
 export default function TodayScreen() {
   const router = useRouter();
@@ -36,6 +60,7 @@ export default function TodayScreen() {
   const label = planLabel(store);
   const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
+  const status = syncStatus(store);
 
   function openAddFood(mealID: string) {
     router.push({ pathname: "/add-food", params: { mealID } });
@@ -49,10 +74,13 @@ export default function TodayScreen() {
             <View style={styles.brandMark} />
             <Text style={styles.brandText}>食衡</Text>
           </View>
-          <Pressable onPress={() => router.push("/server-setup")} accessibilityLabel="服务器配对">
+          <Pressable
+            onPress={() => (store.persistState === "error" ? store.retryPersist() : router.push("/server-setup"))}
+            accessibilityLabel={store.persistState === "error" ? "重试保存" : "服务器配对"}
+          >
             <View style={styles.syncRow}>
-              <View style={[styles.syncDot, store.syncState === "synced" ? styles.syncDotGreen : store.syncState === "error" ? styles.syncDotRed : styles.syncDotMuted]} />
-              <Text style={styles.syncText}>{SYNC_TITLES[store.syncState] ?? "已保存在当前设备"}</Text>
+              <View style={[styles.syncDot, status.color]} />
+              <Text style={styles.syncText}>{status.title}</Text>
             </View>
           </Pressable>
         </View>
@@ -130,6 +158,7 @@ const styles = StyleSheet.create({
   syncDot: { width: 7, height: 7, borderRadius: radius.pill },
   syncDotGreen: { backgroundColor: colors.lime },
   syncDotRed: { backgroundColor: colors.red },
+  syncDotAmber: { backgroundColor: colors.orange },
   syncDotMuted: { backgroundColor: "rgba(255,255,255,.5)" },
   syncText: { fontSize: 12, color: colors.heroTextSoft },
   quick: { flexDirection: "row", justifyContent: "center", gap: spacing.lg },
