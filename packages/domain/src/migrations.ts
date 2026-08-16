@@ -1,4 +1,4 @@
-import { DEFAULT_PROFILE } from "./constants.ts";
+import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
 import type { DayLog, DayMeta, DayType, Food, Profile, Timing } from "./types.ts";
 
@@ -88,10 +88,10 @@ export function migrateEntries(entries: SavedEntry[], timing: Timing): SavedEntr
 //    跑完后按内容自动熄灭（无需持久化标记）。
 //
 // 残余限制：已被旧代码改写为 dinner/lunch 的条目无法恢复，本次只止损。
-const CURRENT_MEAL_IDS = new Set(["breakfast", "lunch", "dinner", "snack", "pre", "post"]);
+// 当前合法餐次 ID 集合收编自 constants.MEAL_IDS（F0-07 白名单，避免双份漂移）。
 
 export function hasLegacyMealIDs(entries: SavedEntry[]): boolean {
-  return entries.some((entry) => !CURRENT_MEAL_IDS.has(entry.mealID));
+  return entries.some((entry) => !(MEAL_IDS as readonly string[]).includes(entry.mealID));
 }
 
 export function maybeMigrateEntries(entries: SavedEntry[], timing: Timing): SavedEntry[] {

@@ -503,3 +503,105 @@ describe("F0-06 撤销与跨午夜校正", () => {
     expect(useMealStore.getState().lastRemoved).toBeNull();
   });
 });
+
+describe("F0-07 记录一致性与跨平台断链", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    jest.useRealTimers();
+    await flush();
+  });
+
+  const today = "2026-08-16";
+
+  // DEFAULT_PROFILE beforeDinner → trainingMeals[0] = breakfast。
+  test("addFood 非法 mealID → 强制为当前方案第一餐", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "garbage");
+    const state = useMealStore.getState();
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0].mealID).toBe("breakfast");
+  });
+
+  // 评审 MEDIUM：全局合法但 beforeDinner 无 post 餐 → 仍要强制，避免展示早饭、写入 post 幽灵条目。
+  test("addFood 全局合法但不在当前方案餐次的 mealID → 强制为当前方案第一餐", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "post");
+    const state = useMealStore.getState();
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0].mealID).toBe("breakfast"); // beforeDinner 无 post，回退第一餐
+  });
+
+  test("addEstimate 0 克/空名成分不入餐、不污染食材库；正常成分仍入且冻结", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    const estimate = {
+      name: "混合",
+      grams: 100,
+      carbs: 1,
+      protein: 12.6,
+      fat: 10.6,
+      kcal: 143,
+      confidence: "medium" as const,
+      note: "",
+      ingredients: [
+        { name: "鸡蛋", grams: 100, carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 },
+        { name: "水", grams: 0, carbs: 0, protein: 0, fat: 0, kcal: 0 },
+        { name: "", grams: 50, carbs: 0, protein: 0, fat: 0, kcal: 0 },
+      ],
+    };
+    useMealStore.getState().addEstimate(estimate, "lunch", [true, true, true]);
+    const state = useMealStore.getState();
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0].foodName).toBe("鸡蛋");
+    expect(state.entries[0].mealID).toBe("lunch");
+    // 只有有效成分入食材库（0 克/空名不污染）
+    expect(state.customFoods).toHaveLength(1);
+    expect(state.customFoods[0].name).toBe("鸡蛋");
+    expect(state.dayTargets[today]).toBeDefined();
+  });
+
+  test("addEstimate 非法 mealID → 强制为当前方案第一餐", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    const estimate = {
+      name: "蛋",
+      grams: 100,
+      carbs: 1,
+      protein: 12.6,
+      fat: 10.6,
+      kcal: 143,
+      confidence: "high" as const,
+      note: "",
+      ingredients: [{ name: "鸡蛋", grams: 100, carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 }],
+    };
+    useMealStore.getState().addEstimate(estimate, "garbage", [false]);
+    expect(useMealStore.getState().entries[0].mealID).toBe("breakfast");
+  });
+
+  test("addEstimate 全 0 克/空名 → 零添加、不冻结", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    const estimate = {
+      name: "空",
+      grams: 0,
+      carbs: 0,
+      protein: 0,
+      fat: 0,
+      kcal: 0,
+      confidence: "low" as const,
+      note: "",
+      ingredients: [{ name: "", grams: 0, carbs: 0, protein: 0, fat: 0, kcal: 0 }],
+    };
+    useMealStore.getState().addEstimate(estimate, "lunch", [true]);
+    const state = useMealStore.getState();
+    expect(state.entries).toHaveLength(0);
+    expect(state.customFoods).toHaveLength(0);
+    expect(state.dayTargets[today]).toBeUndefined();
+  });
+});

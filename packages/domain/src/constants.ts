@@ -64,3 +64,20 @@ export const DEFAULT_PROFILE: Profile = {
   level: "beginner",
   cardioDaily: 100,
 };
+
+// F0-07：真实餐次与加餐槽的 ID 白名单（plans.ts trainingMeals 各 timing 的 id 并集，见 constants.test.ts）。
+// 记录一致性护栏：非法 mealID 会产出幽灵条目（不在任何餐次卡），UI 与 store 一律用它净化。
+export const MEAL_IDS = ["breakfast", "lunch", "dinner", "snack", "pre", "post"] as const;
+export type MealID = (typeof MEAL_IDS)[number];
+
+export function isValidMealID(id: string): id is MealID {
+  return (MEAL_IDS as readonly string[]).includes(id);
+}
+
+// F0-07 评审 MEDIUM：白名单校验仅保「合法 id」，还需校验「当前方案含此餐次」。
+// 全局合法的 pre/post 在缺少该餐次的方案（如 beforeDinner 无 post）上仍是幽灵餐——
+// 深链 ?mealID=post 会展示早饭、却写入 post。effectiveMealId 用本函数统一判定：
+// 既在全局白名单、又在当前方案餐次集合里才算有效；否则回退当前方案第一餐。
+export function effectiveMealIdFor(mealId: string, planMealIds: readonly string[]): string {
+  return isValidMealID(mealId) && planMealIds.includes(mealId) ? mealId : (planMealIds[0] ?? "lunch");
+}

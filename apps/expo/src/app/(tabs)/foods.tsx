@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
 import { round, type Macro } from "@diet/domain";
@@ -8,6 +8,8 @@ import { useMealStore } from "../../store/mealStore";
 import { colors, font, radius, spacing } from "../../theme/tokens";
 
 type Draft = { name: string; carbs: string; protein: string; fat: string; kcal: string };
+// F0-07：跨平台删除确认（RNW 的 Alert.alert 是空实现，Web 上会静默 no-op → 改用自定义 Modal）。
+type ConfirmTarget = { id: string; name: string };
 
 export default function FoodsScreen() {
   const customFoods = useMealStore((state) => state.customFoods);
@@ -16,6 +18,7 @@ export default function FoodsScreen() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
+  const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
   const insets = useSafeAreaInsets();
 
   useFocusEffect(
@@ -23,13 +26,6 @@ export default function FoodsScreen() {
       setStatusBarStyle("dark");
     }, []),
   );
-
-  function confirmDelete(id: string, name: string) {
-    Alert.alert("删除食材？", `确定从食材库删除“${name}”吗？已记录的历史餐次不会受影响。`, [
-      { text: "取消", style: "cancel" },
-      { text: "删除", style: "destructive", onPress: () => removeCustomFood(id) },
-    ]);
-  }
 
   function submit() {
     const carbs = Number(draft.carbs) || 0;
@@ -109,13 +105,38 @@ export default function FoodsScreen() {
                   每100g · 碳水 {round(food.per100.carbs, 1)}g · 蛋白质 {round(food.per100.protein, 1)}g · 脂肪 {round(food.per100.fat, 1)}g · {round(food.per100.kcal)} kcal
                 </Text>
               </View>
-              <Pressable style={styles.deleteBtn} onPress={() => confirmDelete(food.id, food.name)} accessibilityLabel={`删除${food.name}`}>
+              <Pressable style={styles.deleteBtn} onPress={() => setConfirmTarget({ id: food.id, name: food.name })} accessibilityLabel={`删除${food.name}`}>
                 <Text style={styles.deleteBtnText}>删除</Text>
               </Pressable>
             </View>
           ))}
         </View>
       )}
+
+      {/* F0-07：跨平台删除确认（照抄 F0-06 清空确认 Modal 结构，Web/native 行为一致） */}
+      <Modal visible={confirmTarget !== null} transparent animationType="fade" onRequestClose={() => setConfirmTarget(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>删除食材？</Text>
+            <Text style={styles.modalBody}>确定从食材库删除“{confirmTarget?.name}”吗？已记录的历史餐次不会受影响。</Text>
+            <View style={styles.modalActions}>
+              <Pressable style={[styles.modalBtn, styles.modalCancel]} onPress={() => setConfirmTarget(null)} accessibilityRole="button">
+                <Text style={styles.modalCancelText}>取消</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, styles.modalDiscard]}
+                onPress={() => {
+                  if (confirmTarget) removeCustomFood(confirmTarget.id);
+                  setConfirmTarget(null);
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.modalDiscardText}>删除</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -149,4 +170,15 @@ const styles = StyleSheet.create({
   rowMacros: { fontSize: 12, color: colors.muted, lineHeight: 17 },
   deleteBtn: { paddingHorizontal: 12, paddingVertical: 8 },
   deleteBtnText: { fontSize: 13, color: colors.red, fontWeight: "700" },
+  // F0-07：删除确认 Modal（照抄今日页清空确认样式）
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+  modalCard: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+  modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+  modalBody: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+  modalActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+  modalBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+  modalCancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+  modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  modalDiscard: { backgroundColor: colors.red },
+  modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
 });

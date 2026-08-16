@@ -76,14 +76,19 @@ export function targetsFor(profile: Profile, type: DayType): Macro {
   return { carbs, protein, fat, kcal };
 }
 
-export function macroForFood(entry: FoodEntry): Macro {
-  const scale = entry.grams / 100;
+// F0-07：每 100g 宏量按克数缩放（营养预览、macroForFood 等共用，避免公式漂移）。
+export function scaleMacro(per100: Macro, grams: number): Macro {
+  const scale = grams / 100;
   return {
-    carbs: entry.per100.carbs * scale,
-    protein: entry.per100.protein * scale,
-    fat: entry.per100.fat * scale,
-    kcal: entry.per100.kcal * scale,
+    carbs: per100.carbs * scale,
+    protein: per100.protein * scale,
+    fat: per100.fat * scale,
+    kcal: per100.kcal * scale,
   };
+}
+
+export function macroForFood(entry: FoodEntry): Macro {
+  return scaleMacro(entry.per100, entry.grams);
 }
 
 export function sumMacros(entries: FoodEntry[]): Macro {

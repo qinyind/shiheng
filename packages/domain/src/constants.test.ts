@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
+import { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, effectiveMealIdFor, isValidMealID, MEAL_IDS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
+import { trainingMeals } from "./plans.ts";
+import type { Timing } from "./types.ts";
 
 test("PLAN_OPTIONS has the 15 numbered plans", () => {
   assert.equal(PLAN_OPTIONS.length, 15);
@@ -24,4 +26,32 @@ test("FOODS contains every id referenced by recommendations", () => {
 test("DEFAULT_PROFILE is a complete profile", () => {
   assert.equal(DEFAULT_PROFILE.goal, "cut");
   assert.equal(DEFAULT_PROFILE.timing, "beforeDinner");
+});
+
+// ---- F0-07 餐次 ID 白名单 ----
+
+test("MEAL_IDS whitelist covers every meal preset id across all timings", () => {
+  const timings: Timing[] = ["breakfastEarly", "breakfastLate", "beforeLunch", "afterLunch", "beforeDinner", "afterDinner", "lateNight", "none"];
+  const ids = new Set<string>(REST_MEALS.map((m) => m.id));
+  for (const timing of timings) {
+    for (const meal of trainingMeals(timing)) ids.add(meal.id);
+  }
+  assert.deepEqual([...MEAL_IDS].sort(), [...ids].sort());
+});
+
+test("isValidMealID accepts whitelist ids and rejects garbage", () => {
+  for (const id of MEAL_IDS) assert.equal(isValidMealID(id), true);
+  assert.equal(isValidMealID(""), false);
+  assert.equal(isValidMealID("garbage"), false);
+  assert.equal(isValidMealID("breakfast-pre"), false);
+});
+
+// F0-07 评审 MEDIUM：全局合法但不在当前方案餐次集合里的 id 仍是幽灵餐（展示=写入必须按方案集合净化）。
+test("effectiveMealIdFor requires both global validity and plan membership", () => {
+  // beforeDinner 方案餐次：breakfast/lunch/pre/dinner/snack（无 post）
+  const beforeDinner = ["breakfast", "lunch", "pre", "dinner", "snack"];
+  assert.equal(effectiveMealIdFor("post", beforeDinner), "breakfast"); // 合法但不在方案 → 回退第一餐
+  assert.equal(effectiveMealIdFor("lunch", beforeDinner), "lunch"); // 合法且在方案 → 保留
+  assert.equal(effectiveMealIdFor("garbage", beforeDinner), "breakfast"); // 非法 → 回退
+  assert.equal(effectiveMealIdFor("post", []), "lunch"); // 空方案（异常兜底）
 });

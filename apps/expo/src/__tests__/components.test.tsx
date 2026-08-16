@@ -22,6 +22,7 @@ import { SummaryCard } from "../components/SummaryCard";
 import { MealCard } from "../components/MealCard";
 import { DayToolbar } from "../components/DayToolbar";
 import { UndoBar } from "../components/UndoBar";
+import { UnmatchedEntries } from "../components/UnmatchedEntries";
 import { PlanGuidance } from "../components/PlanGuidance";
 import { HydrationGate } from "../components/HydrationGate";
 import { useMealStore } from "../store/mealStore";
@@ -226,6 +227,29 @@ describe("DayToolbar", () => {
       />,
     );
     expect(screen.queryByLabelText("回到今天")).toBeNull();
+  });
+});
+
+describe("UnmatchedEntries", () => {
+  const unmatched: SavedEntry[] = [
+    { id: "e1", dateKey: "2026-08-16", mealID: "pre", foodName: "香蕉", grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+    { id: "e2", dateKey: "2026-08-16", mealID: "post", foodName: "鸡胸肉", grams: 150, per100: { carbs: 0, protein: 25, fat: 4, kcal: 136 } },
+  ];
+
+  test("渲染标题、说明与每行条目（名/克数/宏量），删除回调正确", async () => {
+    const onRemove = jest.fn();
+    await render(<UnmatchedEntries entries={unmatched} onRemove={onRemove} />);
+    expect(screen.getByText("未匹配餐次的记录")).toBeTruthy();
+    expect(screen.getByText(/仍计入全天总量/)).toBeTruthy();
+    expect(screen.getByText("香蕉")).toBeTruthy();
+    expect(screen.getByText("100g")).toBeTruthy();
+    expect(screen.getByText("鸡胸肉")).toBeTruthy();
+    expect(screen.getByText("150g")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("删除香蕉"));
+    expect(onRemove).toHaveBeenCalledWith("e1");
+    await fireEvent.press(screen.getByLabelText("删除鸡胸肉"));
+    expect(onRemove).toHaveBeenCalledWith("e2");
   });
 });
 

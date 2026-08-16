@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import AddFoodScreen from "../app/add-food";
 import { useMealStore } from "../store/mealStore";
+import { isValidMealID } from "@diet/domain";
 
 // ---- 原生存储/路由打桩 ----
 // store 的持久化中间件在 hydrate 前不写盘，但 persist.ts 顶层 import 了这些原生模块，
@@ -22,9 +23,11 @@ jest.mock("expo-secure-store", () => ({
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+// F0-07：可变 params，测试间改 mealID 以覆盖非法入参净化。
+const mockParams: { mealID?: string } = { mealID: "breakfast" };
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush, back: mockBack, replace: jest.fn() }),
-  useLocalSearchParams: () => ({ mealID: "breakfast" }),
+  useLocalSearchParams: () => mockParams,
 }));
 
 // 模块级单例 store：每个用例前恢复初始状态（actions 一并恢复，replace=true）。
@@ -38,6 +41,7 @@ describe("AddFoodScreen", () => {
     resetStore();
     mockPush.mockClear();
     mockBack.mockClear();
+    mockParams.mealID = "breakfast";
   });
 
   test("渲染不触发无限重渲染（React #185 回归守卫）", async () => {
@@ -85,5 +89,61 @@ describe("AddFoodScreen", () => {
     const entries = useMealStore.getState().entries;
     expect(entries).toHaveLength(1);
     expect(entries[0].foodName).toBe("熟米饭");
+  });
+});
+
+describe("AddFoodScreen F0-07 记录一致性", () => {
+  beforeEach(() => {
+    resetStore();
+    mockPush.mockClear();
+    mockBack.mockClear();
+    mockParams.mealID = "breakfast";
+  });
+
+  test("同名自定义食物覆盖内置后，点「本餐推荐」仍能添加（不静默 no-op）", async () => {
+    // 内置「全蛋」被同名自定义食物覆盖（availableFoods 去重后只剩自定义版）
+    useMealStore.setState({
+      hydrated: true,
+      customFoods: [{ id: "custom-egg", name: "全蛋", category: "我的食材", per100: { carbs: 0.5, protein: 13, fat: 9, kcal: 120 } }],
+    });
+    await render(<AddFoodScreen />);
+
+    // 点「本餐推荐：」→ selectedId 解析到自定义版 → 添加不 no-op
+    await fireEvent.press(screen.getByText(/本餐推荐/));
+    await fireEvent.press(screen.getByText("添加"));
+
+    const entries = useMealStore.getState().entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0].foodName).toBe("全蛋");
+    expect(entries[0].per100.kcal).toBe(120); // 用的是自定义值，不是内置 143
+    expect(mockBack).toHaveBeenCalled();
+  });
+
+  test("非法 mealID → 展示回退第一餐、写入也写第一餐（展示=写入一致）", async () => {
+    mockParams.mealID = "garbage";
+    await render(<AddFoodScreen />);
+    expect(isValidMealID("garbage")).toBe(false);
+    // 展示用当前方案第一餐「早饭」
+    expect(screen.getByText("早饭")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("熟米饭"));
+    await fireEvent.press(screen.getByText("添加"));
+
+    const entries = useMealStore.getState().entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0].mealID).toBe("breakfast");
+  });
+
+  test("切换食物重置为合理克数并显示营养预览", async () => {
+    useMealStore.setState({ hydrated: true });
+    await render(<AddFoodScreen />);
+
+    // 选「西兰花」（蔬菜类 → 150g）→ 克数重置、营养预览出现
+    await fireEvent.press(screen.getByText("西兰花"));
+    const gramsInput = screen.getByLabelText("克数");
+    expect(gramsInput.props.value).toBe("150");
+    // 150g 西兰花 = 34 kcal/100g × 1.5 = 51 kcal
+    expect(screen.getByText(/51 kcal/)).toBeTruthy();
+    expect(screen.getByText("营养预览")).toBeTruthy();
   });
 });

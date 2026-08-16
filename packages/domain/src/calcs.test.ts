@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculate, freezeDayTarget, macroForFood, planLabelFor, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
+import { calculate, freezeDayTarget, macroForFood, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import type { FoodEntry } from "./types.ts";
 
@@ -37,6 +37,15 @@ test("targetsFor composes training/rest targets", () => {
 test("macroForFood scales per100 by grams", () => {
   const entry: FoodEntry = { id: "1", foodId: "rice", name: "熟米饭", grams: 200, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } };
   assert.deepEqual(macroForFood(entry), { carbs: 60, protein: 5.2, fat: 0.6, kcal: 266 });
+});
+
+// ---- F0-07 scaleMacro（营养预览共用缩放） ----
+
+test("scaleMacro scales per100 by grams (reused by macroForFood)", () => {
+  const per100 = { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 };
+  assert.deepEqual(scaleMacro(per100, 200), { carbs: 60, protein: 5.2, fat: 0.6, kcal: 266 });
+  assert.deepEqual(scaleMacro(per100, 100), { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 });
+  assert.deepEqual(scaleMacro(per100, 0), { carbs: 0, protein: 0, fat: 0, kcal: 0 });
 });
 
 test("sumMacros totals multiple entries", () => {

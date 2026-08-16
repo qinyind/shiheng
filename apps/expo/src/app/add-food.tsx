@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { getRecommendation, round, targetForMeal, todayString, type Food, type Macro } from "@diet/domain";
+import { effectiveMealIdFor, getRecommendation, resolveFoodId, round, scaleMacro, suggestedGramsFor, targetForMeal, todayString, type Food, type Macro } from "@diet/domain";
 import { formatDate } from "../components/DayToolbar";
 import { availableFoods, dailyTarget, mealsFor, sumSaved, useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
@@ -22,9 +22,13 @@ export default function AddFoodScreen() {
   const meals = mealsFor(store);
   const target = dailyTarget(store);
   const foods = availableFoods(store);
-  const entries = mealId ? store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === mealId) : [];
 
-  const meal = meals.find((item) => item.id === mealId) ?? meals[0];
+  // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则净化到当前方案第一餐。
+  // 深链 ?mealID=post 在 beforeDinner 方案下（无 post 餐）会回退早饭，杜绝展示早饭、写入 post 的幽灵条目。
+  const effectiveMealId = effectiveMealIdFor(mealId, meals.map((meal) => meal.id));
+  const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === effectiveMealId);
+
+  const meal = meals.find((item) => item.id === effectiveMealId) ?? meals[0];
   const mealTarget = targetForMeal(target, meal);
   const recommendation = getRecommendation(mealTarget, sumSaved(entries), meal);
 
@@ -45,7 +49,9 @@ export default function AddFoodScreen() {
   }, [foods]);
 
   function applyRecommendation() {
-    setSelectedId(recommendation.foodId);
+    // F0-07：内置 id 被同名自定义食物覆盖时落到覆盖版，点推荐不再静默 no-op。
+    const food = resolveFoodId(foods, recommendation.foodId);
+    setSelectedId(food?.id ?? recommendation.foodId);
     setGrams(String(Math.max(1, recommendation.grams)));
   }
 
@@ -65,18 +71,24 @@ export default function AddFoodScreen() {
     const gramsValue = Number(grams);
     if (!gramsValue || gramsValue <= 0) return;
     if (selectedId === CUSTOM_ID) {
-      store.addFood({ id: "custom", name: custom.name || "自定义食物", category: "自定义", per100: customPer100() }, gramsValue, mealId);
+      store.addFood({ id: "custom", name: custom.name || "自定义食物", category: "自定义", per100: customPer100() }, gramsValue, effectiveMealId);
     } else {
-      const food = foods.find((item) => item.id === selectedId);
+      const food = resolveFoodId(foods, selectedId);
       if (!food) return;
       store.addFood(
         { id: food.id, name: food.name, category: food.category, per100: { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal } },
         gramsValue,
-        mealId,
+        effectiveMealId,
       );
     }
     router.back();
   }
+
+  // F0-07 营养预览：常显卡片，随所选食物与克数实时缩放。自定义模式不显示——宏量还在草稿输入中。
+  const previewFood = selectedId === CUSTOM_ID ? null : resolveFoodId(foods, selectedId);
+  const preview = previewFood
+    ? scaleMacro({ carbs: previewFood.carbs, protein: previewFood.protein, fat: previewFood.fat, kcal: previewFood.kcal }, Math.max(0, Number(grams) || 0))
+    : null;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -106,7 +118,11 @@ export default function AddFoodScreen() {
                 <Pressable
                   key={food.id}
                   style={[styles.chip, selected && styles.chipSelected]}
-                  onPress={() => setSelectedId(food.id)}
+                  onPress={() => {
+                    // F0-07：切换食物重置为合理份量（避免上次/推荐克数残留在新食物上）。
+                    setSelectedId(food.id);
+                    setGrams(String(suggestedGramsFor(food)));
+                  }}
                 >
                   <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{food.name}</Text>
                   <Text style={styles.chipMacro}>{round(food.kcal)} kcal/100g</Text>
@@ -119,7 +135,11 @@ export default function AddFoodScreen() {
       <View style={styles.chipWrap}>
         <Pressable
           style={[styles.chip, selectedId === CUSTOM_ID && styles.chipSelected]}
-          onPress={() => setSelectedId(CUSTOM_ID)}
+          onPress={() => {
+            // F0-07：切到自定义也重置克数（避免上一个食物的克数残留）
+            setSelectedId(CUSTOM_ID);
+            setGrams("100");
+          }}
         >
           <Text style={[styles.chipText, selectedId === CUSTOM_ID && styles.chipTextSelected]}>＋ 自定义食物</Text>
         </Pressable>
@@ -164,6 +184,16 @@ export default function AddFoodScreen() {
         </View>
       </View>
 
+      {/* F0-07：营养预览——随所选食物与克数实时缩放，添加前即见本餐贡献 */}
+      {preview && (
+        <View style={styles.previewCard}>
+          <Text style={styles.previewLabel}>营养预览</Text>
+          <Text style={styles.previewValue}>
+            {round(preview.kcal)} kcal · C{round(preview.carbs)}g P{round(preview.protein)}g F{round(preview.fat)}g
+          </Text>
+        </View>
+      )}
+
       <Pressable style={styles.addBtn} onPress={add} disabled={!grams || Number(grams) <= 0}>
         <Text style={styles.addBtnText}>添加</Text>
       </Pressable>
@@ -204,6 +234,10 @@ const styles = StyleSheet.create({
   stepText: { fontSize: 18, color: colors.ink, fontWeight: "700" },
   gramInput: { width: 76, height: 36, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: radius.sm, textAlign: "center", fontSize: 16, fontWeight: "700", color: colors.ink },
   gramUnit: { fontSize: 13, color: colors.muted },
+  // F0-07：营养预览卡
+  previewCard: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12, gap: 2 },
+  previewLabel: { fontSize: 11, color: colors.muted, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" },
+  previewValue: { fontSize: 14, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
   addBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center", marginTop: 8 },
   addBtnText: { color: colors.white, fontSize: 16, fontWeight: "800" },
 });

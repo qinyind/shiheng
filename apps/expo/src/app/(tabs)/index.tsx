@@ -9,6 +9,7 @@ import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
 import { UndoBar } from "../../components/UndoBar";
+import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
   activePlanLabel,
   calcFor,
@@ -58,6 +59,9 @@ export default function TodayScreen() {
   const dayType = effectiveDayType(store);
   const target = dailyTarget(store);
   const meals = mealsFor(store);
+  // F0-07：方案切换后不属于当前任何餐次的条目（旧 pre/post）——仍计入总量、显式列出可删。
+  const mealIDSet = new Set(meals.map((meal) => meal.id));
+  const unmatched = store.entries.filter((entry) => entry.dateKey === store.selectedDate && !mealIDSet.has(entry.mealID));
   const calc = calcFor(store);
   // F0-05：今日标题用冻结天的方案 label（activePlanLabel），未冻结天回退当前方案。
   const label = activePlanLabel(store);
@@ -148,6 +152,9 @@ export default function TodayScreen() {
             />
           );
         })}
+
+        {/* F0-07：方案切换后不可见条目（旧 pre/post）——不静默迁移，显式列出可逐条删除 */}
+        {unmatched.length > 0 && <UnmatchedEntries entries={unmatched} onRemove={store.removeEntry} />}
 
         <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} />
 

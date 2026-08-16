@@ -4,6 +4,7 @@ import {
   FOODS,
   REST_MEALS,
   calculate,
+  effectiveMealIdFor,
   foodNameKey,
   freezeDayTarget,
   isSameState,
@@ -360,14 +361,19 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       commit((state) => ({ profile })),
 
     addFood: (food, grams, mealID) =>
-      commit((state) => ({
-        entries: [
-          ...state.entries,
-          { id: uuid(), dateKey: state.selectedDate, mealID, foodName: food.name, grams, per100: food.per100 },
-        ],
-        // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
-        dayTargets: freezeForDate(state, state.selectedDate),
-      })),
+      commit((state) => {
+        // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则强制为当前方案第一餐。
+        // UI 层已用 effectiveMealId 净化，此为兜底护栏（任何调用方都不产出幽灵条目）。
+        const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
+        return {
+          entries: [
+            ...state.entries,
+            { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: food.name, grams, per100: food.per100 },
+          ],
+          // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
+          dayTargets: freezeForDate(state, state.selectedDate),
+        };
+      }),
 
     removeEntry: (id) => {
       // 先判定/捕获被删条目（纯读），定时器副作用放 commit 之外（L1 修复，保持 updater 纯净）。
@@ -457,15 +463,18 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     addEstimate: (estimate, mealID, saveFlags) =>
       commit((state) => {
+        // F0-07：0 克/空名成分不入餐、不污染食材库（saveFlags 按下标对齐，跳过不影响其余 flag）。
+        const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
         let customFoods = state.customFoods;
         let deletedFoodIDs = state.deletedFoodIDs;
         const additions: SavedEntry[] = [];
         estimate.ingredients.forEach((ingredient, index) => {
+          if (ingredient.grams <= 0 || !ingredient.name.trim()) return;
           const per100 = per100For(ingredient.grams, ingredient);
           additions.push({
             id: uuid(),
             dateKey: state.selectedDate,
-            mealID,
+            mealID: safeMealID,
             foodName: ingredient.name,
             grams: ingredient.grams,
             per100,

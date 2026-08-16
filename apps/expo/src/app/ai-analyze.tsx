@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { applyIngredientEdit, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
+import { applyIngredientEdit, effectiveMealIdFor, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
 import * as ServerAPI from "../api/serverClient";
 import { availableFoods, mealsFor, useMealStore } from "../store/mealStore";
@@ -21,7 +21,9 @@ export default function AiAnalyzeScreen() {
   const foods = availableFoods(store);
   const meals = mealsFor(store);
 
-  const [selectedMealId, setSelectedMealId] = useState(mealParam || meals[0]?.id || "");
+  // F0-07：mealID 既要合法又在当前方案餐次集合里，否则净化到当前方案第一餐（展示=写入一致）。
+  const effectiveMealId = effectiveMealIdFor(mealParam, meals.map((meal) => meal.id));
+  const [selectedMealId, setSelectedMealId] = useState(effectiveMealId);
 
   const [description, setDescription] = useState("");
   const [image, setImage] = useState<PickedImage | null>(null);
@@ -237,7 +239,7 @@ export default function AiAnalyzeScreen() {
               {saved ? "已加入记录" : saveCount ? `保存 ${saveCount} 种食材并加入记录` : "加入记录"}
             </Text>
           </Pressable>
-          <Text style={styles.saveHint}>保存时按每 100g 换算；同名食材将以你的更正值为准。</Text>
+          <Text style={styles.saveHint}>保存时按每 100g 换算；同名食材将以你的更正值为准。0 克或未命名食材不会加入记录。</Text>
         </View>
       )}
     </ScrollView>

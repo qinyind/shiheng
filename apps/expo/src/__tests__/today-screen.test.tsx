@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import TodayScreen from "../app/(tabs)/index";
 import { useMealStore } from "../store/mealStore";
+import { DEFAULT_PROFILE } from "@diet/domain";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
@@ -100,5 +101,54 @@ describe("F0-06 今日页日期上下文与破坏性操作保护", () => {
     await fireEvent.press(screen.getByLabelText("撤销删除"));
     expect(screen.getByText("熟米饭")).toBeTruthy();
     expect(screen.queryByLabelText("撤销删除")).toBeNull();
+  });
+});
+
+describe("F0-07 方案切换后不可见条目可见可删", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const today = "2026-08-16";
+
+  test("afterDinner 方案下今日含 pre 条目 → 显示「未匹配餐次的记录」并可删除", async () => {
+    // afterDinner 方案没有 pre 餐次（meals: breakfast/lunch/dinner/post/snack），旧 pre 条目成为孤儿。
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      baselineToday: today,
+      profile: { ...DEFAULT_PROFILE, timing: "afterDinner" },
+      entries: [
+        { id: "e-pre", dateKey: today, mealID: "pre", foodName: "香蕉", grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    await renderTodayScreen();
+
+    expect(screen.getByText("未匹配餐次的记录")).toBeTruthy();
+    expect(screen.getByText("香蕉")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("删除香蕉"));
+    expect(screen.queryByText("香蕉")).toBeNull();
+  });
+
+  test("当前方案含所有条目 mealID 时无「未匹配餐次的记录」", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      baselineToday: today,
+      profile: { ...DEFAULT_PROFILE, timing: "beforeDinner" },
+      entries: [
+        { id: "e-pre", dateKey: today, mealID: "pre", foodName: "香蕉", grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    await renderTodayScreen();
+    expect(screen.queryByText("未匹配餐次的记录")).toBeNull();
   });
 });

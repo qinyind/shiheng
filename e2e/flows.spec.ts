@@ -409,3 +409,100 @@ test('F0-06 验收2：历史加餐显示「记录到」日期', async ({ page })
   await page.getByLabel('在午饭添加食物').click()
   await expect(page.getByText(/记录到 8月1日/)).toBeVisible()
 })
+
+// ---------------------------------------------------------------------------
+// 14. F0-07 验收2：Web 删除自定义食材走跨平台确认 Modal（不再静默 no-op）
+// ---------------------------------------------------------------------------
+test('F0-07：Web 删除自定义食材走确认 Modal，取消保留 / 确认生效', async ({ page }) => {
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [{ id: 'custom-milk', name: '自制豆奶', category: '我的食材', per100: { carbs: 3, protein: 3, fat: 2, kcal: 38 } }],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+  await gotoHome(page)
+
+  await page.getByRole('tab', { name: '食物' }).click()
+  await expect(page.getByText('自制豆奶', { exact: true })).toBeVisible()
+
+  // 点删除 → 确认 Modal 出现 → 取消保留
+  await page.getByLabel('删除自制豆奶').click()
+  await expect(page.getByText(/确定从食材库删除“自制豆奶”/)).toBeVisible()
+  await page.getByText('取消', { exact: true }).click()
+  await expect(page.getByText('自制豆奶', { exact: true })).toBeVisible()
+
+  // 再次删除 → 确认 Modal 的「删除」按钮（getByRole 区分行内删除键）→ 食材消失
+  await page.getByLabel('删除自制豆奶').click()
+  await page.getByRole('button', { name: '删除' }).click()
+  await expect(page.getByText('自制豆奶', { exact: true })).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 15. F0-07：同名自定义食物覆盖内置后，点「本餐推荐」仍能添加（不静默 no-op）
+// ---------------------------------------------------------------------------
+test('F0-07：同名自定义覆盖后本餐推荐仍能添加', async ({ page }) => {
+  const today = todayKey()
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    // 「熟鸡胸肉（我的）」的 foodNameKey 去去除描述词后=「鸡胸肉」，覆盖内置 chicken。
+    customFoods: [{ id: 'custom-chicken', name: '熟鸡胸肉（我的）', category: '我的食材', per100: { carbs: 0, protein: 28, fat: 3, kcal: 120 } }],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+  await gotoHome(page)
+
+  // 打开午饭加餐屏，点「本餐推荐：」→ selectedId 解析到自定义版 → 添加
+  await page.getByLabel('在午饭添加食物').click()
+  await page.getByText(/本餐推荐/).click()
+  await page.getByText('添加', { exact: true }).click()
+
+  // 回今日：条目是自定义「熟鸡胸肉（我的）」（不 no-op），kcal 用自定义 per100（120/100×129≈155）
+  await expect(page.getByText('食衡').first()).toBeVisible()
+  await expect(page.getByText('熟鸡胸肉（我的）', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('155', { exact: true }).first()).toBeVisible()
+})
+
+// ---------------------------------------------------------------------------
+// 16. F0-07 验收1：方案切换后不可见 pre 条目可见可删
+// ---------------------------------------------------------------------------
+test('F0-07：方案切换后不可见 pre 条目在「未匹配餐次的记录」可见可删', async ({ page }) => {
+  const today = todayKey()
+  await seedState(page, {
+    profile: { ...DEFAULT_PROFILE, timing: 'afterDinner' },
+    entries: [
+      { id: 'e-pre', dateKey: today, mealID: 'pre', foodName: '香蕉', grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+    ],
+    customFoods: [],
+    dayTypes: { [today]: 'training' },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+  await gotoHome(page)
+
+  // afterDinner 方案无 pre 餐次 → 「未匹配餐次的记录」区列出该条目
+  await expect(page.getByText('未匹配餐次的记录')).toBeVisible()
+  await expect(page.getByText('香蕉', { exact: true })).toBeVisible()
+
+  // 可逐条删除（验收①：总量中每条记录都能找到并删除）
+  await page.getByLabel('删除香蕉').click()
+  await expect(page.getByText('香蕉', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('未匹配餐次的记录')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 17. F0-07：切换食物重置为合理份量并显示营养预览
+// ---------------------------------------------------------------------------
+test('F0-07：切换食物重置克数并显示营养预览', async ({ page }) => {
+  await gotoHome(page)
+  await page.getByLabel('在午饭添加食物').click()
+
+  // 初始推荐选中的食物克数是推荐值；点「西兰花」→ 重置为 150g + 营养预览（51 kcal）
+  await page.getByText('西兰花', { exact: true }).click()
+  await expect(page.getByLabel('克数')).toHaveValue('150')
+  await expect(page.getByText('营养预览')).toBeVisible()
+  await expect(page.getByText(/51 kcal · C11g P4g F1g/)).toBeVisible()
+})

@@ -19,10 +19,11 @@ export type {
   Timing,
 } from "./types.ts";
 
-export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
+export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, effectiveMealIdFor, isValidMealID, MEAL_IDS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
+export type { MealID } from "./constants.ts";
 export { getRecommendation, guideForMeal, mealRole, trainingMeals } from "./plans.ts";
-export { calculate, freezeDayTarget, macroForFood, planLabelFor, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
-export { foodNameKey, matchingFood } from "./matching.ts";
+export { calculate, freezeDayTarget, macroForFood, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
+export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./matching.ts";
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
 export { round } from "./numbers.ts";
