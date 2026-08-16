@@ -9,6 +9,8 @@ export const SERVER_URL_KEY = "meal-meter-server-url";
 export const STATE_KEY = "meal-meter-native-state-v1";
 export const WEB_STATE_KEY = "meal-meter-state-v1";
 export const IOS_TIP_KEY = "meal-meter-ios-tip";
+// F0-08 AI 同意偏好：非用户数据，删除全部数据时不清（避免清数据后重复询问）。
+export const AI_CONSENT_KEY = "meal-meter-ai-consent-v1";
 
 function webStorageAvailable(): boolean {
   return typeof localStorage !== "undefined";

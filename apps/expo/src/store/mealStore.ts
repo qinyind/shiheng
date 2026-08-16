@@ -10,6 +10,7 @@ import {
   isSameState,
   maybeMigrateEntries,
   merge,
+  normalizeImport,
   normalizeStoredState,
   planLabelFor,
   targetsFor,
@@ -157,12 +158,19 @@ export type MealStoreState = PersistedState & {
   pair: (serverURL: string, pairingCode: string) => Promise<void>;
   disconnectServer: () => Promise<void>;
   syncNow: () => Promise<void>;
+  // F0-08 数据权利
+  exportJSON: () => string;
+  importState: (text: string) => { ok: boolean; error?: string };
+  wipeAllData: () => Promise<void>;
 };
 
 // ---- 保存/同步状态机：模块级单例与纯函数 ----
 let lastServerURL: string | null = null;
 let persistSeq = 0;
 let persistChain: Promise<void> = Promise.resolve();
+// F0-08 wipeAllData：清空本机数据时抑制 subscribe 的自动写盘/写 SERVER_URL_KEY，
+// 否则 set 回默认态的瞬间会把刚 remove 的 STATE_KEY/SERVER_URL_KEY 又写回去。
+let suppressPersist = false;
 
 // F0-06 撤销窗口：单条删除后 8s 内可撤销，超时自动清空。模块级单例 timer（复用 persistChain 先例）。
 const UNDO_WINDOW_MS = 8000;
@@ -243,6 +251,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
   // 处理器内绝不调用 set（否则触发 subscribe 无限递归）；只按数据是否变化排队写盘。
   api.subscribe((state, prevState) => {
     if (!state.hydrated) return;
+    if (suppressPersist) return; // F0-08 wipeAllData 过渡期：不重写已 remove 的 keys
     if (lastServerURL !== state.serverURL) {
       lastServerURL = state.serverURL;
       jsonStore.write(SERVER_URL_KEY, state.serverURL).catch(() => undefined);
@@ -551,6 +560,59 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const message = error instanceof Error ? error.message : "同步失败，请检查网络。";
         set({ syncState: "error", syncMessage: message });
         throw error;
+      }
+    },
+
+    // F0-08 数据权利：导出 / 导入 / 删除本机+服务端
+    exportJSON: () => JSON.stringify(snapshotState(get()), null, 2),
+
+    importState: (text) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return { ok: false, error: "无法识别的备份文件。" };
+      }
+      const state = normalizeImport(parsed);
+      if (!state) return { ok: false, error: "无法识别的备份文件。" };
+      applyState(state);
+      set((current) => ({ syncState: current.serverURL ? "dirty" : "local", syncMessage: null }));
+      enqueuePersist(snapshotState(get()));
+      return { ok: true };
+    },
+
+    wipeAllData: async () => {
+      const serverURL = get().serverURL;
+      if (serverURL) {
+        // 服务端删除也会撤销请求方 token；失败则抛给 UI 显示错误，不继续清本地。
+        await ServerAPI.deleteServerData(serverURL);
+      }
+      // 抑制 subscribe：否则 set 回默认态的瞬间会把 STATE_KEY/SERVER_URL_KEY 重新写回。
+      suppressPersist = true;
+      try {
+        await tokenStore.delete();
+        await jsonStore.remove(STATE_KEY);
+        await jsonStore.remove(SERVER_URL_KEY);
+        lastServerURL = null;
+        set({
+          profile: DEFAULT_PROFILE,
+          entries: [],
+          customFoods: [],
+          dayTypes: {},
+          dayTargets: {},
+          deletedEntryIDs: [],
+          deletedFoodIDs: [],
+          serverURL: "",
+          selectedDate: todayString(),
+          baselineToday: todayString(),
+          lastRemoved: null,
+          syncState: "local",
+          syncMessage: null,
+          persistState: "saved",
+          persistMessage: null,
+        });
+      } finally {
+        suppressPersist = false;
       }
     },
   };

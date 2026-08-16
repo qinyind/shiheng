@@ -6,11 +6,15 @@ import { TOKEN_KEY } from "../api/persist";
 import {
   ServerAPIError,
   analyze,
+  clearAiCache,
+  deleteServerData,
   disconnect,
   fetchState,
   isPaired,
+  listDevices,
   pair,
   pushState,
+  revokeDevice,
 } from "../api/serverClient";
 
 // ---- 原生存储打桩（persist.ts 顶层 import）----
@@ -317,5 +321,93 @@ describe("disconnect", () => {
   test("调用 tokenStore.delete（SecureStore.deleteItemAsync）", async () => {
     await disconnect();
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(TOKEN_KEY);
+  });
+});
+
+// ---- F0-08 数据权利客户端契约 ----
+
+describe("listDevices", () => {
+  test("GET /v1/devices，带 Bearer，无 body；解析设备数组", async () => {
+    const devices = [
+      { id: "d1", deviceName: "iPhone", createdAt: "2026-08-01T00:00:00Z", lastUsedAt: "2026-08-16T00:00:00Z", current: true },
+      { id: "d2", deviceName: "Web 浏览器", createdAt: "2026-08-02T00:00:00Z", lastUsedAt: "2026-08-15T00:00:00Z", current: false },
+    ];
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ devices })));
+
+    const result = await listDevices("https://example.com");
+    expect(result).toEqual(devices);
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://example.com/v1/devices");
+    expect(init.method).toBe("GET");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-token");
+    expect(init.body).toBeUndefined();
+  });
+
+  test("devices 字段缺失或形状错误 → invalidResponse", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({})));
+    const error = await listDevices("https://example.com").catch((e: unknown) => e);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
+
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ devices: [{ id: "x" }] })));
+    const error2 = await listDevices("https://example.com").catch((e: unknown) => e);
+    expect((error2 as ServerAPIError).code).toBe("invalidResponse");
+  });
+});
+
+describe("revokeDevice", () => {
+  test("POST /v1/devices/:id/revoke，URL 拼入 id，带 Bearer，无 body", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ ok: true, revoked: true })));
+    await revokeDevice("https://example.com", "d-1");
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://example.com/v1/devices/d-1/revoke");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-token");
+    expect(init.body).toBeUndefined();
+  });
+
+  test("404 → server error，取 { error } 文案", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ error: "设备不存在" }), 404));
+    const error = await revokeDevice("https://example.com", "nope").catch((e: unknown) => e);
+    expect((error as ServerAPIError).code).toBe("server");
+    expect((error as ServerAPIError).message).toBe("设备不存在");
+  });
+});
+
+describe("deleteServerData", () => {
+  test("DELETE /v1/data，带 Bearer，无 body；解析 deleted 计数", async () => {
+    const deleted = { states: 1, analyses: 2, usage: 1, devicesRevoked: 1 };
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ ok: true, deleted, devicesRevoked: 1 })));
+
+    const result = await deleteServerData("https://example.com");
+    expect(result).toEqual(deleted);
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://example.com/v1/data");
+    expect(init.method).toBe("DELETE");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-token");
+    expect(init.body).toBeUndefined();
+  });
+
+  test("响应缺 deleted → invalidResponse", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ ok: true })));
+    const error = await deleteServerData("https://example.com").catch((e: unknown) => e);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
+  });
+});
+
+describe("clearAiCache", () => {
+  test("DELETE /v1/ai/cache，解析 analysesCleared", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ ok: true, analysesCleared: 3 })));
+    const result = await clearAiCache("https://example.com");
+    expect(result.analysesCleared).toBe(3);
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://example.com/v1/ai/cache");
+    expect(init.method).toBe("DELETE");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer test-token");
+  });
+
+  test("analysesCleared 非整数 → invalidResponse", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ ok: true, analysesCleared: "x" })));
+    const error = await clearAiCache("https://example.com").catch((e: unknown) => e);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
 });

@@ -1,13 +1,17 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { applyIngredientEdit, effectiveMealIdFor, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
+import { AI_CONSENT_KEY, jsonStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
 import { availableFoods, mealsFor, useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
 const INGREDIENT_KEYS = ["carbs", "protein", "fat", "kcal"] as const;
+
+// F0-08 AI 知情同意：模块级缓存防首帧闪烁（未读键时短暂闪现同意弹窗）。
+let aiConsentCache: boolean | null = null;
 
 export default function AiAnalyzeScreen() {
   const router = useRouter();
@@ -32,6 +36,31 @@ export default function AiAnalyzeScreen() {
   const [error, setError] = useState("");
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
   const [saved, setSaved] = useState(false);
+  // F0-08 AI 同意：挂载时读偏好；未同意时显示披露 Modal，analyze 也被门控。
+  const [consented, setConsented] = useState<boolean>(() => (aiConsentCache ?? false));
+  const [consentOpen, setConsentOpen] = useState(() => aiConsentCache !== true);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const stored = await jsonStore.read(AI_CONSENT_KEY);
+      const value = stored === "1";
+      aiConsentCache = value;
+      if (!active) return;
+      setConsented(value);
+      setConsentOpen(!value);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function acceptConsent() {
+    aiConsentCache = true;
+    setConsented(true);
+    setConsentOpen(false);
+    jsonStore.write(AI_CONSENT_KEY, "1");
+  }
 
   function clearError() {
     setError("");
@@ -71,6 +100,11 @@ export default function AiAnalyzeScreen() {
   }
 
   async function analyze() {
+    if (!consented) {
+      // F0-08 双保险：即便同意 Modal 未弹出，也阻止任何 AI 请求。
+      setConsentOpen(true);
+      return;
+    }
     if (!description.trim() && !image) {
       setError("请先写下食物和份量，或拍一张照片。");
       return;
@@ -242,6 +276,30 @@ export default function AiAnalyzeScreen() {
           <Text style={styles.saveHint}>保存时按每 100g 换算；同名食材将以你的更正值为准。0 克或未命名食材不会加入记录。</Text>
         </View>
       )}
+
+      {/* F0-08 AI 知情确认：使用前须同意用途与保留，未同意不发任何 AI 请求。 */}
+      <Modal visible={consentOpen} transparent animationType="fade" onRequestClose={() => setConsentOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.consentCard}>
+            <Text style={styles.consentTitle}>使用 AI 识餐前，请确认</Text>
+            <ScrollView style={styles.consentScroll}>
+              <Text style={styles.consentBody}>
+                你提交的文字/照片仅用于本次识别，识别完成后即被丢弃；服务器只保存去标识化的营养估算结果用于去重缓存，可随时在「数据与隐私」中清除。
+                {"\n\n"}
+                是否同意使用 AI 识餐？
+              </Text>
+            </ScrollView>
+            <View style={styles.consentActions}>
+              <Pressable style={[styles.consentBtn, styles.consentLater]} onPress={() => setConsentOpen(false)} accessibilityRole="button">
+                <Text style={styles.consentLaterText}>暂不</Text>
+              </Pressable>
+              <Pressable style={[styles.consentBtn, styles.consentOk]} onPress={acceptConsent} accessibilityRole="button" accessibilityLabel="同意并继续">
+                <Text style={styles.consentOkText}>同意并继续</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -296,4 +354,15 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: colors.ink, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
   saveBtnText: { color: colors.white, fontSize: 15, fontWeight: "800" },
   saveHint: { fontSize: 12, color: colors.muted, lineHeight: 18 },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+  consentCard: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+  consentTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+  consentScroll: { maxHeight: 220 },
+  consentBody: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+  consentActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+  consentBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+  consentLater: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+  consentLaterText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  consentOk: { backgroundColor: colors.green },
+  consentOkText: { color: colors.white, fontSize: 14, fontWeight: "800" },
 });

@@ -175,3 +175,44 @@ export async function analyze(serverURL: string, description: string, imageDataU
 export async function disconnect(): Promise<void> {
   await tokenStore.delete();
 }
+
+// ── F0-08 数据权利：设备列表 / 撤销 / 删除服务端数据 / 清除 AI 缓存 ──────────
+
+const deviceSchema = z
+  .object({
+    id: z.string(),
+    deviceName: z.string(),
+    createdAt: z.string(),
+    lastUsedAt: z.string(),
+    current: z.boolean(),
+  })
+  .passthrough();
+
+export type ServerDevice = z.infer<typeof deviceSchema>;
+
+export async function listDevices(serverURL: string): Promise<ServerDevice[]> {
+  const response = await send<{ devices: unknown[] }>(serverURL, "/v1/devices", "GET");
+  try {
+    return deviceSchema.array().parse(response.devices);
+  } catch {
+    throw ServerAPIError.invalidResponse();
+  }
+}
+
+export async function revokeDevice(serverURL: string, deviceID: string): Promise<void> {
+  await send(serverURL, `/v1/devices/${encodeURIComponent(deviceID)}/revoke`, "POST");
+}
+
+export type ServerDeleteSummary = { states: number; analyses: number; usage: number; devicesRevoked: number };
+
+export async function deleteServerData(serverURL: string): Promise<ServerDeleteSummary> {
+  const response = await send<{ deleted: ServerDeleteSummary }>(serverURL, "/v1/data", "DELETE");
+  if (!response.deleted || typeof response.deleted !== "object") throw ServerAPIError.invalidResponse();
+  return response.deleted;
+}
+
+export async function clearAiCache(serverURL: string): Promise<{ analysesCleared: number }> {
+  const response = await send<{ analysesCleared: number }>(serverURL, "/v1/ai/cache", "DELETE");
+  if (!Number.isInteger(response.analysesCleared)) throw ServerAPIError.invalidResponse();
+  return response;
+}

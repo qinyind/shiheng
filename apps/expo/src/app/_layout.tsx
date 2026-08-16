@@ -26,6 +26,7 @@ export default function RootLayout() {
         <Stack.Screen name="add-food" options={{ presentation: "modal", headerShown: true, title: "添加食物" }} />
         <Stack.Screen name="ai-analyze" options={{ presentation: "modal", headerShown: true, title: "AI 智能识餐" }} />
         <Stack.Screen name="server-setup" options={{ presentation: "modal", headerShown: true, title: "服务器配对" }} />
+        <Stack.Screen name="data-rights" options={{ presentation: "modal", headerShown: true, title: "数据与隐私" }} />
       </Stack>
     </HydrationGate>
   );

@@ -154,3 +154,22 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
   }
   return null;
 }
+
+// F0-08 导入前门：确认 normalizeStoredState 能识别，再补齐缺失数组/对象默认值。
+// 导出文件（或用户粘贴的备份 JSON）可能缺 customFoods/deletedEntryIDs/deletedFoodIDs/dayTypes/dayTargets，
+// 缺省会让 store 的 applyState 在 new Set(undefined)/.filter(undefined) 处崩溃——这里一次补齐。
+// 返回值可安全喂给 applyState。
+export function normalizeImport(raw: unknown): SavedState | null {
+  const parsed = normalizeStoredState(raw);
+  if (!parsed) return null;
+  const state = parsed.state;
+  return {
+    ...state,
+    entries: state.entries ?? [],
+    customFoods: state.customFoods ?? [],
+    dayTypes: state.dayTypes ?? {},
+    dayTargets: state.dayTargets ?? {},
+    deletedEntryIDs: state.deletedEntryIDs ?? [],
+    deletedFoodIDs: state.deletedFoodIDs ?? [],
+  };
+}

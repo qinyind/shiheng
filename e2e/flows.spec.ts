@@ -443,7 +443,6 @@ test('F0-07：Web 删除自定义食材走确认 Modal，取消保留 / 确认�
 // 15. F0-07：同名自定义食物覆盖内置后，点「本餐推荐」仍能添加（不静默 no-op）
 // ---------------------------------------------------------------------------
 test('F0-07：同名自定义覆盖后本餐推荐仍能添加', async ({ page }) => {
-  const today = todayKey()
   await seedState(page, {
     profile: DEFAULT_PROFILE,
     entries: [],

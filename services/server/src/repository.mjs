@@ -120,6 +120,64 @@ export class PostgresRepository {
     );
   }
 
+  async listDevices(userID) {
+    const result = await this.pool.query(
+      `SELECT id AS "deviceID", device_name AS "deviceName", created_at AS "createdAt", last_used_at AS "lastUsedAt"
+       FROM device_tokens WHERE user_id = $1 ORDER BY created_at ASC`,
+      [userID],
+    );
+    return result.rows;
+  }
+
+  async revokeDevice(userID, deviceID) {
+    const result = await this.pool.query(
+      `UPDATE device_tokens SET revoked_at = now()
+       WHERE user_id = $1 AND id = $2 AND revoked_at IS NULL`,
+      [userID, deviceID],
+    );
+    return result.rowCount > 0;
+  }
+
+  async wipeUserData(userID) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // 重置 user_states 而非 DELETE：getState 假设「该用户恒有一条行」（initialize 里 ON CONFLICT DO NOTHING 保证），
+      // 删除会让 wipe 后重配对时 GET /v1/sync 读到空结果而崩溃。重置成空态语义等同全删，且保留那唯一一行。
+      const states = await client.query(
+        `INSERT INTO user_states (user_id, version, state, updated_at)
+         VALUES ($1, 0, '{}'::jsonb, now())
+         ON CONFLICT (user_id) DO UPDATE SET version = 0, state = '{}'::jsonb, updated_at = now()
+         RETURNING version`,
+        [userID],
+      );
+      const analyses = await client.query("DELETE FROM food_analyses WHERE user_id = $1", [userID]);
+      const usage = await client.query(
+        `DELETE FROM ai_daily_usage
+         WHERE device_id IN (SELECT id FROM device_tokens WHERE user_id = $1)`,
+        [userID],
+      );
+      const devices = await client.query("UPDATE device_tokens SET revoked_at = now() WHERE user_id = $1", [userID]);
+      await client.query("COMMIT");
+      return {
+        states: states.rowCount,
+        analyses: analyses.rowCount,
+        usage: usage.rowCount,
+        devicesRevoked: devices.rowCount,
+      };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async clearAiCache(userID) {
+    const result = await this.pool.query("DELETE FROM food_analyses WHERE user_id = $1", [userID]);
+    return result.rowCount;
+  }
+
   async consumeAIQuota(deviceID, dailyLimit) {
     const result = await this.pool.query(
       `INSERT INTO ai_daily_usage (device_id, usage_date, request_count)

@@ -87,7 +87,7 @@ type StubOptions = {
 function corsHeaders() {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   }
 }
@@ -453,6 +453,10 @@ test('AI 识餐：输入描述→分析→展示 estimate→保存后首页出�
 
   // 识餐屏
   await expect(page.getByText('说出来，或拍下来').first()).toBeVisible()
+
+  // F0-08：AI 使用前须先同意知情确认 Modal（未同意时点「开始 AI 计算」不会发请求）。
+  await expect(page.getByText('使用 AI 识餐前，请确认').first()).toBeVisible()
+  await page.getByText('同意并继续').click()
 
   // 只输入描述（不传图）
   await page.getByPlaceholder(/例如：/).fill('清炒虾仁 200g，用了约 8g 油')

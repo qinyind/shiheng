@@ -8,8 +8,14 @@ class MemoryRepository {
   state = { version: 0, state: {}, updatedAt: new Date().toISOString() };
   analyses = new Map();
   usage = new Map();
-  async createDevice({ id, userID, token, deviceName }) { this.devices.set(hashToken(token), { userID, deviceName, deviceID: id }); }
-  async authenticate(token) { return this.devices.get(hashToken(token)) || null; }
+  async createDevice({ id, userID, token, deviceName }) {
+    this.devices.set(hashToken(token), { userID, deviceName, deviceID: id, createdAt: new Date().toISOString(), lastUsedAt: new Date().toISOString(), revokedAt: null });
+  }
+  async authenticate(token) {
+    const device = this.devices.get(hashToken(token));
+    if (!device || device.revokedAt != null) return null;
+    return { userID: device.userID, deviceID: device.deviceID, deviceName: device.deviceName };
+  }
   async getState() { return this.state; }
   async putState(_userID, baseVersion, state) {
     if (baseVersion !== this.state.version) return { ok: false, value: this.state };
@@ -23,6 +29,34 @@ class MemoryRepository {
     if (count >= dailyLimit) return { allowed: false, remaining: 0 };
     this.usage.set(deviceID, count + 1);
     return { allowed: true, remaining: dailyLimit - count - 1 };
+  }
+  // F0-08 数据权利：设备列表 / 撤销 / 删除全部 / 清 AI 缓存
+  async listDevices(userID) {
+    return [...this.devices.values()]
+      .filter((device) => device.userID === userID)
+      .map((device) => ({ deviceID: device.deviceID, deviceName: device.deviceName, createdAt: device.createdAt, lastUsedAt: device.lastUsedAt }));
+  }
+  async revokeDevice(userID, deviceID) {
+    const device = [...this.devices.values()].find((d) => d.userID === userID && d.deviceID === deviceID && d.revokedAt == null);
+    if (!device) return false;
+    device.revokedAt = new Date().toISOString();
+    return true;
+  }
+  async wipeUserData(userID) {
+    const devices = [...this.devices.values()].filter((d) => d.userID === userID);
+    for (const device of devices) device.revokedAt = new Date().toISOString();
+    const usage = [...this.usage.keys()].filter((id) => devices.some((d) => d.deviceID === id)).length;
+    for (const id of [...this.usage.keys()]) if (devices.some((d) => d.deviceID === id)) this.usage.delete(id);
+    const analyses = this.analyses.size;
+    this.analyses.clear();
+    this.state = { version: 0, state: {}, updatedAt: new Date().toISOString() };
+    return { states: 1, analyses, usage, devicesRevoked: devices.length };
+  }
+  // analyses 内存版不分 user（测试单用户），入参 userID 无需使用
+  async clearAiCache() {
+    const count = this.analyses.size;
+    this.analyses.clear();
+    return count;
   }
 }
 
@@ -153,6 +187,168 @@ test("配对接口限制暴力尝试", async () => {
   const limited = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "wrong" } });
   assert.equal(limited.statusCode, 429);
   assert.equal(limited.json().error, "请求过于频繁");
+  await app.close();
+});
+
+async function pairTwoDevices(app) {
+  const first = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 iPhone" } });
+  const second = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 Android" } });
+  return {
+    firstToken: first.json().token,
+    secondToken: second.json().token,
+    headersFirst: { authorization: `Bearer ${first.json().token}` },
+    headersSecond: { authorization: `Bearer ${second.json().token}` },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// F0-08 数据权利、AI 披露与设备生命周期
+// ---------------------------------------------------------------------------
+
+test("列出已配对设备，标识当前设备", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config, repository, logger: false });
+  const { headersFirst } = await pairTwoDevices(app);
+  const response = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
+  assert.equal(response.statusCode, 200);
+  const { devices } = response.json();
+  assert.equal(devices.length, 2);
+  assert.equal(devices.filter((d) => d.current === true).length, 1);
+  for (const device of devices) {
+    assert.ok(device.id);
+    assert.ok(device.deviceName);
+    assert.ok(device.createdAt);
+    assert.ok(device.lastUsedAt);
+  }
+  await app.close();
+});
+
+test("撤销设备后其 token 无法再访问，其他设备不受影响", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config, repository, logger: false });
+  const { headersFirst, headersSecond } = await pairTwoDevices(app);
+  const listed = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
+  const second = listed.json().devices.find((d) => !d.current);
+  const revoke = await app.inject({ method: "POST", url: `/v1/devices/${second.id}/revoke`, headers: headersFirst });
+  assert.equal(revoke.statusCode, 200);
+  assert.deepEqual(revoke.json(), { ok: true, revoked: true });
+  // 被撤销的 token 立刻失效
+  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersSecond });
+  assert.equal(denied.statusCode, 401);
+  // 请求方（未撤销）仍可用
+  const allowed = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
+  assert.equal(allowed.statusCode, 200);
+  await app.close();
+});
+
+test("撤销不存在的设备返回 404", async () => {
+  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const response = await app.inject({ method: "POST", url: "/v1/devices/00000000-0000-0000-0000-000000000000/revoke", headers });
+  assert.equal(response.statusCode, 404);
+  assert.deepEqual(response.json(), { error: "设备不存在" });
+  await app.close();
+});
+
+test("删除服务端数据后旧 token 无法再访问（验收④）", async () => {
+  const repository = new MemoryRepository();
+  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
+  const fetchImpl = async () => {
+    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = await buildApp({ config, repository, fetchImpl, logger: false });
+  const { headersFirst } = await pairTwoDevices(app);
+  // 落地一份云端状态 + 一次 AI 识别（制造 states/analyses/usage 数据）
+  await app.inject({ method: "PUT", url: "/v1/sync", headers: headersFirst, payload: { baseVersion: 0, state: { profile: { weight: 73 } } } });
+  await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "100克米饭" } });
+  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers: headersFirst });
+  assert.equal(wipe.statusCode, 200);
+  const body = wipe.json();
+  assert.equal(body.ok, true);
+  assert.ok(body.deleted.states >= 1);
+  assert.ok(body.deleted.analyses >= 1);
+  assert.ok(body.deleted.usage >= 1);
+  assert.ok(body.deleted.devicesRevoked >= 1);
+  // 请求方 token 也被撤销 → 旧 token 再也无法访问
+  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
+  assert.equal(denied.statusCode, 401);
+  await app.close();
+});
+
+test("清除 AI 缓存后同输入重新走模型（不再命中缓存）", async () => {
+  const repository = new MemoryRepository();
+  let calls = 0;
+  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
+  const fetchImpl = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = await buildApp({ config, repository, fetchImpl, logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
+  const cached = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
+  assert.equal(cached.json().cached, true);
+  assert.equal(calls, 1);
+  const clear = await app.inject({ method: "DELETE", url: "/v1/ai/cache", headers });
+  assert.equal(clear.statusCode, 200);
+  assert.ok(clear.json().analysesCleared >= 1);
+  const again = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
+  assert.equal(again.json().cached, false);
+  assert.equal(calls, 2);
+  await app.close();
+});
+
+test("未认证访问数据权利接口返回 401", async () => {
+  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
+  const devices = await app.inject({ method: "GET", url: "/v1/devices" });
+  assert.equal(devices.statusCode, 401);
+  const data = await app.inject({ method: "DELETE", url: "/v1/data" });
+  assert.equal(data.statusCode, 401);
+  const cache = await app.inject({ method: "DELETE", url: "/v1/ai/cache" });
+  assert.equal(cache.statusCode, 401);
+  await app.close();
+});
+
+// 回归（评审 #1）：wipe 只重置 user_states 而非 DELETE（getState 假设该用户恒有一行）。
+// 旧 token 已撤销 → 须重新配对才可访问；重配对后 GET /v1/sync 应返回空态而非 500。
+test("删除数据后旧 token 失效，重新配对可正常回到空态（不 500）", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config, repository, logger: false });
+  const { headersFirst } = await pairTwoDevices(app);
+
+  // 落地一份状态再删除全部。
+  await app.inject({ method: "PUT", url: "/v1/sync", headers: headersFirst, payload: { baseVersion: 0, state: { profile: { weight: 73 } } } });
+  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers: headersFirst });
+  assert.equal(wipe.statusCode, 200);
+
+  // 旧 token 失效。
+  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
+  assert.equal(denied.statusCode, 401);
+
+  // 重新配对（新 token）→ GET /v1/sync 应返回空态（version 0, state {}），不崩溃。
+  const repar = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 iPhone" } });
+  assert.equal(repar.statusCode, 201);
+  const headers = { authorization: `Bearer ${repar.json().token}` };
+  const after = await app.inject({ method: "GET", url: "/v1/sync", headers });
+  assert.equal(after.statusCode, 200);
+  assert.equal(after.json().version, 0);
+  assert.deepEqual(after.json().state, {});
+  await app.close();
+});
+
+test("服务端允许撤销当前设备（API 契约宽松；UI 层禁用防自锁）", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config, repository, logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const listed = await app.inject({ method: "GET", url: "/v1/devices", headers });
+  const current = listed.json().devices.find((d) => d.current === true);
+  const revoke = await app.inject({ method: "POST", url: `/v1/devices/${current.id}/revoke`, headers });
+  assert.equal(revoke.statusCode, 200);
+  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers });
+  assert.equal(denied.statusCode, 401);
   await app.close();
 });
 

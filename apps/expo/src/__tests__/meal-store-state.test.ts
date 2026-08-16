@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
-import { STATE_KEY, jsonStore, tokenStore } from "../api/persist";
+import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
 import { activePlanLabel, dailyTarget, effectiveDayType, useMealStore } from "../store/mealStore";
 
@@ -47,6 +47,10 @@ jest.mock("../api/serverClient", () => {
     disconnect: jest.fn(),
     isPaired: jest.fn(),
     analyze: jest.fn(),
+    listDevices: jest.fn(),
+    revokeDevice: jest.fn(),
+    deleteServerData: jest.fn(),
+    clearAiCache: jest.fn(),
   };
 });
 
@@ -603,5 +607,88 @@ describe("F0-07 记录一致性与跨平台断链", () => {
     expect(state.entries).toHaveLength(0);
     expect(state.customFoods).toHaveLength(0);
     expect(state.dayTargets[today]).toBeUndefined();
+  });
+});
+
+describe("F0-08 数据权利：导出 / 导入 / 清空", () => {
+  const mockDeleteServerData = ServerAPI.deleteServerData as jest.Mock;
+  const fullSavedState = {
+    profile: DEFAULT_PROFILE,
+    entries: [{ id: "exp-1", dateKey: "2026-08-16", mealID: "lunch", foodName: "清蒸鲈鱼", grams: 200, per100: { carbs: 0, protein: 20, fat: 5, kcal: 125 } }],
+    customFoods: [{ id: "cf-1", name: "鸡蛋", category: "蛋白质", per100: { carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 } }],
+    dayTypes: {},
+    dayTargets: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  };
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("exportJSON 序列化当前快照（可再导入）", () => {
+    useMealStore.setState({ hydrated: true, entries: fullSavedState.entries });
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.entries).toEqual(fullSavedState.entries);
+    expect(parsed.profile).toEqual(DEFAULT_PROFILE);
+  });
+
+  test("importState 合法 → ok:true + 应用 + 触发写盘", async () => {
+    useMealStore.setState({ hydrated: true });
+    const result = useMealStore.getState().importState(JSON.stringify(fullSavedState));
+    expect(result).toEqual({ ok: true });
+    expect(useMealStore.getState().entries).toEqual(fullSavedState.entries);
+    expect(useMealStore.getState().customFoods).toEqual(fullSavedState.customFoods);
+    await flush();
+    expect(mockJsonStore.write).toHaveBeenCalledWith(STATE_KEY, expect.any(String));
+  });
+
+  test("importState 非法 JSON → ok:false + 状态不变", () => {
+    useMealStore.setState({ hydrated: true, entries: fullSavedState.entries });
+    const result = useMealStore.getState().importState("not json{");
+    expect(result).toEqual({ ok: false, error: "无法识别的备份文件。" });
+    expect(useMealStore.getState().entries).toEqual(fullSavedState.entries);
+  });
+
+  test("importState 缺扩展数组 → normalizeImport 补齐不崩", async () => {
+    useMealStore.setState({ hydrated: true });
+    const minimal = { profile: DEFAULT_PROFILE, entries: fullSavedState.entries };
+    const result = useMealStore.getState().importState(JSON.stringify(minimal));
+    expect(result).toEqual({ ok: true });
+    expect(useMealStore.getState().entries).toEqual(fullSavedState.entries);
+    expect(useMealStore.getState().customFoods).toEqual([]);
+    expect(useMealStore.getState().dayTargets).toEqual({});
+    expect(useMealStore.getState().deletedEntryIDs).toEqual([]);
+  });
+
+  test("wipeAllData → 删 token/key + 调用服务端删除 + 复位 pristine", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, entries: fullSavedState.entries, customFoods: fullSavedState.customFoods, syncState: "synced" });
+    mockDeleteServerData.mockResolvedValue({ states: 1, analyses: 2, usage: 0, devicesRevoked: 1 });
+    await useMealStore.getState().wipeAllData();
+    expect(mockDeleteServerData).toHaveBeenCalledWith(SERVER);
+    expect(mockTokenStore.delete).toHaveBeenCalled();
+    expect(mockJsonStore.remove).toHaveBeenCalledWith(STATE_KEY);
+    expect(mockJsonStore.remove).toHaveBeenCalledWith(SERVER_URL_KEY);
+    const s = useMealStore.getState();
+    expect(s.serverURL).toBe("");
+    expect(s.entries).toEqual([]);
+    expect(s.customFoods).toEqual([]);
+    expect(s.syncState).toBe("local");
+  });
+
+  test("wipeAllData 未配对 → 不调服务端，仍清空本机", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: "", entries: fullSavedState.entries, syncState: "local" });
+    await useMealStore.getState().wipeAllData();
+    expect(mockDeleteServerData).not.toHaveBeenCalled();
+    expect(mockJsonStore.remove).toHaveBeenCalledWith(STATE_KEY);
+    expect(useMealStore.getState().serverURL).toBe("");
   });
 });

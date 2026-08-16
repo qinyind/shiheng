@@ -38,6 +38,7 @@ export {
   migrateDayLogs,
   migrateEntries,
   migrateMetas,
+  normalizeImport,
   normalizeStoredState,
 } from "./migrations.ts";
 export type { WebState } from "./migrations.ts";

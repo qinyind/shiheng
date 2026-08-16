@@ -271,6 +271,14 @@ export default function ProfileScreen() {
           <Text style={styles.serverBtnText}>{serverURL ? "管理" : "配对"}</Text>
         </Pressable>
       </View>
+
+      <Pressable style={styles.serverCard} onPress={() => router.push("/data-rights")} accessibilityRole="button" accessibilityLabel="数据与隐私">
+        <View style={styles.serverText}>
+          <Text style={styles.serverTitle}>数据与隐私</Text>
+          <Text style={styles.serverBody}>导出、导入、查看设备、删除数据</Text>
+        </View>
+        <Text style={styles.serverBtnText}>进入</Text>
+      </Pressable>
       </ScrollView>
 
       <Modal visible={pendingLeave !== null} transparent animationType="fade" onRequestClose={() => setPendingLeave(null)}>

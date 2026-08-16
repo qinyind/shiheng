@@ -68,6 +68,41 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     return result.value;
   });
 
+  app.get("/v1/devices", async (request) => {
+    const devices = await repository.listDevices(request.identity.userID);
+    return {
+      devices: devices.map((device) => ({
+        id: device.deviceID,
+        deviceName: device.deviceName,
+        createdAt: device.createdAt,
+        lastUsedAt: device.lastUsedAt,
+        current: device.deviceID === request.identity.deviceID,
+      })),
+    };
+  });
+
+  app.post("/v1/devices/:id/revoke", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
+  }, async (request, reply) => {
+    const revoked = await repository.revokeDevice(request.identity.userID, request.params.id);
+    if (!revoked) return reply.code(404).send({ error: "设备不存在" });
+    return { ok: true, revoked: true };
+  });
+
+  app.delete("/v1/data", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
+  }, async (request) => {
+    const deleted = await repository.wipeUserData(request.identity.userID);
+    return { ok: true, deleted, devicesRevoked: deleted.devicesRevoked };
+  });
+
+  app.delete("/v1/ai/cache", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
+  }, async (request) => {
+    const analysesCleared = await repository.clearAiCache(request.identity.userID);
+    return { ok: true, analysesCleared };
+  });
+
   app.post("/v1/ai/analyze-food", {
     bodyLimit: 13_000_000,
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-food" } },

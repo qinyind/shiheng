@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
-import { LEGACY_MEAL_ID_MAP, fromWebState, hasLegacyMealIDs, legacyMealIDMapFor, maybeMigrateEntries, migrateDayLogs, migrateEntries, migrateMetas, normalizeStoredState } from "./migrations.ts";
+import { LEGACY_MEAL_ID_MAP, fromWebState, hasLegacyMealIDs, legacyMealIDMapFor, maybeMigrateEntries, migrateDayLogs, migrateEntries, migrateMetas, normalizeImport, normalizeStoredState } from "./migrations.ts";
 import type { DayLog, FoodEntry, MealPreset } from "./types.ts";
 
 const entry = (id: string): FoodEntry => ({ id, foodId: "rice", name: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } });
@@ -241,4 +241,75 @@ test("normalizeStoredState preserves existing dayTargets in native payload", () 
   };
   const parsed = normalizeStoredState(raw);
   assert.deepEqual(parsed?.state.dayTargets, raw.dayTargets);
+});
+
+// ---- F0-08：normalizeImport 导入前门（导出文件可再导入） ----
+
+const completeNative = {
+  profile: DEFAULT_PROFILE,
+  entries: [
+    { id: "e1", dateKey: "2026-08-16", mealID: "lunch", foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+  ],
+  customFoods: [{ id: "f1", name: "熟鸡胸肉（我的）", category: "我的食材", per100: { carbs: 0, protein: 25, fat: 4, kcal: 136 } }],
+  dayTypes: { "2026-08-16": "training" },
+  dayTargets: { "2026-08-16": { dayType: "training", target: { carbs: 1, protein: 1, fat: 1, kcal: 1 }, planLabel: "5 减脂 · 晚饭前练", weight: 73 } },
+  deletedEntryIDs: [],
+  deletedFoodIDs: [],
+};
+
+test("normalizeImport passes a complete native payload through unchanged", () => {
+  const parsed = normalizeImport(completeNative);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.profile, DEFAULT_PROFILE);
+  assert.equal(parsed.entries.length, 1);
+  assert.equal(parsed.customFoods.length, 1);
+  assert.deepEqual(parsed.deletedEntryIDs, []);
+});
+
+test("normalizeImport fills missing arrays/objects so applyState never crashes", () => {
+  // 导出文件可能缺 customFoods/deletedEntryIDs/deletedFoodIDs/dayTypes/dayTargets
+  const raw = { profile: DEFAULT_PROFILE, entries: [] };
+  const parsed = normalizeImport(raw);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.customFoods, []);
+  assert.deepEqual(parsed.deletedEntryIDs, []);
+  assert.deepEqual(parsed.deletedFoodIDs, []);
+  assert.deepEqual(parsed.dayTypes, {});
+  assert.deepEqual(parsed.dayTargets, {});
+  assert.deepEqual(parsed.entries, []);
+});
+
+test("normalizeImport fills missing arrays with a non-empty native payload too", () => {
+  const raw = {
+    profile: DEFAULT_PROFILE,
+    entries: completeNative.entries,
+    customFoods: undefined,
+    dayTypes: undefined,
+  };
+  const parsed = normalizeImport(raw);
+  assert.ok(parsed);
+  assert.equal(parsed.entries.length, 1); // entries 保留
+  assert.deepEqual(parsed.customFoods, []);
+  assert.deepEqual(parsed.dayTypes, {});
+  assert.deepEqual(parsed.deletedEntryIDs, []);
+});
+
+test("normalizeImport rejects non-objects and missing profile/entries", () => {
+  assert.equal(normalizeImport(null), null);
+  assert.equal(normalizeImport("text"), null);
+  assert.equal(normalizeImport({}), null);
+  assert.equal(normalizeImport({ profile: DEFAULT_PROFILE }), null);
+  assert.equal(normalizeImport({ entries: [] }), null);
+});
+
+test("normalizeImport converts a web-shaped payload with defaults", () => {
+  const parsed = normalizeImport({
+    profile: DEFAULT_PROFILE,
+    logs: { "2026-08-16": { breakfast: [entry("a")] } },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.entries.length, 1);
+  assert.deepEqual(parsed.customFoods, []);
+  assert.deepEqual(parsed.deletedEntryIDs, []);
+  assert.deepEqual(parsed.dayTargets, {});
 });
