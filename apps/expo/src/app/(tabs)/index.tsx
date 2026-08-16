@@ -1,13 +1,14 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { round, targetForMeal } from "@diet/domain";
-import { DayToolbar } from "../../components/DayToolbar";
+import { round, targetForMeal, todayString } from "@diet/domain";
+import { DayToolbar, formatDate } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
+import { UndoBar } from "../../components/UndoBar";
 import {
   activePlanLabel,
   calcFor,
@@ -19,7 +20,7 @@ import {
   type PersistState,
   type SyncState,
 } from "../../store/mealStore";
-import { colors, radius, spacing } from "../../theme/tokens";
+import { colors, font, radius, spacing } from "../../theme/tokens";
 
 // 状态区推导：本地保存（saving/saved/error）与远端同步（dirty/syncing/synced/error）两维度合一。
 // 保存失败优先级最高（数据落盘失败是最高信任风险）；dirty 需 serverURL 才显示「待同步」。
@@ -46,6 +47,7 @@ export default function TodayScreen() {
   const router = useRouter();
   const store = useMealStore();
   const insets = useSafeAreaInsets();
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -62,82 +64,133 @@ export default function TodayScreen() {
   const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
   const status = syncStatus(store);
+  // F0-06：真实今天与历史态（UI 每次渲染自算，即便 AppState 事件漏触发也能如实呈现历史/今天）。
+  const today = todayString();
+  const isToday = store.selectedDate === today;
+  const clearCount = store.entries.filter((entry) => entry.dateKey === store.selectedDate).length;
 
   function openAddFood(mealID: string) {
     router.push({ pathname: "/add-food", params: { mealID } });
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 49 + spacing.lg }]}>
-      <View style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
-        <View style={styles.topbar}>
-          <View style={styles.brand}>
-            <View style={styles.brandMark} />
-            <Text style={styles.brandText}>食衡</Text>
-          </View>
-          <Pressable
-            onPress={() => (store.persistState === "error" ? store.retryPersist() : router.push("/server-setup"))}
-            accessibilityLabel={store.persistState === "error" ? "重试保存" : "服务器配对"}
-          >
-            <View style={styles.syncRow}>
-              <View style={[styles.syncDot, status.color]} />
-              <Text style={styles.syncText}>{status.title}</Text>
+    <>
+      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 49 + spacing.lg }]}>
+        <View style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
+          <View style={styles.topbar}>
+            <View style={styles.brand}>
+              <View style={styles.brandMark} />
+              <Text style={styles.brandText}>食衡</Text>
             </View>
-          </Pressable>
-        </View>
-        <View style={styles.quick}>
-          <View style={styles.quickCell}>
-            <Text style={styles.quickValue}>{round(target.kcal)}</Text>
-            <Text style={styles.quickLabel}>今日目标 kcal</Text>
+            <Pressable
+              onPress={() => (store.persistState === "error" ? store.retryPersist() : router.push("/server-setup"))}
+              accessibilityLabel={store.persistState === "error" ? "重试保存" : "服务器配对"}
+            >
+              <View style={styles.syncRow}>
+                <View style={[styles.syncDot, status.color]} />
+                <Text style={styles.syncText}>{status.title}</Text>
+              </View>
+            </Pressable>
           </View>
-          <View style={styles.quickCell}>
-            <Text style={styles.quickValue}>{round(target.protein)}</Text>
-            <Text style={styles.quickLabel}>蛋白质 g</Text>
+          <View style={styles.quick}>
+            <View style={styles.quickCell}>
+              <Text style={styles.quickValue}>{round(target.kcal)}</Text>
+              <Text style={styles.quickLabel}>今日目标 kcal</Text>
+            </View>
+            <View style={styles.quickCell}>
+              <Text style={styles.quickValue}>{round(target.protein)}</Text>
+              <Text style={styles.quickLabel}>蛋白质 g</Text>
+            </View>
           </View>
         </View>
-      </View>
 
-      <DayToolbar
-        date={store.selectedDate}
-        dayType={dayType}
-        timingNone={store.profile.timing === "none"}
-        onDateChange={store.setDate}
-        onDayTypeChange={store.setDayType}
-        onClear={store.clearDay}
-      />
+        {/* F0-06：历史日期明确提示，添加会记录到这一天 */}
+        {!isToday && (
+          <View style={styles.banner}>
+            <Text style={styles.bannerText}>正在查看 {formatDate(store.selectedDate).split(" ")[0]} 的历史 · 添加会记录到这一天</Text>
+          </View>
+        )}
 
-      <SummaryCard
-        dayType={dayType}
-        goal={store.profile.goal}
-        consumed={consumed}
-        target={target}
-        footer={
-          <Pressable style={styles.aiBtn} onPress={() => router.push("/ai-analyze")}>
-            <Text style={styles.aiBtnText}>AI 识餐 ✦</Text>
-          </Pressable>
-        }
-      />
+        <DayToolbar
+          date={store.selectedDate}
+          today={today}
+          dayType={dayType}
+          timingNone={store.profile.timing === "none"}
+          onDateChange={store.setDate}
+          onDayTypeChange={store.setDayType}
+          onClear={() => setConfirmClearOpen(true)}
+        />
 
-      {meals.map((meal) => {
-        const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === meal.id);
-        return (
-          <MealCard
-            key={meal.id}
-            meal={meal}
-            target={targetForMeal(target, meal)}
-            entries={entries}
-            goal={store.profile.goal}
-            dayType={dayType}
-            onAddFood={openAddFood}
-            onRemove={store.removeEntry}
-          />
-        );
-      })}
+        <SummaryCard
+          dayType={dayType}
+          goal={store.profile.goal}
+          consumed={consumed}
+          target={target}
+          footer={
+            <Pressable style={styles.aiBtn} onPress={() => router.push("/ai-analyze")}>
+              <Text style={styles.aiBtnText}>AI 识餐 ✦</Text>
+            </Pressable>
+          }
+        />
 
-      <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} />
+        {meals.map((meal) => {
+          const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === meal.id);
+          return (
+            <MealCard
+              key={meal.id}
+              meal={meal}
+              target={targetForMeal(target, meal)}
+              entries={entries}
+              goal={store.profile.goal}
+              dayType={dayType}
+              onAddFood={openAddFood}
+              onRemove={store.removeEntry}
+            />
+          );
+        })}
 
-      <Text style={styles.footerNote}>配额会根据当前目标、训练安排和身体数据计算。智能秤体脂与软件计算均仅作趋势参考。</Text>
-    </ScrollView>
+        <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} />
+
+        <Text style={styles.footerNote}>配额会根据当前目标、训练安排和身体数据计算。智能秤体脂与软件计算均仅作趋势参考。</Text>
+      </ScrollView>
+
+      {/* F0-06：单条删除撤销条（8s 窗口），绝对定位于 tab 栏之上 */}
+      {store.lastRemoved && (
+        <View style={[styles.undoHost, { bottom: insets.bottom + 56 }]} pointerEvents="box-none">
+          <UndoBar label={`已删除 ${store.lastRemoved.entry.foodName}`} onUndo={store.undoRemoval} />
+        </View>
+      )}
+
+      {/* F0-06：清空全天二次确认（清空不可撤销，只靠确认保护） */}
+      <Modal visible={confirmClearOpen} transparent animationType="fade" onRequestClose={() => setConfirmClearOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>清空这一天？</Text>
+            {clearCount === 0 ? (
+              <Text style={styles.modalBody}>这一天没有记录。</Text>
+            ) : (
+              <Text style={styles.modalBody}>将删除这一天的 {clearCount} 条记录，此操作不可撤销。</Text>
+            )}
+            <View style={styles.modalActions}>
+              <Pressable style={[styles.modalBtn, styles.modalCancel]} onPress={() => setConfirmClearOpen(false)} accessibilityRole="button">
+                <Text style={styles.modalCancelText}>取消</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, styles.modalDiscard]}
+                disabled={clearCount === 0}
+                onPress={() => {
+                  store.clearDay();
+                  setConfirmClearOpen(false);
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.modalDiscardText}>清空</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -169,4 +222,28 @@ const styles = StyleSheet.create({
   aiBtn: { backgroundColor: colors.green, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingVertical: 12 },
   aiBtnText: { fontSize: 13, fontWeight: "800", color: colors.white },
   footerNote: { fontSize: 11, color: colors.muted, lineHeight: 17, paddingHorizontal: spacing.lg },
+  // F0-06：历史日期横幅
+  banner: {
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.line,
+    marginHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  bannerText: { fontSize: 12, color: colors.muted, lineHeight: 17 },
+  // F0-06：撤销条宿主（UndoBar 自身不含定位）
+  undoHost: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center" },
+  // F0-06：清空确认 Modal（结构照抄 profile.tsx 先例）
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+  modalCard: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+  modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+  modalBody: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+  modalActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+  modalBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+  modalCancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+  modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  modalDiscard: { backgroundColor: colors.red },
+  modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
 });

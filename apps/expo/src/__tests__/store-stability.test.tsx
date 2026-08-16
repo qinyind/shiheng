@@ -82,10 +82,11 @@ describe("TodayScreen store 访问稳定性（#185 派生模式）", () => {
     expect(screen.getByText("休息日 · 减脂配额")).toBeTruthy();
 
     // 改日期 → DayToolbar 日期标签更新。
+    // F0-06：历史日期横幅与日期标签都会含「8月6日」，用 accessibilityLabel 精确查询避免重复命中。
     await act(async () => {
       useMealStore.getState().setDate("2026-08-06");
     });
-    expect(screen.getByText(/8月6日/)).toBeTruthy();
+    expect(screen.getByLabelText("当前日期").props.children).toContain("8月6日");
 
     // 清空当天 → 刚才的加餐条目消失。
     await act(async () => {
@@ -109,5 +110,8 @@ describe("TodayScreen store 访问稳定性（#185 派生模式）", () => {
 
     useMealStore.getState().removeEntry(entry.id);
     expect(useMealStore.getState().entries).toHaveLength(0);
+
+    // F0-06：removeEntry 会排 8s 撤销计时器，测试用真实计时器下需显式清掉，避免 worker 泄漏。
+    useMealStore.getState().clearUndo();
   });
 });

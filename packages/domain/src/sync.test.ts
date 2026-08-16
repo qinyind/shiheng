@@ -170,3 +170,15 @@ test("isSameState tolerates both sides missing dayTargets (old payload)", () => 
   const b = { ...state(), dayTargets: undefined as unknown as Record<string, DayTargetSnapshot> };
   assert.equal(isSameState(a, b), true);
 });
+
+// ---- F0-06 已知局限固化 ----
+// 本地 8s 窗口内可撤销单条删除；但若 tombstone 已 push 上服务器，merge 的 tombstone 并集
+// 会把被撤销的条目再次删除。这是 opaque jsonb 整块替换 + tombstone 语义决定的，本地 Undo 无法绕过。
+// 此测试固化该行为，避免未来被误当 bug「修复」。
+test("F0-06 已知局限：远端 tombstone 并集会再次删除本地撤销的条目", () => {
+  const local = state({ entries: [entry("e1")], deletedEntryIDs: [] });
+  const remote = state({ entries: [], deletedEntryIDs: ["e1"] });
+  const merged = merge(local, remote);
+  assert.equal(merged.entries.some((e) => e.id === "e1"), false);
+  assert.deepEqual(merged.deletedEntryIDs, ["e1"]);
+});

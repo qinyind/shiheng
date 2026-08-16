@@ -21,6 +21,7 @@ import { CalorieRing } from "../components/CalorieRing";
 import { SummaryCard } from "../components/SummaryCard";
 import { MealCard } from "../components/MealCard";
 import { DayToolbar } from "../components/DayToolbar";
+import { UndoBar } from "../components/UndoBar";
 import { PlanGuidance } from "../components/PlanGuidance";
 import { HydrationGate } from "../components/HydrationGate";
 import { useMealStore } from "../store/mealStore";
@@ -131,6 +132,7 @@ describe("DayToolbar", () => {
     await render(
       <DayToolbar
         date="2026-08-08"
+        today="2026-08-08"
         dayType="training"
         timingNone={false}
         onDateChange={onDateChange}
@@ -163,6 +165,7 @@ describe("DayToolbar", () => {
     await render(
       <DayToolbar
         date="2026-08-08"
+        today="2026-08-08"
         dayType="rest"
         timingNone={false}
         onDateChange={jest.fn()}
@@ -180,6 +183,7 @@ describe("DayToolbar", () => {
     await render(
       <DayToolbar
         date="2026-08-08"
+        today="2026-08-08"
         dayType="training"
         timingNone
         onDateChange={jest.fn()}
@@ -190,6 +194,49 @@ describe("DayToolbar", () => {
     expect(screen.getByText("无训练安排")).toBeTruthy();
     expect(screen.queryByText("力训日")).toBeNull();
     expect(screen.queryByText("休息日")).toBeNull();
+  });
+
+  test("历史日期显示「回到今天」，按下回传真实今天", async () => {
+    const onDateChange = jest.fn();
+    await render(
+      <DayToolbar
+        date="2026-08-06"
+        today="2026-08-08"
+        dayType="training"
+        timingNone={false}
+        onDateChange={onDateChange}
+        onDayTypeChange={jest.fn()}
+        onClear={jest.fn()}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText("回到今天"));
+    expect(onDateChange).toHaveBeenCalledWith("2026-08-08");
+  });
+
+  test("今天日期不显示「回到今天」", async () => {
+    await render(
+      <DayToolbar
+        date="2026-08-08"
+        today="2026-08-08"
+        dayType="training"
+        timingNone={false}
+        onDateChange={jest.fn()}
+        onDayTypeChange={jest.fn()}
+        onClear={jest.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("回到今天")).toBeNull();
+  });
+});
+
+describe("UndoBar", () => {
+  test("渲染撤销条文案与撤销键，按下触发 onUndo", async () => {
+    const onUndo = jest.fn();
+    await render(<UndoBar label="已删除 熟米饭" onUndo={onUndo} />);
+    expect(screen.getByText("已删除 熟米饭")).toBeTruthy();
+    expect(screen.getByText("撤销")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("撤销删除"));
+    expect(onUndo).toHaveBeenCalled();
   });
 });
 

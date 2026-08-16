@@ -377,3 +377,129 @@ describe("F0-05 每日目标冻结", () => {
     expect(useMealStore.getState().dayTargets["2026-08-01"]).toBeUndefined(); // 孤儿被剪除
   });
 });
+
+describe("F0-06 撤销与跨午夜校正", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    jest.useRealTimers();
+    await flush();
+  });
+
+  const today = "2026-08-16";
+
+  // 在当前选中日加一条熟米饭，返回生成的 entry id。
+  function seedEntry(): string {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    return useMealStore.getState().entries[0].id;
+  }
+
+  test("refreshTodayIfNeeded：停在旧今天 → 跳到真实今天", () => {
+    useMealStore.setState({ hydrated: true, baselineToday: "2026-08-15", selectedDate: "2026-08-15" });
+    useMealStore.getState().refreshTodayIfNeeded();
+    const state = useMealStore.getState();
+    expect(state.selectedDate).toBe(today);
+    expect(state.baselineToday).toBe(today);
+  });
+
+  test("refreshTodayIfNeeded：翻历史 → 只推进基准，不打断", () => {
+    useMealStore.setState({ hydrated: true, baselineToday: "2026-08-15", selectedDate: "2026-08-10" });
+    useMealStore.getState().refreshTodayIfNeeded();
+    const state = useMealStore.getState();
+    expect(state.selectedDate).toBe("2026-08-10");
+    expect(state.baselineToday).toBe(today);
+  });
+
+  test("setDate 落到真实今天时同步 baselineToday，落历史不同步（评审 M1 修复）", () => {
+    useMealStore.setState({ hydrated: true, baselineToday: "2026-08-15", selectedDate: "2026-08-15" });
+    // 点「回到今天」→ 落到真实今天 → baselineToday 同步为今天
+    useMealStore.getState().setDate(today);
+    expect(useMealStore.getState().baselineToday).toBe(today);
+    // 翻到历史日期 → baselineToday 保持今天不动
+    useMealStore.getState().setDate("2026-08-10");
+    expect(useMealStore.getState().baselineToday).toBe(today);
+  });
+
+  test("refreshTodayIfNeeded：同日 → 全程 no-op", () => {
+    useMealStore.setState({ hydrated: true, baselineToday: today, selectedDate: today });
+    useMealStore.getState().refreshTodayIfNeeded();
+    const state = useMealStore.getState();
+    expect(state.selectedDate).toBe(today);
+    expect(state.baselineToday).toBe(today);
+  });
+
+  test("removeEntry 记录 lastRemoved.entry 且 id 进入 tombstone", () => {
+    const id = seedEntry();
+    useMealStore.getState().removeEntry(id);
+    const state = useMealStore.getState();
+    expect(state.lastRemoved?.entry.id).toBe(id);
+    expect(state.deletedEntryIDs).toContain(id);
+  });
+
+  test("undoRemoval → 条目回表、tombstone 移除、lastRemoved 清空、syncState dirty", () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced", selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const id = useMealStore.getState().entries[0].id;
+    useMealStore.getState().removeEntry(id);
+    useMealStore.getState().undoRemoval();
+    const state = useMealStore.getState();
+    expect(state.entries.some((entry) => entry.id === id)).toBe(true);
+    expect(state.deletedEntryIDs).not.toContain(id);
+    expect(state.lastRemoved).toBeNull();
+    expect(state.syncState).toBe("dirty");
+  });
+
+  test("lastRemoved 为空时 undoRemoval 纯 no-op，不标 dirty 不标 saving", () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced", selectedDate: today });
+    useMealStore.getState().undoRemoval();
+    const state = useMealStore.getState();
+    expect(state.syncState).toBe("synced");
+    expect(state.persistState).toBe("saved");
+  });
+
+  test("8s 后撤销条自动消失（lastRemoved 置 null）", () => {
+    const id = seedEntry();
+    useMealStore.getState().removeEntry(id);
+    expect(useMealStore.getState().lastRemoved).not.toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(8000);
+    });
+    expect(useMealStore.getState().lastRemoved).toBeNull();
+  });
+
+  test("删最后一条后撤销恢复快照；窗口内补记则保留新快照", () => {
+    // A：删除当天最后一条 → 快照移除 → 撤销 → 恢复捕获的快照
+    const id = seedEntry();
+    const frozen = useMealStore.getState().dayTargets[today];
+    expect(frozen).toBeDefined();
+    useMealStore.getState().removeEntry(id);
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+    useMealStore.getState().undoRemoval();
+    expect(useMealStore.getState().dayTargets[today]).toEqual(frozen);
+
+    // B：删除后改体重并补记（触发新冻结），撤销不覆盖新快照
+    useMealStore.getState().removeEntry(id);
+    useMealStore.getState().updateProfile("weight", 80);
+    useMealStore.getState().addFood(RICE, 100, "dinner");
+    useMealStore.getState().undoRemoval();
+    expect(useMealStore.getState().dayTargets[today]!.weight).toBe(80);
+  });
+
+  test("clearDay 一并清空 lastRemoved", () => {
+    const id = seedEntry();
+    useMealStore.getState().removeEntry(id);
+    expect(useMealStore.getState().lastRemoved).not.toBeNull();
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    useMealStore.getState().clearDay();
+    expect(useMealStore.getState().lastRemoved).toBeNull();
+  });
+});

@@ -1,7 +1,8 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { getRecommendation, round, targetForMeal, type Food, type Macro } from "@diet/domain";
+import { getRecommendation, round, targetForMeal, todayString, type Food, type Macro } from "@diet/domain";
+import { formatDate } from "../components/DayToolbar";
 import { availableFoods, dailyTarget, mealsFor, sumSaved, useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
@@ -26,6 +27,9 @@ export default function AddFoodScreen() {
   const meal = meals.find((item) => item.id === mealId) ?? meals[0];
   const mealTarget = targetForMeal(target, meal);
   const recommendation = getRecommendation(mealTarget, sumSaved(entries), meal);
+
+  // F0-06：从历史天进入加餐模态也要明确日期，避免静默记到过去。
+  const isToday = store.selectedDate === todayString();
 
   const [selectedId, setSelectedId] = useState(recommendation.foodId);
   const [grams, setGrams] = useState(String(Math.max(1, Math.round(recommendation.grams))));
@@ -76,6 +80,9 @@ export default function AddFoodScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={[styles.dateBanner, !isToday && styles.dateBannerHistory]}>
+        <Text style={[styles.dateBannerText, !isToday && styles.dateBannerTextHistory]}>记录到 {formatDate(store.selectedDate)}</Text>
+      </View>
       <Text style={styles.mealName}>{meal.name}</Text>
       <Text style={styles.mealNote}>{meal.note}</Text>
 
@@ -167,6 +174,11 @@ export default function AddFoodScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
+  // F0-06：日期上下文条（今天普通样式，历史天警示色）
+  dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  dateBannerHistory: { backgroundColor: colors.dangerBg, borderColor: colors.red },
+  dateBannerText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+  dateBannerTextHistory: { color: colors.red },
   mealName: { fontSize: 24, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 },
   mealNote: { fontSize: 13, color: colors.muted, marginTop: 2 },
   recRow: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: 12 },

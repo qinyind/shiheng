@@ -12,6 +12,7 @@ export function formatDate(dateKey: string): string {
 
 type Props = {
   date: string;
+  today: string;
   dayType: DayType;
   timingNone: boolean;
   onDateChange: (date: string) => void;
@@ -19,7 +20,8 @@ type Props = {
   onClear: () => void;
 };
 
-export function DayToolbar({ date, dayType, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
+export function DayToolbar({ date, today, dayType, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
+  const isToday = date === today;
   return (
     <View style={styles.wrap}>
       <View style={styles.dateRow}>
@@ -27,13 +29,21 @@ export function DayToolbar({ date, dayType, timingNone, onDateChange, onDayTypeC
           <Text style={styles.stepText}>‹</Text>
         </Pressable>
         <View style={styles.dateLabelWrap}>
-          <Text style={styles.dateLabel}>{formatDate(date)}</Text>
+          <Text style={styles.dateLabel} accessibilityLabel="当前日期">
+            {formatDate(date)}
+          </Text>
           {/* 有训练安排时日型已由下方切换段表达，避免「力训日」重复；无训练时才在此提示 */}
           {timingNone && <Text style={styles.dateMeta}>无训练安排</Text>}
         </View>
         <Pressable style={styles.step} onPress={() => onDateChange(shiftDate(date, 1))} accessibilityLabel="后一天">
           <Text style={styles.stepText}>›</Text>
         </Pressable>
+        {/* F0-06：不在今天时提供一键回真实今天，翻历史后不必再点多次「后一天」 */}
+        {!isToday && (
+          <Pressable style={styles.today} onPress={() => onDateChange(today)} accessibilityLabel="回到今天">
+            <Text style={styles.todayText}>今天</Text>
+          </Pressable>
+        )}
       </View>
       <View style={styles.controls}>
         {!timingNone && (
@@ -73,6 +83,8 @@ const styles = StyleSheet.create({
   dateLabelWrap: { flex: 1, alignItems: "center", gap: 2 },
   dateLabel: { fontSize: font.body, fontWeight: "800", color: colors.ink },
   dateMeta: { fontSize: font.eyebrow, color: colors.muted },
+  today: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
+  todayText: { color: colors.white, fontSize: 12, fontWeight: "800" },
   controls: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   seg: { flex: 1, flexDirection: "row", backgroundColor: colors.toggle, borderRadius: radius.pill, padding: 3, gap: 2 },
   segBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 7, borderRadius: radius.pill },

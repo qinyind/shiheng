@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Stack } from "expo-router";
 import "../global.css";
 import { HydrationGate } from "../components/HydrationGate";
+import { useDateContext } from "../hooks/useDateContext";
 import { useSync } from "../hooks/useSync";
 import { useMealStore } from "../store/mealStore";
 
@@ -13,6 +14,7 @@ export default function RootLayout() {
   }, [hydrate]);
 
   useSync();
+  useDateContext();
 
   // 不挂全局 <StatusBar>：它在 hydrate/useSync 触发的重渲染中反复断言 dark，
   // 会覆盖各 tab 页 useFocusEffect 设置的样式。各页自行 setStatusBarStyle，

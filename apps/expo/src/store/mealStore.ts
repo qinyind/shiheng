@@ -32,6 +32,12 @@ import { SERVER_URL_KEY, STATE_KEY, WEB_STATE_KEY, jsonStore, tokenStore } from 
 export type PersistState = "saving" | "saved" | "error";
 export type SyncState = "local" | "dirty" | "syncing" | "synced" | "error";
 
+// F0-06 单条删除撤销记录：被删条目 + 删除瞬间该天快照（供快照恢复，可能 undefined=未冻结天）。
+export type UndoRecord = {
+  entry: SavedEntry;
+  dayTarget?: DayTargetSnapshot;
+};
+
 // 本地 id 生成：与 Web 版 Date.now()+随机数 一致，够用即可。
 export function uuid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -121,6 +127,10 @@ type PersistedState = {
 export type MealStoreState = PersistedState & {
   serverURL: string;
   selectedDate: string;
+  // F0-06：上次观测时的「真实今天」，跨午夜校正判定基准（非持久化，不进 snapshotState）。
+  baselineToday: string;
+  // F0-06：最近一次单条删除，供 8s 内撤销（非持久化，不进 snapshotState）。
+  lastRemoved: UndoRecord | null;
   syncState: SyncState;
   syncMessage: string | null;
   persistState: PersistState;
@@ -129,6 +139,9 @@ export type MealStoreState = PersistedState & {
 
   hydrate: () => Promise<void>;
   retryPersist: () => Promise<void>;
+  refreshTodayIfNeeded: () => void;
+  undoRemoval: () => void;
+  clearUndo: () => void;
   setDate: (date: string) => void;
   setDayType: (type: DayType) => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
@@ -149,6 +162,10 @@ export type MealStoreState = PersistedState & {
 let lastServerURL: string | null = null;
 let persistSeq = 0;
 let persistChain: Promise<void> = Promise.resolve();
+
+// F0-06 撤销窗口：单条删除后 8s 内可撤销，超时自动清空。模块级单例 timer（复用 persistChain 先例）。
+const UNDO_WINDOW_MS = 8000;
+let undoTimeout: ReturnType<typeof setTimeout> | null = null;
 
 // 本地编辑后的同步状态：未配对 → local；syncing/error 保留原信号（交给 syncNow 收尾或重试）；其余 → dirty。
 function nextSyncOnLocalEdit(prev: SyncState, serverURL: string): SyncState {
@@ -244,6 +261,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     deletedFoodIDs: [],
     serverURL: "",
     selectedDate: todayString(),
+    baselineToday: todayString(),
+    lastRemoved: null,
     syncState: "local",
     syncMessage: null,
     persistState: "saved",
@@ -301,7 +320,22 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       });
     },
 
-    setDate: (date) => set({ selectedDate: date }),
+    // 落到真实今天时同步 baselineToday（M1 修复）：否则「停在今天」的跨午夜判定会因基准陈旧而失准。
+    setDate: (date) => set({ selectedDate: date, ...(date === todayString() ? { baselineToday: date } : {}) }),
+
+    // 跨午夜校正：本地日期前进后刷新「今天」基准。
+    // 停在旧今天（selectedDate === baselineToday）→ 跳到真实今天；
+    // 正在翻历史（selectedDate 已离开基准）→ 只推进基准，不打断浏览。
+    refreshTodayIfNeeded: () => {
+      const next = todayString();
+      const { baselineToday, selectedDate } = get();
+      if (next === baselineToday) return;
+      if (selectedDate === baselineToday) {
+        set({ selectedDate: next, baselineToday: next });
+      } else {
+        set({ baselineToday: next });
+      }
+    },
     setDayType: (type) =>
       commit((state) => {
         const date = state.selectedDate;
@@ -335,20 +369,66 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         dayTargets: freezeForDate(state, state.selectedDate),
       })),
 
-    removeEntry: (id) =>
+    removeEntry: (id) => {
+      // 先判定/捕获被删条目（纯读），定时器副作用放 commit 之外（L1 修复，保持 updater 纯净）。
+      const removed = get().entries.find((entry) => entry.id === id);
+      if (!removed) return; // 找不到 → 纯 no-op（不塞幽灵 tombstone，也不触发 set）
+      // F0-06：开启 8s 撤销窗口（删第二条重置计时；窗口到期自动清空）。
+      if (undoTimeout) {
+        clearTimeout(undoTimeout);
+        undoTimeout = null;
+      }
+      undoTimeout = setTimeout(() => get().clearUndo(), UNDO_WINDOW_MS);
       commit((state) => {
-        const removed = state.entries.find((entry) => entry.id === id);
         const entries = state.entries.filter((entry) => entry.id !== id);
         // 删除当天最后一条时同步移除当天快照（与 clearDay 对齐）：
         // 整天空后重新记录视为新的「首次记录」，不得沿用旧冻结目标（评审 HIGH）。
-        const dayTargets =
-          removed && !entries.some((entry) => entry.dateKey === removed.dateKey)
-            ? Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== removed.dateKey))
-            : state.dayTargets;
-        return { deletedEntryIDs: [...state.deletedEntryIDs, id], entries, dayTargets };
-      }),
+        const lastOnDate = !entries.some((entry) => entry.dateKey === removed.dateKey);
+        const dayTargets = lastOnDate
+          ? Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== removed.dateKey))
+          : state.dayTargets;
+        return {
+          deletedEntryIDs: [...state.deletedEntryIDs, id],
+          entries,
+          dayTargets,
+          // 捕获删除瞬间该天快照：撤销时仅当天仍空才恢复，避免旧冻结覆盖窗口内补记的新冻结。
+          lastRemoved: { entry: removed, dayTarget: state.dayTargets[removed.dateKey] },
+        };
+      });
+    },
 
-    clearDay: () =>
+    undoRemoval: () => {
+      const { lastRemoved } = get();
+      if (!lastRemoved) return; // 空指针直接短路，纯 no-op
+      if (undoTimeout) {
+        clearTimeout(undoTimeout);
+        undoTimeout = null;
+      }
+      commit((state) => {
+        const { entry, dayTarget } = lastRemoved;
+        const dateHasEntries = state.entries.some((item) => item.dateKey === entry.dateKey);
+        return {
+          entries: [...state.entries, entry],
+          deletedEntryIDs: state.deletedEntryIDs.filter((id) => id !== entry.id),
+          // 仅当天仍空（快照被移除且期间没有补记）才恢复旧快照；
+          // 窗口内已补记（触发新冻结）→ 保留新快照，不覆盖。
+          dayTargets: !dateHasEntries && dayTarget ? { ...state.dayTargets, [entry.dateKey]: dayTarget } : state.dayTargets,
+          lastRemoved: null,
+        };
+      });
+    },
+
+    // 非 commit：只动非持久化字段（lastRemoved 不在 snapshotState 白名单），不标 dirty 不写盘。
+    clearUndo: () => {
+      if (undoTimeout) {
+        clearTimeout(undoTimeout);
+        undoTimeout = null;
+      }
+      if (!get().lastRemoved) return;
+      set({ lastRemoved: null });
+    },
+
+    clearDay: () => {
       commit((state) => {
         const today = state.selectedDate;
         const removedIds = state.entries.filter((entry) => entry.dateKey === today).map((entry) => entry.id);
@@ -359,7 +439,10 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           // 清空当天同时移除当天快照（快照与 entry 同生同灭）。
           dayTargets: Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== today)),
         };
-      }),
+      });
+      // 清空不可撤销（只靠确认保护）；Snackbar 一并收起，避免与单条撤销打架。
+      get().clearUndo();
+    },
 
     addCustomFood: (name, category, per100) =>
       commit((state) => ({

@@ -48,6 +48,8 @@ describe("AddFoodScreen", () => {
     // 关键派生数据渲染出来：餐名 + 食物选择区 + 内置食物 chip。
     expect(screen.getByText("早饭")).toBeTruthy();
     expect(screen.getByText("选择食物")).toBeTruthy();
+    // F0-06：顶部日期上下文条常年显示。
+    expect(screen.getByText(/记录到 \d+月\d+日/)).toBeTruthy();
     expect(screen.getByText("熟米饭")).toBeTruthy();
     expect(screen.getByText("熟鸡胸肉")).toBeTruthy();
   });

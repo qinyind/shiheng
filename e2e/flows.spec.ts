@@ -299,3 +299,113 @@ test('回归：timing 变更后 pre 条目不被迁移改写（mealID 保持 pre
   const parsed = stored ? JSON.parse(stored) : null
   expect(parsed.entries.find((e: { id: string }) => e.id === 'e1').mealID).toBe('pre')
 })
+
+// ---------------------------------------------------------------------------
+// 10. F0-06 验收1：历史日期一键回今天
+// ---------------------------------------------------------------------------
+test('F0-06 验收1：历史日期一键回真实今天', async ({ page }) => {
+  await gotoHome(page)
+
+  const dateLabel = page.getByLabel('当前日期')
+  const before = (await dateLabel.textContent()) ?? ''
+  expect(before).not.toBe('')
+
+  // 前一天 → 出现「回到今天」按钮与历史横幅
+  await page.getByLabel('前一天').click()
+  await expect(page.getByLabel('回到今天')).toBeVisible()
+  await expect(page.getByText(/正在查看 .* 的历史/)).toBeVisible()
+
+  // 一键回今天 → 日期复原、横幅消失
+  await page.getByLabel('回到今天').click()
+  await expect(dateLabel).toHaveText(before)
+  await expect(page.getByText(/正在查看/)).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 11. F0-06 验收3：清空全天二次确认（取消保留，确认才清空）
+// ---------------------------------------------------------------------------
+test('F0-06 验收3：清空全天二次确认', async ({ page }) => {
+  const today = todayKey()
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [
+      { id: 'e1', dateKey: today, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+    ],
+    customFoods: [],
+    dayTypes: { [today]: 'training' },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+
+  await gotoHome(page)
+  await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
+
+  // 点「清空当天」→ 确认弹窗出现（正文带条数）→ 取消保留
+  await page.getByText('清空当天', { exact: true }).click()
+  await expect(page.getByText(/将删除这一天的 1 条记录/)).toBeVisible()
+  await page.getByText('取消', { exact: true }).click()
+  await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
+
+  // 再次清空 → 确认「清空」(exact) → 条目消失
+  await page.getByText('清空当天', { exact: true }).click()
+  await page.getByText('清空', { exact: true }).click()
+  await expect(page.getByText('熟米饭', { exact: true })).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 12. F0-06 验收3：单条删除可撤销
+// ---------------------------------------------------------------------------
+test('F0-06 验收3：单条删除后撤销恢复', async ({ page }) => {
+  const today = todayKey()
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [
+      { id: 'e1', dateKey: today, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+    ],
+    customFoods: [],
+    dayTypes: { [today]: 'training' },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+
+  await gotoHome(page)
+  await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
+
+  // 删除 → 撤销条出现
+  await page.getByLabel('删除熟米饭').click()
+  await expect(page.getByText(/已删除 熟米饭/)).toBeVisible()
+
+  // 撤销 → 条目回表、撤销条消失
+  await page.getByLabel('撤销删除').click()
+  await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
+  await expect(page.getByLabel('撤销删除')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------
+// 13. F0-06 验收2：从历史进入加餐模态，明确显示记录日期
+// ---------------------------------------------------------------------------
+test('F0-06 验收2：历史加餐显示「记录到」日期', async ({ page }) => {
+  const past = '2026-08-01'
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [
+      { id: 'e-past', dateKey: past, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+    ],
+    customFoods: [],
+    dayTypes: { [past]: 'training' },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+
+  await gotoHome(page)
+  // 历史 tab 点行进入该天（setDate + 导航回今日）
+  await page.getByRole('tab', { name: '历史' }).click()
+  await page.getByText(monthDay(past), { exact: true }).click()
+
+  // 回到今日 tab，已选中过去天 → 横幅可见
+  await expect(page.getByText(/正在查看 8月1日 的历史/)).toBeVisible()
+
+  // 进加餐模态 → 顶部日期上下文条明确「记录到 8月1日」
+  await page.getByLabel('在午饭添加食物').click()
+  await expect(page.getByText(/记录到 8月1日/)).toBeVisible()
+})
