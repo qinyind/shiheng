@@ -106,6 +106,7 @@ export type MealStoreState = PersistedState & {
   setDayType: (type: DayType) => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
+  setProfile: (profile: Profile) => void;
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
   removeEntry: (id: string) => void;
   clearDay: () => void;
@@ -274,6 +275,11 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     changePlan: (goal, timing) =>
       commit((state) => ({ profile: { ...state.profile, goal, timing } })),
+
+    // 整份 profile 一次提交（F0-03 草稿保存用），避免 6 个字段各触发一次 commit。
+    // commit 的语义 no-op 检测保证「保存内容与当前相同」不标 dirty。
+    setProfile: (profile) =>
+      commit((state) => ({ profile })),
 
     addFood: (food, grams, mealID) =>
       commit((state) => ({

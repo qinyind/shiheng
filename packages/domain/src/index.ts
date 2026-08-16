@@ -22,6 +22,8 @@ export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, PLAN_OPTIONS, REST_MEALS } fr
 export { getRecommendation, guideForMeal, mealRole, trainingMeals } from "./plans.ts";
 export { calculate, macroForFood, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
 export { foodNameKey, matchingFood } from "./matching.ts";
+export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
+export type { ProfileNumberKey } from "./profile.ts";
 export { round } from "./numbers.ts";
 export { keyForDate, shiftDate, todayString } from "./dates.ts";
 export {

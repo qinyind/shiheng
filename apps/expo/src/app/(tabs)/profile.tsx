@@ -1,22 +1,104 @@
-import { useCallback } from "react";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect, usePathname, useRouter, type Href } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { PLAN_OPTIONS, round, type Goal, type Level, type Sex, type Timing } from "@diet/domain";
+import {
+  PLAN_OPTIONS,
+  round,
+  validateProfileNumber,
+  type Goal,
+  type Level,
+  type Profile,
+  type ProfileNumberKey,
+  type Sex,
+  type Timing,
+} from "@diet/domain";
 import { SelectField, type SelectOption } from "../../components/SelectField";
 import { calcFor, effectiveDayType, planLabel, useMealStore } from "../../store/mealStore";
 import { colors, font, radius, spacing } from "../../theme/tokens";
 
+// F0-03 草稿表单：编辑暂存在本地 draft（数值为字符串），点「保存」才整体写入 store。
+// 避免每次敲键把 Number("")=0 这类中间态直接写盘/同步。
+
+type ProfileDraft = {
+  sex: Sex;
+  age: string;
+  height: string;
+  weight: string;
+  cardioDaily: string;
+  goal: Goal;
+  timing: Timing;
+  level: Level;
+};
+
+// 离开守卫关注的 tab 路径与当前 profile 页路径（(tabs) 组在 URL 中透明）。
+const TAB_PATHS = ["/", "/history", "/foods", "/profile"];
+const PROFILE_PATH = "/profile";
+
+const NUMBER_FIELDS: Array<{ key: ProfileNumberKey; label: string; unit: string }> = [
+  { key: "age", label: "年龄", unit: "岁" },
+  { key: "height", label: "身高", unit: "cm" },
+  { key: "weight", label: "体重", unit: "kg" },
+  { key: "cardioDaily", label: "日均有氧消耗", unit: "kcal" },
+];
+
+function profileToDraft(profile: Profile): ProfileDraft {
+  return {
+    sex: profile.sex,
+    age: String(profile.age),
+    height: String(profile.height),
+    weight: String(profile.weight),
+    cardioDaily: String(profile.cardioDaily),
+    goal: profile.goal,
+    timing: profile.timing,
+    level: profile.level,
+  };
+}
+
+// 草稿与已提交 profile 是否一致（数值按 Number 语义比较：String(180) 与 180 相等）。
+function draftEqualsProfile(draft: ProfileDraft, profile: Profile): boolean {
+  return (
+    draft.sex === profile.sex &&
+    draft.goal === profile.goal &&
+    draft.timing === profile.timing &&
+    draft.level === profile.level &&
+    Number(draft.age) === profile.age &&
+    Number(draft.height) === profile.height &&
+    Number(draft.weight) === profile.weight &&
+    Number(draft.cardioDaily) === profile.cardioDaily
+  );
+}
+
 export default function ProfileScreen() {
   const router = useRouter();
+  const pathname = usePathname();
   const profile = useMealStore((state) => state.profile);
   const syncState = useMealStore((state) => state.syncState);
   const serverURL = useMealStore((state) => state.serverURL);
-  const updateProfile = useMealStore((state) => state.updateProfile);
-  const changePlan = useMealStore((state) => state.changePlan);
+  const setProfile = useMealStore((state) => state.setProfile);
   const store = useMealStore();
   const insets = useSafeAreaInsets();
+
+  const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile));
+  // 守卫弹窗待跳转目标：非 null 时显示「未保存的修改」确认 Modal。
+  const [pendingLeave, setPendingLeave] = useState<string | null>(null);
+  // 记录上一次渲染的 pathname，用于「从 profile 离开」的边沿检测。
+  const prevPathRef = useRef(pathname);
+
+  const dirty = !draftEqualsProfile(draft, profile);
+  const errors = NUMBER_FIELDS.reduce(
+    (acc, { key }) => ({ ...acc, [key]: validateProfileNumber(key, draft[key]) }),
+    {} as Record<ProfileNumberKey, string | null>,
+  );
+  const numericValid = NUMBER_FIELDS.every(({ key }) => errors[key] === null);
+  const canSave = dirty && numericValid;
+
+  // 干净草稿跟随外部 profile 变更：hydrate 完成后落位、syncNow 拉新资料、以及「保存后草稿回正」。
+  // 脏草稿期间外部变更不覆盖用户输入。
+  useEffect(() => {
+    if (!dirty) setDraft(profileToDraft(profile));
+  }, [profile, dirty]);
 
   useFocusEffect(
     useCallback(() => {
@@ -24,11 +106,48 @@ export default function ProfileScreen() {
     }, []),
   );
 
+  // 离开守卫：expo-router v6 的 tab 栏在 Web 上不发射 tabPress（实测），
+  // usePreventRemove 对 tabs 切换也不触发。改用 usePathname 检测离开：
+  // 脏草稿切到其它 tab 时立即跳回 profile 并弹确认 Modal（bounce-back）；
+  // 打开模态页（server-setup/add-food 等，草稿保留在挂载的屏内）不拦截。
+  // RNW 的 Alert.alert 是空实现（Web 上什么都不弹），确认必须用自定义 Modal。
+  useEffect(() => {
+    if (prevPathRef.current === PROFILE_PATH && pathname !== PROFILE_PATH && TAB_PATHS.includes(pathname) && dirty) {
+      setPendingLeave(pathname);
+      router.replace(PROFILE_PATH);
+    }
+    prevPathRef.current = pathname;
+  }, [pathname, dirty, router]);
+
+  function updateNumber(key: ProfileNumberKey, value: string) {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleSave() {
+    if (!canSave) return;
+    setProfile({
+      sex: draft.sex,
+      age: Number(draft.age),
+      height: Number(draft.height),
+      weight: Number(draft.weight),
+      cardioDaily: Number(draft.cardioDaily),
+      goal: draft.goal,
+      timing: draft.timing,
+      level: draft.level,
+    });
+  }
+
+  function handleDiscardLeave() {
+    setDraft(profileToDraft(profile));
+    // pendingLeave 只来自 TAB_PATHS，均为合法 Href。
+    if (pendingLeave) router.replace(pendingLeave as Href);
+    setPendingLeave(null);
+  }
+
   const calc = calcFor(store);
   const bmi = profile.weight / (profile.height / 100) ** 2;
   const dayType = effectiveDayType(store);
   const label = planLabel(store);
-  const planValue = `${profile.goal}:${profile.timing}`;
 
   const planOptions: SelectOption[] = PLAN_OPTIONS.map((option) => ({
     label: option.label,
@@ -45,12 +164,20 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <ScrollView
-      style={styles.screen}
+    <>
+      <ScrollView
+        style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + 49 + spacing.lg }]}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>{label}</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>{label}</Text>
+        {dirty && (
+          <View style={styles.pill} accessibilityLabel="未保存">
+            <Text style={styles.pillText}>未保存</Text>
+          </View>
+        )}
+      </View>
 
       <View style={styles.quick}>
         <View style={styles.quickCell}>
@@ -74,48 +201,56 @@ export default function ProfileScreen() {
       <View style={styles.form}>
         <Text style={styles.label}>训练方案</Text>
         <SelectField
-          value={planValue}
+          value={`${draft.goal}:${draft.timing}`}
           options={planOptions}
           onChange={(value) => {
             const [goal, timing] = value.split(":") as [Goal, Timing];
-            changePlan(goal, timing);
+            setDraft((prev) => ({ ...prev, goal, timing }));
           }}
         />
 
         <Text style={styles.label}>性别</Text>
-        <SelectField value={profile.sex} options={sexOptions} onChange={(value) => updateProfile("sex", value as Sex)} />
+        <SelectField value={draft.sex} options={sexOptions} onChange={(value) => setDraft((prev) => ({ ...prev, sex: value as Sex }))} />
 
         <Text style={styles.label}>力训水平</Text>
         <SelectField
-          value={profile.level}
+          value={draft.level}
           options={levelOptions}
-          enabled={profile.timing !== "none"}
-          onChange={(value) => updateProfile("level", value as Level)}
+          enabled={draft.timing !== "none"}
+          onChange={(value) => setDraft((prev) => ({ ...prev, level: value as Level }))}
         />
 
-        {(
-          [
-            ["age", "年龄", "岁"],
-            ["height", "身高", "cm"],
-            ["weight", "体重", "kg"],
-            ["cardioDaily", "日均有氧消耗", "kcal"],
-          ] as const
-        ).map(([key, display, unit]) => (
-          <View key={key}>
-            <Text style={styles.label}>{display}</Text>
-            <View style={styles.numberBox}>
-              <TextInput
-                style={styles.numberInput}
-                keyboardType="decimal-pad"
-                value={String(profile[key])}
-                onChangeText={(value) => updateProfile(key, Number(value))}
-                accessibilityLabel={display}
-              />
-              <Text style={styles.unit}>{unit}</Text>
+        {NUMBER_FIELDS.map(({ key, label, unit }) => {
+          const error = errors[key];
+          return (
+            <View key={key}>
+              <Text style={styles.label}>{label}</Text>
+              <View style={[styles.numberBox, error && styles.numberBoxError]}>
+                <TextInput
+                  style={styles.numberInput}
+                  keyboardType="decimal-pad"
+                  value={draft[key]}
+                  onChangeText={(value) => updateNumber(key, value)}
+                  accessibilityLabel={label}
+                />
+                <Text style={styles.unit}>{unit}</Text>
+              </View>
+              {error && <Text style={styles.fieldError}>{error}</Text>}
             </View>
-          </View>
-        ))}
+          );
+        })}
       </View>
+
+      <Pressable
+        style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+        onPress={handleSave}
+        disabled={!canSave}
+        accessibilityRole="button"
+        accessibilityLabel="保存修改"
+        accessibilityState={{ disabled: !canSave }}
+      >
+        <Text style={styles.saveBtnText}>保存</Text>
+      </Pressable>
 
       <Text style={styles.formulaNote}>
         采用 Mifflin–St Jeor 与方案配额系数；结果用于饮食规划，
@@ -136,14 +271,42 @@ export default function ProfileScreen() {
           <Text style={styles.serverBtnText}>{serverURL ? "管理" : "配对"}</Text>
         </Pressable>
       </View>
-    </ScrollView>
+      </ScrollView>
+
+      <Modal visible={pendingLeave !== null} transparent animationType="fade" onRequestClose={() => setPendingLeave(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>未保存的修改</Text>
+            <Text style={styles.modalBody}>当前修改尚未保存，离开将丢失。</Text>
+            <View style={styles.modalActions}>
+              <Pressable style={[styles.modalBtn, styles.modalCancel]} onPress={() => setPendingLeave(null)} accessibilityRole="button">
+                <Text style={styles.modalCancelText}>取消</Text>
+              </Pressable>
+              <Pressable style={[styles.modalBtn, styles.modalDiscard]} onPress={handleDiscardLeave} accessibilityRole="button">
+                <Text style={styles.modalDiscardText}>放弃修改</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
-  title: { fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  title: { flex: 1, fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
+  pill: {
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.red,
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  pillText: { fontSize: 11, fontWeight: "800", color: colors.red },
   quick: { flexDirection: "row", gap: 8 },
   quickCell: { flex: 1, backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingVertical: 12, alignItems: "center" },
   quickValue: { fontSize: 16, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
@@ -151,8 +314,23 @@ const styles = StyleSheet.create({
   form: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.lg, gap: 10 },
   label: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase", marginTop: 4 },
   numberBox: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.field, paddingHorizontal: 12, height: 46 },
+  numberBoxError: { borderColor: colors.red, backgroundColor: colors.dangerBg },
   numberInput: { flex: 1, fontSize: 15, fontWeight: "700", color: colors.ink },
   unit: { fontSize: 12, color: colors.muted },
+  fieldError: { fontSize: 11, color: colors.red, marginTop: 4 },
+  saveBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
+  saveBtnDisabled: { opacity: 0.4 },
+  saveBtnText: { color: colors.white, fontSize: 15, fontWeight: "800" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+  modalCard: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+  modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+  modalBody: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+  modalActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+  modalBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+  modalCancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+  modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  modalDiscard: { backgroundColor: colors.red },
+  modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
   formulaNote: { fontSize: 11, color: colors.muted, lineHeight: 17 },
   serverCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: spacing.lg },
   serverText: { flex: 1, gap: 4 },

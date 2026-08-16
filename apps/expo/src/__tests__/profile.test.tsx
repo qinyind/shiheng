@@ -1,0 +1,174 @@
+/// <reference types="jest" />
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import ProfileScreen from "../app/(tabs)/profile";
+import { useMealStore } from "../store/mealStore";
+
+// ---- 原生存储/路由打桩 ----
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(() => Promise.resolve(null)),
+    setItem: jest.fn(() => Promise.resolve()),
+    removeItem: jest.fn(() => Promise.resolve()),
+  },
+}));
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(() => Promise.resolve(null)),
+  setItemAsync: jest.fn(() => Promise.resolve()),
+  deleteItemAsync: jest.fn(() => Promise.resolve()),
+}));
+
+// mock 前缀变量允许被 jest.mock 工厂引用（TDZ 安全）。
+// usePathname 由 mockPathname 控制：测试改它 + rerender 模拟 tab 切换/打开模态页。
+const mockReplace = jest.fn();
+let mockPathname = "/profile";
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: mockReplace }),
+  useFocusEffect: (effect: () => void) => effect(),
+  usePathname: () => mockPathname,
+}));
+
+const SAFE_AREA_METRICS = {
+  frame: { x: 0, y: 0, width: 390, height: 844 },
+  insets: { top: 47, left: 0, right: 0, bottom: 34 },
+};
+function renderProfile() {
+  return render(
+    <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+      <ProfileScreen />
+    </SafeAreaProvider>,
+  );
+}
+
+const initialMealState = useMealStore.getState();
+function resetStore() {
+  useMealStore.setState(initialMealState, true);
+}
+
+describe("ProfileScreen 草稿表单", () => {
+  beforeEach(() => {
+    resetStore();
+    mockReplace.mockClear();
+    mockPathname = "/profile";
+  });
+
+  test("初始：无「未保存」、保存禁用、数值显示 String(profile)", async () => {
+    await renderProfile();
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+    expect(screen.getByLabelText("保存修改")).toBeDisabled();
+    expect(screen.getByLabelText("年龄").props.value).toBe("27");
+    expect(screen.getByLabelText("体重").props.value).toBe("73");
+  });
+
+  test("改体重 →「未保存」出现、保存可用、store 未变（中间态不落盘）", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+
+    expect(screen.getByLabelText("未保存")).toBeTruthy();
+    expect(screen.getByLabelText("保存修改")).toBeEnabled();
+    // 草稿在内存，store 仍为默认 73
+    expect(useMealStore.getState().profile.weight).toBe(73);
+  });
+
+  test("体重改为越界值 5 → 错误红字可见、保存禁用、store 未变", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "5");
+
+    expect(screen.getByText("有效范围 30–300kg")).toBeTruthy();
+    expect(screen.getByLabelText("保存修改")).toBeDisabled();
+    expect(useMealStore.getState().profile.weight).toBe(73);
+  });
+
+  test("清空年龄 →「该项不能为空」、保存禁用", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("年龄"), "");
+
+    expect(screen.getByText("该项不能为空")).toBeTruthy();
+    expect(screen.getByLabelText("保存修改")).toBeDisabled();
+  });
+
+  test("有效草稿点保存 → store 更新、「未保存」消失", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+
+    expect(useMealStore.getState().profile.weight).toBe(75);
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+  });
+
+  test("脏草稿切 tab → 确认弹窗；点「放弃修改」→ 跳目标 tab、草稿回滚", async () => {
+    const { rerender } = await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+
+    // 模拟用户点「历史」tab：pathname 变更 + 重渲染
+    mockPathname = "/history";
+    await act(async () => {
+      rerender(
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <ProfileScreen />
+        </SafeAreaProvider>,
+      );
+    });
+
+    // 守卫立即跳回 profile 并弹确认
+    expect(mockReplace).toHaveBeenCalledWith("/profile");
+    expect(screen.getByText("未保存的修改")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("放弃修改"));
+
+    expect(mockReplace).toHaveBeenCalledWith("/history");
+    // 草稿回滚：输入回到已提交值 73
+    expect(screen.getByLabelText("体重").props.value).toBe("73");
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+    expect(screen.queryByText("未保存的修改")).toBeNull();
+  });
+
+  test("脏草稿切 tab → 点「取消」留在本页、草稿保留", async () => {
+    const { rerender } = await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+    mockPathname = "/history";
+    await act(async () => {
+      rerender(
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <ProfileScreen />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(screen.getByText("未保存的修改")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("取消"));
+
+    expect(screen.queryByText("未保存的修改")).toBeNull();
+    expect(screen.getByLabelText("体重").props.value).toBe("75");
+    expect(mockReplace).toHaveBeenCalledTimes(1); // 仅 bounce 回 profile
+  });
+
+  test("干净草稿切 tab → 不弹窗（dirty 早退）", async () => {
+    const { rerender } = await renderProfile();
+    mockPathname = "/history";
+    await act(async () => {
+      rerender(
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <ProfileScreen />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(screen.queryByText("未保存的修改")).toBeNull();
+  });
+
+  test("脏草稿打开模态页（server-setup）→ 不弹窗、草稿保留", async () => {
+    const { rerender } = await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+    mockPathname = "/server-setup";
+    await act(async () => {
+      rerender(
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <ProfileScreen />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(screen.queryByText("未保存的修改")).toBeNull();
+    expect(screen.getByLabelText("体重").props.value).toBe("75");
+  });
+});
