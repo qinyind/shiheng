@@ -3,6 +3,7 @@ export type {
   AiIngredient,
   DayLog,
   DayMeta,
+  DayTargetSnapshot,
   DayType,
   Food,
   FoodEntry,
@@ -20,7 +21,7 @@ export type {
 
 export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
 export { getRecommendation, guideForMeal, mealRole, trainingMeals } from "./plans.ts";
-export { calculate, macroForFood, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
+export { calculate, freezeDayTarget, macroForFood, planLabelFor, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
 export { foodNameKey, matchingFood } from "./matching.ts";
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";

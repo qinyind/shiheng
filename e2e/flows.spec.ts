@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { targetsFor } from '@diet/domain'
 
 // ============================================================================
 // 食衡 Web 关键流程 E2E（跑在真实静态产物 apps/expo/dist，经 webServer 托管）
@@ -197,6 +198,75 @@ test('数据持久化：加餐后 reload 条目仍在（localStorage）', async 
 // ---------------------------------------------------------------------------
 // 7. 回归：切换方案后 pre 条目不被迁移改写
 // ---------------------------------------------------------------------------
+
+// F0-05：默认方案训练日冻结的目标值，直接由 targetsFor 计算（与产品行为保持同步，避免手抄漂移）。
+const FROZEN_TRAINING = targetsFor(DEFAULT_PROFILE, 'training')
+
+// ---------------------------------------------------------------------------
+// 8. F0-05 历史冻结：有快照天显示当时方案，旧数据天标记按当前方案重算
+// ---------------------------------------------------------------------------
+test('历史冻结：有快照天显示快照方案，旧数据天标记按当前方案重算', async ({ page }) => {
+  const today = todayKey()
+  const past = '2026-08-01'
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [
+      { id: 'e-past', dateKey: past, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+      { id: 'e-today', dateKey: today, mealID: 'lunch', foodName: '熟鸡胸肉', grams: 150, per100: { carbs: 0, protein: 25, fat: 4, kcal: 136 } },
+    ],
+    customFoods: [],
+    dayTypes: { [past]: 'training', [today]: 'training' },
+    dayTargets: {
+      [past]: { dayType: 'training', target: FROZEN_TRAINING, planLabel: '5 减脂 · 晚饭前训练', weight: 73 },
+    },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+
+  await gotoHome(page)
+  // 今日页只显示今天的条目（熟鸡胸肉）；过去天的熟米饭只出现在历史页。
+  await expect(page.getByText('熟鸡胸肉', { exact: true }).first()).toBeVisible()
+  await page.getByRole('tab', { name: '历史' }).click()
+
+  // 有快照的天：显示当时采用的方案 label
+  await expect(page.getByText('5 减脂 · 晚饭前训练').first()).toBeVisible()
+  // 无快照的天（today）：恰好一条「按当前方案重算」标记
+  await expect(page.getByText('按当前方案重算')).toHaveCount(1)
+})
+
+// ---------------------------------------------------------------------------
+// 9. F0-05 验收1：冻结天改体重后今日目标不变
+// ---------------------------------------------------------------------------
+test('验收1：冻结天改体重后今日目标不变', async ({ page }) => {
+  const today = todayKey()
+  await seedState(page, {
+    profile: DEFAULT_PROFILE,
+    entries: [
+      { id: 'e1', dateKey: today, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
+    ],
+    customFoods: [],
+    dayTypes: { [today]: 'training' },
+    dayTargets: {
+      [today]: { dayType: 'training', target: FROZEN_TRAINING, planLabel: '5 减脂 · 晚饭前训练', weight: 73 },
+    },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  })
+
+  await gotoHome(page)
+  // 冻结目标 1738 kcal 已展示
+  await expect(page.getByText('1738', { exact: true }).first()).toBeVisible()
+
+  // 我的页把体重从 73 改为 80 并保存
+  await page.getByRole('tab', { name: '我的' }).click()
+  await page.getByLabel('体重').fill('80')
+  await page.getByText('保存', { exact: true }).click()
+
+  // 回今日：冻结的今日目标不变（仍是 1738，而不是按新体重重算的 ~1802）
+  await page.getByRole('tab', { name: '今日' }).click()
+  await expect(page.getByText('1738', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('1802', { exact: true })).toHaveCount(0)
+})
 test('回归：timing 变更后 pre 条目不被迁移改写（mealID 保持 pre）', async ({ page }) => {
   // 模拟：条目在旧 timing（beforeDinner 的练前餐=pre）记录，后切换为 afterDinner。
   // 旧代码的 applyState 迁移会把 pre 静默改写成 dinner；修复后必须保持 pre。

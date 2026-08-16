@@ -3,22 +3,16 @@ import { useCallback, useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
-import { round, targetsFor, type SavedEntry } from "@diet/domain";
+import { round } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
-import { sumSaved, useMealStore } from "../../store/mealStore";
+import { buildHistoryRows, useMealStore, type HistoryRow } from "../../store/mealStore";
 import { colors, radius, spacing } from "../../theme/tokens";
-
-type Row = {
-  dateKey: string;
-  total: ReturnType<typeof sumSaved>;
-  dayType: "training" | "rest";
-  completion: number;
-};
 
 export default function HistoryScreen() {
   const router = useRouter();
   const entries = useMealStore((state) => state.entries);
   const dayTypes = useMealStore((state) => state.dayTypes);
+  const dayTargets = useMealStore((state) => state.dayTargets);
   const profile = useMealStore((state) => state.profile);
   const setDate = useMealStore((state) => state.setDate);
   const insets = useSafeAreaInsets();
@@ -29,22 +23,8 @@ export default function HistoryScreen() {
     }, []),
   );
 
-  const rows = useMemo<Row[]>(() => {
-    const map = new Map<string, SavedEntry[]>();
-    for (const entry of entries) {
-      if (!map.has(entry.dateKey)) map.set(entry.dateKey, []);
-      map.get(entry.dateKey)!.push(entry);
-    }
-    return [...map.entries()]
-      .filter(([, list]) => list.length > 0)
-      .sort((a, b) => b[0].localeCompare(a[0]))
-      .map(([dateKey, list]) => {
-        const dayType = dayTypes[dateKey] ?? (profile.timing === "none" ? "rest" : "training");
-        const total = sumSaved(list);
-        const target = targetsFor(profile, dayType);
-        return { dateKey, total, dayType, completion: target.kcal ? Math.round((total.kcal / target.kcal) * 100) : 0 };
-      });
-  }, [entries, dayTypes, profile]);
+  // F0-05：冻结天用快照 target/planLabel；无快照的旧数据天标 recomputed（「按当前方案重算」）。
+  const rows = useMemo<HistoryRow[]>(() => buildHistoryRows(entries, dayTypes, dayTargets, profile), [entries, dayTypes, dayTargets, profile]);
 
   function openRecord(dateKey: string) {
     setDate(dateKey);
@@ -69,6 +49,11 @@ export default function HistoryScreen() {
               <View style={styles.rowLeft}>
                 <Text style={styles.rowDate}>{formatDate(row.dateKey).split(" ")[0]}</Text>
                 <Text style={styles.rowMeta}>{row.dayType === "training" ? "力训日" : "休息日"}</Text>
+                {row.recomputed ? (
+                  <Text style={styles.rowTag}>按当前方案重算</Text>
+                ) : (
+                  <Text style={styles.rowPlan} numberOfLines={1}>{row.planLabel}</Text>
+                )}
               </View>
               <View style={styles.rowMacros}>
                 <Text style={styles.rowMacro}>C {round(row.total.carbs)}g</Text>
@@ -99,6 +84,18 @@ const styles = StyleSheet.create({
   rowLeft: { flex: 1, gap: 2 },
   rowDate: { fontSize: 15, fontWeight: "800", color: colors.ink },
   rowMeta: { fontSize: 11, color: colors.muted },
+  rowPlan: { fontSize: 11, color: colors.muted, marginTop: 1 },
+  rowTag: {
+    alignSelf: "flex-start",
+    fontSize: 10,
+    color: colors.muted,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    marginTop: 2,
+  },
   rowMacros: { gap: 1, alignItems: "flex-end" },
   rowMacro: { fontSize: 12, color: colors.muted, fontVariant: ["tabular-nums"] },
   rowScore: { alignItems: "flex-end", gap: 1 },

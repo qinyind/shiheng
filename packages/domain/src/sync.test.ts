@@ -2,15 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import { isSameState, merge } from "./sync.ts";
-import type { SavedEntry, SavedState } from "./sync.ts";
+import type { DayTargetSnapshot, SavedEntry, SavedState } from "./sync.ts";
 
 const entry = (id: string, dateKey = "2026-08-06"): SavedEntry => ({ id, dateKey, mealID: "breakfast", foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } });
+
+// dateKey 由外层 dayTargets 的键决定，快照自身不含日期字段。
+const snapshot = (overrides: Partial<DayTargetSnapshot> = {}): DayTargetSnapshot => ({
+  dayType: "training",
+  target: { carbs: 191.75, protein: 107.86, fat: 60, kcal: 1738.45 },
+  planLabel: "5 减脂 · 晚饭前训练",
+  weight: 73,
+  ...overrides,
+});
 
 const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   profile: DEFAULT_PROFILE,
   entries: [],
   customFoods: [],
   dayTypes: {},
+  dayTargets: {},
   deletedEntryIDs: [],
   deletedFoodIDs: [],
   ...overrides,
@@ -111,4 +121,52 @@ test("isSameState compares custom foods by id", () => {
   const a = state({ customFoods: [food] });
   const b = state({ customFoods: [{ ...food, per100: { ...food.per100, protein: 20 } }] });
   assert.equal(isSameState(a, b), false);
+});
+
+// ---- F0-05 dayTargets：merge 与 isSameState ----
+
+test("merge unions dayTargets, local wins on key conflict", () => {
+  const local = state({ dayTargets: { "2026-08-06": snapshot({ weight: 80 }) } });
+  const remote = state({ dayTargets: { "2026-08-06": snapshot({ weight: 73 }), "2026-08-05": snapshot() } });
+  const merged = merge(local, remote);
+  assert.equal(merged.dayTargets["2026-08-06"].weight, 80); // 本地赢
+  assert.deepEqual(merged.dayTargets["2026-08-05"], snapshot()); // 并集
+});
+
+test("merge tolerates missing dayTargets on either side", () => {
+  const local = state({}); // 旧 payload：无 dayTargets 字段
+  const remote = state({ dayTargets: { "2026-08-06": snapshot() } });
+  assert.deepEqual(merge(local, remote).dayTargets["2026-08-06"], snapshot());
+  assert.deepEqual(merge(remote, local).dayTargets["2026-08-06"], snapshot());
+});
+
+test("isSameState treats identical dayTargets as equal", () => {
+  const a = state({ dayTargets: { "2026-08-06": snapshot() } });
+  const b = state({ dayTargets: { "2026-08-06": snapshot() } });
+  assert.equal(isSameState(a, b), true);
+});
+
+test("isSameState returns false when dayTarget target differs", () => {
+  const a = state({ dayTargets: { "2026-08-06": snapshot({ target: { carbs: 190, protein: 107.86, fat: 60, kcal: 1738.45 } }) } });
+  const b = state({ dayTargets: { "2026-08-06": snapshot() } });
+  assert.equal(isSameState(a, b), false);
+});
+
+test("isSameState returns false when dayTarget dayType/planLabel/weight differ", () => {
+  const base = { "2026-08-06": snapshot() };
+  assert.equal(isSameState(state({ dayTargets: base }), state({ dayTargets: { "2026-08-06": snapshot({ dayType: "rest" }) } })), false);
+  assert.equal(isSameState(state({ dayTargets: base }), state({ dayTargets: { "2026-08-06": snapshot({ planLabel: "9 增肌 · 晨间训练" }) } })), false);
+  assert.equal(isSameState(state({ dayTargets: base }), state({ dayTargets: { "2026-08-06": snapshot({ weight: 80 }) } })), false);
+});
+
+test("isSameState returns false when dayTarget key set differs", () => {
+  const a = state({ dayTargets: { "2026-08-06": snapshot() } });
+  const b = state({ dayTargets: { "2026-08-06": snapshot(), "2026-08-05": snapshot() } });
+  assert.equal(isSameState(a, b), false);
+});
+
+test("isSameState tolerates both sides missing dayTargets (old payload)", () => {
+  const a = { ...state(), dayTargets: undefined as unknown as Record<string, DayTargetSnapshot> };
+  const b = { ...state(), dayTargets: undefined as unknown as Record<string, DayTargetSnapshot> };
+  assert.equal(isSameState(a, b), true);
 });

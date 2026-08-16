@@ -1,4 +1,4 @@
-import type { DayType, Macro, Profile } from "./types.ts";
+import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
 
 // 与 SwiftUI FoodEntry 对应的 canonical 条目（dateKey + mealID + per100）。
 export type SavedEntry = {
@@ -19,11 +19,13 @@ export type SavedCustomFood = {
 };
 
 // canonical 存储/同步状态（与 SwiftUI SavedState 对齐；tombstone 用删除 ID 集合）。
+// dayTargets（F0-05）为每日目标快照：旧 payload 可能缺失该字段，所有读取点须 `?? {}` 兜底。
 export type SavedState = {
   profile: Profile;
   entries: SavedEntry[];
   customFoods: SavedCustomFood[];
   dayTypes: Record<string, DayType>;
+  dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
 };
@@ -54,6 +56,8 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     entries,
     customFoods: foods,
     dayTypes: { ...remote.dayTypes, ...local.dayTypes },
+    // 同 dayTypes：同 key 本地赢（本地是最新编辑），`?? {}` 容忍旧 payload 缺字段。
+    dayTargets: { ...(remote.dayTargets ?? {}), ...(local.dayTargets ?? {}) },
     deletedEntryIDs: [...entryTombstones],
     deletedFoodIDs: [...foodTombstones],
   };
@@ -110,6 +114,19 @@ function sameStringSet(a: string[], b: string[]): boolean {
   return a.every((item) => bSet.has(item));
 }
 
+// dayTargets 语义相等：key 数相等 + 逐 key 比 dayType/target/planLabel/weight。
+// `?? {}` 容忍旧 payload（F0-05 前无该字段）。
+function dayTargetsEqual(a: Record<string, DayTargetSnapshot>, b: Record<string, DayTargetSnapshot>): boolean {
+  const aKeys = Object.keys(a ?? {});
+  const bKeys = Object.keys(b ?? {});
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => {
+    const av = a[key];
+    const bv = b[key];
+    return !!av && !!bv && av.dayType === bv.dayType && macrosEqual(av.target, bv.target) && av.planLabel === bv.planLabel && av.weight === bv.weight;
+  });
+}
+
 export function isSameState(a: SavedState, b: SavedState): boolean {
   return (
     profilesEqual(a.profile, b.profile) &&
@@ -117,6 +134,7 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     byIdEqual(a.customFoods, b.customFoods, foodsEqual) &&
     Object.keys(a.dayTypes).length === Object.keys(b.dayTypes).length &&
     Object.entries(a.dayTypes).every(([key, value]) => b.dayTypes[key] === value) &&
+    dayTargetsEqual(a.dayTargets, b.dayTargets) &&
     sameStringSet(a.deletedEntryIDs, b.deletedEntryIDs) &&
     sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs)
   );

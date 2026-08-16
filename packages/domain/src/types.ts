@@ -56,6 +56,14 @@ export type DayMeta = {
   weight: number;
   meals: MealPreset[];
 };
+// F0-05 每日目标快照：首次记录餐食当天冻结，改体重/方案后历史目标与方案不再漂移。
+// 复用旧 Web DayMeta 的前 4 个字段（不含 meals），作为 SavedState.dayTargets 的一等公民。
+export type DayTargetSnapshot = {
+  dayType: DayType;
+  target: Macro; // 冻结的当日目标
+  planLabel: string; // 冻结时的方案 label（如 "5 减脂 · 晚饭前训练"）
+  weight: number; // 冻结时体重（历史展示）
+};
 export type SyncStatus = "connecting" | "saving" | "synced" | "local";
 export type MealRole = "breakfast" | "regular" | "pre" | "post" | "snack";
 export type MealGuide = { summary: string; choices: string[]; cautions: string[] };

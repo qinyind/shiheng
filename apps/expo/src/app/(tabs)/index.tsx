@@ -9,11 +9,11 @@ import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
 import {
+  activePlanLabel,
   calcFor,
   dailyTarget,
   effectiveDayType,
   mealsFor,
-  planLabel,
   sumSaved,
   useMealStore,
   type PersistState,
@@ -57,7 +57,8 @@ export default function TodayScreen() {
   const target = dailyTarget(store);
   const meals = mealsFor(store);
   const calc = calcFor(store);
-  const label = planLabel(store);
+  // F0-05：今日标题用冻结天的方案 label（activePlanLabel），未冻结天回退当前方案。
+  const label = activePlanLabel(store);
   const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
   const status = syncStatus(store);

@@ -199,3 +199,46 @@ test("maybeMigrateEntries burns all legacy ids in one pass (gate self-extinguish
   assert.equal(hasLegacyMealIDs(migrated), false);
   assert.equal(migrated.find((e) => e.id === "4").mealID, "post");
 });
+
+// ---- F0-05：dayTargets 字段兜底 ----
+
+test("fromWebState returns empty dayTargets (legacy Web metas snapshots still stripped)", () => {
+  const state = fromWebState({
+    profile: DEFAULT_PROFILE,
+    logs: { "2026-08-06": { breakfast: [entry("a")] } },
+    metas: {
+      "2026-08-06": { dayType: "rest", target: { carbs: 1, protein: 1, fat: 1, kcal: 1 }, planLabel: "5 减脂 · 晚饭前练", weight: 73, meals: [] },
+    },
+  });
+  assert.deepEqual(state.dayTargets, {});
+  // metas 快照字段仍被剥离，dayType 折进 dayTypes
+  assert.equal(state.dayTypes["2026-08-06"], "rest");
+});
+
+test("normalizeStoredState fills dayTargets for native payload missing it", () => {
+  const raw = {
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  };
+  const parsed = normalizeStoredState(raw);
+  assert.equal(parsed?.kind, "native");
+  assert.deepEqual(parsed?.state.dayTargets, {});
+});
+
+test("normalizeStoredState preserves existing dayTargets in native payload", () => {
+  const raw = {
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    dayTargets: { "2026-08-06": { dayType: "training", target: { carbs: 1, protein: 1, fat: 1, kcal: 1 }, planLabel: "5 减脂 · 晚饭前训练", weight: 73 } },
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  };
+  const parsed = normalizeStoredState(raw);
+  assert.deepEqual(parsed?.state.dayTargets, raw.dayTargets);
+});

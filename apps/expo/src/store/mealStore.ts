@@ -5,14 +5,17 @@ import {
   REST_MEALS,
   calculate,
   foodNameKey,
+  freezeDayTarget,
   isSameState,
   maybeMigrateEntries,
   merge,
   normalizeStoredState,
+  planLabelFor,
   targetsFor,
   todayString,
   trainingMeals,
   type AiEstimate,
+  type DayTargetSnapshot,
   type DayType,
   type Goal,
   type Macro,
@@ -64,11 +67,33 @@ export function per100For(grams: number, macros: Macro): Macro {
   };
 }
 
+// ---- F0-05 每日目标冻结 ----
+
+// 按天取有效 dayType：快照优先（冻结天切 timing→none 不翻成 rest）；
+// 未冻结天回退 dayTypes → timing none→rest → 默认 training。
+function dayTypeForDate(state: MealStoreState, dateKey: string): DayType {
+  const snap = state.dayTargets[dateKey];
+  if (snap) return snap.dayType;
+  if (state.profile.timing === "none") return "rest";
+  return state.dayTypes[dateKey] ?? "training";
+}
+
+// 首次记录餐食即冻结当日目标：已冻结→原样；有记录但无快照（F0-05 前旧数据）→原样不冻（「首次记录」字面义）；
+// 否则用当前 profile + 该天有效 dayType 生成快照。
+function freezeForDate(state: MealStoreState, dateKey: string): Record<string, DayTargetSnapshot> {
+  if (state.dayTargets[dateKey]) return state.dayTargets;
+  if (state.entries.some((entry) => entry.dateKey === dateKey)) return state.dayTargets;
+  return { ...state.dayTargets, [dateKey]: freezeDayTarget(state.profile, dayTypeForDate(state, dateKey)) };
+}
+
+// 注意：snapshotState 必须纳入 dayTargets——commit 的 no-op 判定用 isSameState(snapshotState(...))，
+// 冻结/重冻结若没带进快照会误判为无变化，saving 卡死。
 function snapshotState(state: {
   profile: Profile;
   entries: SavedEntry[];
   customFoods: SavedCustomFood[];
   dayTypes: Record<string, DayType>;
+  dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
 }): SavedState {
@@ -77,6 +102,7 @@ function snapshotState(state: {
     entries: state.entries,
     customFoods: state.customFoods,
     dayTypes: state.dayTypes,
+    dayTargets: state.dayTargets,
     deletedEntryIDs: state.deletedEntryIDs,
     deletedFoodIDs: state.deletedFoodIDs,
   };
@@ -87,6 +113,7 @@ type PersistedState = {
   entries: SavedEntry[];
   customFoods: SavedCustomFood[];
   dayTypes: Record<string, DayType>;
+  dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
 };
@@ -143,11 +170,18 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       state.profile.timing,
     );
     const customFoods = state.customFoods.filter((food) => !tombstonedFoods.has(food.id));
+    // 剪除孤儿快照：某天已无任何 entry（跨设备清空）时其快照不再有意义 → 自愈移除。
+    // 本地一致态下是无操作（快照总是与 entry 同时创建/清除）。
+    const validDates = new Set(entries.map((entry) => entry.dateKey));
+    const dayTargets = Object.fromEntries(
+      Object.entries(state.dayTargets ?? {}).filter(([dateKey]) => validDates.has(dateKey)),
+    );
     set({
       profile: state.profile,
       entries,
       customFoods,
       dayTypes: state.dayTypes,
+      dayTargets,
       deletedEntryIDs: state.deletedEntryIDs,
       deletedFoodIDs: state.deletedFoodIDs,
     });
@@ -205,6 +239,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     entries: [],
     customFoods: [],
     dayTypes: {},
+    dayTargets: {},
     deletedEntryIDs: [],
     deletedFoodIDs: [],
     serverURL: "",
@@ -268,7 +303,16 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     setDate: (date) => set({ selectedDate: date }),
     setDayType: (type) =>
-      commit((state) => ({ dayTypes: { ...state.dayTypes, [state.selectedDate]: type } })),
+      commit((state) => {
+        const date = state.selectedDate;
+        const recorded = state.entries.some((entry) => entry.dateKey === date);
+        return {
+          dayTypes: { ...state.dayTypes, [date]: type },
+          // 已记录天按新 dayType 重冻结（用户心智：记录即冻结，切换只影响选中那天）；
+          // 未记录天只写 dayTypes。同值重算出的快照与现值相等 → isSameState no-op 不卡 saving。
+          dayTargets: recorded ? { ...state.dayTargets, [date]: freezeDayTarget(state.profile, type) } : state.dayTargets,
+        };
+      }),
 
     updateProfile: (key, value) =>
       commit((state) => ({ profile: { ...state.profile, [key]: value } })),
@@ -287,13 +331,22 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           ...state.entries,
           { id: uuid(), dateKey: state.selectedDate, mealID, foodName: food.name, grams, per100: food.per100 },
         ],
+        // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
+        dayTargets: freezeForDate(state, state.selectedDate),
       })),
 
     removeEntry: (id) =>
-      commit((state) => ({
-        deletedEntryIDs: [...state.deletedEntryIDs, id],
-        entries: state.entries.filter((entry) => entry.id !== id),
-      })),
+      commit((state) => {
+        const removed = state.entries.find((entry) => entry.id === id);
+        const entries = state.entries.filter((entry) => entry.id !== id);
+        // 删除当天最后一条时同步移除当天快照（与 clearDay 对齐）：
+        // 整天空后重新记录视为新的「首次记录」，不得沿用旧冻结目标（评审 HIGH）。
+        const dayTargets =
+          removed && !entries.some((entry) => entry.dateKey === removed.dateKey)
+            ? Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== removed.dateKey))
+            : state.dayTargets;
+        return { deletedEntryIDs: [...state.deletedEntryIDs, id], entries, dayTargets };
+      }),
 
     clearDay: () =>
       commit((state) => {
@@ -303,6 +356,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           deletedEntryIDs: [...state.deletedEntryIDs, ...removedIds],
           entries: state.entries.filter((entry) => entry.dateKey !== today),
           dayTypes: Object.fromEntries(Object.entries(state.dayTypes).filter(([key]) => key !== today)),
+          // 清空当天同时移除当天快照（快照与 entry 同生同灭）。
+          dayTargets: Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== today)),
         };
       }),
 
@@ -339,7 +394,13 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             customFoods = [...customFoods, { id: `custom-${uuid()}`, name: ingredient.name, category: "我的食材", per100 }];
           }
         });
-        return { entries: [...state.entries, ...additions], customFoods, deletedFoodIDs };
+        return {
+          entries: [...state.entries, ...additions],
+          customFoods,
+          deletedFoodIDs,
+          // 实际新增了成分才冻结（空成分估计不落餐、不冻结）。
+          dayTargets: additions.length > 0 ? freezeForDate(state, state.selectedDate) : state.dayTargets,
+        };
       }),
 
     retryPersist: async () => {
@@ -406,12 +467,13 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 // ---- 派生选择器（不进 store，保持状态精简）----
 
 export function effectiveDayType(state: MealStoreState): DayType {
-  if (state.profile.timing === "none") return "rest";
-  return state.dayTypes[state.selectedDate] ?? "training";
+  return dayTypeForDate(state, state.selectedDate);
 }
 
 export function dailyTarget(state: MealStoreState): Macro {
-  return targetsFor(state.profile, effectiveDayType(state));
+  const snap = state.dayTargets[state.selectedDate];
+  if (snap) return snap.target; // 冻结天目标永不变；per-meal target、SummaryCard、hero 都走这里 → 自动继承
+  return targetsFor(state.profile, dayTypeForDate(state, state.selectedDate));
 }
 
 export function mealsFor(state: MealStoreState): MealPreset[] {
@@ -428,23 +490,58 @@ export function availableFoods(state: MealStoreState) {
   return [...custom, ...builtin];
 }
 
-const TIMING_ORDER: Timing[] = ["breakfastEarly", "breakfastLate", "beforeLunch", "afterLunch", "beforeDinner", "afterDinner", "lateNight", "none"];
-const TIMING_TITLES: Record<Timing, string> = {
-  breakfastEarly: "晨间训练",
-  breakfastLate: "上午训练",
-  beforeLunch: "午前训练",
-  afterLunch: "午后训练",
-  beforeDinner: "晚饭前训练",
-  afterDinner: "晚饭后训练",
-  lateNight: "夜间训练",
-  none: "无训练安排",
+// profile 页标题永远显示当前方案（不显示冻结天的 label）；今日页用 activePlanLabel。
+export function planLabel(state: MealStoreState): string {
+  return planLabelFor(state.profile);
+}
+
+// 今日页标题用：冻结天显示冻结时的方案，未冻结天显示当前方案。
+export function activePlanLabel(state: MealStoreState): string {
+  return state.dayTargets[state.selectedDate]?.planLabel ?? planLabelFor(state.profile);
+}
+
+export type HistoryRow = {
+  dateKey: string;
+  total: Macro;
+  dayType: DayType;
+  target: Macro;
+  planLabel: string | null;
+  recomputed: boolean;
+  completion: number;
 };
 
-export function planLabel(state: MealStoreState): string {
-  const index = TIMING_ORDER.indexOf(state.profile.timing);
-  const number = state.profile.goal === "cut" ? index + 1 : index + 9;
-  const goalTitle = state.profile.goal === "cut" ? "减脂" : "增肌";
-  return `${number} ${goalTitle} · ${TIMING_TITLES[state.profile.timing]}`;
+// F0-05 历史行构建器：冻结天用快照 target/planLabel（recomputed=false）；
+// 无快照的旧数据天按当前 profile 重算并标记 recomputed（UI 显示「按当前方案重算」）。
+export function buildHistoryRows(
+  entries: SavedEntry[],
+  dayTypes: Record<string, DayType>,
+  dayTargets: Record<string, DayTargetSnapshot>,
+  profile: Profile,
+): HistoryRow[] {
+  const byDate = new Map<string, SavedEntry[]>();
+  for (const entry of entries) {
+    const list = byDate.get(entry.dateKey) ?? [];
+    list.push(entry);
+    byDate.set(entry.dateKey, list);
+  }
+  return [...byDate.entries()]
+    .filter(([, list]) => list.length > 0)
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([dateKey, list]) => {
+      const snap = dayTargets[dateKey];
+      const dayType = snap?.dayType ?? (dayTypes[dateKey] ?? (profile.timing === "none" ? "rest" : "training"));
+      const total = sumSaved(list);
+      const target = snap?.target ?? targetsFor(profile, dayType);
+      return {
+        dateKey,
+        total,
+        dayType,
+        target,
+        planLabel: snap?.planLabel ?? null,
+        recomputed: !snap,
+        completion: target.kcal ? Math.round((total.kcal / target.kcal) * 100) : 0,
+      };
+    });
 }
 
 export function calcFor(state: MealStoreState) {

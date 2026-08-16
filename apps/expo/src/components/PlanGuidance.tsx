@@ -30,7 +30,7 @@ export function PlanGuidance({ profile, dayType, bmi, planLabel }: Props) {
           <Text style={styles.statLabel}>身高</Text>
         </View>
       </View>
-      <Text style={styles.body}>{dayTitle}。{bmiNote}。方案可在「我的」页随时调整，调整后从当天起生效。</Text>
+      <Text style={styles.body}>{dayTitle}。{bmiNote}。方案可在「我的」页随时调整，调整后对未记录的天生效。</Text>
     </View>
   );
 }

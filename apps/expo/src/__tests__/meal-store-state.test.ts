@@ -1,8 +1,9 @@
 /// <reference types="jest" />
 import { act } from "@testing-library/react-native";
+import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { useMealStore } from "../store/mealStore";
+import { activePlanLabel, dailyTarget, effectiveDayType, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -205,5 +206,174 @@ describe("保存/同步状态机", () => {
     useMealStore.getState().addFood(RICE, 100, "lunch");
     // 无 token 也无 serverURL → 不得显示「有更改待同步」
     expect(useMealStore.getState().syncState).toBe("local");
+  });
+});
+
+describe("F0-05 每日目标冻结", () => {
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  const today = "2026-08-16";
+
+  test("addFood 在无记录天首次创建快照", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const snap = useMealStore.getState().dayTargets[today];
+    expect(snap).toBeDefined();
+    expect(snap!.dayType).toBe("training");
+    expect(snap!.target).toEqual(targetsFor(useMealStore.getState().profile, "training"));
+    expect(snap!.planLabel).toBe(planLabelFor(useMealStore.getState().profile));
+    expect(snap!.weight).toBe(73);
+  });
+
+  test("二次 addFood 不覆盖已冻结快照（改体重后仍保持原值）", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const first = useMealStore.getState().dayTargets[today];
+    useMealStore.getState().updateProfile("weight", 80);
+    useMealStore.getState().addFood(RICE, 200, "dinner");
+    expect(useMealStore.getState().dayTargets[today]).toEqual(first);
+    expect(useMealStore.getState().dayTargets[today]!.weight).toBe(73); // 冻结值未变
+  });
+
+  test("旧数据天（有记录但无快照）addFood 不冻结", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      entries: [{ id: "e-old", dateKey: today, mealID: "lunch", foodName: "旧餐", grams: 100, per100: { carbs: 1, protein: 1, fat: 1, kcal: 1 } }],
+    });
+    useMealStore.getState().addFood(RICE, 100, "dinner");
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+  });
+
+  test("冻结后 updateProfile 不改 dailyTarget（验收 1）", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const frozenTarget = dailyTarget(useMealStore.getState());
+    useMealStore.getState().updateProfile("weight", 80);
+    expect(dailyTarget(useMealStore.getState())).toEqual(frozenTarget);
+  });
+
+  test("已记录天 setDayType 原子更新快照 + dayTypes（重冻结）", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const frozenTraining = useMealStore.getState().dayTargets[today];
+    useMealStore.getState().setDayType("rest");
+    const after = useMealStore.getState();
+    expect(after.dayTypes[today]).toBe("rest");
+    expect(after.dayTargets[today]!.dayType).toBe("rest");
+    expect(after.dayTargets[today]!.target).toEqual(targetsFor(after.profile, "rest"));
+    expect(after.dayTargets[today]!.target).not.toEqual(frozenTraining!.target);
+  });
+
+  test("已记录天同值 setDayType no-op 不卡 saving", async () => {
+    // dayTypes 已存在同名键：同值切换只触发「重冻结快照」，与现值语义相等 → no-op。
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced", selectedDate: today, dayTypes: { [today]: "training" } });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    await flush();
+    expect(useMealStore.getState().persistState).toBe("saved");
+    useMealStore.getState().setDayType("training");
+    expect(useMealStore.getState().persistState).toBe("saved");
+    expect(useMealStore.getState().syncState).toBe("dirty");
+  });
+
+  test("未记录天 setDayType 只写 dayTypes 不建快照", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().setDayType("rest");
+    expect(useMealStore.getState().dayTypes[today]).toBe("rest");
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+  });
+
+  test("clearDay 移除快照", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().dayTargets[today]).toBeDefined();
+    useMealStore.getState().clearDay();
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+  });
+
+  test("removeEntry 删除当天最后一条后移除快照，重录按新资料重新冻结（评审 HIGH）", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const firstId = useMealStore.getState().entries[0].id;
+    expect(useMealStore.getState().dayTargets[today]).toBeDefined();
+
+    // 删除最后一条 → 快照随 entry 移除（不残留孤儿快照）
+    useMealStore.getState().removeEntry(firstId);
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+
+    // 改体重后重录 → 按新资料重新冻结（不再是旧冻结值）
+    useMealStore.getState().updateProfile("weight", 80);
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().dayTargets[today]!.weight).toBe(80);
+  });
+
+  test("addEstimate 有成分冻结 / 空成分不冻结", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    const estimate = {
+      name: "番茄炒蛋",
+      grams: 200,
+      carbs: 5,
+      protein: 10,
+      fat: 8,
+      kcal: 130,
+      confidence: "medium" as const,
+      note: "",
+      ingredients: [{ name: "鸡蛋", grams: 100, carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 }],
+    };
+    useMealStore.getState().addEstimate(estimate, "lunch", [false]);
+    expect(useMealStore.getState().dayTargets[today]).toBeDefined();
+
+    // 空成分估计 → 不冻结
+    useMealStore.getState().addEstimate({ ...estimate, ingredients: [] }, "dinner", []);
+    const profile2 = { ...useMealStore.getState().profile, weight: 80 };
+    useMealStore.setState({ profile: profile2 });
+    useMealStore.getState().addEstimate({ ...estimate, ingredients: [] }, "dinner", []);
+    expect(useMealStore.getState().dayTargets[today]!.weight).toBe(73); // 仍是首次冻结值
+  });
+
+  test("选择器快照优先：effectiveDayType/dailyTarget/activePlanLabel", () => {
+    const restSnap = freezeDayTarget(DEFAULT_PROFILE, "rest");
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: {}, dayTargets: { [today]: restSnap } });
+    expect(effectiveDayType(useMealStore.getState())).toBe("rest");
+    expect(dailyTarget(useMealStore.getState())).toEqual(restSnap.target);
+    expect(activePlanLabel(useMealStore.getState())).toBe(restSnap.planLabel);
+
+    // 防御：冻结天切 timing→none 不把快照 dayType 翻成 rest
+    const trainSnap = freezeDayTarget(DEFAULT_PROFILE, "training");
+    useMealStore.setState({ profile: { ...DEFAULT_PROFILE, timing: "none" }, dayTargets: { [today]: trainSnap } });
+    expect(effectiveDayType(useMealStore.getState())).toBe("training");
+  });
+
+  test("applyState 剪除孤儿快照（跨设备清空自愈）", async () => {
+    // 模拟 hydration：remote 状态里 dayTargets 有孤儿日期（无 entries）
+    useMealStore.setState({ hydrated: true, serverURL: SERVER });
+    mockTokenStore.read.mockResolvedValue("token");
+    mockFetchState.mockResolvedValue({
+      version: 1,
+      state: {
+        profile: DEFAULT_PROFILE,
+        entries: [{ id: "remote-1", dateKey: today, mealID: "lunch", foodName: "清蒸鲈鱼", grams: 200, per100: { carbs: 0, protein: 20, fat: 5, kcal: 125 } }],
+        customFoods: [],
+        dayTypes: {},
+        dayTargets: { [today]: freezeDayTarget(DEFAULT_PROFILE, "training"), "2026-08-01": freezeDayTarget(DEFAULT_PROFILE, "rest") },
+        deletedEntryIDs: [],
+        deletedFoodIDs: [],
+      },
+      updatedAt: null,
+    });
+    mockPushState.mockResolvedValue({ version: 2, state: null, updatedAt: null });
+    await useMealStore.getState().syncNow();
+    expect(useMealStore.getState().dayTargets[today]).toBeDefined();
+    expect(useMealStore.getState().dayTargets["2026-08-01"]).toBeUndefined(); // 孤儿被剪除
   });
 });

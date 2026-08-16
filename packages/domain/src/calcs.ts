@@ -1,4 +1,36 @@
-import type { FoodEntry, Level, Macro, MealPreset, Profile, Sex, DayType } from "./types.ts";
+import type { DayTargetSnapshot, FoodEntry, Level, Macro, MealPreset, Profile, Sex, DayType, Timing } from "./types.ts";
+
+// 方案编号顺序与标题（从 mealStore 移来，planLabelFor 依赖）。
+export const TIMING_ORDER: Timing[] = ["breakfastEarly", "breakfastLate", "beforeLunch", "afterLunch", "beforeDinner", "afterDinner", "lateNight", "none"];
+export const TIMING_TITLES: Record<Timing, string> = {
+  breakfastEarly: "晨间训练",
+  breakfastLate: "上午训练",
+  beforeLunch: "午前训练",
+  afterLunch: "午后训练",
+  beforeDinner: "晚饭前训练",
+  afterDinner: "晚饭后训练",
+  lateNight: "夜间训练",
+  none: "无训练安排",
+};
+
+// 当前方案 label（"5 减脂 · 晚饭前训练"），只依赖 profile.goal + timing。
+export function planLabelFor(profile: Profile): string {
+  const index = TIMING_ORDER.indexOf(profile.timing);
+  const number = profile.goal === "cut" ? index + 1 : index + 9;
+  const goalTitle = profile.goal === "cut" ? "减脂" : "增肌";
+  return `${number} ${goalTitle} · ${TIMING_TITLES[profile.timing]}`;
+}
+
+// F0-05：按 profile + dayType 生成当日目标快照。产出必须与 store 当时实时展示的值语义相等
+// （isSameState 的 no-op 判定依赖此），故 target 直接用 targetsFor，planLabel 用 planLabelFor。
+export function freezeDayTarget(profile: Profile, dayType: DayType): DayTargetSnapshot {
+  return {
+    dayType,
+    target: targetsFor(profile, dayType),
+    planLabel: planLabelFor(profile),
+    weight: profile.weight,
+  };
+}
 
 export function strengthCalories(sex: Sex, level: Level) {
   const table = sex === "male" ? [150, 200, 250] : [100, 150, 200];

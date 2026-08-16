@@ -136,7 +136,8 @@ export function fromWebState(webState: WebState): SavedState {
     category: food.category,
     per100: { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal },
   }));
-  return { profile, entries, customFoods, dayTypes, deletedEntryIDs: [], deletedFoodIDs: [] };
+  // dayTargets 置空：Web 遗留 metas 的 target/planLabel/weight 快照字段继续剥离（F0-05 前数据按当前方案重算）。
+  return { profile, entries, customFoods, dayTypes, dayTargets: {}, deletedEntryIDs: [], deletedFoodIDs: [] };
 }
 
 // 识别存储里的旧 Web 形状还是 native canonical 形状。
@@ -144,7 +145,9 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
   if (Array.isArray(record.entries) && record.profile) {
-    return { kind: "native", state: record as unknown as SavedState };
+    // 旧 native payload 无 dayTargets 字段，补 `{}` 再返回（避免后续读取点空指针）。
+    const state = { ...record, dayTargets: record.dayTargets ?? {} } as unknown as SavedState;
+    return { kind: "native", state };
   }
   if (record.profile && record.logs) {
     return { kind: "web", state: fromWebState(record as unknown as WebState) };

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculate, macroForFood, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
+import { calculate, freezeDayTarget, macroForFood, planLabelFor, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import type { FoodEntry } from "./types.ts";
 
@@ -102,4 +102,29 @@ test("gain male profile uses fat 80", () => {
   const profile = { ...DEFAULT_PROFILE, goal: "gain" as const };
   assert.equal(calculate(profile).fat, 80);
   assert.equal(targetsFor(profile, "rest").fat, 80);
+});
+
+// ---- F0-05 冻结每日目标快照 ----
+
+test("planLabelFor derives label from goal + timing only", () => {
+  assert.equal(planLabelFor({ ...DEFAULT_PROFILE, goal: "cut", timing: "beforeDinner" }), "5 减脂 · 晚饭前训练");
+  assert.equal(planLabelFor({ ...DEFAULT_PROFILE, goal: "gain", timing: "breakfastEarly" }), "9 增肌 · 晨间训练");
+  // gain+none 超出 PLAN_OPTIONS 列表，保留既有怪癖（mealStore.planLabel 同语义）
+  assert.equal(planLabelFor({ ...DEFAULT_PROFILE, goal: "gain", timing: "none" }), "16 增肌 · 无训练安排");
+  // 与 PLAN_OPTIONS label 文案一致（早饭后练（早起））
+  assert.equal(planLabelFor({ ...DEFAULT_PROFILE, goal: "cut", timing: "breakfastEarly" }), "1 减脂 · 晨间训练");
+});
+
+test("freezeDayTarget captures dayType, target, planLabel, weight", () => {
+  const profile = { ...DEFAULT_PROFILE, weight: 80 };
+  const snap = freezeDayTarget(profile, "training");
+  assert.equal(snap.dayType, "training");
+  assert.deepEqual(snap.target, targetsFor(profile, "training"));
+  assert.equal(snap.planLabel, planLabelFor(profile));
+  assert.equal(snap.weight, 80);
+  // rest 档也正确
+  const rest = freezeDayTarget(profile, "rest");
+  assert.equal(rest.dayType, "rest");
+  assert.deepEqual(rest.target, targetsFor(profile, "rest"));
+  assert.equal(rest.weight, 80);
 });
