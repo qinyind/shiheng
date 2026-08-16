@@ -215,11 +215,19 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     hydrated: false,
 
     hydrate: async () => {
-      const [storedURL, storedStateRaw, token] = await Promise.all([
+      // 存储读取失败也必须完成 hydration（置 hydrated:true），否则 hydration 门控会永久卡加载。
+      // Promise.allSettled 隔离各路读取：单路失败不丢弃其它成功读到的数据（尤其 STATE_KEY 的有效状态）。
+      let storedURL: string | null = null;
+      let storedStateRaw: string | null = null;
+      let token: string | null = null;
+      const [urlRes, stateRes, tokenRes] = await Promise.allSettled([
         jsonStore.read(SERVER_URL_KEY),
         jsonStore.read(STATE_KEY),
         tokenStore.read(),
       ]);
+      if (urlRes.status === "fulfilled") storedURL = urlRes.value;
+      if (stateRes.status === "fulfilled") storedStateRaw = stateRes.value;
+      if (tokenRes.status === "fulfilled") token = tokenRes.value;
       let serverURL = storedURL ?? "";
       if (storedStateRaw) {
         try {
@@ -231,7 +239,12 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       }
       // Web 一次性迁移：旧的 meal-meter-state-v1 → canonical SavedState。
       if (!storedStateRaw) {
-        const webRaw = await jsonStore.read(WEB_STATE_KEY);
+        let webRaw: string | null = null;
+        try {
+          webRaw = await jsonStore.read(WEB_STATE_KEY);
+        } catch {
+          // 迁移读取失败忽略
+        }
         if (webRaw) {
           try {
             const parsed = normalizeStoredState(JSON.parse(webRaw));

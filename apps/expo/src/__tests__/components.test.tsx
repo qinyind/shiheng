@@ -15,12 +15,15 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { Text } from "react-native";
 import { DEFAULT_PROFILE, REST_MEALS, shiftDate, type Macro, type SavedEntry } from "@diet/domain";
 import { CalorieRing } from "../components/CalorieRing";
 import { SummaryCard } from "../components/SummaryCard";
 import { MealCard } from "../components/MealCard";
 import { DayToolbar } from "../components/DayToolbar";
 import { PlanGuidance } from "../components/PlanGuidance";
+import { HydrationGate } from "../components/HydrationGate";
+import { useMealStore } from "../store/mealStore";
 
 const macro: Macro = { carbs: 100, protein: 60, fat: 40, kcal: 800 };
 const consumed: Macro = { carbs: 50, protein: 30, fat: 20, kcal: 520 };
@@ -215,5 +218,29 @@ describe("PlanGuidance", () => {
   test("timing none → 无训练安排", async () => {
     await render(<PlanGuidance profile={{ ...DEFAULT_PROFILE, timing: "none" }} dayType="training" bmi={22} planLabel="8 减脂 · 无力训者" />);
     expect(screen.getByText(/无训练安排。/)).toBeTruthy();
+  });
+});
+
+describe("HydrationGate", () => {
+  test("未 hydrated → 显示加载视图，不渲染 children", async () => {
+    useMealStore.setState({ hydrated: false });
+    await render(
+      <HydrationGate>
+        <Text>业务内容</Text>
+      </HydrationGate>,
+    );
+    expect(screen.getByLabelText("加载中")).toBeTruthy();
+    expect(screen.queryByText("业务内容")).toBeNull();
+  });
+
+  test("hydrated 后 → 渲染 children，加载视图消失", async () => {
+    useMealStore.setState({ hydrated: true });
+    await render(
+      <HydrationGate>
+        <Text>业务内容</Text>
+      </HydrationGate>,
+    );
+    expect(screen.getByText("业务内容")).toBeTruthy();
+    expect(screen.queryByLabelText("加载中")).toBeNull();
   });
 });
