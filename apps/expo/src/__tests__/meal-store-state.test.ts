@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, dailyTarget, effectiveDayType, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -748,5 +748,140 @@ describe("F1-01 首次设置", () => {
     await useMealStore.getState().wipeAllData();
     expect(useMealStore.getState().setupCompleted).toBe(false);
     expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+  });
+});
+
+describe("F1-02 复制餐次", () => {
+  const today = "2026-08-16";
+  const yesterday = "2026-08-15";
+  const RICE_PER100 = RICE.per100;
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  function seedYesterdayLunch() {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [
+        {
+          id: "e-y-rice",
+          dateKey: yesterday,
+          mealID: "lunch",
+          foodName: "熟米饭",
+          grams: 100,
+          per100: RICE_PER100,
+        },
+      ],
+    });
+  }
+
+  test("写入新 id，源日期与克数不动", () => {
+    seedYesterdayLunch();
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    const state = useMealStore.getState();
+    const copies = state.entries.filter((entry) => entry.dateKey === today);
+    expect(copies).toHaveLength(1);
+    expect(copies[0].id).not.toBe("e-y-rice");
+    expect(copies[0].foodName).toBe("熟米饭");
+    expect(copies[0].grams).toBe(100);
+    expect(copies[0].per100).toEqual(RICE_PER100);
+    expect(copies[0].mealID).toBe("lunch");
+    const source = state.entries.find((entry) => entry.id === "e-y-rice");
+    expect(source?.dateKey).toBe(yesterday);
+    expect(source?.grams).toBe(100);
+  });
+
+  test("append 到已有午饭", () => {
+    seedYesterdayLunch();
+    useMealStore.setState({
+      entries: [
+        ...useMealStore.getState().entries,
+        { id: "e-today", dateKey: today, mealID: "lunch", foodName: "香蕉（可食部）", grams: 80, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 150, per100: RICE_PER100 }]);
+    const lunch = useMealStore.getState().entries.filter((entry) => entry.dateKey === today && entry.mealID === "lunch");
+    expect(lunch.map((entry) => entry.foodName)).toEqual(["香蕉（可食部）", "熟米饭"]);
+    expect(lunch[1].grams).toBe(150);
+  });
+
+  test("空天首次复制冻结当日目标", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    const snap = useMealStore.getState().dayTargets[today];
+    expect(snap).toBeDefined();
+    expect(snap!.dayType).toBe("training");
+    expect(snap!.weight).toBe(73);
+  });
+
+  test("已冻结天再复制不覆盖快照", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addFood(RICE, 100, "breakfast");
+    const first = useMealStore.getState().dayTargets[today];
+    useMealStore.getState().updateProfile("weight", 80);
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    expect(useMealStore.getState().dayTargets[today]).toEqual(first);
+  });
+
+  test("旧数据天（有条目无快照）复制不补冻", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      entries: [{ id: "e-old", dateKey: today, mealID: "breakfast", foodName: "旧餐", grams: 100, per100: RICE_PER100 }],
+    });
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+  });
+
+  test("空草稿不写、不 dirty、不冻", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, persistState: "saved", serverURL: SERVER, syncState: "synced" });
+    useMealStore.getState().copyMealEntries("lunch", []);
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 0, per100: RICE_PER100 }]);
+    const state = useMealStore.getState();
+    expect(state.entries).toHaveLength(0);
+    expect(state.persistState).toBe("saved");
+    expect(state.syncState).toBe("synced");
+    expect(state.dayTargets[today]).toBeUndefined();
+  });
+
+  test("已删自定义食物仍按快照写入", () => {
+    const customPer100 = { carbs: 10, protein: 20, fat: 5, kcal: 165 };
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      deletedFoodIDs: ["custom-gone"],
+      customFoods: [],
+    });
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "已删自定义", grams: 80, per100: customPer100 }]);
+    const copy = useMealStore.getState().entries[0];
+    expect(copy.foodName).toBe("已删自定义");
+    expect(copy.per100).toEqual(customPer100);
+    expect(copy.grams).toBe(80);
+  });
+
+  test("配对 synced 下真实复制标 dirty", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, serverURL: SERVER, syncState: "synced" });
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    expect(useMealStore.getState().syncState).toBe("dirty");
+  });
+
+  test("copySourcesFor 包装 findCopySources", () => {
+    seedYesterdayLunch();
+    const found = copySourcesFor(useMealStore.getState(), "lunch");
+    expect(found).toHaveLength(1);
+    expect(found[0].kind).toBe("yesterday");
+    expect(found[0].dateKey).toBe(yesterday);
+    expect(copySourcesFor(useMealStore.getState(), "dinner")).toEqual([]);
   });
 });

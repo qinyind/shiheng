@@ -4,7 +4,9 @@ import {
   FOODS,
   REST_MEALS,
   calculate,
+  dayTypeOnDate,
   effectiveMealIdFor,
+  findCopySources,
   foodNameKey,
   freezeDayTarget,
   isSameState,
@@ -20,6 +22,7 @@ import {
   todayString,
   trainingMeals,
   type AiEstimate,
+  type CopySource,
   type DayTargetSnapshot,
   type DayType,
   type Goal,
@@ -80,13 +83,13 @@ export function per100For(grams: number, macros: Macro): Macro {
 
 // ---- F0-05 每日目标冻结 ----
 
-// 按天取有效 dayType：快照优先（冻结天切 timing→none 不翻成 rest）；
-// 未冻结天回退 dayTypes → timing none→rest → 默认 training。
+// 按天取有效 dayType：规则在 domain dayTypeOnDate（快照优先 → timing none→rest → dayTypes ?? training）。
 function dayTypeForDate(state: MealStoreState, dateKey: string): DayType {
-  const snap = state.dayTargets[dateKey];
-  if (snap) return snap.dayType;
-  if (state.profile.timing === "none") return "rest";
-  return state.dayTypes[dateKey] ?? "training";
+  return dayTypeOnDate(dateKey, {
+    dayTargets: state.dayTargets,
+    dayTypes: state.dayTypes,
+    timing: state.profile.timing,
+  });
 }
 
 // 首次记录餐食即冻结当日目标：已冻结→原样；有记录但无快照（F0-05 前旧数据）→原样不冻（「首次记录」字面义）；
@@ -161,6 +164,7 @@ export type MealStoreState = PersistedState & {
   completeSetup: (input: { profile: Profile; trainingDaysPerWeek: number | null }) => void;
   skipSetup: () => void;
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
+  copyMealEntries: (mealID: string, drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>) => void;
   removeEntry: (id: string) => void;
   clearDay: () => void;
   addCustomFood: (name: string, category: string, per100: Macro) => void;
@@ -410,6 +414,29 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         };
       }),
 
+    // F1-02：把预览草稿一次写入 selectedDate。新 uuid，不回读源 id，不回查目录。
+    copyMealEntries: (mealID, drafts) => {
+      const additions = drafts.filter((draft) => draft.grams > 0 && draft.foodName.trim());
+      if (additions.length === 0) return;
+      commit((state) => {
+        const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
+        return {
+          entries: [
+            ...state.entries,
+            ...additions.map((draft) => ({
+              id: uuid(),
+              dateKey: state.selectedDate,
+              mealID: safeMealID,
+              foodName: draft.foodName,
+              grams: draft.grams,
+              per100: { ...draft.per100 },
+            })),
+          ],
+          dayTargets: freezeForDate(state, state.selectedDate),
+        };
+      });
+    },
+
     removeEntry: (id) => {
       // 先判定/捕获被删条目（纯读），定时器副作用放 commit 之外（L1 修复，保持 updater 纯净）。
       const removed = get().entries.find((entry) => entry.id === id);
@@ -650,6 +677,17 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
 export function effectiveDayType(state: MealStoreState): DayType {
   return dayTypeForDate(state, state.selectedDate);
+}
+
+export function copySourcesFor(state: MealStoreState, mealID: string): CopySource[] {
+  return findCopySources({
+    selectedDate: state.selectedDate,
+    mealID,
+    entries: state.entries,
+    dayTargets: state.dayTargets,
+    dayTypes: state.dayTypes,
+    timing: state.profile.timing,
+  });
 }
 
 export function dailyTarget(state: MealStoreState): Macro {

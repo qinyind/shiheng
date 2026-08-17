@@ -28,6 +28,9 @@ export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
 export { round } from "./numbers.ts";
 export { keyForDate, shiftDate, todayString } from "./dates.ts";
+export { dayTypeOnDate } from "./dayType.ts";
+export { findCopySources } from "./copyMeal.ts";
+export type { CopySource, CopySourceKind, FindCopySourcesInput } from "./copyMeal.ts";
 export {
   LEGACY_MEAL_ID_MAP,
   fromWebState,

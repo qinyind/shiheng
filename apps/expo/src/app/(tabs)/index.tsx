@@ -4,6 +4,7 @@ import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { examplePlanLabel, round, targetForMeal, todayString } from "@diet/domain";
+import { CopyMealModal } from "../../components/CopyMealModal";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
@@ -13,6 +14,7 @@ import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
   activePlanLabel,
   calcFor,
+  copySourcesFor,
   dailyTarget,
   effectiveDayType,
   mealsFor,
@@ -49,6 +51,7 @@ export default function TodayScreen() {
   const store = useMealStore();
   const insets = useSafeAreaInsets();
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [copyMealID, setCopyMealID] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -151,6 +154,7 @@ export default function TodayScreen() {
 
         {meals.map((meal) => {
           const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === meal.id);
+          const canCopy = copySourcesFor(store, meal.id).length > 0;
           return (
             <MealCard
               key={meal.id}
@@ -161,6 +165,7 @@ export default function TodayScreen() {
               dayType={dayType}
               onAddFood={openAddFood}
               onRemove={store.removeEntry}
+              onCopy={canCopy ? setCopyMealID : undefined}
             />
           );
         })}
@@ -179,6 +184,22 @@ export default function TodayScreen() {
           <UndoBar label={`已删除 ${store.lastRemoved.entry.foodName}`} onUndo={store.undoRemoval} />
         </View>
       )}
+
+      {copyMealID ? (
+        <CopyMealModal
+          key={copyMealID}
+          visible
+          mealName={meals.find((meal) => meal.id === copyMealID)?.name ?? copyMealID}
+          selectedDate={store.selectedDate}
+          dayType={dayType}
+          sources={copySourcesFor(store, copyMealID)}
+          onCancel={() => setCopyMealID(null)}
+          onConfirm={(drafts) => {
+            store.copyMealEntries(copyMealID, drafts);
+            setCopyMealID(null);
+          }}
+        />
+      ) : null}
 
       {/* F0-06：清空全天二次确认（清空不可撤销，只靠确认保护） */}
       <Modal visible={confirmClearOpen} transparent animationType="fade" onRequestClose={() => setConfirmClearOpen(false)}>

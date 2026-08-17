@@ -11,10 +11,11 @@ type Props = {
   dayType: DayType;
   onAddFood: (mealID: string) => void;
   onRemove: (entryID: string) => void;
+  onCopy?: (mealID: string) => void;
 };
 
 // 逐餐卡片：指南摘要 + 已记录食物 + 本餐目标余量 + 下一口建议（对应 Web 版 MealCard）。
-export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove }: Props) {
+export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onCopy }: Props) {
   const guide = guideForMeal(meal, goal, dayType);
   const total = sumSaved(entries);
   const recommendation = getRecommendation(target, total, meal);
@@ -25,9 +26,16 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
           <Text style={styles.mealName}>{meal.name}</Text>
           <Text style={styles.mealNote}>{meal.note}</Text>
         </View>
-        <Pressable style={styles.addBtn} onPress={() => onAddFood(meal.id)} accessibilityLabel={`在${meal.name}添加食物`}>
-          <Text style={styles.addBtnText}>+ 添加</Text>
-        </Pressable>
+        <View style={styles.headActions}>
+          {onCopy ? (
+            <Pressable style={styles.copyBtn} onPress={() => onCopy(meal.id)} accessibilityLabel={`复制到${meal.name}`}>
+              <Text style={styles.copyBtnText}>复制</Text>
+            </Pressable>
+          ) : null}
+          <Pressable style={styles.addBtn} onPress={() => onAddFood(meal.id)} accessibilityLabel={`在${meal.name}添加食物`}>
+            <Text style={styles.addBtnText}>+ 添加</Text>
+          </Pressable>
+        </View>
       </View>
 
       <Text style={styles.guide}>{guide.summary}</Text>
@@ -81,6 +89,9 @@ const styles = StyleSheet.create({
   headText: { flex: 1, gap: 2 },
   mealName: { fontSize: font.body, fontWeight: "800", color: colors.ink },
   mealNote: { fontSize: font.eyebrow, color: colors.muted },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  copyBtn: { backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 8 },
+  copyBtnText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   addBtn: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
   addBtnText: { color: colors.white, fontSize: 13, fontWeight: "700" },
   guide: { fontSize: font.small, lineHeight: 20, color: colors.ink },

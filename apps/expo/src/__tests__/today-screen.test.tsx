@@ -180,3 +180,67 @@ describe("F1-01 今日页示例标记", () => {
     expect(screen.getByText("力训日 · 减脂配额")).toBeTruthy();
   });
 });
+
+describe("F1-02 复制餐次", () => {
+  const today = "2026-08-16";
+  const yesterday = "2026-08-15";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("有昨天午饭时复制进今日，昨天不动", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      entries: [
+        { id: "e-y", dateKey: yesterday, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 },
+      ],
+    });
+    await renderTodayScreen();
+    expect(screen.getByLabelText("复制到午饭")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("复制到午饭"));
+    expect(screen.getByText("复制到午饭")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("复制1项到午饭"));
+    const state = useMealStore.getState();
+    const todayLunch = state.entries.filter((entry) => entry.dateKey === today && entry.mealID === "lunch");
+    expect(todayLunch).toHaveLength(1);
+    expect(todayLunch[0].foodName).toBe("熟米饭");
+    expect(todayLunch[0].id).not.toBe("e-y");
+    expect(state.entries.find((entry) => entry.id === "e-y")?.grams).toBe(100);
+    expect(screen.getAllByText("熟米饭").length).toBeGreaterThan(0);
+  });
+
+  test("无历史不显示复制", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: true, selectedDate: today, baselineToday: today });
+    await renderTodayScreen();
+    expect(screen.queryByLabelText("复制到午饭")).toBeNull();
+  });
+
+  test("今日已有条目则 append", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      entries: [
+        { id: "e-y", dateKey: yesterday, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 },
+        { id: "e-t", dateKey: today, mealID: "lunch", foodName: "香蕉（可食部）", grams: 80, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("复制到午饭"));
+    await fireEvent.press(screen.getByLabelText("复制1项到午饭"));
+    expect(screen.getByText("香蕉（可食部）")).toBeTruthy();
+    expect(screen.getByText("熟米饭")).toBeTruthy();
+  });
+});

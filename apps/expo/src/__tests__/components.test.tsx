@@ -127,6 +127,25 @@ describe("MealCard", () => {
 
     await fireEvent.press(screen.getByLabelText("删除熟鸡胸肉"));
     expect(onRemove).toHaveBeenCalledWith("e1");
+    expect(screen.queryByLabelText("复制到早饭")).toBeNull();
+  });
+
+  test("传入 onCopy 才显示复制按钮", async () => {
+    const onCopy = jest.fn();
+    await render(
+      <MealCard
+        meal={REST_MEALS[0]}
+        target={target}
+        entries={[]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+        onCopy={onCopy}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText("复制到早饭"));
+    expect(onCopy).toHaveBeenCalledWith("breakfast");
   });
 });
 
