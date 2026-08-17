@@ -20,6 +20,7 @@ import {
   planLabelFor,
   resolveSetupCompleted,
   resolveTrainingDaysPerWeek,
+  sortTemplatesForDayType,
   targetsFor,
   todayString,
   trainingMeals,
@@ -34,6 +35,7 @@ import {
   type RecentFood,
   type SavedCustomFood,
   type SavedEntry,
+  type SavedMealTemplate,
   type SavedState,
   type Timing,
 } from "@diet/domain";
@@ -117,6 +119,8 @@ function snapshotState(state: {
   trainingDaysPerWeek: number | null;
   favorites: Record<string, boolean>;
   defaultPortions: Record<string, number>;
+  templates: SavedMealTemplate[];
+  deletedTemplateIDs: string[];
 }): SavedState {
   return {
     profile: state.profile,
@@ -130,6 +134,8 @@ function snapshotState(state: {
     trainingDaysPerWeek: state.trainingDaysPerWeek,
     favorites: state.favorites,
     defaultPortions: state.defaultPortions,
+    templates: state.templates,
+    deletedTemplateIDs: state.deletedTemplateIDs,
   };
 }
 
@@ -145,6 +151,8 @@ type PersistedState = {
   trainingDaysPerWeek: number | null;
   favorites: Record<string, boolean>;
   defaultPortions: Record<string, number>;
+  templates: SavedMealTemplate[];
+  deletedTemplateIDs: string[];
 };
 
 export type MealStoreState = PersistedState & {
@@ -175,6 +183,9 @@ export type MealStoreState = PersistedState & {
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
   toggleFavorite: (name: string) => void;
   copyMealEntries: (mealID: string, drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>) => void;
+  saveMealTemplate: (mealID: string, name: string, dayType: DayType) => void;
+  updateMealTemplate: (id: string, name: string, dayType: DayType) => void;
+  removeMealTemplate: (id: string) => void;
   removeEntry: (id: string) => void;
   clearDay: () => void;
   addCustomFood: (name: string, category: string, per100: Macro) => void;
@@ -260,6 +271,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       // 偏好比某天记录活得久，不要像 orphan dayTargets 那样按 entries 裁剪。
       favorites: state.favorites ?? {},
       defaultPortions: state.defaultPortions ?? {},
+      templates: state.templates ?? [],
+      deletedTemplateIDs: state.deletedTemplateIDs ?? [],
     });
   }
 
@@ -323,6 +336,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     trainingDaysPerWeek: null,
     favorites: {},
     defaultPortions: {},
+    templates: [],
+    deletedTemplateIDs: [],
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
@@ -455,6 +470,45 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const key = foodNameKey(name);
         if (!key) return {};
         return { favorites: { ...state.favorites, [key]: state.favorites[key] !== true } };
+      }),
+
+    // F1-04：快照 selectedDate + 当前方案餐次的正数条目。空名/空餐 no-op。总是 append。
+    saveMealTemplate: (mealID, name, dayType) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      commit((state) => {
+        const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
+        const items = state.entries
+          .filter((entry) => entry.dateKey === state.selectedDate && entry.mealID === safeMealID && entry.grams > 0)
+          .map((entry) => ({ foodName: entry.foodName, grams: entry.grams, per100: { ...entry.per100 } }));
+        if (items.length === 0) return {};
+        return {
+          templates: [...state.templates, { id: uuid(), name: trimmed, dayType, items }],
+        };
+      });
+    },
+
+    updateMealTemplate: (id, name, dayType) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      commit((state) => {
+        const current = state.templates.find((template) => template.id === id);
+        if (!current) return {};
+        return {
+          templates: state.templates.map((template) =>
+            template.id === id ? { ...template, name: trimmed, dayType } : template,
+          ),
+        };
+      });
+    },
+
+    removeMealTemplate: (id) =>
+      commit((state) => {
+        if (!state.templates.some((template) => template.id === id)) return {};
+        return {
+          templates: state.templates.filter((template) => template.id !== id),
+          deletedTemplateIDs: [...state.deletedTemplateIDs, id],
+        };
       }),
 
     // F1-02：把预览草稿一次写入 selectedDate。新 uuid，不回读源 id，不回查目录。
@@ -710,6 +764,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           trainingDaysPerWeek: null,
           favorites: {},
           defaultPortions: {},
+          templates: [],
+          deletedTemplateIDs: [],
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),
@@ -769,6 +825,10 @@ export function recentsForMeal(state: MealStoreState, mealID: string): RecentFoo
 
 export function favoriteFoods(state: MealStoreState) {
   return availableFoods(state).filter((food) => isFavorite(food.name, state.favorites));
+}
+
+export function templatesFor(state: MealStoreState): SavedMealTemplate[] {
+  return sortTemplatesForDayType(state.templates, effectiveDayType(state));
 }
 
 // profile 页标题永远显示当前方案（不显示冻结天的 label）；今日页用 activePlanLabel。

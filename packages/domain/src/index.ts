@@ -33,6 +33,8 @@ export { findCopySources } from "./copyMeal.ts";
 export type { CopySource, CopySourceKind, FindCopySourcesInput } from "./copyMeal.ts";
 export { gramsForFood, isFavorite, recentFoodsForMeal } from "./foodPrefs.ts";
 export type { RecentFood } from "./foodPrefs.ts";
+export { sortTemplatesForDayType } from "./mealTemplates.ts";
+export type { SavedMealTemplate, SavedMealTemplateItem } from "./mealTemplates.ts";
 export {
   LEGACY_MEAL_ID_MAP,
   fromWebState,

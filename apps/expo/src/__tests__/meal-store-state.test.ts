@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, templatesFor, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -1065,5 +1065,184 @@ describe("F1-03 收藏与常用份量", () => {
     useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
     useMealStore.getState().toggleFavorite("熟米饭");
     expect(useMealStore.getState().syncState).toBe("dirty");
+  });
+});
+
+describe("F1-04 整餐模板", () => {
+  const today = "2026-08-16";
+  const CHICKEN = { carbs: 0, protein: 25, fat: 4, kcal: 136 };
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  function seedLunch() {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [
+        { id: "e-rice", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 },
+        { id: "e-chicken", dateKey: today, mealID: "lunch", foodName: "熟鸡胸肉", grams: 150, per100: CHICKEN },
+      ],
+    });
+  }
+
+  test("内存初始：templates / tombstones 都是空数组", () => {
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
+  });
+
+  test("save 快照当前餐，不改 entries", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    const state = useMealStore.getState();
+    expect(state.templates).toHaveLength(1);
+    expect(state.templates[0].name).toBe("训练午饭");
+    expect(state.templates[0].dayType).toBe("training");
+    expect(state.templates[0].items).toEqual([
+      { foodName: "熟米饭", grams: 100, per100: RICE.per100 },
+      { foodName: "熟鸡胸肉", grams: 150, per100: CHICKEN },
+    ]);
+    expect(state.entries.map((entry) => entry.id)).toEqual(["e-rice", "e-chicken"]);
+  });
+
+  test("空餐 / 空名 no-op，persistState 保持 saved", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, persistState: "saved" });
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    useMealStore.getState().saveMealTemplate("lunch", "   ", "training");
+    seedLunch();
+    useMealStore.setState({ persistState: "saved" });
+    useMealStore.getState().saveMealTemplate("lunch", "   ", "training");
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("同名再存追加，不去重", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    expect(useMealStore.getState().templates).toHaveLength(2);
+    expect(useMealStore.getState().templates[0].id).not.toBe(useMealStore.getState().templates[1].id);
+  });
+
+  test("update 只改名和日型，items / entries 冻结", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    const id = useMealStore.getState().templates[0].id;
+    const items = useMealStore.getState().templates[0].items;
+    useMealStore.getState().updateMealTemplate(id, "休息午饭", "rest");
+    const updated = useMealStore.getState().templates[0];
+    expect(updated.name).toBe("休息午饭");
+    expect(updated.dayType).toBe("rest");
+    expect(updated.items).toEqual(items);
+    expect(useMealStore.getState().entries).toHaveLength(2);
+  });
+
+  test("update 找不到 / 空名 no-op", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    useMealStore.setState({ persistState: "saved" });
+    useMealStore.getState().updateMealTemplate("missing", "新名", "rest");
+    useMealStore.getState().updateMealTemplate(useMealStore.getState().templates[0].id, "   ", "rest");
+    expect(useMealStore.getState().templates[0].name).toBe("训练午饭");
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("remove 写 tombstone，不碰 entries", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    const id = useMealStore.getState().templates[0].id;
+    useMealStore.getState().removeMealTemplate(id);
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([id]);
+    expect(useMealStore.getState().entries).toHaveLength(2);
+  });
+
+  test("remove 找不到 no-op", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().removeMealTemplate("missing");
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("clearDay 留模板", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    useMealStore.getState().clearDay();
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(useMealStore.getState().templates).toHaveLength(1);
+  });
+
+  test("wipeAllData 清空两字段", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      templates: [{ id: "t1", name: "午饭", dayType: "training", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] }],
+      deletedTemplateIDs: ["gone"],
+    });
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
+  });
+
+  test("importState 旧备份无字段 → []", () => {
+    useMealStore.setState({
+      hydrated: true,
+      templates: [{ id: "t1", name: "午饭", dayType: "training", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] }],
+    });
+    const result = useMealStore.getState().importState(JSON.stringify({ profile: DEFAULT_PROFILE, entries: [] }));
+    expect(result).toEqual({ ok: true });
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
+  });
+
+  test("exportJSON 含两字段", () => {
+    useMealStore.setState({
+      hydrated: true,
+      templates: [{ id: "t1", name: "午饭", dayType: "training", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] }],
+      deletedTemplateIDs: ["gone"],
+    });
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.templates[0].name).toBe("午饭");
+    expect(parsed.deletedTemplateIDs).toEqual(["gone"]);
+  });
+
+  test("配对 synced + save → dirty", () => {
+    seedLunch();
+    useMealStore.setState({ serverURL: SERVER, syncState: "synced" });
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    expect(useMealStore.getState().syncState).toBe("dirty");
+  });
+
+  test("apply 走 copyMealEntries 追加新 uuid", () => {
+    seedLunch();
+    useMealStore.getState().saveMealTemplate("lunch", "训练午饭", "training");
+    useMealStore.getState().clearDay();
+    const items = useMealStore.getState().templates[0].items;
+    useMealStore.getState().copyMealEntries("lunch", items);
+    const lunch = useMealStore.getState().entries.filter((entry) => entry.mealID === "lunch");
+    expect(lunch).toHaveLength(2);
+    expect(lunch[0].id).not.toBe("e-rice");
+    expect(lunch.map((entry) => entry.foodName)).toEqual(["熟米饭", "熟鸡胸肉"]);
+  });
+
+  test("templatesFor 当天 dayType 在前", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      templates: [
+        { id: "rest", name: "休息", dayType: "rest", items: [{ foodName: "熟米饭", grams: 80, per100: RICE.per100 }] },
+        { id: "train", name: "训练", dayType: "training", items: [{ foodName: "熟米饭", grams: 180, per100: RICE.per100 }] },
+      ],
+    });
+    expect(templatesFor(useMealStore.getState()).map((item) => item.id)).toEqual(["train", "rest"]);
   });
 });

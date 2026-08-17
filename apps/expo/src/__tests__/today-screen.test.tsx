@@ -244,3 +244,65 @@ describe("F1-02 复制餐次", () => {
     expect(screen.getByText("熟米饭")).toBeTruthy();
   });
 });
+
+describe("F1-04 整餐模板", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("有条目才出模板按钮", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+    });
+    await renderTodayScreen();
+    expect(screen.getByLabelText("打开午饭模板")).toBeTruthy();
+  });
+
+  test("无条目但已有模板也出按钮", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      templates: [{ id: "t1", name: "训练午饭", dayType: "training", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] }],
+    });
+    await renderTodayScreen();
+    expect(screen.getByLabelText("打开午饭模板")).toBeTruthy();
+  });
+
+  test("空且无模板不出按钮", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: true, selectedDate: today, baselineToday: today });
+    await renderTodayScreen();
+    expect(screen.queryByLabelText("打开午饭模板")).toBeNull();
+  });
+
+  test("UnmatchedEntries 无模板按钮", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      profile: { ...DEFAULT_PROFILE, timing: "afterDinner" },
+      entries: [
+        { id: "e-pre", dateKey: today, mealID: "pre", foodName: "香蕉", grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    await renderTodayScreen();
+    expect(screen.getByText("未匹配餐次的记录")).toBeTruthy();
+    expect(screen.queryByLabelText("打开未匹配餐次的记录模板")).toBeNull();
+    expect(screen.queryByText("模板")).toBeNull();
+  });
+});

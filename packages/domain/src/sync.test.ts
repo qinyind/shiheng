@@ -28,6 +28,8 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   trainingDaysPerWeek: null,
   favorites: {},
   defaultPortions: {},
+  templates: [],
+  deletedTemplateIDs: [],
   ...overrides,
 });
 
@@ -271,5 +273,67 @@ test("isSameState treats both sides missing favorites/portions as equal", () => 
 test("isSameState treats same maps with different key order as equal", () => {
   const a = state({ favorites: { 米饭: true, 西兰花: false }, defaultPortions: { 米饭: 180, 西兰花: 150 } });
   const b = state({ favorites: { 西兰花: false, 米饭: true }, defaultPortions: { 西兰花: 150, 米饭: 180 } });
+  assert.equal(isSameState(a, b), true);
+});
+
+// ---- F1-04：templates / deletedTemplateIDs merge 与 isSameState ----
+
+const riceItem = { foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } };
+const lunchTpl = (id: string, name = "训练午饭") => ({
+  id,
+  name,
+  dayType: "training" as const,
+  items: [riceItem],
+});
+
+test("merge unions templates, prefers local on id conflict, drops tombstones", () => {
+  const local = state({
+    templates: [lunchTpl("t1", "本地午饭"), lunchTpl("t2")],
+    deletedTemplateIDs: ["t3"],
+  });
+  const remote = state({
+    templates: [lunchTpl("t1", "远端午饭"), lunchTpl("t3"), lunchTpl("t4")],
+    deletedTemplateIDs: ["t5"],
+  });
+  const merged = merge(local, remote);
+  assert.deepEqual(merged.templates.map((item) => item.id).sort(), ["t1", "t2", "t4"]);
+  assert.equal(merged.templates.find((item) => item.id === "t1")?.name, "本地午饭");
+  assert.deepEqual(merged.deletedTemplateIDs.sort(), ["t3", "t5"]);
+});
+
+test("merge tolerates missing templates/tombstones on either side", () => {
+  const withTemplates = state({ templates: [lunchTpl("t1")], deletedTemplateIDs: ["gone"] });
+  const missing = state();
+  delete (missing as { templates?: unknown }).templates;
+  delete (missing as { deletedTemplateIDs?: unknown }).deletedTemplateIDs;
+  assert.equal(merge(missing, withTemplates).templates[0].id, "t1");
+  assert.deepEqual(merge(missing, withTemplates).deletedTemplateIDs, ["gone"]);
+  assert.equal(merge(withTemplates, missing).templates[0].id, "t1");
+});
+
+test("isSameState returns false when only templates differ", () => {
+  assert.equal(isSameState(state({ templates: [lunchTpl("t1")] }), state()), false);
+});
+
+test("isSameState returns false when only deletedTemplateIDs differ", () => {
+  assert.equal(isSameState(state({ deletedTemplateIDs: ["t1"] }), state()), false);
+});
+
+test("isSameState treats template item order as meaningful", () => {
+  const chicken = { foodName: "熟鸡胸肉", grams: 150, per100: { carbs: 0, protein: 25, fat: 4, kcal: 136 } };
+  const a = state({ templates: [{ id: "t1", name: "午饭", dayType: "training", items: [riceItem, chicken] }] });
+  const b = state({ templates: [{ id: "t1", name: "午饭", dayType: "training", items: [chicken, riceItem] }] });
+  assert.equal(isSameState(a, b), false);
+});
+
+test("isSameState treats templates with same ids in different array order as equal", () => {
+  const a = state({ templates: [lunchTpl("t1"), lunchTpl("t2", "休息午饭")] });
+  const b = state({ templates: [lunchTpl("t2", "休息午饭"), lunchTpl("t1")] });
+  assert.equal(isSameState(a, b), true);
+});
+
+test("isSameState treats both sides missing templates as equal", () => {
+  const a = { ...state(), templates: undefined as unknown as [], deletedTemplateIDs: undefined as unknown as [] };
+  const b = { ...state(), templates: undefined as unknown as [], deletedTemplateIDs: undefined as unknown as [] };
   assert.equal(isSameState(a, b), true);
 });

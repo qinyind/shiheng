@@ -182,4 +182,13 @@ describe("hydrate", () => {
     expect(useMealStore.getState().favorites).toEqual({});
     expect(useMealStore.getState().defaultPortions).toEqual({});
   });
+
+  test("旧 STATE_KEY 缺 templates → 空数组", async () => {
+    mockJsonStore.read.mockImplementation((key: string) =>
+      key === STATE_KEY ? Promise.resolve(nativeRaw) : Promise.resolve(null),
+    );
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().templates).toEqual([]);
+    expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
+  });
 });

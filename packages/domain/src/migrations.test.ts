@@ -419,3 +419,57 @@ test("normalizeImport: missing prefs → {}; explicit kept; old native backup st
   assert.deepEqual(explicit?.favorites, { 米饭: true });
   assert.deepEqual(explicit?.defaultPortions, { 米饭: 180 });
 });
+
+// ---- F1-04：templates / deletedTemplateIDs 缺省 []，不 grandfather ----
+
+test("normalizeStoredState: missing templates → []", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.deepEqual(parsed?.state.templates, []);
+  assert.deepEqual(parsed?.state.deletedTemplateIDs, []);
+});
+
+test("normalizeStoredState: explicit templates kept", () => {
+  const templates = [{ id: "t1", name: "训练午饭", dayType: "training" as const, items: [{ foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } }] }];
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    templates,
+    deletedTemplateIDs: ["gone"],
+  });
+  assert.deepEqual(parsed?.state.templates, templates);
+  assert.deepEqual(parsed?.state.deletedTemplateIDs, ["gone"]);
+});
+
+test("fromWebState: old web backup has empty templates", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.deepEqual(state.templates, []);
+  assert.deepEqual(state.deletedTemplateIDs, []);
+});
+
+test("normalizeImport: missing templates → []; explicit kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.ok(missing);
+  assert.deepEqual(missing.templates, []);
+  assert.deepEqual(missing.deletedTemplateIDs, []);
+
+  const templates = [{ id: "t1", name: "训练午饭", dayType: "training" as const, items: [{ foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } }] }];
+  const explicit = normalizeImport({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    templates,
+    deletedTemplateIDs: ["gone"],
+  });
+  assert.deepEqual(explicit?.templates, templates);
+  assert.deepEqual(explicit?.deletedTemplateIDs, ["gone"]);
+});

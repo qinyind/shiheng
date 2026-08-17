@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { examplePlanLabel, round, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
+import { MealTemplateModal } from "../../components/MealTemplateModal";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
@@ -19,6 +20,7 @@ import {
   effectiveDayType,
   mealsFor,
   sumSaved,
+  templatesFor,
   useMealStore,
   type PersistState,
   type SyncState,
@@ -52,6 +54,7 @@ export default function TodayScreen() {
   const insets = useSafeAreaInsets();
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [copyMealID, setCopyMealID] = useState<string | null>(null);
+  const [templateMealID, setTemplateMealID] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -155,6 +158,7 @@ export default function TodayScreen() {
         {meals.map((meal) => {
           const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === meal.id);
           const canCopy = copySourcesFor(store, meal.id).length > 0;
+          const canTemplates = entries.length > 0 || store.templates.length > 0;
           return (
             <MealCard
               key={meal.id}
@@ -166,6 +170,7 @@ export default function TodayScreen() {
               onAddFood={openAddFood}
               onRemove={store.removeEntry}
               onCopy={canCopy ? setCopyMealID : undefined}
+              onTemplates={canTemplates ? setTemplateMealID : undefined}
             />
           );
         })}
@@ -184,6 +189,28 @@ export default function TodayScreen() {
           <UndoBar label={`已删除 ${store.lastRemoved.entry.foodName}`} onUndo={store.undoRemoval} />
         </View>
       )}
+
+      {templateMealID ? (
+        <MealTemplateModal
+          key={templateMealID}
+          visible
+          mealName={meals.find((meal) => meal.id === templateMealID)?.name ?? templateMealID}
+          selectedDate={store.selectedDate}
+          dayType={dayType}
+          mealEntries={store.entries
+            .filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === templateMealID)
+            .map((entry) => ({ foodName: entry.foodName, grams: entry.grams, per100: entry.per100 }))}
+          templates={templatesFor(store)}
+          onCancel={() => setTemplateMealID(null)}
+          onSave={(name, type) => store.saveMealTemplate(templateMealID, name, type)}
+          onApply={(drafts) => {
+            store.copyMealEntries(templateMealID, drafts);
+            setTemplateMealID(null);
+          }}
+          onUpdate={store.updateMealTemplate}
+          onRemove={store.removeMealTemplate}
+        />
+      ) : null}
 
       {copyMealID ? (
         <CopyMealModal

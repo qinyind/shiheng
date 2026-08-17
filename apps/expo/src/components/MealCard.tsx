@@ -12,10 +12,11 @@ type Props = {
   onAddFood: (mealID: string) => void;
   onRemove: (entryID: string) => void;
   onCopy?: (mealID: string) => void;
+  onTemplates?: (mealID: string) => void;
 };
 
 // 逐餐卡片：指南摘要 + 已记录食物 + 本餐目标余量 + 下一口建议（对应 Web 版 MealCard）。
-export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onCopy }: Props) {
+export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onCopy, onTemplates }: Props) {
   const guide = guideForMeal(meal, goal, dayType);
   const total = sumSaved(entries);
   const recommendation = getRecommendation(target, total, meal);
@@ -27,6 +28,11 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
           <Text style={styles.mealNote}>{meal.note}</Text>
         </View>
         <View style={styles.headActions}>
+          {onTemplates ? (
+            <Pressable style={styles.copyBtn} onPress={() => onTemplates(meal.id)} accessibilityLabel={`打开${meal.name}模板`}>
+              <Text style={styles.copyBtnText}>模板</Text>
+            </Pressable>
+          ) : null}
           {onCopy ? (
             <Pressable style={styles.copyBtn} onPress={() => onCopy(meal.id)} accessibilityLabel={`复制到${meal.name}`}>
               <Text style={styles.copyBtnText}>复制</Text>

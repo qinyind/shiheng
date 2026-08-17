@@ -1,3 +1,4 @@
+import type { SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
 
@@ -35,6 +36,9 @@ export type SavedState = {
   // F1-03：收藏与常用克数。key = foodNameKey。false = 明确取消，禁止 delete（merge 会把远端 true 复活）。
   favorites: Record<string, boolean>;
   defaultPortions: Record<string, number>;
+  // F1-04：整餐模板。items 是快照，不含 foodId / 源 entry id。缺字段 = []，不 grandfather。
+  templates: SavedMealTemplate[];
+  deletedTemplateIDs: string[];
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -58,6 +62,10 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
   const foodsById = new Map<string, SavedCustomFood>();
   for (const food of [...remote.customFoods, ...local.customFoods]) foodsById.set(food.id, food);
   const foods = [...foodsById.values()].filter((food) => !foodTombstones.has(food.id));
+  const templateTombstones = new Set([...(local.deletedTemplateIDs ?? []), ...(remote.deletedTemplateIDs ?? [])]);
+  const templatesById = new Map<string, SavedMealTemplate>();
+  for (const template of [...(remote.templates ?? []), ...(local.templates ?? [])]) templatesById.set(template.id, template);
+  const templates = [...templatesById.values()].filter((template) => !templateTombstones.has(template.id));
   return {
     profile: local.profile,
     entries,
@@ -73,6 +81,8 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     // 同 dayTargets：同 key 本地赢；`?? {}` 容忍旧 payload 缺字段。
     favorites: { ...(remote.favorites ?? {}), ...(local.favorites ?? {}) },
     defaultPortions: { ...(remote.defaultPortions ?? {}), ...(local.defaultPortions ?? {}) },
+    templates,
+    deletedTemplateIDs: [...templateTombstones],
   };
 }
 
@@ -110,6 +120,18 @@ function entriesEqual(a: SavedEntry, b: SavedEntry): boolean {
 
 function foodsEqual(a: SavedCustomFood, b: SavedCustomFood): boolean {
   return a.id === b.id && a.name === b.name && a.category === b.category && macrosEqual(a.per100, b.per100);
+}
+
+function templateItemsEqual(a: SavedMealTemplate["items"], b: SavedMealTemplate["items"]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((item, index) => {
+    const other = b[index];
+    return item.foodName === other.foodName && item.grams === other.grams && macrosEqual(item.per100, other.per100);
+  });
+}
+
+function templatesEqual(a: SavedMealTemplate, b: SavedMealTemplate): boolean {
+  return a.id === b.id && a.name === b.name && a.dayType === b.dayType && templateItemsEqual(a.items, b.items);
 }
 
 function byIdEqual<T extends { id: string }>(a: T[], b: T[], eq: (x: T, y: T) => boolean): boolean {
@@ -166,6 +188,8 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     a.setupCompleted === b.setupCompleted &&
     a.trainingDaysPerWeek === b.trainingDaysPerWeek &&
     recordsEqual(a.favorites, b.favorites, (x, y) => x === y) &&
-    recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y)
+    recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y) &&
+    byIdEqual(a.templates ?? [], b.templates ?? [], templatesEqual) &&
+    sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? [])
   );
 }
