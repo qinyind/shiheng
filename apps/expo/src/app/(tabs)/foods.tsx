@@ -3,23 +3,31 @@ import { useCallback, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
-import { round, type Macro } from "@diet/domain";
-import { useMealStore } from "../../store/mealStore";
+import { effectiveMealIdFor, gramsForFood, isFavorite, round, todayString, type Food, type Macro } from "@diet/domain";
+import { formatDate } from "../../components/DayToolbar";
+import { RecordToMealModal } from "../../components/RecordToMealModal";
+import { favoriteFoods, mealsFor, useMealStore } from "../../store/mealStore";
 import { colors, font, radius, spacing } from "../../theme/tokens";
+
 
 type Draft = { name: string; carbs: string; protein: string; fat: string; kcal: string };
 // F0-07：跨平台删除确认（RNW 的 Alert.alert 是空实现，Web 上会静默 no-op → 改用自定义 Modal）。
 type ConfirmTarget = { id: string; name: string };
 
 export default function FoodsScreen() {
-  const customFoods = useMealStore((state) => state.customFoods);
-  const removeCustomFood = useMealStore((state) => state.removeCustomFood);
-  const addCustomFood = useMealStore((state) => state.addCustomFood);
+  // 与加餐页一致：整 store 订阅，避免 mealsFor/availableFoods 当 selector 触发 #185。
+  const store = useMealStore();
+  const customFoods = store.customFoods;
+  const starred = favoriteFoods(store);
+  const meals = mealsFor(store);
+  const isToday = store.selectedDate === todayString();
 
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
+  const [recordFood, setRecordFood] = useState<Food | null>(null);
   const insets = useSafeAreaInsets();
+
 
   useFocusEffect(
     useCallback(() => {
@@ -38,7 +46,7 @@ export default function FoodsScreen() {
       kcal: Number(draft.kcal) || carbs * 4 + protein * 4 + fat * 9,
     };
     if (!draft.name.trim()) return;
-    addCustomFood(draft.name.trim(), "我的食材", per100);
+    store.addCustomFood(draft.name.trim(), "我的食材", per100);
     setDraft({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
     setFormOpen(false);
   }
@@ -49,6 +57,34 @@ export default function FoodsScreen() {
       contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + 49 + spacing.lg }]}
       keyboardShouldPersistTaps="handled"
     >
+      <View style={[styles.dateBanner, !isToday && styles.dateBannerHistory]}>
+        <Text style={[styles.dateBannerText, !isToday && styles.dateBannerTextHistory]}>记录到 {formatDate(store.selectedDate)}</Text>
+      </View>
+
+      {starred.length > 0 && (
+        <View style={styles.section}>
+          <Text style={styles.eyebrow}>收藏</Text>
+          <View style={styles.list}>
+            {starred.map((food) => (
+              <View style={styles.row} key={`fav-${food.id}`}>
+                <View style={styles.rowText}>
+                  <Text style={styles.rowName}>{food.name}</Text>
+                  <Text style={styles.rowMacros}>
+                    每100g · 碳水 {round(food.carbs, 1)}g · 蛋白质 {round(food.protein, 1)}g · 脂肪 {round(food.fat, 1)}g · {round(food.kcal)} kcal
+                  </Text>
+                </View>
+                <Pressable onPress={() => store.toggleFavorite(food.name)} accessibilityLabel={`取消收藏${food.name}`}>
+                  <Text style={styles.starOn}>★</Text>
+                </Pressable>
+                <Pressable style={styles.recordBtn} onPress={() => setRecordFood(food)} accessibilityLabel={`记录${food.name}`}>
+                  <Text style={styles.recordBtnText}>记录</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
       <View style={styles.heading}>
         <View style={styles.headingText}>
           <Text style={styles.eyebrow}>我的食材</Text>
@@ -90,28 +126,44 @@ export default function FoodsScreen() {
       )}
 
       {customFoods.length === 0 ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyIcon}>○</Text>
-          <Text style={styles.emptyTitle}>还没有自定义食材</Text>
-          <Text style={styles.emptyBody}>用 AI 识餐勾选保存，或点「新增」手动录入。</Text>
-        </View>
+        starred.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyIcon}>○</Text>
+            <Text style={styles.emptyTitle}>还没有自定义食材</Text>
+            <Text style={styles.emptyBody}>用 AI 识餐勾选保存，或点「新增」手动录入。</Text>
+          </View>
+        ) : null
       ) : (
         <View style={styles.list}>
-          {customFoods.map((food) => (
-            <View style={styles.row} key={food.id}>
-              <View style={styles.rowText}>
-                <Text style={styles.rowName}>{food.name}</Text>
-                <Text style={styles.rowMacros}>
-                  每100g · 碳水 {round(food.per100.carbs, 1)}g · 蛋白质 {round(food.per100.protein, 1)}g · 脂肪 {round(food.per100.fat, 1)}g · {round(food.per100.kcal)} kcal
-                </Text>
+          {customFoods.map((food) => {
+            const asFood: Food = { id: food.id, name: food.name, category: food.category, ...food.per100 };
+            const favorited = isFavorite(food.name, store.favorites);
+            return (
+              <View style={styles.row} key={food.id}>
+                <View style={styles.rowText}>
+                  <Text style={styles.rowName}>{food.name}</Text>
+                  <Text style={styles.rowMacros}>
+                    每100g · 碳水 {round(food.per100.carbs, 1)}g · 蛋白质 {round(food.per100.protein, 1)}g · 脂肪 {round(food.per100.fat, 1)}g · {round(food.per100.kcal)} kcal
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => store.toggleFavorite(food.name)}
+                  accessibilityLabel={favorited ? `取消收藏${food.name}` : `收藏${food.name}`}
+                >
+                  <Text style={favorited ? styles.starOn : styles.starOff}>{favorited ? "★" : "☆"}</Text>
+                </Pressable>
+                <Pressable style={styles.recordBtn} onPress={() => setRecordFood(asFood)} accessibilityLabel={`记录${food.name}`}>
+                  <Text style={styles.recordBtnText}>记录</Text>
+                </Pressable>
+                <Pressable style={styles.deleteBtn} onPress={() => setConfirmTarget({ id: food.id, name: food.name })} accessibilityLabel={`删除${food.name}`}>
+                  <Text style={styles.deleteBtnText}>删除</Text>
+                </Pressable>
               </View>
-              <Pressable style={styles.deleteBtn} onPress={() => setConfirmTarget({ id: food.id, name: food.name })} accessibilityLabel={`删除${food.name}`}>
-                <Text style={styles.deleteBtnText}>删除</Text>
-              </Pressable>
-            </View>
-          ))}
+            );
+          })}
         </View>
       )}
+
 
       {/* F0-07：跨平台删除确认（照抄 F0-06 清空确认 Modal 结构，Web/native 行为一致） */}
       <Modal visible={confirmTarget !== null} transparent animationType="fade" onRequestClose={() => setConfirmTarget(null)}>
@@ -126,7 +178,7 @@ export default function FoodsScreen() {
               <Pressable
                 style={[styles.modalBtn, styles.modalDiscard]}
                 onPress={() => {
-                  if (confirmTarget) removeCustomFood(confirmTarget.id);
+                  if (confirmTarget) store.removeCustomFood(confirmTarget.id);
                   setConfirmTarget(null);
                 }}
                 accessibilityRole="button"
@@ -137,6 +189,30 @@ export default function FoodsScreen() {
           </View>
         </View>
       </Modal>
+
+      <RecordToMealModal
+        visible={recordFood !== null}
+        foodName={recordFood?.name ?? ""}
+        selectedDate={store.selectedDate}
+        meals={meals}
+        onCancel={() => setRecordFood(null)}
+        onConfirm={(mealID) => {
+          if (!recordFood) return;
+          const safeMealID = effectiveMealIdFor(mealID, meals.map((item) => item.id));
+          const grams = gramsForFood(recordFood.name, store.defaultPortions, recordFood);
+          store.addFood(
+            {
+              id: recordFood.id,
+              name: recordFood.name,
+              category: recordFood.category,
+              per100: { carbs: recordFood.carbs, protein: recordFood.protein, fat: recordFood.fat, kcal: recordFood.kcal },
+            },
+            grams,
+            safeMealID,
+          );
+          setRecordFood(null);
+        }}
+      />
     </ScrollView>
   );
 }
@@ -144,6 +220,15 @@ export default function FoodsScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
+  dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  dateBannerHistory: { backgroundColor: colors.dangerBg, borderColor: colors.red },
+  dateBannerText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+  dateBannerTextHistory: { color: colors.red },
+  section: { gap: spacing.sm },
+  starOn: { fontSize: 18, color: colors.green, fontWeight: "700", paddingHorizontal: 4 },
+  starOff: { fontSize: 18, color: colors.muted, fontWeight: "700", paddingHorizontal: 4 },
+  recordBtn: { paddingHorizontal: 10, paddingVertical: 8 },
+  recordBtnText: { fontSize: 13, color: colors.green, fontWeight: "800" },
   heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   headingText: { gap: 4 },
   eyebrow: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.green, textTransform: "uppercase" },

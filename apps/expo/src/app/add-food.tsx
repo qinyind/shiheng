@@ -1,14 +1,48 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { effectiveMealIdFor, getRecommendation, resolveFoodId, round, scaleMacro, suggestedGramsFor, targetForMeal, todayString, type Food, type Macro } from "@diet/domain";
+import { effectiveMealIdFor, foodNameKey, getRecommendation, gramsForFood, isFavorite, resolveFoodId, round, scaleMacro, targetForMeal, todayString, type Food, type Macro, type RecentFood } from "@diet/domain";
 import { formatDate } from "../components/DayToolbar";
-import { availableFoods, dailyTarget, mealsFor, sumSaved, useMealStore } from "../store/mealStore";
+import { availableFoods, dailyTarget, favoriteFoods, mealsFor, recentsForMeal, sumSaved, useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
 type CustomDraft = { name: string; carbs: string; protein: string; fat: string; kcal: string };
 
 const CUSTOM_ID = "__custom__";
+
+type FoodChipProps = {
+  food: Food;
+  selected: boolean;
+  favorited: boolean;
+  caption?: string;
+  onSelect: () => void;
+  onToggleFavorite: () => void;
+};
+
+function FoodChip({ food, selected, favorited, caption, onSelect, onToggleFavorite }: FoodChipProps) {
+  const starColor = selected ? colors.white : favorited ? colors.green : colors.muted;
+  return (
+    <Pressable
+      style={[styles.chip, selected && styles.chipSelected]}
+      onPress={onSelect}
+      accessibilityLabel={food.name}
+    >
+      <View style={styles.chipHeader}>
+        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{food.name}</Text>
+        <Pressable
+          onPress={onToggleFavorite}
+          hitSlop={8}
+          accessibilityLabel={favorited ? `取消收藏${food.name}` : `收藏${food.name}`}
+        >
+          <Text style={[styles.chipStar, { color: starColor }]}>{favorited ? "★" : "☆"}</Text>
+        </Pressable>
+      </View>
+      <Text style={[styles.chipMacro, selected && styles.chipMacroSelected]}>
+        {caption ?? `${round(food.kcal)} kcal/100g`}
+      </Text>
+    </Pressable>
+  );
+}
 
 export default function AddFoodScreen() {
   const router = useRouter();
@@ -22,6 +56,7 @@ export default function AddFoodScreen() {
   const meals = mealsFor(store);
   const target = dailyTarget(store);
   const foods = availableFoods(store);
+  const starred = favoriteFoods(store);
 
   // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则净化到当前方案第一餐。
   // 深链 ?mealID=post 在 beforeDinner 方案下（无 post 餐）会回退早饭，杜绝展示早饭、写入 post 的幽灵条目。
@@ -31,6 +66,20 @@ export default function AddFoodScreen() {
   const meal = meals.find((item) => item.id === effectiveMealId) ?? meals[0];
   const mealTarget = targetForMeal(target, meal);
   const recommendation = getRecommendation(mealTarget, sumSaved(entries), meal);
+  const recents = recentsForMeal(store, effectiveMealId);
+
+  function foodFromRecent(recent: RecentFood): Food {
+    const match = foods.find((food) => foodNameKey(food.name) === recent.key);
+    if (match) return match;
+    return { id: `snapshot-${recent.key}`, name: recent.foodName, category: "我的食材", ...recent.per100 };
+  }
+
+  const recentFoods = recents.map(foodFromRecent);
+
+  function selectFood(food: Food) {
+    setSelectedId(food.id);
+    setGrams(String(gramsForFood(food.name, store.defaultPortions, food)));
+  }
 
   // F0-06：从历史天进入加餐模态也要明确日期，避免静默记到过去。
   const isToday = store.selectedDate === todayString();
@@ -73,7 +122,7 @@ export default function AddFoodScreen() {
     if (selectedId === CUSTOM_ID) {
       store.addFood({ id: "custom", name: custom.name || "自定义食物", category: "自定义", per100: customPer100() }, gramsValue, effectiveMealId);
     } else {
-      const food = resolveFoodId(foods, selectedId);
+      const food = resolveFoodId(foods, selectedId) ?? recentFoods.find((item) => item.id === selectedId);
       if (!food) return;
       store.addFood(
         { id: food.id, name: food.name, category: food.category, per100: { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal } },
@@ -85,7 +134,7 @@ export default function AddFoodScreen() {
   }
 
   // F0-07 营养预览：常显卡片，随所选食物与克数实时缩放。自定义模式不显示——宏量还在草稿输入中。
-  const previewFood = selectedId === CUSTOM_ID ? null : resolveFoodId(foods, selectedId);
+  const previewFood = selectedId === CUSTOM_ID ? null : (resolveFoodId(foods, selectedId) ?? recentFoods.find((item) => item.id === selectedId));
   const preview = previewFood
     ? scaleMacro({ carbs: previewFood.carbs, protein: previewFood.protein, fat: previewFood.fat, kcal: previewFood.kcal }, Math.max(0, Number(grams) || 0))
     : null;
@@ -107,31 +156,65 @@ export default function AddFoodScreen() {
         <Text style={styles.recArrow}>↗</Text>
       </Pressable>
 
+      {recentFoods.length > 0 && (
+        <View>
+          <Text style={styles.groupLabel}>最近</Text>
+          <View style={styles.chipWrap}>
+            {recentFoods.map((food, index) => (
+              <FoodChip
+                key={`recent-${food.id}`}
+                food={food}
+                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                favorited={isFavorite(food.name, store.favorites)}
+                caption={`${Math.round(recents[index].grams)}g`}
+                onSelect={() => {
+                  setSelectedId(food.id);
+                  setGrams(String(Math.max(1, Math.round(recents[index].grams))));
+                }}
+                onToggleFavorite={() => store.toggleFavorite(food.name)}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+
+      {starred.length > 0 && (
+        <View>
+          <Text style={styles.groupLabel}>收藏</Text>
+          <View style={styles.chipWrap}>
+            {starred.map((food) => (
+              <FoodChip
+                key={`fav-${food.id}`}
+                food={food}
+                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                favorited
+                onSelect={() => selectFood(food)}
+                onToggleFavorite={() => store.toggleFavorite(food.name)}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+
       <Text style={styles.groupLabel}>选择食物</Text>
       {categories.map(([category, items]) => (
         <View key={category}>
           <Text style={styles.categoryTitle}>{category}</Text>
           <View style={styles.chipWrap}>
-            {items.map((food) => {
-              const selected = selectedId !== CUSTOM_ID && selectedId === food.id;
-              return (
-                <Pressable
-                  key={food.id}
-                  style={[styles.chip, selected && styles.chipSelected]}
-                  onPress={() => {
-                    // F0-07：切换食物重置为合理份量（避免上次/推荐克数残留在新食物上）。
-                    setSelectedId(food.id);
-                    setGrams(String(suggestedGramsFor(food)));
-                  }}
-                >
-                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{food.name}</Text>
-                  <Text style={styles.chipMacro}>{round(food.kcal)} kcal/100g</Text>
-                </Pressable>
-              );
-            })}
+            {items.map((food) => (
+              <FoodChip
+                key={food.id}
+                food={food}
+                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                favorited={isFavorite(food.name, store.favorites)}
+                onSelect={() => selectFood(food)}
+                onToggleFavorite={() => store.toggleFavorite(food.name)}
+              />
+            ))}
           </View>
         </View>
       ))}
+
       <View style={styles.chipWrap}>
         <Pressable
           style={[styles.chip, selectedId === CUSTOM_ID && styles.chipSelected]}
@@ -221,9 +304,12 @@ const styles = StyleSheet.create({
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 },
   chip: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 12, paddingVertical: 8 },
   chipSelected: { backgroundColor: colors.green, borderColor: colors.green },
+  chipHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
   chipText: { fontSize: 14, fontWeight: "700", color: colors.ink },
   chipTextSelected: { color: colors.white },
+  chipStar: { fontSize: 14, fontWeight: "700" },
   chipMacro: { fontSize: 11, color: colors.muted, marginTop: 1 },
+  chipMacroSelected: { color: colors.heroTextSoft },
   customCard: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: spacing.md, gap: 10 },
   customField: { flexDirection: "row", alignItems: "center", gap: 10 },
   customLabel: { fontSize: 13, color: colors.muted, width: 90 },

@@ -31,6 +31,8 @@ export { keyForDate, shiftDate, todayString } from "./dates.ts";
 export { dayTypeOnDate } from "./dayType.ts";
 export { findCopySources } from "./copyMeal.ts";
 export type { CopySource, CopySourceKind, FindCopySourcesInput } from "./copyMeal.ts";
+export { gramsForFood, isFavorite, recentFoodsForMeal } from "./foodPrefs.ts";
+export type { RecentFood } from "./foodPrefs.ts";
 export {
   LEGACY_MEAL_ID_MAP,
   fromWebState,

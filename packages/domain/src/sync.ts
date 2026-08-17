@@ -32,6 +32,9 @@ export type SavedState = {
   // F1-01：首次设置完成态与每周训练频率。不进 Profile（资料页按 8 字段重建会抹掉）。
   setupCompleted: boolean;
   trainingDaysPerWeek: number | null;
+  // F1-03：收藏与常用克数。key = foodNameKey。false = 明确取消，禁止 delete（merge 会把远端 true 复活）。
+  favorites: Record<string, boolean>;
+  defaultPortions: Record<string, number>;
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -67,6 +70,9 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     // 任一端完成 ⇒ 完成：一侧跳过不能把另一侧已完成的设置打回示例。
     setupCompleted: resolveSetupCompleted(local) || resolveSetupCompleted(remote),
     trainingDaysPerWeek: local.trainingDaysPerWeek,
+    // 同 dayTargets：同 key 本地赢；`?? {}` 容忍旧 payload 缺字段。
+    favorites: { ...(remote.favorites ?? {}), ...(local.favorites ?? {}) },
+    defaultPortions: { ...(remote.defaultPortions ?? {}), ...(local.defaultPortions ?? {}) },
   };
 }
 
@@ -134,6 +140,19 @@ function dayTargetsEqual(a: Record<string, DayTargetSnapshot>, b: Record<string,
   });
 }
 
+function recordsEqual<T>(
+  a: Record<string, T> | undefined,
+  b: Record<string, T> | undefined,
+  eq: (x: T, y: T) => boolean,
+): boolean {
+  const aMap = a ?? {};
+  const bMap = b ?? {};
+  const aKeys = Object.keys(aMap);
+  const bKeys = Object.keys(bMap);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => Object.prototype.hasOwnProperty.call(bMap, key) && eq(aMap[key], bMap[key]));
+}
+
 export function isSameState(a: SavedState, b: SavedState): boolean {
   return (
     profilesEqual(a.profile, b.profile) &&
@@ -145,6 +164,8 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     sameStringSet(a.deletedEntryIDs, b.deletedEntryIDs) &&
     sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs) &&
     a.setupCompleted === b.setupCompleted &&
-    a.trainingDaysPerWeek === b.trainingDaysPerWeek
+    a.trainingDaysPerWeek === b.trainingDaysPerWeek &&
+    recordsEqual(a.favorites, b.favorites, (x, y) => x === y) &&
+    recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y)
   );
 }

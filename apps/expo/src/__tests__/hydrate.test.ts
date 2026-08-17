@@ -173,4 +173,13 @@ describe("hydrate", () => {
     expect(useMealStore.getState().hydrated).toBe(true);
     expect(useMealStore.getState().setupCompleted).toBe(false);
   });
+
+  test("旧 STATE_KEY 缺 favorites/portions → 空 map", async () => {
+    mockJsonStore.read.mockImplementation((key: string) =>
+      key === STATE_KEY ? Promise.resolve(nativeRaw) : Promise.resolve(null),
+    );
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().favorites).toEqual({});
+    expect(useMealStore.getState().defaultPortions).toEqual({});
+  });
 });

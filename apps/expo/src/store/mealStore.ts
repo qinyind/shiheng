@@ -9,7 +9,9 @@ import {
   findCopySources,
   foodNameKey,
   freezeDayTarget,
+  isFavorite,
   isSameState,
+  recentFoodsForMeal,
   maybeMigrateEntries,
   merge,
   normalizeImport,
@@ -29,6 +31,7 @@ import {
   type Macro,
   type MealPreset,
   type Profile,
+  type RecentFood,
   type SavedCustomFood,
   type SavedEntry,
   type SavedState,
@@ -112,6 +115,8 @@ function snapshotState(state: {
   deletedFoodIDs: string[];
   setupCompleted: boolean;
   trainingDaysPerWeek: number | null;
+  favorites: Record<string, boolean>;
+  defaultPortions: Record<string, number>;
 }): SavedState {
   return {
     profile: state.profile,
@@ -123,6 +128,8 @@ function snapshotState(state: {
     deletedFoodIDs: state.deletedFoodIDs,
     setupCompleted: state.setupCompleted,
     trainingDaysPerWeek: state.trainingDaysPerWeek,
+    favorites: state.favorites,
+    defaultPortions: state.defaultPortions,
   };
 }
 
@@ -136,6 +143,8 @@ type PersistedState = {
   deletedFoodIDs: string[];
   setupCompleted: boolean;
   trainingDaysPerWeek: number | null;
+  favorites: Record<string, boolean>;
+  defaultPortions: Record<string, number>;
 };
 
 export type MealStoreState = PersistedState & {
@@ -164,6 +173,7 @@ export type MealStoreState = PersistedState & {
   completeSetup: (input: { profile: Profile; trainingDaysPerWeek: number | null }) => void;
   skipSetup: () => void;
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
+  toggleFavorite: (name: string) => void;
   copyMealEntries: (mealID: string, drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>) => void;
   removeEntry: (id: string) => void;
   clearDay: () => void;
@@ -202,6 +212,26 @@ function persistErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "保存失败，请检查设备存储空间。";
 }
 
+// F1-03：记餐时记下正数克数。空名 / 0g 跳过；同值不拷贝。
+function withDefaultPortions(
+  current: Record<string, number>,
+  writes: ReadonlyArray<{ name: string; grams: number }>,
+): Record<string, number> {
+  let next = current;
+  let copied = false;
+  for (const write of writes) {
+    if (write.grams <= 0) continue;
+    const key = foodNameKey(write.name);
+    if (!key || next[key] === write.grams) continue;
+    if (!copied) {
+      next = { ...current };
+      copied = true;
+    }
+    next[key] = write.grams;
+  }
+  return next;
+}
+
 export const useMealStore = create<MealStoreState>((set, get, api) => {
   function applyState(state: SavedState) {
     const tombstonedEntries = new Set(state.deletedEntryIDs);
@@ -227,6 +257,9 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       deletedFoodIDs: state.deletedFoodIDs,
       setupCompleted: resolveSetupCompleted(state),
       trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
+      // 偏好比某天记录活得久，不要像 orphan dayTargets 那样按 entries 裁剪。
+      favorites: state.favorites ?? {},
+      defaultPortions: state.defaultPortions ?? {},
     });
   }
 
@@ -288,6 +321,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     deletedFoodIDs: [],
     setupCompleted: false,
     trainingDaysPerWeek: null,
+    favorites: {},
+    defaultPortions: {},
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
@@ -411,7 +446,15 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           ],
           // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
           dayTargets: freezeForDate(state, state.selectedDate),
+          defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: food.name, grams }]),
         };
+      }),
+
+    toggleFavorite: (name) =>
+      commit((state) => {
+        const key = foodNameKey(name);
+        if (!key) return {};
+        return { favorites: { ...state.favorites, [key]: state.favorites[key] !== true } };
       }),
 
     // F1-02：把预览草稿一次写入 selectedDate。新 uuid，不回读源 id，不回查目录。
@@ -433,6 +476,10 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             })),
           ],
           dayTargets: freezeForDate(state, state.selectedDate),
+          defaultPortions: withDefaultPortions(
+            state.defaultPortions,
+            additions.map((draft) => ({ name: draft.foodName, grams: draft.grams })),
+          ),
         };
       });
     },
@@ -554,6 +601,10 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           deletedFoodIDs,
           // 实际新增了成分才冻结（空成分估计不落餐、不冻结）。
           dayTargets: additions.length > 0 ? freezeForDate(state, state.selectedDate) : state.dayTargets,
+          defaultPortions: withDefaultPortions(
+            state.defaultPortions,
+            additions.map((entry) => ({ name: entry.foodName, grams: entry.grams })),
+          ),
         };
       }),
 
@@ -657,6 +708,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           deletedFoodIDs: [],
           setupCompleted: false,
           trainingDaysPerWeek: null,
+          favorites: {},
+          defaultPortions: {},
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),
@@ -708,6 +761,14 @@ export function availableFoods(state: MealStoreState) {
   const custom = state.customFoods.map((food) => ({ id: food.id, name: food.name, category: food.category, ...food.per100 }));
   const builtin = FOODS.filter((food) => !customNames.has(foodNameKey(food.name)));
   return [...custom, ...builtin];
+}
+
+export function recentsForMeal(state: MealStoreState, mealID: string): RecentFood[] {
+  return recentFoodsForMeal(state.entries, mealID);
+}
+
+export function favoriteFoods(state: MealStoreState) {
+  return availableFoods(state).filter((food) => isFavorite(food.name, state.favorites));
 }
 
 // profile 页标题永远显示当前方案（不显示冻结天的 label）；今日页用 activePlanLabel。

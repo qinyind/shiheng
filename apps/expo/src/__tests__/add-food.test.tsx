@@ -147,3 +147,63 @@ describe("AddFoodScreen F0-07 记录一致性", () => {
     expect(screen.getByText("营养预览")).toBeTruthy();
   });
 });
+
+describe("AddFoodScreen F1-03 最近收藏与份量", () => {
+  const RICE_PER100 = { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 };
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    resetStore();
+    mockPush.mockClear();
+    mockBack.mockClear();
+    mockParams.mealID = "lunch";
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+  });
+
+  test("午饭有 180g 米饭才出最近条，点 chip 填 180", async () => {
+    useMealStore.setState({
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 180, per100: RICE_PER100 }],
+    });
+    await render(<AddFoodScreen />);
+    expect(screen.getByText("最近")).toBeTruthy();
+    expect(screen.getByText("180g")).toBeTruthy();
+    await fireEvent.press(screen.getAllByLabelText("熟米饭")[0]);
+    expect(screen.getByLabelText("克数").props.value).toBe("180");
+  });
+
+  test("新店无最近，克数是推荐", async () => {
+    mockParams.mealID = "breakfast";
+    await render(<AddFoodScreen />);
+    expect(screen.queryByText("最近")).toBeNull();
+    expect(Number(screen.getByLabelText("克数").props.value)).toBeGreaterThan(0);
+  });
+
+  test("星标进出收藏条，点星不改克数", async () => {
+    await render(<AddFoodScreen />);
+    const before = screen.getByLabelText("克数").props.value;
+    await fireEvent.press(screen.getByLabelText("收藏熟米饭"));
+    expect(useMealStore.getState().favorites["米饭"]).toBe(true);
+    expect(screen.getByText("收藏")).toBeTruthy();
+    expect(screen.getAllByLabelText("取消收藏熟米饭").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("克数").props.value).toBe(before);
+    await fireEvent.press(screen.getAllByLabelText("取消收藏熟米饭")[0]);
+    expect(useMealStore.getState().favorites["米饭"]).toBe(false);
+    expect(screen.queryByText("收藏")).toBeNull();
+    expect(screen.getByLabelText("收藏熟米饭")).toBeTruthy();
+  });
+
+  test("chip 有食物名 a11y", async () => {
+    await render(<AddFoodScreen />);
+    expect(screen.getByLabelText("熟米饭")).toBeTruthy();
+  });
+
+  test("本餐推荐仍用推荐克数，不被默认份量覆盖", async () => {
+    useMealStore.setState({ defaultPortions: { 米饭: 180 } });
+    await render(<AddFoodScreen />);
+    const recGrams = screen.getByLabelText("克数").props.value;
+    await fireEvent.press(screen.getByText(/本餐推荐/));
+    expect(screen.getByLabelText("克数").props.value).toBe(recGrams);
+    expect(recGrams).not.toBe("180");
+  });
+});
+

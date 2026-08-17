@@ -885,3 +885,185 @@ describe("F1-02 复制餐次", () => {
     expect(copySourcesFor(useMealStore.getState(), "dinner")).toEqual([]);
   });
 });
+
+describe("F1-03 收藏与常用份量", () => {
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("内存初始：两个 map 都是空对象", () => {
+    expect(useMealStore.getState().favorites).toEqual({});
+    expect(useMealStore.getState().defaultPortions).toEqual({});
+  });
+
+  test("toggleFavorite 熟米饭 → 米饭 true，写盘含该 key", async () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().toggleFavorite("熟米饭");
+    expect(useMealStore.getState().favorites["米饭"]).toBe(true);
+    await flush();
+    const written = mockJsonStore.write.mock.calls.find((call) => call[0] === STATE_KEY)?.[1] as string;
+    expect(JSON.parse(written).favorites["米饭"]).toBe(true);
+  });
+
+  test("再 toggle 写成 false，key 仍在", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().toggleFavorite("熟米饭");
+    useMealStore.getState().toggleFavorite("熟米饭");
+    expect(useMealStore.getState().favorites["米饭"]).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(useMealStore.getState().favorites, "米饭")).toBe(true);
+  });
+
+  test("空名 no-op，persistState 保持 saved", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().toggleFavorite("   ");
+    expect(useMealStore.getState().favorites).toEqual({});
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("addFood 180g 写 defaultPortions.米饭", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().addFood(RICE, 180, "lunch");
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+    expect(useMealStore.getState().entries).toHaveLength(1);
+  });
+
+  test("再 addFood 180g 仍写第二条，份量不变", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().addFood(RICE, 180, "lunch");
+    useMealStore.getState().addFood(RICE, 180, "lunch");
+    expect(useMealStore.getState().entries).toHaveLength(2);
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+  });
+
+  test("addFood grams<=0 不写份量", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().addFood(RICE, 0, "lunch");
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBeUndefined();
+  });
+
+  test("copyMealEntries 两草稿写两个 key", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().copyMealEntries("lunch", [
+      { foodName: "熟米饭", grams: 180, per100: RICE.per100 },
+      { foodName: "熟鸡胸肉", grams: 150, per100: { carbs: 0, protein: 25, fat: 4, kcal: 136 } },
+    ]);
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+    expect(useMealStore.getState().defaultPortions["鸡胸肉"]).toBe(150);
+  });
+
+  test("addEstimate 有效成分写 key，0g/空名跳过", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().addEstimate(
+      {
+        name: "便当",
+        grams: 330,
+        carbs: 54,
+        protein: 42,
+        fat: 6.5,
+        kcal: 443,
+        confidence: "medium",
+        note: "",
+        ingredients: [
+          { name: "熟米饭", grams: 180, carbs: 54, protein: 4.7, fat: 0.5, kcal: 239 },
+          { name: "熟鸡胸肉", grams: 150, carbs: 0, protein: 37.5, fat: 6, kcal: 204 },
+          { name: "   ", grams: 50, carbs: 0, protein: 0, fat: 0, kcal: 0 },
+          { name: "油", grams: 0, carbs: 0, protein: 0, fat: 0, kcal: 0 },
+        ],
+      },
+      "lunch",
+      [false, false, false, false],
+    );
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+    expect(useMealStore.getState().defaultPortions["鸡胸肉"]).toBe(150);
+    expect(useMealStore.getState().defaultPortions["油"]).toBeUndefined();
+  });
+
+  test("AI 替换同名自定义，收藏 key 仍 true", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().toggleFavorite("熟米饭");
+    useMealStore.getState().addEstimate(
+      {
+        name: "便当",
+        grams: 180,
+        carbs: 54,
+        protein: 4.7,
+        fat: 0.5,
+        kcal: 239,
+        confidence: "high",
+        note: "",
+        ingredients: [{ name: "熟米饭", grams: 180, carbs: 54, protein: 4.7, fat: 0.5, kcal: 239 }],
+      },
+      "lunch",
+      [true],
+    );
+    expect(useMealStore.getState().favorites["米饭"]).toBe(true);
+    expect(useMealStore.getState().customFoods[0].id).toMatch(/^custom-/);
+  });
+
+  test("clearDay 保留收藏和份量", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: "2026-08-16" });
+    useMealStore.getState().toggleFavorite("熟米饭");
+    useMealStore.getState().addFood(RICE, 180, "lunch");
+    useMealStore.getState().clearDay();
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(useMealStore.getState().favorites["米饭"]).toBe(true);
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+  });
+
+  test("wipeAllData 清空两个 map", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      favorites: { 米饭: true },
+      defaultPortions: { 米饭: 180 },
+    });
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().favorites).toEqual({});
+    expect(useMealStore.getState().defaultPortions).toEqual({});
+  });
+
+  test("importState 旧备份无字段 → maps {}", () => {
+    useMealStore.setState({ hydrated: true, favorites: { 米饭: true }, defaultPortions: { 米饭: 180 } });
+    const result = useMealStore.getState().importState(
+      JSON.stringify({ profile: DEFAULT_PROFILE, entries: [] }),
+    );
+    expect(result).toEqual({ ok: true });
+    expect(useMealStore.getState().favorites).toEqual({});
+    expect(useMealStore.getState().defaultPortions).toEqual({});
+  });
+
+  test("importState 带收藏和份量 → 应用", () => {
+    useMealStore.setState({ hydrated: true });
+    const result = useMealStore.getState().importState(
+      JSON.stringify({
+        profile: DEFAULT_PROFILE,
+        entries: [],
+        favorites: { 米饭: true },
+        defaultPortions: { 米饭: 180 },
+      }),
+    );
+    expect(result).toEqual({ ok: true });
+    expect(useMealStore.getState().favorites["米饭"]).toBe(true);
+    expect(useMealStore.getState().defaultPortions["米饭"]).toBe(180);
+  });
+
+  test("exportJSON 含两个 map", () => {
+    useMealStore.setState({ hydrated: true, favorites: { 米饭: false }, defaultPortions: { 米饭: 180 } });
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.favorites).toEqual({ 米饭: false });
+    expect(parsed.defaultPortions).toEqual({ 米饭: 180 });
+  });
+
+  test("配对 synced + toggle → dirty", () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    useMealStore.getState().toggleFavorite("熟米饭");
+    expect(useMealStore.getState().syncState).toBe("dirty");
+  });
+});

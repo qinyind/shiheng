@@ -367,3 +367,55 @@ test("normalizeImport: missing setup fields → completed true; explicit false k
   assert.equal(skipped?.setupCompleted, false);
   assert.equal(skipped?.trainingDaysPerWeek, 0);
 });
+
+// ---- F1-03：favorites / defaultPortions 缺省 {}，不 grandfather ----
+
+test("normalizeStoredState: missing favorites/portions → {}", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.deepEqual(parsed?.state.favorites, {});
+  assert.deepEqual(parsed?.state.defaultPortions, {});
+});
+
+test("normalizeStoredState: explicit favorites/portions kept", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    favorites: { 米饭: true },
+    defaultPortions: { 米饭: 180 },
+  });
+  assert.deepEqual(parsed?.state.favorites, { 米饭: true });
+  assert.deepEqual(parsed?.state.defaultPortions, { 米饭: 180 });
+});
+
+test("fromWebState: old web backup has empty favorites/portions", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.deepEqual(state.favorites, {});
+  assert.deepEqual(state.defaultPortions, {});
+});
+
+test("normalizeImport: missing prefs → {}; explicit kept; old native backup still imports", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.ok(missing);
+  assert.deepEqual(missing.favorites, {});
+  assert.deepEqual(missing.defaultPortions, {});
+
+  const explicit = normalizeImport({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    favorites: { 米饭: true },
+    defaultPortions: { 米饭: 180 },
+  });
+  assert.deepEqual(explicit?.favorites, { 米饭: true });
+  assert.deepEqual(explicit?.defaultPortions, { 米饭: 180 });
+});

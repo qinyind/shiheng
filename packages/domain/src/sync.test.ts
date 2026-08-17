@@ -26,6 +26,8 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   // 存量夹具默认已完成：缺字段的已有 SavedState 视为 grandfather。
   setupCompleted: true,
   trainingDaysPerWeek: null,
+  favorites: {},
+  defaultPortions: {},
   ...overrides,
 });
 
@@ -213,4 +215,61 @@ test("isSameState returns false when only setupCompleted differs", () => {
 
 test("isSameState returns false when only trainingDaysPerWeek differs", () => {
   assert.equal(isSameState(state({ trainingDaysPerWeek: 4 }), state({ trainingDaysPerWeek: null })), false);
+});
+
+// ---- F1-03：favorites / defaultPortions merge 与 isSameState ----
+
+test("merge unions favorites and portions, local wins on key conflict", () => {
+  const local = state({ favorites: { 米饭: false, 西兰花: true }, defaultPortions: { 米饭: 180 } });
+  const remote = state({
+    favorites: { 米饭: true, 鸡胸肉: true },
+    defaultPortions: { 米饭: 100, 鸡胸肉: 150 },
+  });
+  const merged = merge(local, remote);
+  assert.equal(merged.favorites["米饭"], false);
+  assert.equal(merged.favorites["西兰花"], true);
+  assert.equal(merged.favorites["鸡胸肉"], true);
+  assert.equal(merged.defaultPortions["米饭"], 180);
+  assert.equal(merged.defaultPortions["鸡胸肉"], 150);
+});
+
+test("merge tolerates missing favorites/portions on either side", () => {
+  const withMaps = state({ favorites: { 米饭: true }, defaultPortions: { 米饭: 180 } });
+  const missing = state();
+  delete (missing as { favorites?: Record<string, boolean> }).favorites;
+  delete (missing as { defaultPortions?: Record<string, number> }).defaultPortions;
+  assert.equal(merge(missing, withMaps).favorites["米饭"], true);
+  assert.equal(merge(missing, withMaps).defaultPortions["米饭"], 180);
+  assert.equal(merge(withMaps, missing).favorites["米饭"], true);
+  assert.equal(merge(withMaps, missing).defaultPortions["米饭"], 180);
+});
+
+test("merge: local missing key + remote true → true", () => {
+  const local = state({ favorites: {} });
+  const remote = state({ favorites: { 米饭: true } });
+  assert.equal(merge(local, remote).favorites["米饭"], true);
+});
+
+test("isSameState returns false when only favorites differ", () => {
+  assert.equal(isSameState(state({ favorites: { 米饭: true } }), state()), false);
+});
+
+test("isSameState returns false when only defaultPortions differ", () => {
+  assert.equal(isSameState(state({ defaultPortions: { 米饭: 180 } }), state()), false);
+});
+
+test("isSameState treats {米饭:false} as different from {}", () => {
+  assert.equal(isSameState(state({ favorites: { 米饭: false } }), state({ favorites: {} })), false);
+});
+
+test("isSameState treats both sides missing favorites/portions as equal", () => {
+  const a = { ...state(), favorites: undefined as unknown as Record<string, boolean>, defaultPortions: undefined as unknown as Record<string, number> };
+  const b = { ...state(), favorites: undefined as unknown as Record<string, boolean>, defaultPortions: undefined as unknown as Record<string, number> };
+  assert.equal(isSameState(a, b), true);
+});
+
+test("isSameState treats same maps with different key order as equal", () => {
+  const a = state({ favorites: { 米饭: true, 西兰花: false }, defaultPortions: { 米饭: 180, 西兰花: 150 } });
+  const b = state({ favorites: { 西兰花: false, 米饭: true }, defaultPortions: { 西兰花: 150, 米饭: 180 } });
+  assert.equal(isSameState(a, b), true);
 });

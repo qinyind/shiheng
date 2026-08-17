@@ -149,6 +149,8 @@ export function fromWebState(webState: WebState): SavedState {
     deletedFoodIDs: [],
     setupCompleted: resolveSetupCompleted(webState),
     trainingDaysPerWeek: resolveTrainingDaysPerWeek(webState),
+    favorites: {},
+    defaultPortions: {},
   };
 }
 
@@ -163,6 +165,8 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       dayTargets: record.dayTargets ?? {},
       setupCompleted: resolveSetupCompleted(record),
       trainingDaysPerWeek: resolveTrainingDaysPerWeek(record),
+      favorites: record.favorites ?? {},
+      defaultPortions: record.defaultPortions ?? {},
     } as unknown as SavedState;
     return { kind: "native", state };
   }
@@ -190,5 +194,7 @@ export function normalizeImport(raw: unknown): SavedState | null {
     deletedFoodIDs: state.deletedFoodIDs ?? [],
     setupCompleted: resolveSetupCompleted(state),
     trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
+    favorites: state.favorites ?? {},
+    defaultPortions: state.defaultPortions ?? {},
   };
 }
