@@ -9,9 +9,14 @@ appId: com.shiheng.app
 - launchApp:
     stopApp: true
 
+# F1-01：全新安装会弹出首次设置。冒烟验主路径，先跳过示例。
+- tapOn:
+    text: "先看看示例方案"
+    optional: true
+
 # 首页渲染（顶部区域，首屏可见）
 - assertVisible: "食衡"
-- assertVisible: "力训日 · 减脂配额"
+- assertVisible: ".*力训日 · 减脂配额"
 
 # 加餐：餐次卡片在折叠线以下 → 滚动定位后再小幅上滑，把按钮从底部 tab 边缘带离。
 # 不能用整屏 scroll：同一手势在 iOS 会一次滚过头（见 2026-08-08 ios-e2e），把按钮
@@ -46,9 +51,9 @@ appId: com.shiheng.app
       text: "休息日"
     direction: UP
 - tapOn: "休息日"
-- assertVisible: "休息日 · 减脂配额"
+- assertVisible: ".*休息日 · 减脂配额"
 - tapOn: "力训日"
-- assertVisible: "力训日 · 减脂配额"
+- assertVisible: ".*力训日 · 减脂配额"
 
 # 历史页渲染（底部 tab 常驻；iOS tab 的 accessibilityText 带 ", tab, N of 4" 后缀）
 - tapOn: "历史.*"

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { waitForHome } from './helpers'
 
 // ============================================================================
 // 我的页（profile）草稿表单 Web E2E：输入暂存、行内校验、保存落盘、离开守卫。
@@ -43,7 +44,7 @@ async function seedState(page: Page) {
 
 async function gotoProfile(page: Page) {
   await page.goto('/')
-  await expect(page.getByText('食衡').first()).toBeVisible()
+  await waitForHome(page)
   await page.getByRole('tab', { name: '我的' }).click()
   await expect(page.getByLabel('体重')).toBeVisible()
 }

@@ -1,9 +1,9 @@
 import { useCallback, useState } from "react";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { round, targetForMeal, todayString } from "@diet/domain";
+import { examplePlanLabel, round, targetForMeal, todayString } from "@diet/domain";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
@@ -64,7 +64,7 @@ export default function TodayScreen() {
   const unmatched = store.entries.filter((entry) => entry.dateKey === store.selectedDate && !mealIDSet.has(entry.mealID));
   const calc = calcFor(store);
   // F0-05：今日标题用冻结天的方案 label（activePlanLabel），未冻结天回退当前方案。
-  const label = activePlanLabel(store);
+  const label = store.setupCompleted ? activePlanLabel(store) : examplePlanLabel(activePlanLabel(store));
   const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
   const status = syncStatus(store);
@@ -99,11 +99,11 @@ export default function TodayScreen() {
           <View style={styles.quick}>
             <View style={styles.quickCell}>
               <Text style={styles.quickValue}>{round(target.kcal)}</Text>
-              <Text style={styles.quickLabel}>今日目标 kcal</Text>
+              <Text style={styles.quickLabel}>{store.setupCompleted ? "今日目标 kcal" : "今日目标 kcal · 示例"}</Text>
             </View>
             <View style={styles.quickCell}>
               <Text style={styles.quickValue}>{round(target.protein)}</Text>
-              <Text style={styles.quickLabel}>蛋白质 g</Text>
+              <Text style={styles.quickLabel}>{store.setupCompleted ? "蛋白质 g" : "蛋白质 g · 示例"}</Text>
             </View>
           </View>
         </View>
@@ -113,6 +113,17 @@ export default function TodayScreen() {
           <View style={styles.banner}>
             <Text style={styles.bannerText}>正在查看 {formatDate(store.selectedDate).split(" ")[0]} 的历史 · 添加会记录到这一天</Text>
           </View>
+        )}
+
+        {!store.setupCompleted && (
+          <Pressable
+            style={styles.banner}
+            onPress={() => router.push("/setup" as Href)}
+            accessibilityRole="button"
+            accessibilityLabel="示例方案 · 点此用真实资料计算目标"
+          >
+            <Text style={styles.bannerText}>示例方案 · 点此用真实资料计算目标</Text>
+          </Pressable>
         )}
 
         <DayToolbar
@@ -130,6 +141,7 @@ export default function TodayScreen() {
           goal={store.profile.goal}
           consumed={consumed}
           target={target}
+          example={!store.setupCompleted}
           footer={
             <Pressable style={styles.aiBtn} onPress={() => router.push("/ai-analyze")}>
               <Text style={styles.aiBtnText}>AI 识餐 ✦</Text>

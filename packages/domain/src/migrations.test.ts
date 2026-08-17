@@ -313,3 +313,57 @@ test("normalizeImport converts a web-shaped payload with defaults", () => {
   assert.deepEqual(parsed.deletedEntryIDs, []);
   assert.deepEqual(parsed.dayTargets, {});
 });
+
+// ---- F1-01：setupCompleted / trainingDaysPerWeek 迁移 ----
+
+test("normalizeStoredState: missing setupCompleted on native payload → true (grandfather)", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.equal(parsed?.state.setupCompleted, true);
+  assert.equal(parsed?.state.trainingDaysPerWeek, null);
+});
+
+test("normalizeStoredState: explicit false and frequency kept; illegal frequency → null", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    setupCompleted: false,
+    trainingDaysPerWeek: 4,
+  });
+  assert.equal(parsed?.state.setupCompleted, false);
+  assert.equal(parsed?.state.trainingDaysPerWeek, 4);
+
+  const bad = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    setupCompleted: true,
+    trainingDaysPerWeek: 8,
+  });
+  assert.equal(bad?.state.trainingDaysPerWeek, null);
+});
+
+test("fromWebState: missing setup fields → completed true, frequency null", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.equal(state.setupCompleted, true);
+  assert.equal(state.trainingDaysPerWeek, null);
+});
+
+test("normalizeImport: missing setup fields → completed true; explicit false kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.equal(missing?.setupCompleted, true);
+  assert.equal(missing?.trainingDaysPerWeek, null);
+
+  const skipped = normalizeImport({ profile: DEFAULT_PROFILE, entries: [], setupCompleted: false, trainingDaysPerWeek: 0 });
+  assert.equal(skipped?.setupCompleted, false);
+  assert.equal(skipped?.trainingDaysPerWeek, 0);
+});

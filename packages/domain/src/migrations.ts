@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
+import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
 import type { DayLog, DayMeta, DayType, Food, Profile, Timing } from "./types.ts";
 
@@ -137,7 +138,18 @@ export function fromWebState(webState: WebState): SavedState {
     per100: { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal },
   }));
   // dayTargets 置空：Web 遗留 metas 的 target/planLabel/weight 快照字段继续剥离（F0-05 前数据按当前方案重算）。
-  return { profile, entries, customFoods, dayTypes, dayTargets: {}, deletedEntryIDs: [], deletedFoodIDs: [] };
+  // 旧 Web 形状无 setup 字段 → grandfather 为已完成。
+  return {
+    profile,
+    entries,
+    customFoods,
+    dayTypes,
+    dayTargets: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    setupCompleted: resolveSetupCompleted(webState),
+    trainingDaysPerWeek: resolveTrainingDaysPerWeek(webState),
+  };
 }
 
 // 识别存储里的旧 Web 形状还是 native canonical 形状。
@@ -146,7 +158,12 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
   const record = raw as Record<string, unknown>;
   if (Array.isArray(record.entries) && record.profile) {
     // 旧 native payload 无 dayTargets 字段，补 `{}` 再返回（避免后续读取点空指针）。
-    const state = { ...record, dayTargets: record.dayTargets ?? {} } as unknown as SavedState;
+    const state = {
+      ...record,
+      dayTargets: record.dayTargets ?? {},
+      setupCompleted: resolveSetupCompleted(record),
+      trainingDaysPerWeek: resolveTrainingDaysPerWeek(record),
+    } as unknown as SavedState;
     return { kind: "native", state };
   }
   if (record.profile && record.logs) {
@@ -171,5 +188,7 @@ export function normalizeImport(raw: unknown): SavedState | null {
     dayTargets: state.dayTargets ?? {},
     deletedEntryIDs: state.deletedEntryIDs ?? [],
     deletedFoodIDs: state.deletedFoodIDs ?? [],
+    setupCompleted: resolveSetupCompleted(state),
+    trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
   };
 }

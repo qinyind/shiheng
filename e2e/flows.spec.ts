@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { targetsFor } from '@diet/domain'
+import { waitForHome } from './helpers'
 
 // ============================================================================
 // 食衡 Web 关键流程 E2E（跑在真实静态产物 apps/expo/dist，经 webServer 托管）
@@ -49,7 +50,7 @@ async function seedState(page: Page, state: unknown) {
 
 async function gotoHome(page: Page) {
   await page.goto('/')
-  await expect(page.getByText('食衡').first()).toBeVisible()
+  await waitForHome(page)
 }
 
 // 走完整 UI 加餐流程：在「午饭」添加 100g 熟米饭。
@@ -187,9 +188,9 @@ test('数据持久化：加餐后 reload 条目仍在（localStorage）', async 
   const stored = await page.evaluate((key) => localStorage.getItem(key), STATE_KEY)
   expect(stored).toContain('熟米饭')
 
-  // reload 后条目仍在
+  // reload 后条目仍在（未完成设置会再弹一次，先跳过）
   await page.reload()
-  await expect(page.getByText('食衡').first()).toBeVisible()
+  await waitForHome(page)
   await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('100g', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('133', { exact: true }).first()).toBeVisible()

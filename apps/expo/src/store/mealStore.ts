@@ -12,7 +12,10 @@ import {
   merge,
   normalizeImport,
   normalizeStoredState,
+  normalizeTrainingDaysPerWeek,
   planLabelFor,
+  resolveSetupCompleted,
+  resolveTrainingDaysPerWeek,
   targetsFor,
   todayString,
   trainingMeals,
@@ -104,6 +107,8 @@ function snapshotState(state: {
   dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
+  setupCompleted: boolean;
+  trainingDaysPerWeek: number | null;
 }): SavedState {
   return {
     profile: state.profile,
@@ -113,6 +118,8 @@ function snapshotState(state: {
     dayTargets: state.dayTargets,
     deletedEntryIDs: state.deletedEntryIDs,
     deletedFoodIDs: state.deletedFoodIDs,
+    setupCompleted: state.setupCompleted,
+    trainingDaysPerWeek: state.trainingDaysPerWeek,
   };
 }
 
@@ -124,6 +131,8 @@ type PersistedState = {
   dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
+  setupCompleted: boolean;
+  trainingDaysPerWeek: number | null;
 };
 
 export type MealStoreState = PersistedState & {
@@ -149,6 +158,8 @@ export type MealStoreState = PersistedState & {
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
   setProfile: (profile: Profile) => void;
+  completeSetup: (input: { profile: Profile; trainingDaysPerWeek: number | null }) => void;
+  skipSetup: () => void;
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
   removeEntry: (id: string) => void;
   clearDay: () => void;
@@ -210,6 +221,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       dayTargets,
       deletedEntryIDs: state.deletedEntryIDs,
       deletedFoodIDs: state.deletedFoodIDs,
+      setupCompleted: resolveSetupCompleted(state),
+      trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
     });
   }
 
@@ -269,6 +282,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     dayTargets: {},
     deletedEntryIDs: [],
     deletedFoodIDs: [],
+    setupCompleted: false,
+    trainingDaysPerWeek: null,
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
@@ -366,8 +381,19 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     // 整份 profile 一次提交（F0-03 草稿保存用），避免 6 个字段各触发一次 commit。
     // commit 的语义 no-op 检测保证「保存内容与当前相同」不标 dirty。
+    // 我的页保存视为提交真实资料：未完成时一并标完成。
     setProfile: (profile) =>
-      commit((state) => ({ profile })),
+      commit(() => ({ profile, setupCompleted: true })),
+
+    completeSetup: ({ profile, trainingDaysPerWeek }) =>
+      commit(() => ({
+        profile,
+        trainingDaysPerWeek: normalizeTrainingDaysPerWeek(trainingDaysPerWeek),
+        setupCompleted: true,
+      })),
+
+    // 跳过 = 关模态，不写盘、不改资料；已完成也不回退。
+    skipSetup: () => undefined,
 
     addFood: (food, grams, mealID) =>
       commit((state) => {
@@ -602,6 +628,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           dayTargets: {},
           deletedEntryIDs: [],
           deletedFoodIDs: [],
+          setupCompleted: false,
+          trainingDaysPerWeek: null,
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),

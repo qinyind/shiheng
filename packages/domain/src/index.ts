@@ -44,5 +44,6 @@ export {
 export type { WebState } from "./migrations.ts";
 export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
+export { examplePlanLabel, normalizeTrainingDaysPerWeek, resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

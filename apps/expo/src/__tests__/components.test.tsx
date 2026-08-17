@@ -67,6 +67,11 @@ describe("SummaryCard", () => {
     await render(<SummaryCard dayType="rest" goal="gain" consumed={consumed} target={macro} />);
     expect(screen.getByText("休息日 · 增肌配额")).toBeTruthy();
   });
+
+  test("example 前缀示例标题", async () => {
+    await render(<SummaryCard dayType="training" goal="cut" consumed={consumed} target={macro} example />);
+    expect(screen.getByText("示例 · 力训日 · 减脂配额")).toBeTruthy();
+  });
 });
 
 describe("MealCard", () => {

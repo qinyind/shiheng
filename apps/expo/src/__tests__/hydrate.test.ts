@@ -158,4 +158,19 @@ describe("hydrate", () => {
     await flush();
     expect(mockJsonStore.write).toHaveBeenCalledWith(STATE_KEY, expect.stringContaining("熟米饭"));
   });
+
+  test("旧 STATE_KEY 缺 setupCompleted → grandfather 为已完成", async () => {
+    mockJsonStore.read.mockImplementation((key: string) =>
+      key === STATE_KEY ? Promise.resolve(nativeRaw) : Promise.resolve(null),
+    );
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().setupCompleted).toBe(true);
+    expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+  });
+
+  test("无 STATE_KEY 的全新设备保持未完成", async () => {
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().hydrated).toBe(true);
+    expect(useMealStore.getState().setupCompleted).toBe(false);
+  });
 });

@@ -23,6 +23,9 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   dayTargets: {},
   deletedEntryIDs: [],
   deletedFoodIDs: [],
+  // 存量夹具默认已完成：缺字段的已有 SavedState 视为 grandfather。
+  setupCompleted: true,
+  trainingDaysPerWeek: null,
   ...overrides,
 });
 
@@ -181,4 +184,33 @@ test("F0-06 已知局限：远端 tombstone 并集会再次删除本地撤销的
   const merged = merge(local, remote);
   assert.equal(merged.entries.some((e) => e.id === "e1"), false);
   assert.deepEqual(merged.deletedEntryIDs, ["e1"]);
+});
+
+// ---- F1-01：setupCompleted OR、trainingDaysPerWeek 本地赢、isSameState ----
+
+test("merge setupCompleted is OR: either device complete ⇒ complete", () => {
+  assert.equal(merge(state({ setupCompleted: true }), state({ setupCompleted: false })).setupCompleted, true);
+  assert.equal(merge(state({ setupCompleted: false }), state({ setupCompleted: true })).setupCompleted, true);
+  assert.equal(merge(state({ setupCompleted: false }), state({ setupCompleted: false })).setupCompleted, false);
+});
+
+test("merge treats remote missing setupCompleted as grandfather complete", () => {
+  const local = state({ setupCompleted: false });
+  const remote = state();
+  delete (remote as { setupCompleted?: boolean }).setupCompleted;
+  assert.equal(merge(local, remote).setupCompleted, true);
+});
+
+test("merge trainingDaysPerWeek keeps local", () => {
+  const local = state({ trainingDaysPerWeek: 4 });
+  const remote = state({ trainingDaysPerWeek: 6 });
+  assert.equal(merge(local, remote).trainingDaysPerWeek, 4);
+});
+
+test("isSameState returns false when only setupCompleted differs", () => {
+  assert.equal(isSameState(state({ setupCompleted: true }), state({ setupCompleted: false })), false);
+});
+
+test("isSameState returns false when only trainingDaysPerWeek differs", () => {
+  assert.equal(isSameState(state({ trainingDaysPerWeek: 4 }), state({ trainingDaysPerWeek: null })), false);
 });

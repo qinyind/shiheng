@@ -692,3 +692,61 @@ describe("F0-08 数据权利：导出 / 导入 / 清空", () => {
     expect(useMealStore.getState().serverURL).toBe("");
   });
 });
+
+describe("F1-01 首次设置", () => {
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("内存初始：未完成、频率为空", () => {
+    expect(useMealStore.getState().setupCompleted).toBe(false);
+    expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+  });
+
+  test("completeSetup 写入资料、频率并标完成", () => {
+    useMealStore.setState({ hydrated: true });
+    const next = { ...DEFAULT_PROFILE, weight: 80, goal: "gain" as const };
+    useMealStore.getState().completeSetup({ profile: next, trainingDaysPerWeek: 4 });
+    const state = useMealStore.getState();
+    expect(state.setupCompleted).toBe(true);
+    expect(state.trainingDaysPerWeek).toBe(4);
+    expect(state.profile.weight).toBe(80);
+    expect(state.profile.goal).toBe("gain");
+  });
+
+  test("completeSetup 非法频率归一为 null", () => {
+    useMealStore.setState({ hydrated: true });
+    useMealStore.getState().completeSetup({ profile: DEFAULT_PROFILE, trainingDaysPerWeek: 8 });
+    expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+    expect(useMealStore.getState().setupCompleted).toBe(true);
+  });
+
+  test("setProfile 在未完成时一并标完成", () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: false });
+    useMealStore.getState().setProfile({ ...DEFAULT_PROFILE, weight: 70 });
+    expect(useMealStore.getState().setupCompleted).toBe(true);
+    expect(useMealStore.getState().profile.weight).toBe(70);
+  });
+
+  test("skipSetup 保持未完成且不改资料", () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: false, profile: DEFAULT_PROFILE });
+    useMealStore.getState().skipSetup();
+    expect(useMealStore.getState().setupCompleted).toBe(false);
+    expect(useMealStore.getState().profile).toEqual(DEFAULT_PROFILE);
+  });
+
+  test("wipeAllData 把完成态打回未完成", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: true, trainingDaysPerWeek: 5 });
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().setupCompleted).toBe(false);
+    expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+  });
+});

@@ -152,3 +152,31 @@ describe("F0-07 方案切换后不可见条目可见可删", () => {
     expect(screen.queryByText("未匹配餐次的记录")).toBeNull();
   });
 });
+
+describe("F1-01 今日页示例标记", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("未完成设置时显示示例横幅与方案前缀", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: false, selectedDate: "2026-08-16", baselineToday: "2026-08-16" });
+    await renderTodayScreen();
+    expect(screen.getByLabelText("示例方案 · 点此用真实资料计算目标")).toBeTruthy();
+    expect(screen.getByText("示例方案 · 5 减脂 · 晚饭前训练")).toBeTruthy();
+    expect(screen.getByText("示例 · 力训日 · 减脂配额")).toBeTruthy();
+  });
+
+  test("完成后示例标记消失", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: true, selectedDate: "2026-08-16", baselineToday: "2026-08-16" });
+    await renderTodayScreen();
+    expect(screen.queryByLabelText("示例方案 · 点此用真实资料计算目标")).toBeNull();
+    expect(screen.getByText("力训日 · 减脂配额")).toBeTruthy();
+  });
+});

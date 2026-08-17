@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { waitForHome } from './helpers'
 
 // ============================================================================
 // server-setup 配对/同步 + AI 识餐 两条核心功能流的 Web E2E。
@@ -141,7 +142,7 @@ async function stubServer(page: Page, opts: StubOptions) {
 
 async function gotoHome(page: Page) {
   await page.goto('/')
-  await expect(page.getByText('食衡').first()).toBeVisible()
+  await waitForHome(page)
 }
 
 // 可控 promise：测试手动 resolve 来放行被挂起的请求（模拟慢网同步在途）。

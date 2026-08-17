@@ -1,3 +1,4 @@
+import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
 
 // 与 SwiftUI FoodEntry 对应的 canonical 条目（dateKey + mealID + per100）。
@@ -28,6 +29,9 @@ export type SavedState = {
   dayTargets: Record<string, DayTargetSnapshot>;
   deletedEntryIDs: string[];
   deletedFoodIDs: string[];
+  // F1-01：首次设置完成态与每周训练频率。不进 Profile（资料页按 8 字段重建会抹掉）。
+  setupCompleted: boolean;
+  trainingDaysPerWeek: number | null;
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -60,6 +64,9 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     dayTargets: { ...(remote.dayTargets ?? {}), ...(local.dayTargets ?? {}) },
     deletedEntryIDs: [...entryTombstones],
     deletedFoodIDs: [...foodTombstones],
+    // 任一端完成 ⇒ 完成：一侧跳过不能把另一侧已完成的设置打回示例。
+    setupCompleted: resolveSetupCompleted(local) || resolveSetupCompleted(remote),
+    trainingDaysPerWeek: local.trainingDaysPerWeek,
   };
 }
 
@@ -136,6 +143,8 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     Object.entries(a.dayTypes).every(([key, value]) => b.dayTypes[key] === value) &&
     dayTargetsEqual(a.dayTargets, b.dayTargets) &&
     sameStringSet(a.deletedEntryIDs, b.deletedEntryIDs) &&
-    sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs)
+    sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs) &&
+    a.setupCompleted === b.setupCompleted &&
+    a.trainingDaysPerWeek === b.trainingDaysPerWeek
   );
 }
