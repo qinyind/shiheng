@@ -52,8 +52,8 @@ test('完成设置后示例消失，记第一餐余量变化', async ({ page }) 
 
   await expect(page.getByText('本餐推荐：').first()).toBeVisible()
   await page.getByText('熟米饭', { exact: true }).click()
-  await page.getByLabel('克数').fill('100')
-  await page.getByText('添加', { exact: true }).click()
+  await page.getByLabel('熟米饭克数').fill('100')
+  await page.getByRole('button', { name: /添加 1 项/ }).click()
 
   await expect(page.getByText('食衡').first()).toBeVisible()
   await expect(page.getByLabel('示例方案 · 点此用真实资料计算目标')).toHaveCount(0)

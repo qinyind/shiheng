@@ -11,12 +11,13 @@ type Props = {
   dayType: DayType;
   onAddFood: (mealID: string) => void;
   onRemove: (entryID: string) => void;
+  onEdit?: (entryID: string) => void;
   onCopy?: (mealID: string) => void;
   onTemplates?: (mealID: string) => void;
 };
 
 // 逐餐卡片：指南摘要 + 已记录食物 + 本餐目标余量 + 下一口建议（对应 Web 版 MealCard）。
-export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onCopy, onTemplates }: Props) {
+export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onEdit, onCopy, onTemplates }: Props) {
   const guide = guideForMeal(meal, goal, dayType);
   const total = sumSaved(entries);
   const recommendation = getRecommendation(target, total, meal);
@@ -50,8 +51,8 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
         <View style={styles.entries}>
           {entries.map((entry) => {
             const macro = macroForSaved(entry);
-            return (
-              <View style={styles.entry} key={entry.id}>
+            const body = (
+              <>
                 <View style={styles.entryLeft}>
                   <Text style={styles.entryName}>{entry.foodName}</Text>
                   <Text style={styles.entryGrams}>{round(entry.grams)}g</Text>
@@ -59,6 +60,17 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
                 <Text style={styles.entryMacro}>
                   {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}
                 </Text>
+              </>
+            );
+            return (
+              <View style={styles.entry} key={entry.id}>
+                {onEdit ? (
+                  <Pressable style={styles.entryBody} onPress={() => onEdit(entry.id)} accessibilityLabel={`编辑${entry.foodName}`}>
+                    {body}
+                  </Pressable>
+                ) : (
+                  <View style={styles.entryBody}>{body}</View>
+                )}
                 <Pressable onPress={() => onRemove(entry.id)} accessibilityLabel={`删除${entry.foodName}`}>
                   <Text style={styles.entryRemove}>×</Text>
                 </Pressable>
@@ -103,6 +115,7 @@ const styles = StyleSheet.create({
   guide: { fontSize: font.small, lineHeight: 20, color: colors.ink },
   entries: { gap: 8 },
   entry: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.field, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  entryBody: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   entryLeft: { flex: 1, gap: 1 },
   entryName: { fontSize: 14, fontWeight: "600", color: colors.ink },
   entryGrams: { fontSize: 11, color: colors.muted },

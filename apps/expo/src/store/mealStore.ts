@@ -183,6 +183,7 @@ export type MealStoreState = PersistedState & {
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
   toggleFavorite: (name: string) => void;
   copyMealEntries: (mealID: string, drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>) => void;
+  updateEntry: (id: string, patch: { foodName?: string; grams?: number; mealID?: string; per100?: Macro }) => void;
   saveMealTemplate: (mealID: string, name: string, dayType: DayType) => void;
   updateMealTemplate: (id: string, name: string, dayType: DayType) => void;
   removeMealTemplate: (id: string) => void;
@@ -508,6 +509,38 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         return {
           templates: state.templates.filter((template) => template.id !== id),
           deletedTemplateIDs: [...state.deletedTemplateIDs, id],
+        };
+      }),
+
+    // F1-05：同 id 不可变替换。换食物必须成对带 foodName+per100；不改 dateKey、不冻、不写 tombstone。
+    updateEntry: (id, patch) =>
+      commit((state) => {
+        const current = state.entries.find((entry) => entry.id === id);
+        if (!current) return {};
+        const hasFoodName = patch.foodName !== undefined;
+        const hasPer100 = patch.per100 !== undefined;
+        if (hasFoodName !== hasPer100) return {};
+        const nextName = hasFoodName ? (patch.foodName ?? "").trim() : current.foodName;
+        if (!nextName) return {};
+        if (patch.grams !== undefined && !(patch.grams > 0)) return {};
+        const grams = patch.grams ?? current.grams;
+        if (!(grams > 0)) return {};
+        const mealID =
+          patch.mealID !== undefined
+            ? effectiveMealIdFor(patch.mealID, mealsFor(state).map((meal) => meal.id))
+            : current.mealID;
+        const per100 = hasPer100 && patch.per100 ? { ...patch.per100 } : current.per100;
+        const sameMacro =
+          per100.carbs === current.per100.carbs &&
+          per100.protein === current.per100.protein &&
+          per100.fat === current.per100.fat &&
+          per100.kcal === current.per100.kcal;
+        if (nextName === current.foodName && grams === current.grams && mealID === current.mealID && sameMacro) return {};
+        return {
+          entries: state.entries.map((entry) =>
+            entry.id === id ? { ...current, foodName: nextName, grams, mealID, per100 } : entry,
+          ),
+          defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: nextName, grams }]),
         };
       }),
 

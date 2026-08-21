@@ -1,12 +1,13 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { effectiveMealIdFor, foodNameKey, getRecommendation, gramsForFood, isFavorite, resolveFoodId, round, scaleMacro, targetForMeal, todayString, type Food, type Macro, type RecentFood } from "@diet/domain";
+import { effectiveMealIdFor, foodNameKey, getRecommendation, gramsForFood, isFavorite, resolveFoodId, round, scaleMacro, sumMacros, targetForMeal, todayString, type Food, type Macro, type RecentFood } from "@diet/domain";
 import { formatDate } from "../components/DayToolbar";
 import { availableFoods, dailyTarget, favoriteFoods, mealsFor, recentsForMeal, sumSaved, useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
-type CustomDraft = { name: string; carbs: string; protein: string; fat: string; kcal: string };
+type CustomDraft = { name: string; carbs: string; protein: string; fat: string; kcal: string; grams: string };
+type BasketItem = { key: string; foodName: string; grams: string; per100: Macro };
 
 const CUSTOM_ID = "__custom__";
 
@@ -44,22 +45,26 @@ function FoodChip({ food, selected, favorited, caption, onSelect, onToggleFavori
   );
 }
 
+function per100Of(food: Food): Macro {
+  return { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal };
+}
+
+function parsedGrams(value: string): number {
+  const grams = Number(value);
+  return Number.isFinite(grams) && grams > 0 ? grams : 0;
+}
+
 export default function AddFoodScreen() {
   const router = useRouter();
   const { mealID } = useLocalSearchParams<{ mealID: string }>();
   const mealId = typeof mealID === "string" ? mealID : "";
 
-  // 派生选择器（mealsFor/dailyTarget/availableFoods）每次调用都返回新引用，
-  // 不能直接当 Zustand selector 用（getSnapshot 不稳定 → 无限重渲染 React #185）。
-  // 与 index.tsx 一致：订阅整个 store，再以普通函数派生。
   const store = useMealStore();
   const meals = mealsFor(store);
   const target = dailyTarget(store);
   const foods = availableFoods(store);
   const starred = favoriteFoods(store);
 
-  // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则净化到当前方案第一餐。
-  // 深链 ?mealID=post 在 beforeDinner 方案下（无 post 餐）会回退早饭，杜绝展示早饭、写入 post 的幽灵条目。
   const effectiveMealId = effectiveMealIdFor(mealId, meals.map((meal) => meal.id));
   const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === effectiveMealId);
 
@@ -75,18 +80,11 @@ export default function AddFoodScreen() {
   }
 
   const recentFoods = recents.map(foodFromRecent);
-
-  function selectFood(food: Food) {
-    setSelectedId(food.id);
-    setGrams(String(gramsForFood(food.name, store.defaultPortions, food)));
-  }
-
-  // F0-06：从历史天进入加餐模态也要明确日期，避免静默记到过去。
   const isToday = store.selectedDate === todayString();
 
-  const [selectedId, setSelectedId] = useState(recommendation.foodId);
-  const [grams, setGrams] = useState(String(Math.max(1, Math.round(recommendation.grams))));
-  const [custom, setCustom] = useState<CustomDraft>({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
+  const [basket, setBasket] = useState<BasketItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [custom, setCustom] = useState<CustomDraft>({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "", grams: "100" });
 
   const categories = useMemo(() => {
     const map = new Map<string, Food[]>();
@@ -97,11 +95,37 @@ export default function AddFoodScreen() {
     return [...map.entries()];
   }, [foods]);
 
+  function inBasket(name: string): boolean {
+    return basket.some((item) => item.key === foodNameKey(name));
+  }
+
+  function upsertFood(food: Food, grams: number) {
+    const key = foodNameKey(food.name);
+    const nextGrams = String(Math.max(1, Math.round(grams)));
+    setSelectedId(food.id);
+    setBasket((current) => {
+      if (current.some((item) => item.key === key)) return current;
+      return [...current, { key, foodName: food.name, grams: nextGrams, per100: per100Of(food) }];
+    });
+  }
+
+  function selectFood(food: Food) {
+    upsertFood(food, gramsForFood(food.name, store.defaultPortions, food));
+  }
+
   function applyRecommendation() {
-    // F0-07：内置 id 被同名自定义食物覆盖时落到覆盖版，点推荐不再静默 no-op。
     const food = resolveFoodId(foods, recommendation.foodId);
-    setSelectedId(food?.id ?? recommendation.foodId);
-    setGrams(String(Math.max(1, recommendation.grams)));
+    if (!food) return;
+    const grams = Math.max(1, recommendation.grams);
+    const key = foodNameKey(food.name);
+    setSelectedId(food.id);
+    setBasket((current) => {
+      const existing = current.find((item) => item.key === key);
+      if (existing) {
+        return current.map((item) => (item.key === key ? { ...item, grams: String(grams), per100: per100Of(food) } : item));
+      }
+      return [...current, { key, foodName: food.name, grams: String(grams), per100: per100Of(food) }];
+    });
   }
 
   function customPer100(): Macro {
@@ -116,28 +140,45 @@ export default function AddFoodScreen() {
     };
   }
 
-  function add() {
-    const gramsValue = Number(grams);
-    if (!gramsValue || gramsValue <= 0) return;
-    if (selectedId === CUSTOM_ID) {
-      store.addFood({ id: "custom", name: custom.name || "自定义食物", category: "自定义", per100: customPer100() }, gramsValue, effectiveMealId);
-    } else {
-      const food = resolveFoodId(foods, selectedId) ?? recentFoods.find((item) => item.id === selectedId);
-      if (!food) return;
-      store.addFood(
-        { id: food.id, name: food.name, category: food.category, per100: { carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal } },
-        gramsValue,
-        effectiveMealId,
-      );
-    }
-    router.back();
+  function addCustom() {
+    const name = custom.name.trim() || "自定义食物";
+    const grams = parsedGrams(custom.grams);
+    if (grams <= 0) return;
+    const key = foodNameKey(name);
+    const per100 = customPer100();
+    setBasket((current) => {
+      if (current.some((item) => item.key === key)) {
+        return current.map((item) => (item.key === key ? { ...item, foodName: name, grams: String(grams), per100 } : item));
+      }
+      return [...current, { key, foodName: name, grams: String(grams), per100 }];
+    });
+    setSelectedId(null);
   }
 
-  // F0-07 营养预览：常显卡片，随所选食物与克数实时缩放。自定义模式不显示——宏量还在草稿输入中。
-  const previewFood = selectedId === CUSTOM_ID ? null : (resolveFoodId(foods, selectedId) ?? recentFoods.find((item) => item.id === selectedId));
-  const preview = previewFood
-    ? scaleMacro({ carbs: previewFood.carbs, protein: previewFood.protein, fat: previewFood.fat, kcal: previewFood.kcal }, Math.max(0, Number(grams) || 0))
-    : null;
+  function setItemGrams(key: string, grams: string) {
+    setBasket((current) => current.map((item) => (item.key === key ? { ...item, grams } : item)));
+  }
+
+  function removeItem(key: string) {
+    setBasket((current) => current.filter((item) => item.key !== key));
+  }
+
+  const ready = basket
+    .map((item) => ({ foodName: item.foodName, grams: parsedGrams(item.grams), per100: item.per100, key: item.key }))
+    .filter((item) => item.grams > 0 && item.foodName.trim());
+  const count = ready.length;
+  const preview = sumMacros(
+    ready.map((item) => ({ id: item.key, foodId: item.key, name: item.foodName, grams: item.grams, per100: item.per100 })),
+  );
+
+  function add() {
+    if (count === 0) return;
+    store.copyMealEntries(
+      effectiveMealId,
+      ready.map((item) => ({ foodName: item.foodName, grams: item.grams, per100: item.per100 })),
+    );
+    router.back();
+  }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -164,13 +205,10 @@ export default function AddFoodScreen() {
               <FoodChip
                 key={`recent-${food.id}`}
                 food={food}
-                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                selected={inBasket(food.name)}
                 favorited={isFavorite(food.name, store.favorites)}
                 caption={`${Math.round(recents[index].grams)}g`}
-                onSelect={() => {
-                  setSelectedId(food.id);
-                  setGrams(String(Math.max(1, Math.round(recents[index].grams))));
-                }}
+                onSelect={() => upsertFood(food, recents[index].grams)}
                 onToggleFavorite={() => store.toggleFavorite(food.name)}
               />
             ))}
@@ -186,7 +224,7 @@ export default function AddFoodScreen() {
               <FoodChip
                 key={`fav-${food.id}`}
                 food={food}
-                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                selected={inBasket(food.name)}
                 favorited
                 onSelect={() => selectFood(food)}
                 onToggleFavorite={() => store.toggleFavorite(food.name)}
@@ -205,7 +243,7 @@ export default function AddFoodScreen() {
               <FoodChip
                 key={food.id}
                 food={food}
-                selected={selectedId !== CUSTOM_ID && selectedId === food.id}
+                selected={inBasket(food.name)}
                 favorited={isFavorite(food.name, store.favorites)}
                 onSelect={() => selectFood(food)}
                 onToggleFavorite={() => store.toggleFavorite(food.name)}
@@ -218,11 +256,7 @@ export default function AddFoodScreen() {
       <View style={styles.chipWrap}>
         <Pressable
           style={[styles.chip, selectedId === CUSTOM_ID && styles.chipSelected]}
-          onPress={() => {
-            // F0-07：切到自定义也重置克数（避免上一个食物的克数残留）
-            setSelectedId(CUSTOM_ID);
-            setGrams("100");
-          }}
+          onPress={() => setSelectedId(CUSTOM_ID)}
         >
           <Text style={[styles.chipText, selectedId === CUSTOM_ID && styles.chipTextSelected]}>＋ 自定义食物</Text>
         </Pressable>
@@ -250,35 +284,73 @@ export default function AddFoodScreen() {
               />
             </View>
           ))}
+          <View style={styles.customField}>
+            <Text style={styles.customLabel}>克数</Text>
+            <TextInput
+              style={styles.input}
+              keyboardType="decimal-pad"
+              value={custom.grams}
+              onChangeText={(grams) => setCustom((current) => ({ ...current, grams }))}
+              accessibilityLabel="自定义克数"
+            />
+          </View>
+          <Pressable style={styles.customAdd} onPress={addCustom} accessibilityRole="button" accessibilityLabel="加入本次">
+            <Text style={styles.customAddText}>加入本次</Text>
+          </Pressable>
         </View>
       )}
 
-      <View style={styles.gramRow}>
-        <Text style={styles.groupLabel}>重量</Text>
-        <View style={styles.gramControl}>
-          <Pressable style={styles.stepBtn} onPress={() => setGrams((current) => String(Math.max(1, (Number(current) || 0) - 10)))}>
-            <Text style={styles.stepText}>−</Text>
-          </Pressable>
-          <TextInput style={styles.gramInput} keyboardType="decimal-pad" value={grams} onChangeText={setGrams} accessibilityLabel="克数" />
-          <Pressable style={styles.stepBtn} onPress={() => setGrams((current) => String((Number(current) || 0) + 10))}>
-            <Text style={styles.stepText}>＋</Text>
-          </Pressable>
-          <Text style={styles.gramUnit}>克</Text>
-        </View>
+      <View>
+        <Text style={styles.groupLabel}>本次添加</Text>
+        {basket.length === 0 ? (
+          <Text style={styles.emptyBasket}>点选食物加入本次。</Text>
+        ) : (
+          basket.map((item) => {
+            const grams = parsedGrams(item.grams);
+            const macro = scaleMacro(item.per100, grams);
+            return (
+              <View style={styles.row} key={item.key}>
+                <View style={styles.rowBody}>
+                  <Text style={styles.rowName}>{item.foodName}</Text>
+                  <Text style={styles.rowMacro}>
+                    {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}
+                  </Text>
+                </View>
+                <View style={styles.gramsWrap}>
+                  <TextInput
+                    style={styles.grams}
+                    value={item.grams}
+                    onChangeText={(value) => setItemGrams(item.key, value)}
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={`${item.foodName}克数`}
+                  />
+                  <Text style={styles.gramUnit}>克</Text>
+                </View>
+                <Pressable onPress={() => removeItem(item.key)} accessibilityRole="button" accessibilityLabel={`去掉${item.foodName}`}>
+                  <Text style={styles.remove}>×</Text>
+                </Pressable>
+              </View>
+            );
+          })
+        )}
       </View>
 
-      {/* F0-07：营养预览——随所选食物与克数实时缩放，添加前即见本餐贡献 */}
-      {preview && (
+      {count > 0 && (
         <View style={styles.previewCard}>
-          <Text style={styles.previewLabel}>营养预览</Text>
           <Text style={styles.previewValue}>
-            {round(preview.kcal)} kcal · C{round(preview.carbs)}g P{round(preview.protein)}g F{round(preview.fat)}g
+            合计 {count} 项 · {round(preview.kcal)} kcal · C{round(preview.carbs)} P{round(preview.protein)} F{round(preview.fat)}
           </Text>
         </View>
       )}
 
-      <Pressable style={styles.addBtn} onPress={add} disabled={!grams || Number(grams) <= 0}>
-        <Text style={styles.addBtnText}>添加</Text>
+      <Pressable
+        style={[styles.addBtn, count === 0 && styles.addBtnOff]}
+        onPress={add}
+        disabled={count === 0}
+        accessibilityRole="button"
+        accessibilityLabel={`添加${count}项到${meal.name}`}
+      >
+        <Text style={styles.addBtnText}>添加 {count} 项</Text>
       </Pressable>
     </ScrollView>
   );
@@ -287,7 +359,6 @@ export default function AddFoodScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
-  // F0-06：日期上下文条（今天普通样式，历史天警示色）
   dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
   dateBannerHistory: { backgroundColor: colors.dangerBg, borderColor: colors.red },
   dateBannerText: { fontSize: 13, fontWeight: "700", color: colors.ink },
@@ -314,16 +385,20 @@ const styles = StyleSheet.create({
   customField: { flexDirection: "row", alignItems: "center", gap: 10 },
   customLabel: { fontSize: 13, color: colors.muted, width: 90 },
   input: { flex: 1, backgroundColor: colors.field, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, color: colors.ink },
-  gramRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  gramControl: { flexDirection: "row", alignItems: "center", gap: 8 },
-  stepBtn: { width: 36, height: 36, borderRadius: radius.sm, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  stepText: { fontSize: 18, color: colors.ink, fontWeight: "700" },
-  gramInput: { width: 76, height: 36, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: radius.sm, textAlign: "center", fontSize: 16, fontWeight: "700", color: colors.ink },
+  customAdd: { backgroundColor: colors.field, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingVertical: 10, alignItems: "center" },
+  customAddText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  emptyBasket: { fontSize: 13, color: colors.muted, marginTop: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 8 },
+  rowBody: { flex: 1, gap: 2 },
+  rowName: { fontSize: 14, fontWeight: "600", color: colors.ink },
+  rowMacro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] },
+  gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
+  grams: { width: 56, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 14, color: colors.ink, backgroundColor: colors.field, textAlign: "right" },
   gramUnit: { fontSize: 13, color: colors.muted },
-  // F0-07：营养预览卡
-  previewCard: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12, gap: 2 },
-  previewLabel: { fontSize: 11, color: colors.muted, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" },
+  remove: { fontSize: 18, color: colors.red, paddingHorizontal: 4, fontWeight: "700" },
+  previewCard: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12 },
   previewValue: { fontSize: 14, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
   addBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center", marginTop: 8 },
+  addBtnOff: { opacity: 0.45 },
   addBtnText: { color: colors.white, fontSize: 16, fontWeight: "800" },
 });

@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { examplePlanLabel, round, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
+import { EditEntryModal } from "../../components/EditEntryModal";
 import { MealTemplateModal } from "../../components/MealTemplateModal";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
 import { MealCard } from "../../components/MealCard";
@@ -14,6 +15,7 @@ import { UndoBar } from "../../components/UndoBar";
 import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
   activePlanLabel,
+  availableFoods,
   calcFor,
   copySourcesFor,
   dailyTarget,
@@ -55,6 +57,7 @@ export default function TodayScreen() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [copyMealID, setCopyMealID] = useState<string | null>(null);
   const [templateMealID, setTemplateMealID] = useState<string | null>(null);
+  const [editEntryID, setEditEntryID] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -68,6 +71,7 @@ export default function TodayScreen() {
   // F0-07：方案切换后不属于当前任何餐次的条目（旧 pre/post）——仍计入总量、显式列出可删。
   const mealIDSet = new Set(meals.map((meal) => meal.id));
   const unmatched = store.entries.filter((entry) => entry.dateKey === store.selectedDate && !mealIDSet.has(entry.mealID));
+  const editEntry = store.entries.find((entry) => entry.id === editEntryID);
   const calc = calcFor(store);
   // F0-05：今日标题用冻结天的方案 label（activePlanLabel），未冻结天回退当前方案。
   const label = store.setupCompleted ? activePlanLabel(store) : examplePlanLabel(activePlanLabel(store));
@@ -169,6 +173,7 @@ export default function TodayScreen() {
               dayType={dayType}
               onAddFood={openAddFood}
               onRemove={store.removeEntry}
+              onEdit={setEditEntryID}
               onCopy={canCopy ? setCopyMealID : undefined}
               onTemplates={canTemplates ? setTemplateMealID : undefined}
             />
@@ -176,7 +181,7 @@ export default function TodayScreen() {
         })}
 
         {/* F0-07：方案切换后不可见条目（旧 pre/post）——不静默迁移，显式列出可逐条删除 */}
-        {unmatched.length > 0 && <UnmatchedEntries entries={unmatched} onRemove={store.removeEntry} />}
+        {unmatched.length > 0 && <UnmatchedEntries entries={unmatched} onRemove={store.removeEntry} onEdit={setEditEntryID} />}
 
         <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} />
 
@@ -209,6 +214,22 @@ export default function TodayScreen() {
           }}
           onUpdate={store.updateMealTemplate}
           onRemove={store.removeMealTemplate}
+        />
+      ) : null}
+
+      {editEntry ? (
+        <EditEntryModal
+          key={editEntry.id}
+          visible
+          entry={editEntry}
+          selectedDate={store.selectedDate}
+          meals={meals}
+          foods={availableFoods(store)}
+          onCancel={() => setEditEntryID(null)}
+          onSave={(patch) => {
+            store.updateEntry(editEntry.id, patch);
+            setEditEntryID(null);
+          }}
         />
       ) : null}
 

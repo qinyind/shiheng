@@ -58,8 +58,8 @@ async function addLunchRice(page: Page) {
   await page.getByLabel('在午饭添加食物').click()
   await expect(page.getByText('本餐推荐：').first()).toBeVisible()
   await page.getByText('熟米饭', { exact: true }).click()
-  await page.getByLabel('克数').fill('100')
-  await page.getByText('添加', { exact: true }).click()
+  await page.getByLabel('熟米饭克数').fill('100')
+  await page.getByLabel('添加1项到午饭').click()
   // 回到首页
   await expect(page.getByText('食衡').first()).toBeVisible()
 }
@@ -115,8 +115,8 @@ test('加餐：选食物+克数保存，条目出现且当日 kcal 汇总更新'
 
   // 选食物（熟米饭）并设克数
   await page.getByText('熟米饭', { exact: true }).click()
-  await page.getByLabel('克数').fill('100')
-  await page.getByText('添加', { exact: true }).click()
+  await page.getByLabel('熟米饭克数').fill('100')
+  await page.getByLabel('添加1项到午饭').click()
 
   // 回到首页：条目出现，当日 kcal 汇总更新（133 kcal）
   await expect(page.getByText('食衡').first()).toBeVisible()
@@ -458,7 +458,7 @@ test('F0-07：同名自定义覆盖后本餐推荐仍能添加', async ({ page }
   // 打开午饭加餐屏，点「本餐推荐：」→ selectedId 解析到自定义版 → 添加
   await page.getByLabel('在午饭添加食物').click()
   await page.getByText(/本餐推荐/).click()
-  await page.getByText('添加', { exact: true }).click()
+  await page.getByLabel('添加1项到午饭').click()
 
   // 回今日：条目是自定义「熟鸡胸肉（我的）」（不 no-op），kcal 用自定义 per100（120/100×129≈155）
   await expect(page.getByText('食衡').first()).toBeVisible()
@@ -500,9 +500,8 @@ test('F0-07：切换食物重置克数并显示营养预览', async ({ page }) =
   await gotoHome(page)
   await page.getByLabel('在午饭添加食物').click()
 
-  // 初始推荐选中的食物克数是推荐值；点「西兰花」→ 重置为 150g + 营养预览（51 kcal）
+  // 点「西兰花」→ 清单 150g + 合计（51 kcal）
   await page.getByText('西兰花', { exact: true }).click()
-  await expect(page.getByLabel('克数')).toHaveValue('150')
-  await expect(page.getByText('营养预览')).toBeVisible()
-  await expect(page.getByText(/51 kcal · C11g P4g F1g/)).toBeVisible()
+  await expect(page.getByLabel('西兰花克数')).toHaveValue('150')
+  await expect(page.getByText(/合计 1 项 · 51 kcal/)).toBeVisible()
 })

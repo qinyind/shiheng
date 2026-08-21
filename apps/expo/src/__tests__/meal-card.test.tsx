@@ -62,3 +62,41 @@ describe("MealCard F1-04", () => {
     expect(onTemplates).toHaveBeenCalledWith("lunch");
   });
 });
+
+describe("MealCard F1-05", () => {
+  test("无 onEdit 不出编辑行", async () => {
+    await render(
+      <MealCard
+        meal={MEAL}
+        target={TARGET}
+        entries={[ENTRY]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("编辑熟米饭")).toBeNull();
+  });
+
+  test("有 onEdit 才可点行，删除仍走 ×", async () => {
+    const onEdit = jest.fn();
+    const onRemove = jest.fn();
+    await render(
+      <MealCard
+        meal={MEAL}
+        target={TARGET}
+        entries={[ENTRY]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={onRemove}
+        onEdit={onEdit}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText("编辑熟米饭"));
+    expect(onEdit).toHaveBeenCalledWith("e1");
+    await fireEvent.press(screen.getByLabelText("删除熟米饭"));
+    expect(onRemove).toHaveBeenCalledWith("e1");
+  });
+});

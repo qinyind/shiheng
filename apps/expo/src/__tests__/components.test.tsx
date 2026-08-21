@@ -274,6 +274,14 @@ describe("UnmatchedEntries", () => {
     expect(onRemove).toHaveBeenCalledWith("e1");
     await fireEvent.press(screen.getByLabelText("删除鸡胸肉"));
     expect(onRemove).toHaveBeenCalledWith("e2");
+    expect(screen.queryByLabelText("编辑香蕉")).toBeNull();
+  });
+
+  test("有 onEdit 才可点行", async () => {
+    const onEdit = jest.fn();
+    await render(<UnmatchedEntries entries={unmatched} onRemove={jest.fn()} onEdit={onEdit} />);
+    await fireEvent.press(screen.getByLabelText("编辑香蕉"));
+    expect(onEdit).toHaveBeenCalledWith("e1");
   });
 });
 

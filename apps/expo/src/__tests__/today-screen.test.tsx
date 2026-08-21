@@ -306,3 +306,57 @@ describe("F1-04 整餐模板", () => {
     expect(screen.queryByText("模板")).toBeNull();
   });
 });
+
+describe("F1-05 今日页编辑条目", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("点条目改克数，取消不写", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      persistState: "saved",
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+    });
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("编辑熟米饭"));
+    expect(screen.getByText("编辑条目")).toBeTruthy();
+    await fireEvent.press(screen.getByText("取消"));
+    expect(useMealStore.getState().entries[0].grams).toBe(100);
+    await fireEvent.press(screen.getByLabelText("编辑熟米饭"));
+    await fireEvent.changeText(screen.getByLabelText("克数"), "150");
+    await fireEvent.press(screen.getByLabelText("保存熟米饭"));
+    expect(useMealStore.getState().entries[0].id).toBe("e1");
+    expect(useMealStore.getState().entries[0].grams).toBe(150);
+  });
+
+  test("UnmatchedEntries 能改餐次", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      profile: { ...DEFAULT_PROFILE, timing: "afterDinner" },
+      entries: [
+        { id: "e-pre", dateKey: today, mealID: "pre", foodName: "香蕉", grams: 100, per100: { carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 } },
+      ],
+    });
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("编辑香蕉"));
+    await fireEvent.press(screen.getByLabelText("午饭"));
+    await fireEvent.press(screen.getByLabelText("保存香蕉"));
+    expect(useMealStore.getState().entries[0].mealID).toBe("lunch");
+  });
+});

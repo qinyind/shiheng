@@ -61,9 +61,9 @@ describe("AddFoodScreen", () => {
   test("加餐交互：选中食物后添加 → store 出现新条目并返回", async () => {
     await render(<AddFoodScreen />);
 
-    // 选中"熟米饭"chip，保持默认克数，点"添加"。
+    // 选中"熟米饭"chip，保持默认克数，点"添加 1 项"。
     await fireEvent.press(screen.getByText("熟米饭"));
-    await fireEvent.press(screen.getByText("添加"));
+    await fireEvent.press(screen.getByLabelText("添加1项到早饭"));
 
     // 交互后 store 派生数据（整 store 订阅）应带着新条目稳定重渲染，不抛错。
     const entries = useMealStore.getState().entries;
@@ -108,9 +108,9 @@ describe("AddFoodScreen F0-07 记录一致性", () => {
     });
     await render(<AddFoodScreen />);
 
-    // 点「本餐推荐：」→ selectedId 解析到自定义版 → 添加不 no-op
+    // 点「本餐推荐：」→ 清单加入自定义版 → 添加不 no-op
     await fireEvent.press(screen.getByText(/本餐推荐/));
-    await fireEvent.press(screen.getByText("添加"));
+    await fireEvent.press(screen.getByLabelText("添加1项到早饭"));
 
     const entries = useMealStore.getState().entries;
     expect(entries).toHaveLength(1);
@@ -127,7 +127,7 @@ describe("AddFoodScreen F0-07 记录一致性", () => {
     expect(screen.getByText("早饭")).toBeTruthy();
 
     await fireEvent.press(screen.getByText("熟米饭"));
-    await fireEvent.press(screen.getByText("添加"));
+    await fireEvent.press(screen.getByLabelText("添加1项到早饭"));
 
     const entries = useMealStore.getState().entries;
     expect(entries).toHaveLength(1);
@@ -138,13 +138,12 @@ describe("AddFoodScreen F0-07 记录一致性", () => {
     useMealStore.setState({ hydrated: true });
     await render(<AddFoodScreen />);
 
-    // 选「西兰花」（蔬菜类 → 150g）→ 克数重置、营养预览出现
+    // 选「西兰花」（蔬菜类 → 150g）→ 清单克数重置、合计出现
     await fireEvent.press(screen.getByText("西兰花"));
-    const gramsInput = screen.getByLabelText("克数");
+    const gramsInput = screen.getByLabelText("西兰花克数");
     expect(gramsInput.props.value).toBe("150");
     // 150g 西兰花 = 34 kcal/100g × 1.5 = 51 kcal
-    expect(screen.getByText(/51 kcal/)).toBeTruthy();
-    expect(screen.getByText("营养预览")).toBeTruthy();
+    expect(screen.getByText(/合计 1 项 · 51 kcal/)).toBeTruthy();
   });
 });
 
@@ -168,24 +167,28 @@ describe("AddFoodScreen F1-03 最近收藏与份量", () => {
     expect(screen.getByText("最近")).toBeTruthy();
     expect(screen.getByText("180g")).toBeTruthy();
     await fireEvent.press(screen.getAllByLabelText("熟米饭")[0]);
-    expect(screen.getByLabelText("克数").props.value).toBe("180");
+    expect(screen.getByLabelText("熟米饭克数").props.value).toBe("180");
   });
 
-  test("新店无最近，克数是推荐", async () => {
+  test("新店无最近，空清单不写", async () => {
     mockParams.mealID = "breakfast";
     await render(<AddFoodScreen />);
     expect(screen.queryByText("最近")).toBeNull();
-    expect(Number(screen.getByLabelText("克数").props.value)).toBeGreaterThan(0);
+    expect(screen.getByText("添加 0 项")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("添加0项到早饭"));
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(mockBack).not.toHaveBeenCalled();
   });
 
   test("星标进出收藏条，点星不改克数", async () => {
     await render(<AddFoodScreen />);
-    const before = screen.getByLabelText("克数").props.value;
+    await fireEvent.press(screen.getByLabelText("熟米饭"));
+    const before = screen.getByLabelText("熟米饭克数").props.value;
     await fireEvent.press(screen.getByLabelText("收藏熟米饭"));
     expect(useMealStore.getState().favorites["米饭"]).toBe(true);
     expect(screen.getByText("收藏")).toBeTruthy();
     expect(screen.getAllByLabelText("取消收藏熟米饭").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("克数").props.value).toBe(before);
+    expect(screen.getByLabelText("熟米饭克数").props.value).toBe(before);
     await fireEvent.press(screen.getAllByLabelText("取消收藏熟米饭")[0]);
     expect(useMealStore.getState().favorites["米饭"]).toBe(false);
     expect(screen.queryByText("收藏")).toBeNull();
@@ -200,10 +203,34 @@ describe("AddFoodScreen F1-03 最近收藏与份量", () => {
   test("本餐推荐仍用推荐克数，不被默认份量覆盖", async () => {
     useMealStore.setState({ defaultPortions: { 米饭: 180 } });
     await render(<AddFoodScreen />);
-    const recGrams = screen.getByLabelText("克数").props.value;
     await fireEvent.press(screen.getByText(/本餐推荐/));
-    expect(screen.getByLabelText("克数").props.value).toBe(recGrams);
-    expect(recGrams).not.toBe("180");
+    const recInput = screen.getByLabelText(/克数/);
+    expect(recInput.props.value).not.toBe("180");
+    expect(Number(recInput.props.value)).toBeGreaterThan(0);
   });
 });
+
+describe("AddFoodScreen F1-05 一次多项", () => {
+  beforeEach(() => {
+    resetStore();
+    mockPush.mockClear();
+    mockBack.mockClear();
+    mockParams.mealID = "lunch";
+    useMealStore.setState({ hydrated: true });
+  });
+
+  test("两样食物一次提交，预览合计", async () => {
+    await render(<AddFoodScreen />);
+    await fireEvent.press(screen.getByLabelText("熟米饭"));
+    await fireEvent.press(screen.getByLabelText("熟鸡胸肉"));
+    expect(screen.getByText(/合计 2 项/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("添加2项到午饭"));
+    const entries = useMealStore.getState().entries;
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.foodName)).toEqual(["熟米饭", "熟鸡胸肉"]);
+    expect(entries.every((entry) => entry.mealID === "lunch")).toBe(true);
+    expect(mockBack).toHaveBeenCalled();
+  });
+});
+
 

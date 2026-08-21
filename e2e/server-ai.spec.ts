@@ -159,8 +159,8 @@ async function addLunchRice(page: Page) {
   await page.getByLabel('在午饭添加食物').click()
   await expect(page.getByText('本餐推荐：').first()).toBeVisible()
   await page.getByText('熟米饭', { exact: true }).click()
-  await page.getByLabel('克数').fill('100')
-  await page.getByText('添加', { exact: true }).click()
+  await page.getByLabel('熟米饭克数').fill('100')
+  await page.getByLabel('添加1项到午饭').click()
   await expect(page.getByText('食衡').first()).toBeVisible()
 }
 

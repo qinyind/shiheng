@@ -6,19 +6,20 @@ import { colors, font, radius, spacing } from "../theme/tokens";
 type Props = {
   entries: SavedEntry[];
   onRemove: (entryID: string) => void;
+  onEdit?: (entryID: string) => void;
 };
 
 // F0-07：方案切换后当前餐次列表里已不存在的 pre/post 条目。
 // 不静默迁移（避免重分类历史记录），而是显式列出：仍计入全天总量、可逐条删除。
-export function UnmatchedEntries({ entries, onRemove }: Props) {
+export function UnmatchedEntries({ entries, onRemove, onEdit }: Props) {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>未匹配餐次的记录</Text>
       <Text style={styles.note}>这些记录来自切换方案前的餐次，仍计入全天总量。</Text>
       {entries.map((entry) => {
         const macro = macroForSaved(entry);
-        return (
-          <View style={styles.entry} key={entry.id}>
+        const body = (
+          <>
             <View style={styles.entryLeft}>
               <Text style={styles.entryName}>{entry.foodName}</Text>
               <Text style={styles.entryGrams}>{round(entry.grams)}g</Text>
@@ -26,6 +27,17 @@ export function UnmatchedEntries({ entries, onRemove }: Props) {
             <Text style={styles.entryMacro}>
               {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}
             </Text>
+          </>
+        );
+        return (
+          <View style={styles.entry} key={entry.id}>
+            {onEdit ? (
+              <Pressable style={styles.entryBody} onPress={() => onEdit(entry.id)} accessibilityLabel={`编辑${entry.foodName}`}>
+                {body}
+              </Pressable>
+            ) : (
+              <View style={styles.entryBody}>{body}</View>
+            )}
             <Pressable onPress={() => onRemove(entry.id)} accessibilityLabel={`删除${entry.foodName}`}>
               <Text style={styles.entryRemove}>×</Text>
             </Pressable>
@@ -49,6 +61,7 @@ const styles = StyleSheet.create({
   title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
   note: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   entry: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.field, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10, marginTop: spacing.sm },
+  entryBody: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   entryLeft: { flex: 1, gap: 1 },
   entryName: { fontSize: 14, fontWeight: "600", color: colors.ink },
   entryGrams: { fontSize: 11, color: colors.muted },

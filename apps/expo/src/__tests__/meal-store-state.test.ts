@@ -1246,3 +1246,107 @@ describe("F1-04 整餐模板", () => {
     expect(templatesFor(useMealStore.getState()).map((item) => item.id)).toEqual(["train", "rest"]);
   });
 });
+
+describe("F1-05 编辑条目", () => {
+  const today = "2026-08-16";
+  const CHICKEN = { carbs: 0, protein: 25, fat: 4, kcal: 136 };
+  const SNAP = freezeDayTarget(DEFAULT_PROFILE, "training");
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  function seedRice() {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [{ id: "e-rice", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+      dayTargets: { [today]: SNAP },
+    });
+  }
+
+  test("改克数同 id，不写 tombstone", () => {
+    seedRice();
+    useMealStore.getState().updateEntry("e-rice", { grams: 150 });
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.id).toBe("e-rice");
+    expect(entry.grams).toBe(150);
+    expect(entry.foodName).toBe("熟米饭");
+    expect(entry.dateKey).toBe(today);
+    expect(useMealStore.getState().deletedEntryIDs).toEqual([]);
+  });
+
+  test("换食物必须成对带 per100，只改名被拒", () => {
+    seedRice();
+    useMealStore.getState().updateEntry("e-rice", { foodName: "熟鸡胸肉" });
+    expect(useMealStore.getState().entries[0].foodName).toBe("熟米饭");
+    expect(useMealStore.getState().persistState).toBe("saved");
+    useMealStore.getState().updateEntry("e-rice", { foodName: "熟鸡胸肉", per100: CHICKEN });
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.id).toBe("e-rice");
+    expect(entry.foodName).toBe("熟鸡胸肉");
+    expect(entry.per100).toEqual(CHICKEN);
+    expect(entry.grams).toBe(100);
+  });
+
+  test("改餐次经 effectiveMealIdFor，非法落到方案第一餐", () => {
+    seedRice();
+    useMealStore.getState().updateEntry("e-rice", { mealID: "dinner" });
+    expect(useMealStore.getState().entries[0].mealID).toBe("dinner");
+    useMealStore.getState().updateEntry("e-rice", { mealID: "post" });
+    expect(useMealStore.getState().entries[0].mealID).toBe("breakfast");
+  });
+
+  test("找不到 / 空名 / 0 克 / 空白 patch no-op，persist 保持 saved", () => {
+    seedRice();
+    useMealStore.getState().updateEntry("missing", { grams: 150 });
+    useMealStore.getState().updateEntry("e-rice", { foodName: "   ", per100: CHICKEN });
+    useMealStore.getState().updateEntry("e-rice", { grams: 0 });
+    useMealStore.getState().updateEntry("e-rice", { grams: -10 });
+    useMealStore.getState().updateEntry("e-rice", {});
+    useMealStore.getState().updateEntry("e-rice", { grams: 100 });
+    expect(useMealStore.getState().entries[0]).toEqual({
+      id: "e-rice",
+      dateKey: today,
+      mealID: "lunch",
+      foodName: "熟米饭",
+      grams: 100,
+      per100: RICE.per100,
+    });
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("合法改动标 dirty，写 portions，不重冻已有快照", () => {
+    seedRice();
+    useMealStore.setState({ serverURL: SERVER, syncState: "synced" });
+    useMealStore.getState().updateEntry("e-rice", { grams: 180 });
+    const state = useMealStore.getState();
+    expect(state.syncState).toBe("dirty");
+    expect(state.persistState).toBe("saving");
+    expect(state.defaultPortions["米饭"]).toBe(180);
+    expect(state.dayTargets[today]).toEqual(SNAP);
+  });
+
+  test("无快照的已有记录不补冻", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [{ id: "e-rice", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+      dayTargets: {},
+    });
+    useMealStore.getState().updateEntry("e-rice", { grams: 150 });
+    expect(useMealStore.getState().entries[0].grams).toBe(150);
+    expect(useMealStore.getState().dayTargets).toEqual({});
+  });
+});
+
