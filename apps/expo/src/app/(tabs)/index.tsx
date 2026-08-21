@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
+import * as ServerAPI from "../../api/serverClient";
+import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,6 +33,33 @@ import { colors, font, radius, spacing } from "../../theme/tokens";
 
 // 状态区推导：本地保存（saving/saved/error）与远端同步（dirty/syncing/synced/error）两维度合一。
 // 保存失败优先级最高（数据落盘失败是最高信任风险）；dirty 需 serverURL 才显示「待同步」。
+type AiAvail =
+  | { kind: "unpaired" }
+  | { kind: "loading" }
+  | { kind: "ready"; remaining: number }
+  | { kind: "exhausted" }
+  | { kind: "unconfigured" }
+  | { kind: "unknown" };
+
+function aiCta(avail: AiAvail): { label: string; accessibilityLabel: string; href: "/server-setup" | "/ai-analyze" } {
+  switch (avail.kind) {
+    case "unpaired":
+      return { label: "去配对后使用 AI", accessibilityLabel: "去配对后使用 AI", href: "/server-setup" };
+    case "unconfigured":
+      return { label: "服务器尚未配置 AI", accessibilityLabel: "服务器尚未配置 AI", href: "/ai-analyze" };
+    case "exhausted":
+      return { label: "今日 AI 次数已用完", accessibilityLabel: "今日 AI 识餐次数已用完", href: "/ai-analyze" };
+    case "ready":
+      return {
+        label: `AI 识餐 ✦ · 剩 ${avail.remaining} 次`,
+        accessibilityLabel: `AI 识餐，今日剩余 ${avail.remaining} 次`,
+        href: "/ai-analyze",
+      };
+    default:
+      return { label: "AI 识餐 ✦", accessibilityLabel: "AI 识餐", href: "/ai-analyze" };
+  }
+}
+
 function syncStatus(state: { persistState: PersistState; syncState: SyncState; serverURL: string }) {
   if (state.persistState === "error") return { title: "保存失败，点按重试", color: styles.syncDotRed };
   if (state.persistState === "saving") return { title: "正在保存…", color: styles.syncDotMuted };
@@ -58,11 +87,46 @@ export default function TodayScreen() {
   const [copyMealID, setCopyMealID] = useState<string | null>(null);
   const [templateMealID, setTemplateMealID] = useState<string | null>(null);
   const [editEntryID, setEditEntryID] = useState<string | null>(null);
+  const [aiAvail, setAiAvail] = useState<AiAvail>(() =>
+    store.serverURL ? { kind: "loading" } : { kind: "unpaired" },
+  );
 
   useFocusEffect(
     useCallback(() => {
       setStatusBarStyle("light");
     }, []),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      if (!store.serverURL) {
+        setAiAvail({ kind: "unpaired" });
+        return;
+      }
+      setAiAvail({ kind: "loading" });
+      ServerAPI.aiStatus(store.serverURL)
+        .then((status) => {
+          if (!active) return;
+          if (!status.configured) setAiAvail({ kind: "unconfigured" });
+          else if (status.remaining <= 0) setAiAvail({ kind: "exhausted" });
+          else setAiAvail({ kind: "ready", remaining: status.remaining });
+        })
+        .catch((error) => {
+          if (!active) return;
+          if (
+            error instanceof ServerAPIError &&
+            (error.code === "notPaired" || error.message === "设备令牌无效或已撤销")
+          ) {
+            setAiAvail({ kind: "unpaired" });
+          } else {
+            setAiAvail({ kind: "unknown" });
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }, [store.serverURL]),
   );
 
   const dayType = effectiveDayType(store);
@@ -153,8 +217,13 @@ export default function TodayScreen() {
           target={target}
           example={!store.setupCompleted}
           footer={
-            <Pressable style={styles.aiBtn} onPress={() => router.push("/ai-analyze")}>
-              <Text style={styles.aiBtnText}>AI 识餐 ✦</Text>
+            <Pressable
+              style={styles.aiBtn}
+              onPress={() => router.push(aiCta(aiAvail).href)}
+              accessibilityRole="button"
+              accessibilityLabel={aiCta(aiAvail).accessibilityLabel}
+            >
+              <Text style={styles.aiBtnText}>{aiCta(aiAvail).label}</Text>
             </Pressable>
           }
         />

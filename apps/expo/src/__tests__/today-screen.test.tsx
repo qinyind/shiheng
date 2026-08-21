@@ -20,10 +20,26 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 const mockPush = jest.fn();
-jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
-  useFocusEffect: (effect: () => void) => effect(),
-}));
+jest.mock("expo-router", () => {
+  const { useEffect } = require("react") as typeof import("react");
+  return {
+    useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      useEffect(() => {
+        const cleanup = effect();
+        return typeof cleanup === "function" ? cleanup : undefined;
+      }, [effect]);
+    },
+  };
+});
+
+jest.mock("../api/serverClient", () => {
+  const actual = jest.requireActual("../api/serverClient") as typeof import("../api/serverClient");
+  return {
+    ...actual,
+    aiStatus: jest.fn(() => Promise.resolve({ configured: true, remaining: 7, dailyLimit: 8 })),
+  };
+});
 
 const SAFE_AREA_METRICS = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -358,5 +374,47 @@ describe("F1-05 今日页编辑条目", () => {
     await fireEvent.press(screen.getByLabelText("午饭"));
     await fireEvent.press(screen.getByLabelText("保存香蕉"));
     expect(useMealStore.getState().entries[0].mealID).toBe("lunch");
+  });
+});
+
+describe("F1-06 首页 AI 可用性", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("未配对点 CTA 去配对屏，不进识餐", async () => {
+    useMealStore.setState({ hydrated: true, setupCompleted: true, selectedDate: today, baselineToday: today, serverURL: "" });
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("去配对后使用 AI"));
+    expect(mockPush).toHaveBeenCalledWith("/server-setup");
+    expect(mockPush).not.toHaveBeenCalledWith("/ai-analyze");
+  });
+
+  test("已配对显示剩余次数", async () => {
+    const { aiStatus } = require("../api/serverClient") as { aiStatus: jest.Mock };
+    aiStatus.mockResolvedValue({ configured: true, remaining: 7, dailyLimit: 8 });
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      serverURL: "https://server.test",
+    });
+    await renderTodayScreen();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText("AI 识餐，今日剩余 7 次")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("AI 识餐，今日剩余 7 次"));
+    expect(mockPush).toHaveBeenCalledWith("/ai-analyze");
   });
 });

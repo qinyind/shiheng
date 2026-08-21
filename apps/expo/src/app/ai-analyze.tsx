@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { applyIngredientEdit, effectiveMealIdFor, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
@@ -36,6 +36,10 @@ export default function AiAnalyzeScreen() {
   const [error, setError] = useState("");
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
   const [saved, setSaved] = useState(false);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [configured, setConfigured] = useState(true);
+  const analyzeGen = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   // F0-08 AI 同意：挂载时读偏好；未同意时显示披露 Modal，analyze 也被门控。
   const [consented, setConsented] = useState<boolean>(() => (aiConsentCache ?? false));
   const [consentOpen, setConsentOpen] = useState(() => aiConsentCache !== true);
@@ -54,6 +58,25 @@ export default function AiAnalyzeScreen() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!serverURL) return;
+    let active = true;
+    ServerAPI.aiStatus(serverURL)
+      .then((status) => {
+        if (!active) return;
+        setConfigured(status.configured);
+        setRemaining(status.remaining);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serverURL]);
+
+  function cancelAnalyze() {
+    abortRef.current?.abort();
+  }
 
   function acceptConsent() {
     aiConsentCache = true;
@@ -113,17 +136,30 @@ export default function AiAnalyzeScreen() {
       setError("请先在「我的」中配对服务器后使用 AI 识餐。");
       return;
     }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const gen = ++analyzeGen.current;
     setLoading(true);
     setError("");
     setSaved(false);
+    setEstimate(null);
     try {
-      const result = await ServerAPI.analyze(serverURL, description.trim(), image?.dataURL);
-      setEstimate(result);
-      setSaveFlags(result.ingredients.map((ingredient) => !matchingFood(ingredient.name, foods)));
+      const result = await ServerAPI.analyze(serverURL, description.trim(), image?.dataURL, controller.signal);
+      if (gen !== analyzeGen.current) return;
+      setEstimate(result.estimate);
+      if (result.remaining != null) setRemaining(result.remaining);
+      setSaveFlags(result.estimate.ingredients.map((ingredient) => !matchingFood(ingredient.name, foods)));
     } catch (reason) {
+      if (gen !== analyzeGen.current) return;
+      if (reason instanceof ServerAPI.ServerAPIError && reason.code === "aborted") {
+        setError("");
+        setEstimate(null);
+        return;
+      }
       setError(reason instanceof Error ? reason.message : "暂时无法完成识别，请稍后重试。");
     } finally {
-      setLoading(false);
+      if (gen === analyzeGen.current) setLoading(false);
     }
   }
 
@@ -193,8 +229,24 @@ export default function AiAnalyzeScreen() {
         <Text style={styles.photoHint}>支持餐盘、外卖、包装标签</Text>
       )}
 
-      <Pressable style={styles.analyzeBtn} onPress={analyze} disabled={loading}>
-        <Text style={styles.analyzeBtnText}>{loading ? "正在分析营养…" : "开始 AI 计算"} ✦</Text>
+      {configured === false ? (
+        <Text style={styles.error} role="alert">
+          服务器尚未配置 AI_API_KEY
+        </Text>
+      ) : remaining === 0 ? (
+        <Text style={styles.error} role="alert">
+          今日 AI 识餐次数已用完
+        </Text>
+      ) : remaining != null ? (
+        <Text style={styles.photoHint}>今日剩余 {remaining} 次</Text>
+      ) : null}
+
+      <Pressable
+        style={styles.analyzeBtn}
+        onPress={loading ? cancelAnalyze : () => { void analyze(); }}
+        accessibilityLabel={loading ? "取消 AI 分析" : undefined}
+      >
+        <Text style={styles.analyzeBtnText}>{loading ? "取消分析" : "开始 AI 计算"} ✦</Text>
       </Pressable>
       {error ? (
         <Text style={styles.error} role="alert">

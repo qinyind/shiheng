@@ -103,6 +103,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     return { ok: true, analysesCleared };
   });
 
+  app.get("/v1/ai/status", {
+    config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
+  }, async (request) => {
+    if (!config.aiKey) return { configured: false, remaining: 0, dailyLimit: config.aiDailyLimit };
+    const { remaining } = await repository.peekAIQuota(request.identity.deviceID, config.aiDailyLimit);
+    return { configured: true, remaining, dailyLimit: config.aiDailyLimit };
+  });
+
   app.post("/v1/ai/analyze-food", {
     bodyLimit: 13_000_000,
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-food" } },
@@ -117,7 +125,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     }
     const inputHash = analysisHash(description, imageDataURL);
     const cached = await repository.getAnalysis(request.identity.userID, inputHash);
-    if (cached) return { estimate: cached, cached: true };
+    if (cached) {
+      const { remaining } = await repository.peekAIQuota(request.identity.deviceID, config.aiDailyLimit);
+      return { estimate: cached, cached: true, quota: { remaining } };
+    }
     if (activeAIRequests >= config.aiMaxConcurrent) {
       return reply.code(503).send({ error: "AI 服务繁忙，请稍后重试" });
     }

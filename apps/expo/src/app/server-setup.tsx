@@ -18,6 +18,8 @@ export default function ServerSetupScreen() {
   const [codeInput, setCodeInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [paired, setPaired] = useState(false);
+  const [urlError, setUrlError] = useState("");
+  const [codeError, setCodeError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -33,11 +35,27 @@ export default function ServerSetupScreen() {
 
   async function submitPair() {
     const trimmed = urlInput.trim();
-    if (!/^https?:\/\//i.test(trimmed)) return;
+    const code = codeInput.trim();
+    setUrlError("");
+    setCodeError("");
+    if (!/^https?:\/\//i.test(trimmed)) {
+      setUrlError("服务器地址无效，请填写 https:// 开头的地址。");
+      return;
+    }
+    if (!code) {
+      setCodeError("请填写配对码");
+      return;
+    }
     setBusy(true);
-    await pair(trimmed, codeInput.trim());
+    const errorCode = await pair(trimmed, code);
     setBusy(false);
-    setPaired(await isPaired());
+    if (errorCode === "invalidURL") {
+      setUrlError("服务器地址无效，请填写 https:// 开头的地址。");
+    } else if (errorCode) {
+      setCodeError(useMealStore.getState().syncMessage || "配对失败，请检查配对码与网络。");
+    } else {
+      setPaired(await isPaired());
+    }
   }
 
   async function handleSync() {
@@ -85,8 +103,16 @@ export default function ServerSetupScreen() {
         placeholder="https://example.com"
         placeholderTextColor={colors.muted}
         value={urlInput}
-        onChangeText={setUrlInput}
+        onChangeText={(value) => {
+          setUrlInput(value);
+          if (urlError) setUrlError("");
+        }}
       />
+      {urlError ? (
+        <Text style={styles.error} role="alert">
+          {urlError}
+        </Text>
+      ) : null}
 
       {!paired && (
         <>
@@ -98,8 +124,16 @@ export default function ServerSetupScreen() {
             placeholder="6 位配对码"
             placeholderTextColor={colors.muted}
             value={codeInput}
-            onChangeText={setCodeInput}
+            onChangeText={(value) => {
+              setCodeInput(value);
+              if (codeError) setCodeError("");
+            }}
           />
+          {codeError ? (
+            <Text style={styles.error} role="alert">
+              {codeError}
+            </Text>
+          ) : null}
         </>
       )}
 
@@ -111,7 +145,7 @@ export default function ServerSetupScreen() {
         <View style={[styles.dot, persistState === "error" ? styles.dotRed : syncState === "synced" ? styles.dotGreen : syncState === "error" ? styles.dotRed : styles.dotMuted]} />
         <Text style={styles.statusText}>{statusTitle}</Text>
       </Pressable>
-      {syncMessage ? <Text style={styles.error}>{syncMessage}</Text> : null}
+      {syncMessage && !urlError && !codeError ? <Text style={styles.error}>{syncMessage}</Text> : null}
 
       {!paired ? (
         <Pressable style={styles.primaryBtn} onPress={submitPair} disabled={busy}>

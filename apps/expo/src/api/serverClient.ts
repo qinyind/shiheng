@@ -9,7 +9,7 @@ import { tokenStore } from "./persist";
 // - 409 返回 RemoteStateEnvelope（乐观锁冲突）
 // - 非 2xx 解 { error }；解析失败 → invalidResponse
 
-export type ServerErrorCode = "invalidURL" | "notPaired" | "server" | "invalidResponse" | "conflict";
+export type ServerErrorCode = "invalidURL" | "notPaired" | "server" | "invalidResponse" | "conflict" | "aborted";
 
 export class ServerAPIError extends Error {
   readonly code: ServerErrorCode;
@@ -36,6 +36,9 @@ export class ServerAPIError extends Error {
   }
   static conflict(envelope: RemoteStateEnvelope) {
     return new ServerAPIError("conflict", "服务器已有更新，正在合并数据。", envelope);
+  }
+  static aborted() {
+    return new ServerAPIError("aborted", "已取消");
   }
 }
 
@@ -77,7 +80,18 @@ function deviceName(): string {
   return "Android";
 }
 
-async function send<T>(serverURL: string, path: string, method: string, body?: unknown, authenticated = true): Promise<T> {
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+async function send<T>(
+  serverURL: string,
+  path: string,
+  method: string,
+  body?: unknown,
+  authenticated = true,
+  externalSignal?: AbortSignal,
+): Promise<T> {
   let base: URL;
   try {
     base = new URL(serverURL.trim());
@@ -98,8 +112,16 @@ async function send<T>(serverURL: string, path: string, method: string, body?: u
     headers.Authorization = `Bearer ${token}`;
   }
 
+  if (externalSignal?.aborted) throw ServerAPIError.aborted();
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45_000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 45_000);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) externalSignal.addEventListener("abort", onExternalAbort);
   try {
     const response = await fetch(url, {
       method,
@@ -107,7 +129,10 @@ async function send<T>(serverURL: string, path: string, method: string, body?: u
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
+    if (externalSignal?.aborted) throw ServerAPIError.aborted();
+    if (timedOut) throw ServerAPIError.server("请求超时，请稍后重试。");
     const text = await response.text();
+    if (externalSignal?.aborted) throw ServerAPIError.aborted();
     if (response.status === 409) {
       throw ServerAPIError.conflict(parseEnvelope(text));
     }
@@ -126,8 +151,16 @@ async function send<T>(serverURL: string, path: string, method: string, body?: u
     } catch {
       throw ServerAPIError.invalidResponse();
     }
+  } catch (error) {
+    if (error instanceof ServerAPIError) throw error;
+    if (isAbortError(error) || timedOut) {
+      if (externalSignal?.aborted) throw ServerAPIError.aborted();
+      throw ServerAPIError.server("请求超时，请稍后重试。");
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -163,13 +196,42 @@ export async function pushState(serverURL: string, state: SavedState, baseVersio
   return send<RemoteStateEnvelope>(serverURL, "/v1/sync", "PUT", { baseVersion, state });
 }
 
-export async function analyze(serverURL: string, description: string, imageDataURL?: string): Promise<AiEstimate> {
-  const response = await send<{ estimate: AiEstimate }>(serverURL, "/v1/ai/analyze-food", "POST", {
-    description,
-    imageDataURL,
-  });
+const aiStatusSchema = z
+  .object({
+    configured: z.boolean(),
+    remaining: z.number(),
+    dailyLimit: z.number(),
+  })
+  .passthrough();
+
+export type AiStatus = z.infer<typeof aiStatusSchema>;
+
+export async function aiStatus(serverURL: string): Promise<AiStatus> {
+  const response = await send<unknown>(serverURL, "/v1/ai/status", "GET");
+  try {
+    return aiStatusSchema.parse(response);
+  } catch {
+    throw ServerAPIError.invalidResponse();
+  }
+}
+
+export async function analyze(
+  serverURL: string,
+  description: string,
+  imageDataURL?: string,
+  signal?: AbortSignal,
+): Promise<{ estimate: AiEstimate; remaining: number | null }> {
+  const response = await send<{ estimate: AiEstimate; quota?: { remaining?: number } }>(
+    serverURL,
+    "/v1/ai/analyze-food",
+    "POST",
+    { description, imageDataURL },
+    true,
+    signal,
+  );
   if (!response.estimate) throw ServerAPIError.invalidResponse();
-  return estimateSchema.parse(response.estimate) as AiEstimate;
+  const remaining = typeof response.quota?.remaining === "number" ? response.quota.remaining : null;
+  return { estimate: estimateSchema.parse(response.estimate) as AiEstimate, remaining };
 }
 
 export async function disconnect(): Promise<void> {

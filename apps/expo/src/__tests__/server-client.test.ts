@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import { TOKEN_KEY } from "../api/persist";
 import {
   ServerAPIError,
+  aiStatus,
   analyze,
   clearAiCache,
   deleteServerData,
@@ -135,7 +136,7 @@ describe("45s 超时", () => {
     expect(signal.aborted).toBe(true);
 
     resolveFetch(new Response(JSON.stringify({ version: 1, state: null, updatedAt: null }), { status: 200 }));
-    await expect(promise).resolves.toEqual({ version: 1, state: null, updatedAt: null });
+    await expect(promise).rejects.toMatchObject({ code: "server", message: "请求超时，请稍后重试。" });
     expect(clearSpy).toHaveBeenCalled();
   });
 });
@@ -278,8 +279,9 @@ describe("analyze", () => {
     mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ estimate: validEstimate })));
 
     const result = await analyze("https://example.com", "一碗米饭");
-    expect(result.name).toBe("熟米饭");
-    expect(result.confidence).toBe("high");
+    expect(result.estimate.name).toBe("熟米饭");
+    expect(result.estimate.confidence).toBe("high");
+    expect(result.remaining).toBeNull();
 
     const [url, init] = lastFetchCall();
     expect(url).toBe("https://example.com/v1/ai/analyze-food");
@@ -314,6 +316,39 @@ describe("analyze", () => {
     );
     const error = await analyze("https://example.com", "x").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ZodError);
+  });
+
+  test("解析 quota.remaining", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ estimate: validEstimate, quota: { remaining: 7 } })));
+    const result = await analyze("https://example.com", "一碗米饭");
+    expect(result.remaining).toBe(7);
+  });
+
+  test("用户 abort 不采用迟到 JSON", async () => {
+    const controller = new AbortController();
+    let resolveFetch!: (r: Response) => void;
+    mockFetch.mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    const promise = analyze("https://example.com", "饭", undefined, controller.signal);
+    await flushUntilFetchCalled();
+    controller.abort();
+    resolveFetch(mockResponse(JSON.stringify({ estimate: validEstimate, quota: { remaining: 6 } })));
+    const error = await promise.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ServerAPIError);
+    expect((error as ServerAPIError).code).toBe("aborted");
+  });
+});
+
+describe("aiStatus", () => {
+  test("GET /v1/ai/status 解析 configured/remaining/dailyLimit", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ configured: true, remaining: 7, dailyLimit: 8 })));
+    await expect(aiStatus("https://example.com")).resolves.toEqual({ configured: true, remaining: 7, dailyLimit: 8 });
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://example.com/v1/ai/status");
+    expect(init.method).toBe("GET");
   });
 });
 

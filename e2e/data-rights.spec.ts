@@ -133,9 +133,12 @@ async function stubServer(page: Page, opts: StubOptions = {}) {
       if (method === 'GET') return json({ version: 1, state: null, updatedAt: null })
       if (method === 'PUT') return json({ version: 2, state: null, updatedAt: null })
     }
+    if (path.endsWith('/v1/ai/status')) {
+      return json({ configured: true, remaining: 7, dailyLimit: 8 })
+    }
     if (path.endsWith('/v1/ai/analyze-food')) {
       if (!opts.estimate) return json({ error: 'estimate not stubbed' }, 500)
-      return json({ estimate: opts.estimate })
+      return json({ estimate: opts.estimate, quota: { remaining: 6 } })
     }
     if (path.endsWith('/v1/devices') && method === 'GET') {
       return json({ devices: opts.devices ?? [] })
@@ -183,7 +186,7 @@ test('AI 同意：未同意点「开始 AI 计算」不发请求；同意后 ana
   await stubServer(page, { estimate, onRequest: (method, path) => calls.push({ method, path }) })
 
   await gotoHome(page)
-  await page.getByText('AI 识餐 ✦').click()
+  await page.getByText(/AI 识餐/).click()
   await expect(page.getByText('说出来，或拍下来').first()).toBeVisible()
 
   // 同意 Modal 出现

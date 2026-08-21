@@ -30,6 +30,10 @@ class MemoryRepository {
     this.usage.set(deviceID, count + 1);
     return { allowed: true, remaining: dailyLimit - count - 1 };
   }
+  async peekAIQuota(deviceID, dailyLimit) {
+    const count = this.usage.get(deviceID) || 0;
+    return { remaining: Math.max(0, dailyLimit - count) };
+  }
   // F0-08 数据权利：设备列表 / 撤销 / 删除全部 / 清 AI 缓存
   async listDevices(userID) {
     return [...this.devices.values()]
@@ -349,6 +353,71 @@ test("服务端允许撤销当前设备（API 契约宽松；UI 层禁用防自�
   assert.equal(revoke.statusCode, 200);
   const denied = await app.inject({ method: "GET", url: "/v1/sync", headers });
   assert.equal(denied.statusCode, 401);
+  await app.close();
+});
+
+test("F1-06 GET /v1/ai/status 未认证 401", async () => {
+  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
+  const response = await app.inject({ method: "GET", url: "/v1/ai/status" });
+  assert.equal(response.statusCode, 401);
+  await app.close();
+});
+
+test("F1-06 GET /v1/ai/status 无密钥 configured=false 且不消耗额度", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: { ...config, aiKey: "" }, repository, logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const response = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { configured: false, remaining: 0, dailyLimit: 100 });
+  const again = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.deepEqual(again.json(), { configured: false, remaining: 0, dailyLimit: 100 });
+  const deviceID = [...repository.devices.values()][0].deviceID;
+  assert.equal(repository.usage.get(deviceID) || 0, 0);
+  await app.close();
+});
+
+test("F1-06 GET /v1/ai/status peek 不增加计数，consume 后 remaining 下降", async () => {
+  const repository = new MemoryRepository();
+  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
+  const fetchImpl = async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+  const app = await buildApp({ config: { ...config, aiDailyLimit: 8 }, repository, fetchImpl, logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const before = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.equal(before.statusCode, 200);
+  assert.deepEqual(before.json(), { configured: true, remaining: 8, dailyLimit: 8 });
+  const peeked = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.equal(peeked.json().remaining, 8);
+  const analyzed = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "100克米饭" } });
+  assert.equal(analyzed.statusCode, 200);
+  assert.equal(analyzed.json().quota.remaining, 7);
+  const after = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.equal(after.json().remaining, 7);
+  await app.close();
+});
+
+test("F1-06 缓存命中带 remaining 且不消耗额度", async () => {
+  const repository = new MemoryRepository();
+  let calls = 0;
+  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
+  const fetchImpl = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = await buildApp({ config: { ...config, aiDailyLimit: 8 }, repository, fetchImpl, logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
+  assert.equal(first.json().cached, false);
+  assert.equal(first.json().quota.remaining, 7);
+  const cached = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
+  assert.equal(cached.json().cached, true);
+  assert.equal(cached.json().quota.remaining, 7);
+  assert.equal(calls, 1);
+  const status = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
+  assert.equal(status.json().remaining, 7);
   await app.close();
 });
 

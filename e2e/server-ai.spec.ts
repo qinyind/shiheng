@@ -82,6 +82,9 @@ type StubOptions = {
   estimate?: unknown // /v1/ai/analyze-food 的 estimate
   holdGetSync?: { promise: Promise<void> } // 挂起 GET /v1/sync 直到 resolve（模拟慢网同步在途）
   holdPutSync?: { promise: Promise<void> } // 挂起 PUT /v1/sync 直到 resolve（模拟 push 在途）
+  holdAnalyze?: { promise: Promise<void> }
+  pairError?: string
+  aiStatus?: { configured: boolean; remaining: number; dailyLimit: number }
   onRequest?: (method: string, path: string, body?: unknown) => void
 }
 
@@ -119,10 +122,17 @@ async function stubServer(page: Page, opts: StubOptions) {
       await route.fulfill({ status: 204, headers: corsHeaders(), body: '' })
       return
     }
-    if (path.endsWith('/v1/auth/pair')) return json({ token: opts.pairToken ?? TOKEN })
+    if (path.endsWith('/v1/auth/pair')) {
+      if (opts.pairError) return json({ error: opts.pairError }, 401)
+      return json({ token: opts.pairToken ?? TOKEN })
+    }
+    if (path.endsWith('/v1/ai/status')) {
+      return json(opts.aiStatus ?? { configured: true, remaining: 7, dailyLimit: 8 })
+    }
     if (path.endsWith('/v1/ai/analyze-food')) {
+      if (opts.holdAnalyze) await opts.holdAnalyze.promise
       if (!opts.estimate) return json({ error: 'estimate not stubbed' }, 500)
-      return json({ estimate: opts.estimate })
+      return json({ estimate: opts.estimate, quota: { remaining: 6 } })
     }
     if (path.endsWith('/v1/sync')) {
       if (method === 'GET') {
@@ -450,7 +460,7 @@ test('AI 识餐：输入描述→分析→展示 estimate→保存后首页出�
   await stubServer(page, { estimate })
 
   await gotoHome(page)
-  await page.getByText('AI 识餐 ✦').click()
+  await page.getByText(/AI 识餐/).click()
 
   // 识餐屏
   await expect(page.getByText('说出来，或拍下来').first()).toBeVisible()
@@ -489,3 +499,61 @@ test('AI 识餐：输入描述→分析→展示 estimate→保存后首页出�
   expect(names).toContain('鲜虾仁')
   expect(names).toContain('芦笋')
 })
+
+// ---------------------------------------------------------------------------
+// F1-06 AI 可用状态：未配对跳设置、字段级错误、取消在途分析
+// ---------------------------------------------------------------------------
+test('F1-06 未配对首页 CTA 跳配对屏，不进识餐', async ({ page }) => {
+  await gotoHome(page)
+  await page.getByLabel('去配对后使用 AI').click()
+  await expect(page.getByText('服务器配对').first()).toBeVisible()
+  await expect(page.getByText('说出来，或拍下来')).toHaveCount(0)
+})
+
+test('F1-06 非法 URL 显示字段错误', async ({ page }) => {
+  await gotoHome(page)
+  await page.getByLabel('服务器配对').click()
+  await page.getByPlaceholder('https://example.com').fill('not-a-url')
+  await page.getByPlaceholder('6 位配对码').fill('123456')
+  await page.getByText('配对并同步', { exact: true }).click()
+  await expect(page.getByText('服务器地址无效，请填写 https:// 开头的地址。')).toBeVisible()
+})
+
+test('F1-06 配对码错误显示在码框下', async ({ page }) => {
+  await stubServer(page, { pairError: '配对码错误' })
+  await gotoHome(page)
+  await page.getByLabel('服务器配对').click()
+  await page.getByPlaceholder('https://example.com').fill(SERVER_URL)
+  await page.getByPlaceholder('6 位配对码').fill('000000')
+  await page.getByText('配对并同步', { exact: true }).click()
+  await expect(page.getByText('配对码错误').first()).toBeVisible()
+})
+
+test('F1-06 取消在途分析不留下结果', async ({ page }) => {
+  await seedPaired(page, emptyState())
+  const hold = deferred()
+  const estimate = {
+    name: '清炒虾仁',
+    grams: 200,
+    carbs: 4,
+    protein: 26,
+    fat: 1.2,
+    kcal: 129,
+    confidence: 'high',
+    note: '估算含少量油',
+    ingredients: [{ name: '鲜虾仁', grams: 120, carbs: 1, protein: 24, fat: 1, kcal: 109 }],
+  }
+  await stubServer(page, { estimate, holdAnalyze: { promise: hold.promise } })
+  await gotoHome(page)
+  await page.getByText(/AI 识餐/).click()
+  await expect(page.getByText('使用 AI 识餐前，请确认').first()).toBeVisible()
+  await page.getByText('同意并继续').click()
+  await page.getByPlaceholder(/例如：/).fill('清炒虾仁')
+  await page.getByText(/开始 AI 计算/).click()
+  await expect(page.getByLabel('取消 AI 分析')).toBeVisible()
+  await page.getByLabel('取消 AI 分析').click()
+  await expect(page.getByText(/开始 AI 计算/)).toBeVisible()
+  hold.resolve()
+  await expect(page.getByText(/清炒虾仁 ·/)).toHaveCount(0)
+})
+

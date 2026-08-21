@@ -47,19 +47,26 @@ jest.mock("../api/serverClient", () => {
       this.code = code;
     }
     static notPaired() {
-      return new ServerAPIError("尚未配对服务器", "notPaired");
+      return new ServerAPIError("请先使用服务器配对码连接。", "notPaired");
     }
     static server(message: string) {
       return new ServerAPIError(message, "server");
+    }
+    static aborted() {
+      return new ServerAPIError("已取消", "aborted");
     }
   }
   return {
     ServerAPIError,
     analyze: jest.fn(),
+    aiStatus: jest.fn(() => Promise.resolve({ configured: true, remaining: 7, dailyLimit: 8 })),
   };
 });
 
-const analyze = require("../api/serverClient").analyze as jest.Mock;
+const { analyze, ServerAPIError } = require("../api/serverClient") as {
+  analyze: jest.Mock;
+  ServerAPIError: { aborted: () => Error };
+};
 const mockJsonStore = jsonStore as unknown as { read: jest.Mock; write: jest.Mock; remove: jest.Mock };
 const mockTokenStore = tokenStore as unknown as { read: jest.Mock; save: jest.Mock; delete: jest.Mock };
 
@@ -99,15 +106,18 @@ describe("AI 知情同意", () => {
     jest.clearAllMocks();
     useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
     analyze.mockResolvedValue({
-      name: "蛋",
-      grams: 100,
-      carbs: 1,
-      protein: 12.6,
-      fat: 10.6,
-      kcal: 143,
-      confidence: "high",
-      note: "",
-      ingredients: [{ name: "鸡蛋", grams: 100, carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 }],
+      estimate: {
+        name: "蛋",
+        grams: 100,
+        carbs: 1,
+        protein: 12.6,
+        fat: 10.6,
+        kcal: 143,
+        confidence: "high",
+        note: "",
+        ingredients: [{ name: "鸡蛋", grams: 100, carbs: 1, protein: 12.6, fat: 10.6, kcal: 143 }],
+      },
+      remaining: 6,
     });
   });
 
@@ -138,7 +148,7 @@ describe("AI 知情同意", () => {
     await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 200g");
     await fireEvent.press(screen.getByText(/开始 AI 计算/));
     await flush();
-    expect(analyze).toHaveBeenCalledWith(SERVER, "熟米饭 200g", undefined);
+    expect(analyze).toHaveBeenCalledWith(SERVER, "熟米饭 200g", undefined, expect.any(AbortSignal));
   });
 
   test("已同意（读键=1）：不弹 Modal，直接可分析", async () => {
@@ -150,5 +160,40 @@ describe("AI 知情同意", () => {
     await fireEvent.press(screen.getByText(/开始 AI 计算/));
     await flush();
     expect(analyze).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("F1-06 取消分析不保留旧结果", () => {
+  beforeEach(() => {
+    mockJsonStore.read.mockResolvedValue("1");
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue("token");
+    resetStore();
+    analyze.mockReset();
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+  });
+
+  test("在途取消后不展示结果", async () => {
+    analyze.mockImplementation((_url: string, _desc: string, _img: string | undefined, signal: AbortSignal) => {
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(ServerAPIError.aborted()));
+      });
+    });
+
+    await renderAi();
+    await flush();
+    const agree = screen.queryByText("同意并继续");
+    if (agree) {
+      await fireEvent.press(agree);
+      await flush();
+    }
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "鸡蛋 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    expect(screen.getByLabelText("取消 AI 分析")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("取消 AI 分析"));
+    expect(screen.getByText(/开始 AI 计算/)).toBeTruthy();
+    expect(screen.queryByText(/种基础食材/)).toBeNull();
+    expect(screen.queryByText("已取消")).toBeNull();
   });
 });

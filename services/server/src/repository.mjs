@@ -191,4 +191,14 @@ export class PostgresRepository {
     const count = result.rows[0]?.request_count;
     return count ? { allowed: true, remaining: dailyLimit - Number(count) } : { allowed: false, remaining: 0 };
   }
+
+  async peekAIQuota(deviceID, dailyLimit) {
+    const result = await this.pool.query(
+      `SELECT request_count FROM ai_daily_usage
+       WHERE device_id = $1 AND usage_date = (now() AT TIME ZONE 'Asia/Shanghai')::date`,
+      [deviceID],
+    );
+    const count = Number(result.rows[0]?.request_count || 0);
+    return { remaining: Math.max(0, dailyLimit - count) };
+  }
 }

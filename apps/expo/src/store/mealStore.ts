@@ -40,6 +40,7 @@ import {
   type Timing,
 } from "@diet/domain";
 import * as ServerAPI from "../api/serverClient";
+import type { ServerErrorCode } from "../api/serverClient";
 import { SERVER_URL_KEY, STATE_KEY, WEB_STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 
 export type PersistState = "saving" | "saved" | "error";
@@ -192,7 +193,7 @@ export type MealStoreState = PersistedState & {
   addCustomFood: (name: string, category: string, per100: Macro) => void;
   removeCustomFood: (id: string) => void;
   addEstimate: (estimate: AiEstimate, mealID: string, saveFlags: boolean[]) => void;
-  pair: (serverURL: string, pairingCode: string) => Promise<void>;
+  pair: (serverURL: string, pairingCode: string) => Promise<ServerErrorCode | null>;
   disconnectServer: () => Promise<void>;
   syncNow: () => Promise<void>;
   // F0-08 数据权利
@@ -707,9 +708,12 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const trimmed = serverURL.trim().replace(/\/+$/, "");
         set({ serverURL: trimmed });
         await get().syncNow();
+        return null;
       } catch (error) {
         const message = error instanceof Error ? error.message : "配对失败，请检查配对码与网络。";
+        const code: ServerErrorCode = error instanceof ServerAPI.ServerAPIError ? error.code : "server";
         set({ syncState: "error", syncMessage: message });
+        return code;
       }
     },
 

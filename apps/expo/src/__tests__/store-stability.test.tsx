@@ -33,11 +33,28 @@ jest.mock("expo-secure-store", () => ({
 }));
 
 const mockPush = jest.fn();
-jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
-  // 首页 plan B 起调用 useFocusEffect 切换状态栏样式；测试里直接执行回调即可。
-  useFocusEffect: (effect: () => void) => effect(),
-}));
+jest.mock("expo-router", () => {
+  const { useEffect } = require("react") as typeof import("react");
+  return {
+    useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
+    // 首页 F1-06 起 useFocusEffect 内会 setState（AI 可用性）。同步执行回调会在 render
+    // 期间 setState → 无限重渲染；走 useEffect 才和真实 focus 时机一致。
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      useEffect(() => {
+        const cleanup = effect();
+        return typeof cleanup === "function" ? cleanup : undefined;
+      }, [effect]);
+    },
+  };
+});
+
+jest.mock("../api/serverClient", () => {
+  const actual = jest.requireActual("../api/serverClient") as typeof import("../api/serverClient");
+  return {
+    ...actual,
+    aiStatus: jest.fn(() => Promise.resolve({ configured: true, remaining: 7, dailyLimit: 8 })),
+  };
+});
 
 const initialMealState = useMealStore.getState();
 function resetStore() {
