@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { waitForHome } from './helpers'
+import { confirmedToday, waitForHome } from './helpers'
 
 // ============================================================================
 // 我的页（profile）草稿表单 Web E2E：输入暂存、行内校验、保存落盘、离开守卫。
@@ -29,7 +29,7 @@ function emptyState() {
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: confirmedToday(),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   }

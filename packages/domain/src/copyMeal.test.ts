@@ -41,7 +41,7 @@ test("yesterday has lunch → one yesterday source with those rows", () => {
 test("yesterday empty, older same-type day has lunch → lastSameType", () => {
   const found = sources({
     entries: [entry("e1", "2026-08-13")],
-    dayTypes: { "2026-08-13": "training" },
+    dayTypes: { [SELECTED]: "training", "2026-08-13": "training" },
   });
   assert.equal(found.length, 1);
   assert.equal(found[0].kind, "lastSameType");
@@ -65,7 +65,7 @@ test("yesterday rest lunch + older training lunch, selected is training → two 
 test("yesterday is training and has lunch, selected is training → yesterday only", () => {
   const found = sources({
     entries: [entry("y", YESTERDAY), entry("t", "2026-08-13")],
-    dayTypes: { [YESTERDAY]: "training", "2026-08-13": "training" },
+    dayTypes: { [SELECTED]: "training", [YESTERDAY]: "training", "2026-08-13": "training" },
   });
   assert.equal(found.length, 1);
   assert.equal(found[0].kind, "yesterday");
@@ -80,7 +80,7 @@ test("yesterday has dinner only → lunch query has no yesterday", () => {
 test("older same-type day without this meal is skipped", () => {
   const found = sources({
     entries: [entry("skip", "2026-08-14", "dinner"), entry("hit", "2026-08-12")],
-    dayTypes: { "2026-08-14": "training", "2026-08-12": "training" },
+    dayTypes: { [SELECTED]: "training", "2026-08-14": "training", "2026-08-12": "training" },
   });
   assert.equal(found.length, 1);
   assert.equal(found[0].kind, "lastSameType");
@@ -91,7 +91,7 @@ test("pre query does not pick lunch rows", () => {
   const found = sources({
     mealID: "pre",
     entries: [entry("l", YESTERDAY, "lunch"), entry("p", "2026-08-13", "pre")],
-    dayTypes: { "2026-08-13": "training" },
+    dayTypes: { [SELECTED]: "training", "2026-08-13": "training" },
   });
   assert.equal(found.length, 1);
   assert.equal(found[0].kind, "lastSameType");
@@ -137,6 +137,16 @@ test("entry order on a source day is preserved", () => {
     found[0].entries.map((item) => item.id),
     ["a", "b"],
   );
+});
+
+test("未确认的今天不把历史力训日当成 lastSameType", () => {
+  const found = sources({
+    setupCompleted: true,
+    trainingDaysPerWeek: 4,
+    entries: [entry("e1", "2026-08-13")],
+    dayTypes: { "2026-08-13": "training" },
+  });
+  assert.deepEqual(found, []);
 });
 
 test("timing none + frozen training day in between still finds last rest", () => {

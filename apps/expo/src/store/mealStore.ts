@@ -4,6 +4,7 @@ import {
   FOODS,
   REST_MEALS,
   calculate,
+  daySituationOnDate,
   dayTypeOnDate,
   effectiveMealIdFor,
   findCopySources,
@@ -26,6 +27,7 @@ import {
   trainingMeals,
   type AiEstimate,
   type CopySource,
+  type DaySituation,
   type DayTargetSnapshot,
   type DayType,
   type Goal,
@@ -89,13 +91,22 @@ export function per100For(grams: number, macros: Macro): Macro {
 
 // ---- F0-05 每日目标冻结 ----
 
-// 按天取有效 dayType：规则在 domain dayTypeOnDate（快照优先 → timing none→rest → dayTypes ?? training）。
-function dayTypeForDate(state: MealStoreState, dateKey: string): DayType {
-  return dayTypeOnDate(dateKey, {
+function situationInput(state: MealStoreState) {
+  return {
     dayTargets: state.dayTargets,
     dayTypes: state.dayTypes,
     timing: state.profile.timing,
-  });
+    setupCompleted: state.setupCompleted,
+    trainingDaysPerWeek: state.trainingDaysPerWeek,
+  };
+}
+
+function situationForDate(state: MealStoreState, dateKey: string): DaySituation {
+  return daySituationOnDate(dateKey, situationInput(state));
+}
+
+function dayTypeForDate(state: MealStoreState, dateKey: string): DayType {
+  return dayTypeOnDate(dateKey, situationInput(state));
 }
 
 // 首次记录餐食即冻结当日目标：已冻结→原样；有记录但无快照（F0-05 前旧数据）→原样不冻（「首次记录」字面义）；
@@ -103,6 +114,8 @@ function dayTypeForDate(state: MealStoreState, dateKey: string): DayType {
 function freezeForDate(state: MealStoreState, dateKey: string): Record<string, DayTargetSnapshot> {
   if (state.dayTargets[dateKey]) return state.dayTargets;
   if (state.entries.some((entry) => entry.dateKey === dateKey)) return state.dayTargets;
+  // F2-01：未确认不得冻成训练日。确认后 setDayType 在已记录路径会补冻。
+  if (situationForDate(state, dateKey) === "pending") return state.dayTargets;
   return { ...state.dayTargets, [dateKey]: freezeDayTarget(state.profile, dayTypeForDate(state, dateKey)) };
 }
 
@@ -163,6 +176,7 @@ export type MealStoreState = PersistedState & {
   baselineToday: string;
   // F0-06：最近一次单条删除，供 8s 内撤销（非持久化，不进 snapshotState）。
   lastRemoved: UndoRecord | null;
+  dismissedDayTypeAskDate: string | null;
   syncState: SyncState;
   syncMessage: string | null;
   persistState: PersistState;
@@ -176,6 +190,8 @@ export type MealStoreState = PersistedState & {
   clearUndo: () => void;
   setDate: (date: string) => void;
   setDayType: (type: DayType) => void;
+  setTrainingDaysPerWeek: (days: number | null) => void;
+  dismissDayTypeAsk: () => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
   setProfile: (profile: Profile) => void;
@@ -344,6 +360,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     selectedDate: todayString(),
     baselineToday: todayString(),
     lastRemoved: null,
+    dismissedDayTypeAskDate: null,
     syncState: "local",
     syncMessage: null,
     persistState: "saved",
@@ -428,6 +445,11 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           dayTargets: recorded ? { ...state.dayTargets, [date]: freezeDayTarget(state.profile, type) } : state.dayTargets,
         };
       }),
+
+    setTrainingDaysPerWeek: (days) =>
+      commit(() => ({ trainingDaysPerWeek: normalizeTrainingDaysPerWeek(days) })),
+
+    dismissDayTypeAsk: () => set({ dismissedDayTypeAskDate: todayString() }),
 
     updateProfile: (key, value) =>
       commit((state) => ({ profile: { ...state.profile, [key]: value } })),
@@ -807,6 +829,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           selectedDate: todayString(),
           baselineToday: todayString(),
           lastRemoved: null,
+          dismissedDayTypeAskDate: null,
           syncState: "local",
           syncMessage: null,
           persistState: "saved",
@@ -833,7 +856,13 @@ export function copySourcesFor(state: MealStoreState, mealID: string): CopySourc
     dayTargets: state.dayTargets,
     dayTypes: state.dayTypes,
     timing: state.profile.timing,
+    setupCompleted: state.setupCompleted,
+    trainingDaysPerWeek: state.trainingDaysPerWeek,
   });
+}
+
+export function effectiveSituation(state: MealStoreState): DaySituation {
+  return situationForDate(state, state.selectedDate);
 }
 
 export function dailyTarget(state: MealStoreState): Macro {
@@ -882,6 +911,7 @@ export type HistoryRow = {
   dateKey: string;
   total: Macro;
   dayType: DayType;
+  pending: boolean;
   target: Macro;
   planLabel: string | null;
   recomputed: boolean;
@@ -895,6 +925,7 @@ export function buildHistoryRows(
   dayTypes: Record<string, DayType>,
   dayTargets: Record<string, DayTargetSnapshot>,
   profile: Profile,
+  extras: { setupCompleted?: boolean; trainingDaysPerWeek?: number | null } = {},
 ): HistoryRow[] {
   const byDate = new Map<string, SavedEntry[]>();
   for (const entry of entries) {
@@ -902,18 +933,27 @@ export function buildHistoryRows(
     list.push(entry);
     byDate.set(entry.dateKey, list);
   }
+  const input = {
+    dayTargets,
+    dayTypes,
+    timing: profile.timing,
+    setupCompleted: extras.setupCompleted ?? false,
+    trainingDaysPerWeek: extras.trainingDaysPerWeek ?? null,
+  };
   return [...byDate.entries()]
     .filter(([, list]) => list.length > 0)
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([dateKey, list]) => {
       const snap = dayTargets[dateKey];
-      const dayType = snap?.dayType ?? (dayTypes[dateKey] ?? (profile.timing === "none" ? "rest" : "training"));
+      const situation = daySituationOnDate(dateKey, input);
+      const dayType = dayTypeOnDate(dateKey, input);
       const total = sumSaved(list);
       const target = snap?.target ?? targetsFor(profile, dayType);
       return {
         dateKey,
         total,
         dayType,
+        pending: situation === "pending",
         target,
         planLabel: snap?.planLabel ?? null,
         recomputed: !snap,

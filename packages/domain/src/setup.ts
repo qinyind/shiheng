@@ -1,6 +1,9 @@
 // F1-01：首次设置完成态与每周训练频率。
 // 不进 Profile（profile.tsx 按 8 字段重建会抹掉 flag；也不是热量输入）。
 // 缺字段的已有 SavedState 视为已完成，避免把存量用户/既有 e2e 当成示例。
+// F2-01：周期计划用这个计数，不接入 calculate/targetsFor。
+
+export const TRAINING_DAYS_OPTIONS = [0, 3, 4, 5, 6] as const;
 
 export function resolveSetupCompleted(raw: unknown): boolean {
   if (!raw || typeof raw !== "object") return false;

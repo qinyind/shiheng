@@ -65,7 +65,10 @@ describe("TodayScreen store 访问稳定性（#185 派生模式）", () => {
   beforeEach(() => {
     resetStore();
     mockPush.mockClear();
-    useMealStore.setState({ setupCompleted: true });
+    useMealStore.setState({
+      setupCompleted: true,
+      dayTypes: { [useMealStore.getState().selectedDate]: "training" },
+    });
   });
 
   test("首页整 store 订阅 + 派生渲染不触发无限重渲染", async () => {

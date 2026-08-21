@@ -190,10 +190,69 @@ describe("F1-01 今日页示例标记", () => {
   });
 
   test("完成后示例标记消失", async () => {
-    useMealStore.setState({ hydrated: true, setupCompleted: true, selectedDate: "2026-08-16", baselineToday: "2026-08-16" });
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: "2026-08-16",
+      baselineToday: "2026-08-16",
+      dayTypes: { "2026-08-16": "training" },
+    });
     await renderTodayScreen();
     expect(screen.queryByLabelText("示例方案 · 点此用真实资料计算目标")).toBeNull();
     expect(screen.getByText("力训日 · 减脂配额")).toBeTruthy();
+  });
+});
+
+describe("F2-01 每日训练情境确认", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("已完成+pending 出询问；选休息日后配额变休息、频率不变", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: {},
+    });
+    await renderTodayScreen();
+    expect(screen.getByText("今天训练还是休息？")).toBeTruthy();
+    expect(screen.getByText("按本周计划，今天是力训日")).toBeTruthy();
+    expect(screen.getByText("待确认今天是力训还是休息")).toBeTruthy();
+    expect(screen.getByText("待确认 · 减脂配额")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("确认今天为休息日"));
+    expect(screen.queryByText("今天训练还是休息？")).toBeNull();
+    expect(screen.getByText("休息日 · 减脂配额")).toBeTruthy();
+    expect(useMealStore.getState().dayTypes[today]).toBe("rest");
+    expect(useMealStore.getState().trainingDaysPerWeek).toBe(4);
+  });
+
+  test("稍后再说关闭询问，横幅仍待确认", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: {},
+    });
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("稍后再说"));
+    expect(screen.queryByText("今天训练还是休息？")).toBeNull();
+    expect(screen.getByText("待确认今天是力训还是休息")).toBeTruthy();
+    expect(useMealStore.getState().dayTypes[today]).toBeUndefined();
   });
 });
 
@@ -206,6 +265,7 @@ describe("F1-02 复制餐次", () => {
     jest.setSystemTime(new Date("2026-08-16T10:00:00"));
     resetStore();
     mockPush.mockClear();
+    useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
   afterEach(() => {
@@ -269,6 +329,7 @@ describe("F1-04 整餐模板", () => {
     jest.setSystemTime(new Date("2026-08-16T10:00:00"));
     resetStore();
     mockPush.mockClear();
+    useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
   afterEach(() => {
@@ -331,6 +392,7 @@ describe("F1-05 今日页编辑条目", () => {
     jest.setSystemTime(new Date("2026-08-16T10:00:00"));
     resetStore();
     mockPush.mockClear();
+    useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
   afterEach(() => {
@@ -385,6 +447,7 @@ describe("F1-06 首页 AI 可用性", () => {
     jest.setSystemTime(new Date("2026-08-16T10:00:00"));
     resetStore();
     mockPush.mockClear();
+    useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
   afterEach(() => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { waitForHome } from './helpers'
+import { confirmedToday, waitForHome } from './helpers'
 
 // ============================================================================
 // server-setup 配对/同步 + AI 识餐 两条核心功能流的 Web E2E。
@@ -51,7 +51,7 @@ function emptyState() {
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: confirmedToday(),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   }
@@ -267,7 +267,7 @@ test('同步：PUT 409 冲突时取 latest 合并重试，不崩溃且最终一�
       { id: 'local-1', dateKey: today, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
     ],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: confirmedToday(),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   })

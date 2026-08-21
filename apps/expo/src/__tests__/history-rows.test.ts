@@ -74,6 +74,15 @@ test("completion 用快照 target 计算，与当前 profile 无关", () => {
   expect(recomputed[0].completion).not.toBe(rows[0].completion);
 });
 
+test("已完成设置、缺 dayTypes → 待确认，dayType 为 rest 不是 training", () => {
+  const rows = buildHistoryRows([entry("1", "2026-08-06")], {}, {}, DEFAULT_PROFILE, {
+    setupCompleted: true,
+    trainingDaysPerWeek: 4,
+  });
+  expect(rows[0].pending).toBe(true);
+  expect(rows[0].dayType).toBe("rest");
+});
+
 test("按日期降序、无 entries 的日期不产生行", () => {
   const rows = buildHistoryRows(
     [entry("1", "2026-08-06"), entry("2", "2026-08-08")],

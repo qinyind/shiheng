@@ -14,13 +14,14 @@ type Props = {
   date: string;
   today: string;
   dayType: DayType;
+  pending?: boolean;
   timingNone: boolean;
   onDateChange: (date: string) => void;
   onDayTypeChange: (type: DayType) => void;
   onClear: () => void;
 };
 
-export function DayToolbar({ date, today, dayType, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
+export function DayToolbar({ date, today, dayType, pending = false, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
   const isToday = date === today;
   return (
     <View style={styles.wrap}>
@@ -48,15 +49,20 @@ export function DayToolbar({ date, today, dayType, timingNone, onDateChange, onD
       <View style={styles.controls}>
         {!timingNone && (
           <View style={styles.seg}>
-            {(["training", "rest"] as DayType[]).map((type) => (
-              <Pressable
-                key={type}
-                style={[styles.segBtn, dayType === type && styles.segBtnActive]}
-                onPress={() => onDayTypeChange(type)}
-              >
-                <Text style={[styles.segText, dayType === type && styles.segTextActive]}>{type === "training" ? "力训日" : "休息日"}</Text>
-              </Pressable>
-            ))}
+            {(["training", "rest"] as DayType[]).map((type) => {
+              const selected = !pending && dayType === type;
+              return (
+                <Pressable
+                  key={type}
+                  style={[styles.segBtn, selected && styles.segBtnActive]}
+                  onPress={() => onDayTypeChange(type)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                >
+                  <Text style={[styles.segText, selected && styles.segTextActive]}>{type === "training" ? "力训日" : "休息日"}</Text>
+                </Pressable>
+              );
+            })}
           </View>
         )}
         <Pressable style={styles.clear} onPress={onClear}>

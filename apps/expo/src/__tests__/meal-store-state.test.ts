@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, templatesFor, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, effectiveSituation, templatesFor, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -748,6 +748,68 @@ describe("F1-01 首次设置", () => {
     await useMealStore.getState().wipeAllData();
     expect(useMealStore.getState().setupCompleted).toBe(false);
     expect(useMealStore.getState().trainingDaysPerWeek).toBeNull();
+  });
+});
+
+describe("F2-01 每日训练情境", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("已完成且 pending 时 addFood 不写 dayTargets，随后 setDayType 才冻", () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      dayTypes: {},
+      dayTargets: {},
+    });
+    expect(effectiveSituation(useMealStore.getState())).toBe("pending");
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+    useMealStore.getState().setDayType("training");
+    expect(useMealStore.getState().dayTypes[today]).toBe("training");
+    expect(useMealStore.getState().dayTargets[today]?.dayType).toBe("training");
+  });
+
+  test("setTrainingDaysPerWeek 不改旧 dayTypes 或 timing", () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      dayTypes: { [today]: "training", "2026-08-10": "rest" },
+      profile: DEFAULT_PROFILE,
+    });
+    useMealStore.getState().setTrainingDaysPerWeek(6);
+    const state = useMealStore.getState();
+    expect(state.trainingDaysPerWeek).toBe(6);
+    expect(state.dayTypes).toEqual({ [today]: "training", "2026-08-10": "rest" });
+    expect(state.profile.timing).toBe(DEFAULT_PROFILE.timing);
+  });
+
+  test("选 0 天不自动改 timing", () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      profile: DEFAULT_PROFILE,
+    });
+    useMealStore.getState().setTrainingDaysPerWeek(0);
+    expect(useMealStore.getState().profile.timing).toBe(DEFAULT_PROFILE.timing);
+    expect(effectiveSituation(useMealStore.getState())).toBe("rest");
   });
 });
 

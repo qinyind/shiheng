@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import {
   PLAN_OPTIONS,
   REST_MEALS,
+  TRAINING_DAYS_OPTIONS,
   effectiveMealIdFor,
   planLabelFor,
   targetsFor,
@@ -19,7 +20,6 @@ import { SelectField, type SelectOption } from "../components/SelectField";
 import { useMealStore } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
-const FREQ_OPTIONS = [0, 3, 4, 5, 6] as const;
 const BODY_FIELDS: Array<{ key: ProfileNumberKey; label: string; unit: string }> = [
   { key: "age", label: "年龄", unit: "岁" },
   { key: "height", label: "身高", unit: "cm" },
@@ -116,7 +116,7 @@ export default function SetupScreen() {
 
       <Text style={styles.label}>每周训练几天</Text>
       <View style={styles.row}>
-        {FREQ_OPTIONS.map((freq) => (
+        {TRAINING_DAYS_OPTIONS.map((freq) => (
           <Chip key={freq} label={freq === 0 ? "0 天" : `${freq} 天`} selected={days === freq} onPress={() => setDays(freq)} />
         ))}
       </View>

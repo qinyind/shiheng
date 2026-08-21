@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PLAN_OPTIONS,
+  TRAINING_DAYS_OPTIONS,
   round,
   validateProfileNumber,
   type Goal,
@@ -30,6 +31,7 @@ type ProfileDraft = {
   goal: Goal;
   timing: Timing;
   level: Level;
+  trainingDays: number | null;
 };
 
 // 离开守卫关注的 tab 路径与当前 profile 页路径（(tabs) 组在 URL 中透明）。
@@ -43,7 +45,7 @@ const NUMBER_FIELDS: Array<{ key: ProfileNumberKey; label: string; unit: string 
   { key: "cardioDaily", label: "日均有氧消耗", unit: "kcal" },
 ];
 
-function profileToDraft(profile: Profile): ProfileDraft {
+function profileToDraft(profile: Profile, trainingDays: number | null): ProfileDraft {
   return {
     sex: profile.sex,
     age: String(profile.age),
@@ -53,16 +55,18 @@ function profileToDraft(profile: Profile): ProfileDraft {
     goal: profile.goal,
     timing: profile.timing,
     level: profile.level,
+    trainingDays,
   };
 }
 
-// 草稿与已提交 profile 是否一致（数值按 Number 语义比较：String(180) 与 180 相等）。
-function draftEqualsProfile(draft: ProfileDraft, profile: Profile): boolean {
+// 草稿与已提交 profile / 每周训练天数是否一致（数值按 Number 语义比较：String(180) 与 180 相等）。
+function draftEqualsProfile(draft: ProfileDraft, profile: Profile, trainingDays: number | null): boolean {
   return (
     draft.sex === profile.sex &&
     draft.goal === profile.goal &&
     draft.timing === profile.timing &&
     draft.level === profile.level &&
+    draft.trainingDays === trainingDays &&
     Number(draft.age) === profile.age &&
     Number(draft.height) === profile.height &&
     Number(draft.weight) === profile.weight &&
@@ -74,19 +78,21 @@ export default function ProfileScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const profile = useMealStore((state) => state.profile);
+  const trainingDaysPerWeek = useMealStore((state) => state.trainingDaysPerWeek);
   const syncState = useMealStore((state) => state.syncState);
   const serverURL = useMealStore((state) => state.serverURL);
   const setProfile = useMealStore((state) => state.setProfile);
+  const setTrainingDaysPerWeek = useMealStore((state) => state.setTrainingDaysPerWeek);
   const store = useMealStore();
   const insets = useSafeAreaInsets();
 
-  const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile));
+  const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile, trainingDaysPerWeek));
   // 守卫弹窗待跳转目标：非 null 时显示「未保存的修改」确认 Modal。
   const [pendingLeave, setPendingLeave] = useState<string | null>(null);
   // 记录上一次渲染的 pathname，用于「从 profile 离开」的边沿检测。
   const prevPathRef = useRef(pathname);
 
-  const dirty = !draftEqualsProfile(draft, profile);
+  const dirty = !draftEqualsProfile(draft, profile, trainingDaysPerWeek);
   const errors = NUMBER_FIELDS.reduce(
     (acc, { key }) => ({ ...acc, [key]: validateProfileNumber(key, draft[key]) }),
     {} as Record<ProfileNumberKey, string | null>,
@@ -97,8 +103,8 @@ export default function ProfileScreen() {
   // 干净草稿跟随外部 profile 变更：hydrate 完成后落位、syncNow 拉新资料、以及「保存后草稿回正」。
   // 脏草稿期间外部变更不覆盖用户输入。
   useEffect(() => {
-    if (!dirty) setDraft(profileToDraft(profile));
-  }, [profile, dirty]);
+    if (!dirty) setDraft(profileToDraft(profile, trainingDaysPerWeek));
+  }, [profile, trainingDaysPerWeek, dirty]);
 
   useFocusEffect(
     useCallback(() => {
@@ -135,10 +141,11 @@ export default function ProfileScreen() {
       timing: draft.timing,
       level: draft.level,
     });
+    setTrainingDaysPerWeek(draft.trainingDays);
   }
 
   function handleDiscardLeave() {
-    setDraft(profileToDraft(profile));
+    setDraft(profileToDraft(profile, trainingDaysPerWeek));
     // pendingLeave 只来自 TAB_PATHS，均为合法 Href。
     if (pendingLeave) router.replace(pendingLeave as Href);
     setPendingLeave(null);
@@ -208,6 +215,26 @@ export default function ProfileScreen() {
             setDraft((prev) => ({ ...prev, goal, timing }));
           }}
         />
+
+        <Text style={styles.label}>每周训练几天</Text>
+        <View style={styles.chipRow}>
+          {TRAINING_DAYS_OPTIONS.map((freq) => {
+            const label = freq === 0 ? "0 天" : `${freq} 天`;
+            const selected = draft.trainingDays === freq;
+            return (
+              <Pressable
+                key={freq}
+                style={[styles.chip, selected && styles.chipOn]}
+                onPress={() => setDraft((prev) => ({ ...prev, trainingDays: freq }))}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected }}
+              >
+                <Text style={[styles.chipText, selected && styles.chipTextOn]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
         <Text style={styles.label}>性别</Text>
         <SelectField value={draft.sex} options={sexOptions} onChange={(value) => setDraft((prev) => ({ ...prev, sex: value as Sex }))} />
@@ -320,6 +347,18 @@ const styles = StyleSheet.create({
   quickValue: { fontSize: 16, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
   quickLabel: { fontSize: 10, color: colors.muted, marginTop: 3 },
   form: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.lg, gap: 10 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  chip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.field,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  chipOn: { backgroundColor: colors.green, borderColor: colors.green },
+  chipText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+  chipTextOn: { color: colors.white },
   label: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase", marginTop: 4 },
   numberBox: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.field, paddingHorizontal: 12, height: 46 },
   numberBoxError: { borderColor: colors.red, backgroundColor: colors.dangerBg },

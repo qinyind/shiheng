@@ -12,12 +12,14 @@ type Props = {
   target: Macro;
   footer?: ReactNode;
   example?: boolean;
+  pending?: boolean;
 };
 
 // 配额汇总卡：左环 + 右进度条（并排压缩高度），底部可挂主操作（AI 识餐）。
-export function SummaryCard({ dayType, goal, consumed, target, footer, example = false }: Props) {
+export function SummaryCard({ dayType, goal, consumed, target, footer, example = false, pending = false }: Props) {
   const progress = target.kcal > 0 ? consumed.kcal / target.kcal : 0;
-  const baseTitle = goal === "cut" ? (dayType === "training" ? "力训日 · 减脂配额" : "休息日 · 减脂配额") : dayType === "training" ? "力训日 · 增肌配额" : "休息日 · 增肌配额";
+  const quota = goal === "cut" ? "减脂配额" : "增肌配额";
+  const baseTitle = pending ? `待确认 · ${quota}` : `${dayType === "training" ? "力训日" : "休息日"} · ${quota}`;
   const title = example ? `示例 · ${baseTitle}` : baseTitle;
   return (
     <View style={styles.card}>

@@ -47,7 +47,7 @@ function emptyState() {
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: { [todayKey()]: 'training' },
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   }
@@ -62,7 +62,7 @@ function riceState(extraEntries: unknown[] = [], extra: Record<string, unknown> 
       ...extraEntries,
     ],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: { [todayKey()]: 'training' },
     deletedEntryIDs: [],
     deletedFoodIDs: [],
     ...extra,

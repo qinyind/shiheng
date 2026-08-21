@@ -14,6 +14,8 @@ export default function HistoryScreen() {
   const dayTypes = useMealStore((state) => state.dayTypes);
   const dayTargets = useMealStore((state) => state.dayTargets);
   const profile = useMealStore((state) => state.profile);
+  const setupCompleted = useMealStore((state) => state.setupCompleted);
+  const trainingDaysPerWeek = useMealStore((state) => state.trainingDaysPerWeek);
   const setDate = useMealStore((state) => state.setDate);
   const insets = useSafeAreaInsets();
 
@@ -24,7 +26,10 @@ export default function HistoryScreen() {
   );
 
   // F0-05：冻结天用快照 target/planLabel；无快照的旧数据天标 recomputed（「按当前方案重算」）。
-  const rows = useMemo<HistoryRow[]>(() => buildHistoryRows(entries, dayTypes, dayTargets, profile), [entries, dayTypes, dayTargets, profile]);
+  const rows = useMemo<HistoryRow[]>(
+    () => buildHistoryRows(entries, dayTypes, dayTargets, profile, { setupCompleted, trainingDaysPerWeek }),
+    [entries, dayTypes, dayTargets, profile, setupCompleted, trainingDaysPerWeek],
+  );
 
   function openRecord(dateKey: string) {
     setDate(dateKey);
@@ -48,7 +53,7 @@ export default function HistoryScreen() {
             <Pressable style={styles.row} key={row.dateKey} onPress={() => openRecord(row.dateKey)}>
               <View style={styles.rowLeft}>
                 <Text style={styles.rowDate}>{formatDate(row.dateKey).split(" ")[0]}</Text>
-                <Text style={styles.rowMeta}>{row.dayType === "training" ? "力训日" : "休息日"}</Text>
+                <Text style={styles.rowMeta}>{row.pending ? "待确认" : row.dayType === "training" ? "力训日" : "休息日"}</Text>
                 {row.recomputed ? (
                   <Text style={styles.rowTag}>按当前方案重算</Text>
                 ) : (

@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { DEFAULT_PROFILE } from "@diet/domain";
 import ProfileScreen from "../app/(tabs)/profile";
 import { useMealStore } from "../store/mealStore";
 
@@ -170,5 +171,24 @@ describe("ProfileScreen 草稿表单", () => {
     });
     expect(screen.queryByText("未保存的修改")).toBeNull();
     expect(screen.getByLabelText("体重").props.value).toBe("75");
+  });
+
+  test("改每周训练几天脏保存，profile 8 字段重建后频率还在、日型不动", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      dayTypes: { "2026-08-16": "training" },
+    });
+    await renderProfile();
+    expect(screen.getByLabelText("4 天").props.accessibilityState).toEqual({ selected: true });
+    await fireEvent.press(screen.getByLabelText("5 天"));
+    expect(screen.getByLabelText("未保存")).toBeTruthy();
+    expect(useMealStore.getState().trainingDaysPerWeek).toBe(4);
+
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+    expect(useMealStore.getState().trainingDaysPerWeek).toBe(5);
+    expect(useMealStore.getState().profile).toEqual(DEFAULT_PROFILE);
+    expect(useMealStore.getState().dayTypes).toEqual({ "2026-08-16": "training" });
   });
 });

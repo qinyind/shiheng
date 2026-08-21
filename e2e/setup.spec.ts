@@ -53,12 +53,13 @@ test('完成设置后示例消失，记第一餐余量变化', async ({ page }) 
   await expect(page.getByText('本餐推荐：').first()).toBeVisible()
   await page.getByText('熟米饭', { exact: true }).click()
   await page.getByLabel('熟米饭克数').fill('100')
-  await page.getByRole('button', { name: /添加 1 项/ }).click()
+  await page.getByLabel(/添加1项到/).click()
 
   await expect(page.getByText('食衡').first()).toBeVisible()
   await expect(page.getByLabel('示例方案 · 点此用真实资料计算目标')).toHaveCount(0)
   await expect(page.getByText('熟米饭', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('133', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('今天训练还是休息？')).toBeVisible()
 })
 
 test('旧存档缺 setupCompleted 不弹设置', async ({ page }) => {
@@ -67,5 +68,6 @@ test('旧存档缺 setupCompleted 不弹设置', async ({ page }) => {
   await expect(page.getByText('食衡').first()).toBeVisible()
   await expect(page.getByLabel('先看看示例方案')).toHaveCount(0)
   await expect(page.getByLabel('示例方案 · 点此用真实资料计算目标')).toHaveCount(0)
-  await expect(page.getByText('力训日 · 减脂配额').first()).toBeVisible()
+  await expect(page.getByText('今天训练还是休息？')).toBeVisible()
+  await expect(page.getByText('待确认 · 减脂配额').first()).toBeVisible()
 })

@@ -18,6 +18,8 @@ export type FindCopySourcesInput = {
   dayTargets: Record<string, Pick<DayTargetSnapshot, "dayType">>;
   dayTypes: Record<string, DayType>;
   timing: Timing;
+  setupCompleted?: boolean;
+  trainingDaysPerWeek?: number | null;
 };
 
 function mealEntriesOn(entries: readonly SavedEntry[], dateKey: string, mealID: string): SavedEntry[] {

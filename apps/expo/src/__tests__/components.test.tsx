@@ -72,6 +72,11 @@ describe("SummaryCard", () => {
     await render(<SummaryCard dayType="training" goal="cut" consumed={consumed} target={macro} example />);
     expect(screen.getByText("示例 · 力训日 · 减脂配额")).toBeTruthy();
   });
+
+  test("pending → 待确认配额标题", async () => {
+    await render(<SummaryCard dayType="rest" goal="cut" consumed={consumed} target={macro} pending />);
+    expect(screen.getByText("待确认 · 减脂配额")).toBeTruthy();
+  });
 });
 
 describe("MealCard", () => {
@@ -252,6 +257,23 @@ describe("DayToolbar", () => {
     );
     expect(screen.queryByLabelText("回到今天")).toBeNull();
   });
+
+  test("pending 时两段都不选中", async () => {
+    await render(
+      <DayToolbar
+        date="2026-08-08"
+        today="2026-08-08"
+        dayType="rest"
+        pending
+        timingNone={false}
+        onDateChange={jest.fn()}
+        onDayTypeChange={jest.fn()}
+        onClear={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "力训日" }).props.accessibilityState).toEqual({ selected: false });
+    expect(screen.getByRole("button", { name: "休息日" }).props.accessibilityState).toEqual({ selected: false });
+  });
 });
 
 describe("UnmatchedEntries", () => {
@@ -321,6 +343,11 @@ describe("PlanGuidance", () => {
   test("timing none → 无训练安排", async () => {
     await render(<PlanGuidance profile={{ ...DEFAULT_PROFILE, timing: "none" }} dayType="training" bmi={22} planLabel="8 减脂 · 无力训者" />);
     expect(screen.getByText(/无训练安排。/)).toBeTruthy();
+  });
+
+  test("pending → 请确认今天是力训日还是休息日", async () => {
+    await render(<PlanGuidance profile={DEFAULT_PROFILE} dayType="rest" bmi={22.5} planLabel="5 减脂 · 晚饭前练" pending />);
+    expect(screen.getByText(/请确认今天是力训日还是休息日/)).toBeTruthy();
   });
 });
 

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { waitForHome } from './helpers'
+import { confirmedToday, waitForHome } from './helpers'
 
 const DEFAULT_PROFILE = {
   sex: 'male',
@@ -30,11 +30,12 @@ async function seedState(page: Page, state: unknown) {
 }
 
 function baseState(overrides: Record<string, unknown> = {}) {
+  const { dayTypes, ...rest } = overrides
   return {
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: confirmedToday((dayTypes as Record<string, 'training' | 'rest'>) ?? {}),
     dayTargets: {},
     deletedEntryIDs: [],
     deletedFoodIDs: [],
@@ -44,7 +45,7 @@ function baseState(overrides: Record<string, unknown> = {}) {
     defaultPortions: {},
     templates: [],
     deletedTemplateIDs: [],
-    ...overrides,
+    ...rest,
   }
 }
 
@@ -79,6 +80,7 @@ test('午饭米饭+鸡胸存模板，清空后按预览加入回来', async ({ p
   await page.getByText('清空当天').click()
   await page.getByText('清空', { exact: true }).click()
   await expect(page.getByText('熟米饭')).toHaveCount(0)
+  await page.getByLabel('确认今天为力训日').click()
 
   await page.getByLabel('打开午饭模板').click()
   await page.getByLabel('加入训练午饭').click()

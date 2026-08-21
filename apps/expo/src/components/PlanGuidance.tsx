@@ -7,11 +7,19 @@ type Props = {
   dayType: DayType;
   bmi: number;
   planLabel: string;
+  pending?: boolean;
 };
 
 // 方案与身体数据提示卡（对应 Web 版 PlanGuidance 的摘要区）。
-export function PlanGuidance({ profile, dayType, bmi, planLabel }: Props) {
-  const dayTitle = profile.timing === "none" ? "无训练安排" : dayType === "training" ? "今天是力训日" : "今天是休息日";
+export function PlanGuidance({ profile, dayType, bmi, planLabel, pending = false }: Props) {
+  const dayTitle =
+    profile.timing === "none"
+      ? "无训练安排"
+      : pending
+        ? "请确认今天是力训日还是休息日"
+        : dayType === "training"
+          ? "今天是力训日"
+          : "今天是休息日";
   const bmiNote = bmi < 18.5 ? "体重偏低，建议以增肌 / 维持为主" : bmi > 24 ? "BMI 偏高，建议控制能量摄入" : "体重在健康区间，保持当前节奏";
   return (
     <View style={styles.card}>

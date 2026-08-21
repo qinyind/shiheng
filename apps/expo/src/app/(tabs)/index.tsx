@@ -5,8 +5,9 @@ import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { examplePlanLabel, round, targetForMeal, todayString } from "@diet/domain";
+import { examplePlanLabel, round, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
+import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
 import { MealTemplateModal } from "../../components/MealTemplateModal";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
@@ -22,6 +23,7 @@ import {
   copySourcesFor,
   dailyTarget,
   effectiveDayType,
+  effectiveSituation,
   mealsFor,
   sumSaved,
   templatesFor,
@@ -90,10 +92,13 @@ export default function TodayScreen() {
   const [aiAvail, setAiAvail] = useState<AiAvail>(() =>
     store.serverURL ? { kind: "loading" } : { kind: "unpaired" },
   );
+  const [todayFocused, setTodayFocused] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
+      setTodayFocused(true);
       setStatusBarStyle("light");
+      return () => setTodayFocused(false);
     }, []),
   );
 
@@ -130,6 +135,8 @@ export default function TodayScreen() {
   );
 
   const dayType = effectiveDayType(store);
+  const situation = effectiveSituation(store);
+  const pending = situation === "pending";
   const target = dailyTarget(store);
   const meals = mealsFor(store);
   // F0-07：方案切换后不属于当前任何餐次的条目（旧 pre/post）——仍计入总量、显式列出可删。
@@ -145,6 +152,20 @@ export default function TodayScreen() {
   // F0-06：真实今天与历史态（UI 每次渲染自算，即便 AppState 事件漏触发也能如实呈现历史/今天）。
   const today = todayString();
   const isToday = store.selectedDate === today;
+  const suggestion = suggestedDayType(store.selectedDate, {
+    dayTargets: store.dayTargets,
+    dayTypes: store.dayTypes,
+    timing: store.profile.timing,
+    setupCompleted: store.setupCompleted,
+    trainingDaysPerWeek: store.trainingDaysPerWeek,
+  });
+  const showAsk =
+    todayFocused &&
+    isToday &&
+    pending &&
+    store.setupCompleted &&
+    store.profile.timing !== "none" &&
+    store.dismissedDayTypeAskDate !== today;
   const clearCount = store.entries.filter((entry) => entry.dateKey === store.selectedDate).length;
 
   function openAddFood(mealID: string) {
@@ -189,6 +210,12 @@ export default function TodayScreen() {
           </View>
         )}
 
+        {pending && (
+          <View style={styles.banner}>
+            <Text style={styles.bannerText}>待确认今天是力训还是休息</Text>
+          </View>
+        )}
+
         {!store.setupCompleted && (
           <Pressable
             style={styles.banner}
@@ -204,6 +231,7 @@ export default function TodayScreen() {
           date={store.selectedDate}
           today={today}
           dayType={dayType}
+          pending={pending}
           timingNone={store.profile.timing === "none"}
           onDateChange={store.setDate}
           onDayTypeChange={store.setDayType}
@@ -216,6 +244,7 @@ export default function TodayScreen() {
           consumed={consumed}
           target={target}
           example={!store.setupCompleted}
+          pending={pending}
           footer={
             <Pressable
               style={styles.aiBtn}
@@ -252,7 +281,7 @@ export default function TodayScreen() {
         {/* F0-07：方案切换后不可见条目（旧 pre/post）——不静默迁移，显式列出可逐条删除 */}
         {unmatched.length > 0 && <UnmatchedEntries entries={unmatched} onRemove={store.removeEntry} onEdit={setEditEntryID} />}
 
-        <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} />
+        <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} pending={pending} />
 
         <Text style={styles.footerNote}>配额会根据当前目标、训练安排和身体数据计算。智能秤体脂与软件计算均仅作趋势参考。</Text>
       </ScrollView>
@@ -317,6 +346,13 @@ export default function TodayScreen() {
           }}
         />
       ) : null}
+
+      <DayTypeConfirmModal
+        visible={showAsk}
+        suggestion={suggestion}
+        onConfirm={store.setDayType}
+        onLater={store.dismissDayTypeAsk}
+      />
 
       {/* F0-06：清空全天二次确认（清空不可撤销，只靠确认保护） */}
       <Modal visible={confirmClearOpen} transparent animationType="fade" onRequestClose={() => setConfirmClearOpen(false)}>

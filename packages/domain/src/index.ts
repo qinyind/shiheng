@@ -27,8 +27,9 @@ export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./m
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
 export { round } from "./numbers.ts";
-export { keyForDate, shiftDate, todayString } from "./dates.ts";
-export { dayTypeOnDate } from "./dayType.ts";
+export { isoWeekDates, isoWeekStart, keyForDate, shiftDate, todayString } from "./dates.ts";
+export { daySituationOnDate, dayTypeOnDate, suggestedDayType } from "./dayType.ts";
+export type { DaySituation, DaySituationInput } from "./dayType.ts";
 export { findCopySources } from "./copyMeal.ts";
 export type { CopySource, CopySourceKind, FindCopySourcesInput } from "./copyMeal.ts";
 export { gramsForFood, isFavorite, recentFoodsForMeal } from "./foodPrefs.ts";
@@ -51,6 +52,6 @@ export {
 export type { WebState } from "./migrations.ts";
 export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
-export { examplePlanLabel, normalizeTrainingDaysPerWeek, resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
+export { examplePlanLabel, normalizeTrainingDaysPerWeek, resolveSetupCompleted, resolveTrainingDaysPerWeek, TRAINING_DAYS_OPTIONS } from "./setup.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

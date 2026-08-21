@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { waitForHome } from './helpers'
+import { confirmedToday, waitForHome } from './helpers'
 
 const DEFAULT_PROFILE = {
   sex: 'male',
@@ -30,11 +30,12 @@ async function seedState(page: Page, state: unknown) {
 }
 
 function baseState(overrides: Record<string, unknown> = {}) {
+  const { dayTypes, ...rest } = overrides
   return {
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [],
-    dayTypes: {},
+    dayTypes: confirmedToday((dayTypes as Record<string, 'training' | 'rest'>) ?? {}),
     dayTargets: {},
     deletedEntryIDs: [],
     deletedFoodIDs: [],
@@ -44,7 +45,7 @@ function baseState(overrides: Record<string, unknown> = {}) {
     defaultPortions: {},
     templates: [],
     deletedTemplateIDs: [],
-    ...overrides,
+    ...rest,
   }
 }
 

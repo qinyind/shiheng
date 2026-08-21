@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { targetsFor } from '@diet/domain'
-import { waitForHome } from './helpers'
+import { confirmedToday, waitForHome } from './helpers'
 
 // ============================================================================
 // 食衡 Web 关键流程 E2E（跑在真实静态产物 apps/expo/dist，经 webServer 托管）
@@ -393,7 +393,7 @@ test('F0-06 验收2：历史加餐显示「记录到」日期', async ({ page })
       { id: 'e-past', dateKey: past, mealID: 'lunch', foodName: '熟米饭', grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } },
     ],
     customFoods: [],
-    dayTypes: { [past]: 'training' },
+    dayTypes: confirmedToday({ [past]: 'training' }),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   })
@@ -419,7 +419,7 @@ test('F0-07：Web 删除自定义食材走确认 Modal，取消保留 / 确认�
     profile: DEFAULT_PROFILE,
     entries: [],
     customFoods: [{ id: 'custom-milk', name: '自制豆奶', category: '我的食材', per100: { carbs: 3, protein: 3, fat: 2, kcal: 38 } }],
-    dayTypes: {},
+    dayTypes: confirmedToday(),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   })
@@ -449,7 +449,7 @@ test('F0-07：同名自定义覆盖后本餐推荐仍能添加', async ({ page }
     entries: [],
     // 「熟鸡胸肉（我的）」的 foodNameKey 去去除描述词后=「鸡胸肉」，覆盖内置 chicken。
     customFoods: [{ id: 'custom-chicken', name: '熟鸡胸肉（我的）', category: '我的食材', per100: { carbs: 0, protein: 28, fat: 3, kcal: 120 } }],
-    dayTypes: {},
+    dayTypes: confirmedToday(),
     deletedEntryIDs: [],
     deletedFoodIDs: [],
   })
