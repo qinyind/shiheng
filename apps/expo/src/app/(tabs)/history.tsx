@@ -5,8 +5,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
 import { round, todayString } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
+import { WeekSummaryCard } from "../../components/WeekSummaryCard";
 import { WeightHistorySection } from "../../components/WeightHistorySection";
-import { buildHistoryRows, useMealStore, type HistoryRow } from "../../store/mealStore";
+import { buildHistoryRows, useMealStore, weekSummaryFor, type HistoryRow } from "../../store/mealStore";
 import { colors, radius, spacing } from "../../theme/tokens";
 
 export default function HistoryScreen() {
@@ -35,6 +36,20 @@ export default function HistoryScreen() {
     [entries, dayTypes, dayTargets, profile, setupCompleted, trainingDaysPerWeek],
   );
 
+  const week = useMemo(
+    () =>
+      weekSummaryFor({
+        entries,
+        dayTypes,
+        dayTargets,
+        profile,
+        setupCompleted,
+        trainingDaysPerWeek,
+        weightLogs,
+      }),
+    [entries, dayTypes, dayTargets, profile, setupCompleted, trainingDaysPerWeek, weightLogs],
+  );
+
   function openRecord(dateKey: string) {
     setDate(dateKey);
     router.navigate("/");
@@ -46,6 +61,7 @@ export default function HistoryScreen() {
       contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + 49 + spacing.lg }]}
       keyboardShouldPersistTaps="handled"
     >
+      {setupCompleted ? <WeekSummaryCard summary={week} /> : null}
       <WeightHistorySection
         logs={weightLogs}
         today={todayString()}

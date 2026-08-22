@@ -107,3 +107,45 @@ describe("F3-01 历史页体重区", () => {
     expect(useMealStore.getState().weightLogs).toEqual([]);
   });
 });
+
+describe("F3-02 历史页周报", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("未完成设置不显示周报", async () => {
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HistoryScreen />
+      </SafeAreaProvider>,
+    );
+    expect(screen.queryByText("近 7 日执行")).toBeNull();
+  });
+
+  test("已完成用户空餐仍显示周报，未记录日进分母", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+    });
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HistoryScreen />
+      </SafeAreaProvider>,
+    );
+    expect(screen.getByText("近 7 日执行")).toBeTruthy();
+    expect(screen.getByText("8月10日～8月16日")).toBeTruthy();
+    expect(screen.getByText("实际记录 0/7 天")).toBeTruthy();
+    expect(screen.getByText("核心餐记齐 0/7 天")).toBeTruthy();
+    expect(screen.getByText("热量合理 0/7 天")).toBeTruthy();
+    expect(screen.getByText("蛋白质达标 0/7 天")).toBeTruthy();
+    expect(screen.getByText("力训 0 · 休息 0 · 未确认 7")).toBeTruthy();
+    expect(screen.getByText("还没有历史记录")).toBeTruthy();
+  });
+});

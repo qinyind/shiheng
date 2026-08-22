@@ -28,7 +28,7 @@ export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./m
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
 export { round } from "./numbers.ts";
-export { isoWeekDates, isoWeekStart, keyForDate, shiftDate, todayString } from "./dates.ts";
+export { isoWeekDates, isoWeekStart, keyForDate, rollingWindowDates, shiftDate, todayString } from "./dates.ts";
 export { daySituationOnDate, dayTypeOnDate, suggestedDayType } from "./dayType.ts";
 export type { DaySituation, DaySituationInput } from "./dayType.ts";
 export { formatDaySummary, mealsForSnapshot, summarizeDay, KCAL_BAND_HIGH, KCAL_BAND_LOW } from "./daySummary.ts";
@@ -108,5 +108,12 @@ export {
   weightTrendLabel,
 } from "./weightLog.ts";
 export type { WeightCopy, WeightLog, WeightLogSource } from "./weightLog.ts";
+export {
+  formatWeekRange,
+  formatWeekSummary,
+  summarizeWeek,
+  weekSummaryTitle,
+} from "./weekSummary.ts";
+export type { SummarizeWeekInput, WeekSummary, WeekSummaryCopy, WeekSummaryEntry } from "./weekSummary.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

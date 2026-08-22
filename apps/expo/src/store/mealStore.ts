@@ -31,6 +31,7 @@ import {
   shiftDate,
   sortTemplatesForDayType,
   summarizeDay,
+  summarizeWeek,
   targetsFor,
   todayString,
   trainingMeals,
@@ -51,6 +52,7 @@ import {
   type SavedMealTemplate,
   type DaySummary,
   type LogFeedbackKind,
+  type WeekSummary,
   resolveHapticEnabled,
   resolveDeletedWeightDates,
   resolveWeightLogs,
@@ -1042,6 +1044,25 @@ export function daySummaryFor(state: MealStoreState): DaySummary | null {
     snapshot: state.dayTargets[state.selectedDate],
     entries: state.entries.filter((entry) => entry.dateKey === state.selectedDate),
     fallbackTiming: state.profile.timing,
+  });
+}
+
+export type WeekSummaryState = Pick<
+  MealStoreState,
+  "entries" | "dayTargets" | "dayTypes" | "profile" | "setupCompleted" | "trainingDaysPerWeek" | "weightLogs"
+>;
+
+// F3-02：7 日执行周报。派生、不写盘。不要当 Zustand selector（每次新对象，#185）。
+export function weekSummaryFor(state: WeekSummaryState, asOf = todayString()): WeekSummary {
+  return summarizeWeek({
+    asOf,
+    entries: state.entries,
+    dayTargets: state.dayTargets,
+    dayTypes: state.dayTypes,
+    fallbackTiming: state.profile.timing,
+    setupCompleted: state.setupCompleted,
+    trainingDaysPerWeek: state.trainingDaysPerWeek,
+    weightLogs: state.weightLogs,
   });
 }
 

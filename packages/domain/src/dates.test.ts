@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoWeekDates, isoWeekStart, keyForDate, shiftDate, todayString } from "./dates.ts";
+import { isoWeekDates, isoWeekStart, keyForDate, rollingWindowDates, shiftDate, todayString } from "./dates.ts";
 
 test("todayString uses yyyy-MM-dd", () => {
   assert.match(todayString(), /^\d{4}-\d{2}-\d{2}$/);
@@ -31,4 +31,10 @@ test("isoWeekDates 返回周一到周日 7 天", () => {
     "2026-08-15",
     "2026-08-16",
   ]);
+});
+
+test("rollingWindowDates 是 asOf 往前 6 天的闭区间", () => {
+  assert.deepEqual(rollingWindowDates("2026-08-16"), isoWeekDates("2026-08-16"));
+  assert.equal(rollingWindowDates("2026-01-02")[0], "2025-12-27");
+  assert.equal(rollingWindowDates("2026-08-12").at(-1), "2026-08-12");
 });

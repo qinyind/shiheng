@@ -49,7 +49,7 @@ test('本周无称可记下体重，历史可见，记餐不被挡住', async ({
   await expect(page.getByText('记一下体重')).toHaveCount(0)
 
   await page.getByRole('tab', { name: '历史' }).click()
-  await expect(page.getByText('称重不足，暂无均线')).toBeVisible()
+  await expect(page.getByText('称重不足，暂无均线').first()).toBeVisible()
   await expect(page.getByText('74.2 kg')).toBeVisible()
 
   await page.getByRole('tab', { name: '今日' }).click()

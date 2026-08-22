@@ -23,3 +23,9 @@ export function isoWeekDates(dateKey: string): string[] {
   const start = isoWeekStart(dateKey);
   return [0, 1, 2, 3, 4, 5, 6].map((index) => shiftDate(start, index));
 }
+
+// 滚动日历窗：[asOf-(days-1), asOf]，不含未来日。F3-01 均线与 F3-02 周报共用。
+export function rollingWindowDates(asOf: string, days = 7): string[] {
+  const start = shiftDate(asOf, 1 - days);
+  return Array.from({ length: days }, (_, index) => shiftDate(start, index));
+}

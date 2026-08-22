@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, DEFAULT_REMINDER_PREFS, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, mealsForDate, templatesFor, upcomingFiresFromStore, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, mealsForDate, templatesFor, upcomingFiresFromStore, useMealStore, weekSummaryFor } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -1868,5 +1868,44 @@ describe("F3-01 weightLogs", () => {
     expect(useMealStore.getState().dismissedWeighAskDate).toBeNull();
   });
 });
+
+describe("F3-02 weekSummaryFor", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    resetStore();
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(`${today}T10:00:00`));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("derived report does not persist a week object", () => {
+    useMealStore.setState({
+      hydrated: true,
+      persistState: "saved",
+      setupCompleted: true,
+      entries: [
+        {
+          id: "e1",
+          dateKey: today,
+          mealID: "lunch",
+          foodName: "熟米饭",
+          grams: 100,
+          per100: RICE.per100 ?? { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 },
+        },
+      ],
+    });
+    const week = weekSummaryFor(useMealStore.getState());
+    expect(week.loggedDays).toBe(1);
+    expect(week.endDate).toBe(today);
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.weekSummary).toBeUndefined();
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+});
+
 
 
