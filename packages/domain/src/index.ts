@@ -114,6 +114,6 @@ export {
   summarizeWeek,
   weekSummaryTitle,
 } from "./weekSummary.ts";
-export type { SummarizeWeekInput, WeekSummary, WeekSummaryCopy, WeekSummaryEntry } from "./weekSummary.ts";
+export type { SummarizeWeekInput, WeekAction, WeekSummary, WeekSummaryCopy, WeekSummaryEntry } from "./weekSummary.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

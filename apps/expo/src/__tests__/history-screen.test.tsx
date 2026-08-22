@@ -146,6 +146,9 @@ describe("F3-02 历史页周报", () => {
     expect(screen.getByText("热量合理 0/7 天")).toBeTruthy();
     expect(screen.getByText("蛋白质达标 0/7 天")).toBeTruthy();
     expect(screen.getByText("力训 0 · 休息 0 · 未确认 7")).toBeTruthy();
+    expect(screen.getByText("下一步")).toBeTruthy();
+    expect(screen.getByText("先多记几天，暂不调整")).toBeTruthy();
+    expect(screen.getByText("实际记录 0/7 天，还不够看执行")).toBeTruthy();
     expect(screen.getByText("还没有历史记录")).toBeTruthy();
   });
 });

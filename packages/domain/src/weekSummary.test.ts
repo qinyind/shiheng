@@ -74,6 +74,7 @@ test("empty week still spans 7 days; unlogged days stay in the window", () => {
   assert.equal(week.pendingDays, 7);
   assert.equal(week.weightAvgKg, null);
   assert.equal(week.prevWeightAvgKg, null);
+  assert.equal(week.action.kind, "logMore");
 });
 
 test("timing none empty days count as rest, not pending", () => {
@@ -253,6 +254,9 @@ test("formatWeekSummary uses locked copy", () => {
   assert.equal(copy.protein, "蛋白质达标 1/7 天");
   assert.equal(copy.mix, "力训 1 · 休息 1 · 未确认 5");
   assert.equal(copy.trend, "称重不足，暂无均线");
+  assert.equal(copy.actionLabel, "下一步");
+  assert.equal(copy.action, "先多记几天，暂不调整");
+  assert.equal(copy.why, "实际记录 2/7 天，还不够看执行");
 });
 
 test("asOf window does not include the next day", () => {
@@ -266,3 +270,115 @@ test("asOf window does not include the next day", () => {
   assert.equal(week.startDate, "2026-08-09");
   assert.equal(week.loggedDays, 0);
 });
+
+function coreMinus(dateKey: string, skip: string, per100: Macro) {
+  return ["breakfast", "lunch", "pre", "dinner"].filter((id) => id !== skip).map((id) => entry(dateKey, id, 100, per100));
+}
+
+const COMPLETE = { carbs: 0, protein: 30, fat: 0, kcal: 250 };
+const DAYS4 = ["2026-08-10", "2026-08-11", "2026-08-12", "2026-08-13"];
+
+test("repeated lunch miss wins even with only 2 snapshot days", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: { "2026-08-10": snap(), "2026-08-11": snap() },
+      entries: [...coreMinus("2026-08-10", "lunch", COMPLETE), ...coreMinus("2026-08-11", "lunch", COMPLETE)],
+    }),
+  );
+  assert.deepEqual(week.action, { kind: "logMeal", mealID: "lunch", mealName: "午饭", days: 2 });
+  const copy = formatWeekSummary(week);
+  assert.equal(copy.action, "下周把午饭记上");
+  assert.equal(copy.why, "近 7 日有 2 天没记午饭");
+});
+
+test("tied miss counts prefer breakfast over lunch", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: { "2026-08-10": snap(), "2026-08-11": snap() },
+      entries: [
+        ...coreMinus("2026-08-10", "breakfast", COMPLETE).filter((item) => item.mealID !== "lunch"),
+        ...coreMinus("2026-08-11", "breakfast", COMPLETE).filter((item) => item.mealID !== "lunch"),
+      ],
+    }),
+  );
+  assert.equal(week.action.kind, "logMeal");
+  if (week.action.kind === "logMeal") assert.equal(week.action.mealID, "breakfast");
+});
+
+test("a single missed meal with fewer than 3 snapshots does not invent nutrition advice", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: { "2026-08-12": snap() },
+      entries: coreMinus("2026-08-12", "lunch", COMPLETE),
+    }),
+  );
+  assert.equal(week.action.kind, "logMore");
+  assert.equal(formatWeekSummary(week).action, "先多记几天，暂不调整");
+});
+
+test("with 4 scored days, most kcal-low days become the one action", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: Object.fromEntries(DAYS4.map((dateKey) => [dateKey, snap()])),
+      entries: DAYS4.flatMap((dateKey) => coreTraining(dateKey, { carbs: 0, protein: 30, fat: 0, kcal: 200 })),
+    }),
+  );
+  assert.deepEqual(week.action, { kind: "kcalLow", days: 4 });
+  const copy = formatWeekSummary(week);
+  assert.equal(copy.action, "把热量吃进合理区间");
+  assert.equal(copy.why, "热量合理 0/7 天，有 4 天偏低");
+});
+
+test("with 4 scored days, unmet protein becomes the one action", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: Object.fromEntries(DAYS4.map((dateKey) => [dateKey, snap()])),
+      entries: DAYS4.flatMap((dateKey) => coreTraining(dateKey, { carbs: 0, protein: 20, fat: 0, kcal: 250 })),
+    }),
+  );
+  assert.deepEqual(week.action, { kind: "proteinUnmet", days: 4 });
+  assert.equal(formatWeekSummary(week).action, "把蛋白质吃够");
+  assert.equal(formatWeekSummary(week).why, "蛋白质达标 0/7 天");
+});
+
+test("complete scored week keeps the current pace; weight trend does not change action", () => {
+  const logs: WeightLog[] = [
+    { dateKey: "2026-08-03", kg: 72, source: "manual" },
+    { dateKey: "2026-08-09", kg: 72, source: "manual" },
+    { dateKey: "2026-08-10", kg: 73, source: "manual" },
+    { dateKey: ASOF, kg: 73, source: "manual" },
+  ];
+  const week = summarizeWeek(
+    base({
+      dayTargets: Object.fromEntries(DAYS4.map((dateKey) => [dateKey, snap()])),
+      entries: DAYS4.flatMap((dateKey) => coreTraining(dateKey, COMPLETE)),
+      weightLogs: logs,
+    }),
+  );
+  assert.equal(week.action.kind, "keep");
+  assert.equal(formatWeekSummary(week).action, "保持当前节奏");
+  assert.equal(formatWeekSummary(week).why, "近 7 日核心餐和热量都还稳");
+  assert.match(formatWeekSummary(week).trend, /比上周高/);
+});
+
+test("kcal high beats kcal low on a tie", () => {
+  const week = summarizeWeek(
+    base({
+      dayTargets: {
+        "2026-08-10": snap(),
+        "2026-08-11": snap(),
+        "2026-08-12": snap(),
+        "2026-08-13": snap(),
+      },
+      entries: [
+        ...coreTraining("2026-08-10", { carbs: 0, protein: 30, fat: 0, kcal: 300 }),
+        ...coreTraining("2026-08-11", { carbs: 0, protein: 30, fat: 0, kcal: 300 }),
+        ...coreTraining("2026-08-12", { carbs: 0, protein: 30, fat: 0, kcal: 200 }),
+        ...coreTraining("2026-08-13", { carbs: 0, protein: 30, fat: 0, kcal: 200 }),
+      ],
+    }),
+  );
+  assert.equal(week.action.kind, "kcalHigh");
+  assert.equal(formatWeekSummary(week).action, "把热量收回合理区间");
+});
+

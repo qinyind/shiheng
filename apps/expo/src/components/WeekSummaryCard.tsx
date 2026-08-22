@@ -16,6 +16,9 @@ export function WeekSummaryCard({ summary }: Props) {
       <Text style={styles.line}>{copy.protein}</Text>
       <Text style={styles.line}>{copy.mix}</Text>
       <Text style={styles.line}>{copy.trend}</Text>
+      <Text style={styles.actionLabel}>{copy.actionLabel}</Text>
+      <Text style={styles.action}>{copy.action}</Text>
+      <Text style={styles.why}>{copy.why}</Text>
     </View>
   );
 }
@@ -32,4 +35,14 @@ const styles = StyleSheet.create({
   title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
   range: { fontSize: font.small, color: colors.muted },
   line: { fontSize: font.small, color: colors.ink, lineHeight: 20 },
+  actionLabel: {
+    fontSize: font.eyebrow,
+    fontWeight: "800",
+    letterSpacing: 1,
+    color: colors.muted,
+    textTransform: "uppercase",
+    marginTop: spacing.xs,
+  },
+  action: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+  why: { fontSize: font.small, color: colors.muted, lineHeight: 20 },
 });
