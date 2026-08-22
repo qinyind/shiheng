@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { DEFAULT_PROFILE } from "@diet/domain";
+import { DEFAULT_PROFILE, planLabelFor } from "@diet/domain";
 import ProfileScreen from "../app/(tabs)/profile";
 import { useMealStore } from "../store/mealStore";
 
@@ -218,6 +218,56 @@ describe("ProfileScreen 草稿表单", () => {
     await fireEvent.press(screen.getByLabelText("保存修改"));
     expect(useMealStore.getState().profile.weight).toBe(80);
     expect(useMealStore.getState().weightLogs).toEqual([]);
+  });
+
+  test("空时间线显示还没有方案调整记录", async () => {
+    await renderProfile();
+    expect(screen.getByText("方案调整")).toBeTruthy();
+    expect(screen.getByText("还没有方案调整记录")).toBeTruthy();
+  });
+
+  test("改方案点保存出确认；取消不写 store", async () => {
+    await renderProfile();
+    await fireEvent.press(screen.getByLabelText("5 减脂 · 晚饭前练"));
+    await fireEvent.press(screen.getByText("8 减脂 · 无力训者"));
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+    expect(screen.getByText("确认调整方案？")).toBeTruthy();
+    expect(screen.getByText(/当前：5 减脂 · 晚饭前训练/)).toBeTruthy();
+    expect(useMealStore.getState().profile.timing).toBe("beforeDinner");
+    expect(useMealStore.getState().planVersions).toEqual([]);
+    await fireEvent.press(screen.getByText("取消"));
+    expect(screen.queryByText("确认调整方案？")).toBeNull();
+    expect(useMealStore.getState().profile.timing).toBe("beforeDinner");
+    expect(screen.getByLabelText("未保存")).toBeTruthy();
+  });
+
+  test("确认调整后写入版本和时间线", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-22T10:00:00"));
+    await renderProfile();
+    await fireEvent.press(screen.getByLabelText("5 减脂 · 晚饭前练"));
+    await fireEvent.press(screen.getByText("8 减脂 · 无力训者"));
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("确认调整"));
+    });
+    const next = { ...DEFAULT_PROFILE, timing: "none" as const };
+    expect(useMealStore.getState().profile.timing).toBe("none");
+    expect(useMealStore.getState().planVersions).toHaveLength(1);
+    expect(screen.getByText("2026年8月22日")).toBeTruthy();
+    expect(screen.getAllByText(planLabelFor(next)).length).toBeGreaterThan(0);
+    expect(screen.getByText("手动调整方案")).toBeTruthy();
+    expect(screen.queryByText("还没有方案调整记录")).toBeNull();
+    jest.useRealTimers();
+  });
+
+  test("只改体重不弹方案确认", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "75");
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+    expect(screen.queryByText("确认调整方案？")).toBeNull();
+    expect(useMealStore.getState().profile.weight).toBe(75);
+    expect(useMealStore.getState().planVersions).toEqual([]);
   });
 });
 

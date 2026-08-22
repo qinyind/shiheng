@@ -63,6 +63,17 @@ export {
 export type { WebState } from "./migrations.ts";
 export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
+export {
+  appendPlanVersion,
+  formatPlanChangeCopy,
+  formatPlanVersionCopy,
+  formatPlanVersionDate,
+  makePlanVersion,
+  planChanged,
+  previewPlanChange,
+  resolvePlanVersions,
+} from "./planVersion.ts";
+export type { PlanChangeCopy, PlanChangePreview, PlanVersion, PlanVersionCopy } from "./planVersion.ts";
 export { examplePlanLabel, normalizeTrainingDaysPerWeek, resolveSetupCompleted, resolveTrainingDaysPerWeek, TRAINING_DAYS_OPTIONS } from "./setup.ts";
 export {
   DEFAULT_REMINDER_PREFS,

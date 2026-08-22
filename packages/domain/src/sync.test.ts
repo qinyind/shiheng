@@ -36,6 +36,7 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   hapticEnabled: DEFAULT_HAPTIC_ENABLED,
   weightLogs: [],
   deletedWeightDates: [],
+  planVersions: [],
   ...overrides,
 });
 
@@ -479,6 +480,51 @@ test("isSameState treats weightLogs with same dates in different order as equal"
 test("isSameState treats both sides missing weightLogs as equal", () => {
   const a = { ...state(), weightLogs: undefined as unknown as [], deletedWeightDates: undefined as unknown as [] };
   const b = { ...state(), weightLogs: undefined as unknown as [], deletedWeightDates: undefined as unknown as [] };
+  assert.equal(isSameState(a, b), true);
+  assert.equal(isSameState(a, state()), true);
+});
+
+const plan = (id: string, planLabel = "8 减脂 · 无训练安排") => ({
+  id,
+  effectiveDate: "2026-08-22",
+  goal: "cut" as const,
+  timing: "none" as const,
+  planLabel,
+  reason: "手动调整方案",
+});
+
+test("merge planVersions prefers local on same id and unions others", () => {
+  const local = state({ planVersions: [plan("a", "local"), plan("b")] });
+  const remote = state({ planVersions: [plan("a", "remote"), plan("c")] });
+  const merged = merge(local, remote);
+  assert.deepEqual(
+    merged.planVersions.map((item) => item.id).sort(),
+    ["a", "b", "c"],
+  );
+  assert.equal(merged.planVersions.find((item) => item.id === "a")?.planLabel, "local");
+});
+
+test("merge tolerates missing planVersions on either side", () => {
+  const withVersions = state({ planVersions: [plan("a")] });
+  const missing = state();
+  delete (missing as { planVersions?: unknown }).planVersions;
+  assert.deepEqual(merge(missing, withVersions).planVersions, [plan("a")]);
+  assert.deepEqual(merge(withVersions, missing).planVersions, [plan("a")]);
+});
+
+test("isSameState returns false when only planVersions differ", () => {
+  assert.equal(isSameState(state({ planVersions: [plan("a")] }), state()), false);
+});
+
+test("isSameState treats planVersions with same ids in different order as equal", () => {
+  const a = state({ planVersions: [plan("a"), plan("b")] });
+  const b = state({ planVersions: [plan("b"), plan("a")] });
+  assert.equal(isSameState(a, b), true);
+});
+
+test("isSameState treats both sides missing planVersions as equal", () => {
+  const a = { ...state(), planVersions: undefined as unknown as [] };
+  const b = { ...state(), planVersions: undefined as unknown as [] };
   assert.equal(isSameState(a, b), true);
   assert.equal(isSameState(a, state()), true);
 });

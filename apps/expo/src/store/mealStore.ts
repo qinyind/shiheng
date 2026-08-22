@@ -24,6 +24,9 @@ import {
   normalizeImport,
   normalizeStoredState,
   normalizeTrainingDaysPerWeek,
+  appendPlanVersion,
+  makePlanVersion,
+  planChanged,
   planLabelFor,
   resolveReminderPrefs,
   resolveSetupCompleted,
@@ -55,6 +58,7 @@ import {
   type WeekSummary,
   resolveHapticEnabled,
   resolveDeletedWeightDates,
+  resolvePlanVersions,
   resolveWeightLogs,
   profileWeightAfterDelete,
   profileWeightAfterWeighIn,
@@ -65,6 +69,7 @@ import {
   type Timing,
   type WeightLog,
   type WeightLogSource,
+  type PlanVersion,
 } from "@diet/domain";
 import * as ServerAPI from "../api/serverClient";
 import type { ServerErrorCode } from "../api/serverClient";
@@ -149,6 +154,14 @@ function freezeForDate(state: MealStoreState, dateKey: string): Record<string, D
   return { ...state.dayTargets, [dateKey]: freezeDayTarget(state.profile, dayTypeForDate(state, dateKey)) };
 }
 
+function withPlanVersion(state: MealStoreState, nextProfile: Profile): Partial<MealStoreState> {
+  if (!planChanged(state.profile, nextProfile)) return { profile: nextProfile };
+  return {
+    profile: nextProfile,
+    planVersions: appendPlanVersion(state.planVersions, makePlanVersion(uuid(), nextProfile, todayString())),
+  };
+}
+
 // 注意：snapshotState 必须纳入 dayTargets——commit 的 no-op 判定用 isSameState(snapshotState(...))，
 // 冻结/重冻结若没带进快照会误判为无变化，saving 卡死。
 function snapshotState(state: {
@@ -169,6 +182,7 @@ function snapshotState(state: {
   hapticEnabled: boolean;
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
+  planVersions: PlanVersion[];
 }): SavedState {
   return {
     profile: state.profile,
@@ -188,6 +202,7 @@ function snapshotState(state: {
     hapticEnabled: state.hapticEnabled,
     weightLogs: state.weightLogs,
     deletedWeightDates: state.deletedWeightDates,
+    planVersions: state.planVersions,
   };
 }
 
@@ -209,6 +224,7 @@ type PersistedState = {
   hapticEnabled: boolean;
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
+  planVersions: PlanVersion[];
 };
 
 export type MealStoreState = PersistedState & {
@@ -346,6 +362,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
       weightLogs: resolveWeightLogs(state.weightLogs),
       deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
+      planVersions: resolvePlanVersions(state.planVersions),
     });
   }
 
@@ -441,6 +458,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     hapticEnabled: DEFAULT_HAPTIC_ENABLED,
     weightLogs: [],
     deletedWeightDates: [],
+    planVersions: [],
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
@@ -583,16 +601,17 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       }),
 
     updateProfile: (key, value) =>
-      commit((state) => ({ profile: { ...state.profile, [key]: value } })),
+      commit((state) => withPlanVersion(state, { ...state.profile, [key]: value })),
 
     changePlan: (goal, timing) =>
-      commit((state) => ({ profile: { ...state.profile, goal, timing } })),
+      commit((state) => withPlanVersion(state, { ...state.profile, goal, timing })),
 
     // 整份 profile 一次提交（F0-03 草稿保存用），避免 6 个字段各触发一次 commit。
     // commit 的语义 no-op 检测保证「保存内容与当前相同」不标 dirty。
     // 我的页保存视为提交真实资料：未完成时一并标完成。
+    // F3-04：goal/timing 变了才追加 planVersions；体重等立即写、不记版本。
     setProfile: (profile) =>
-      commit(() => ({ profile, setupCompleted: true })),
+      commit((state) => ({ ...withPlanVersion(state, profile), setupCompleted: true })),
 
     completeSetup: ({ profile, trainingDaysPerWeek }) =>
       commit(() => ({
@@ -966,6 +985,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           hapticEnabled: DEFAULT_HAPTIC_ENABLED,
           weightLogs: [],
           deletedWeightDates: [],
+          planVersions: [],
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),

@@ -7,8 +7,11 @@ import {
   PLAN_OPTIONS,
   TRAINING_DAYS_OPTIONS,
   formatLogFeedbackCopy,
+  formatPlanChangeCopy,
   formatReminderCopy,
   hapticEnableLabel,
+  planChanged,
+  previewPlanChange,
   round,
   validateProfileNumber,
   type Goal,
@@ -18,6 +21,8 @@ import {
   type Sex,
   type Timing,
 } from "@diet/domain";
+import { ConfirmModal } from "../../components/ConfirmModal";
+import { PlanVersionsSection } from "../../components/PlanVersionsSection";
 import { SelectField, type SelectOption } from "../../components/SelectField";
 import { calcFor, effectiveDayType, planLabel, useMealStore } from "../../store/mealStore";
 import { colors, font, radius, spacing } from "../../theme/tokens";
@@ -86,6 +91,7 @@ export default function ProfileScreen() {
   const serverURL = useMealStore((state) => state.serverURL);
   const setProfile = useMealStore((state) => state.setProfile);
   const setTrainingDaysPerWeek = useMealStore((state) => state.setTrainingDaysPerWeek);
+  const planVersions = useMealStore((state) => state.planVersions);
   const hapticEnabled = useMealStore((state) => state.hapticEnabled);
   const setHapticEnabled = useMealStore((state) => state.setHapticEnabled);
   const store = useMealStore();
@@ -95,6 +101,7 @@ export default function ProfileScreen() {
   const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile, trainingDaysPerWeek));
   // 守卫弹窗待跳转目标：非 null 时显示「未保存的修改」确认 Modal。
   const [pendingLeave, setPendingLeave] = useState<string | null>(null);
+  const [pendingPlan, setPendingPlan] = useState<Profile | null>(null);
   // 记录上一次渲染的 pathname，用于「从 profile 离开」的边沿检测。
   const prevPathRef = useRef(pathname);
 
@@ -135,9 +142,8 @@ export default function ProfileScreen() {
     setDraft((prev) => ({ ...prev, [key]: value }));
   }
 
-  function handleSave() {
-    if (!canSave) return;
-    setProfile({
+  function draftToProfile(): Profile {
+    return {
       sex: draft.sex,
       age: Number(draft.age),
       height: Number(draft.height),
@@ -146,11 +152,27 @@ export default function ProfileScreen() {
       goal: draft.goal,
       timing: draft.timing,
       level: draft.level,
-    });
+    };
+  }
+
+  function commitSave(next: Profile) {
+    setProfile(next);
     setTrainingDaysPerWeek(draft.trainingDays);
+    setPendingPlan(null);
+  }
+
+  function handleSave() {
+    if (!canSave) return;
+    const next = draftToProfile();
+    if (planChanged(profile, next)) {
+      setPendingPlan(next);
+      return;
+    }
+    commitSave(next);
   }
 
   function handleDiscardLeave() {
+    setPendingPlan(null);
     setDraft(profileToDraft(profile, trainingDaysPerWeek));
     // pendingLeave 只来自 TAB_PATHS，均为合法 Href。
     if (pendingLeave) router.replace(pendingLeave as Href);
@@ -161,6 +183,7 @@ export default function ProfileScreen() {
   const bmi = profile.weight / (profile.height / 100) ** 2;
   const dayType = effectiveDayType(store);
   const label = planLabel(store);
+  const planPreviewCopy = pendingPlan ? formatPlanChangeCopy(previewPlanChange(profile, pendingPlan)) : null;
 
   const planOptions: SelectOption[] = PLAN_OPTIONS.map((option) => ({
     label: option.label,
@@ -285,6 +308,8 @@ export default function ProfileScreen() {
         <Text style={styles.saveBtnText}>保存</Text>
       </Pressable>
 
+      <PlanVersionsSection versions={planVersions} />
+
       <Text style={styles.formulaNote}>
         采用 Mifflin–St Jeor 与方案配额系数；结果用于饮食规划，
         {"\n"}
@@ -340,6 +365,17 @@ export default function ProfileScreen() {
         <Text style={styles.serverBtnText}>进入</Text>
       </Pressable>
       </ScrollView>
+
+      {planPreviewCopy && pendingPlan && (
+        <ConfirmModal
+          visible={pendingLeave === null}
+          title={planPreviewCopy.title}
+          body={planPreviewCopy.body}
+          confirmLabel={planPreviewCopy.confirm}
+          onCancel={() => setPendingPlan(null)}
+          onConfirm={() => commitSave(pendingPlan)}
+        />
+      )}
 
       <Modal visible={pendingLeave !== null} transparent animationType="fade" onRequestClose={() => setPendingLeave(null)}>
         <View style={styles.modalBackdrop}>

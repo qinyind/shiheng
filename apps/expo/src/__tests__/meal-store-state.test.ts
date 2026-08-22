@@ -1907,5 +1907,68 @@ describe("F3-02 weekSummaryFor", () => {
   });
 });
 
+describe("F3-04 planVersions", () => {
+  const today = "2026-08-22";
+
+  beforeEach(() => {
+    resetStore();
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(`${today}T10:00:00`));
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("setProfile changing goal/timing appends a version and keeps frozen dayTargets", () => {
+    const snapshot = freezeDayTarget(DEFAULT_PROFILE, "training");
+    useMealStore.setState({
+      hydrated: true,
+      persistState: "saved",
+      dayTargets: { [today]: snapshot },
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+    });
+    const next = { ...DEFAULT_PROFILE, timing: "none" as const };
+    useMealStore.getState().setProfile(next);
+    const state = useMealStore.getState();
+    expect(state.profile.timing).toBe("none");
+    expect(state.planVersions).toHaveLength(1);
+    expect(state.planVersions[0]).toMatchObject({
+      effectiveDate: today,
+      goal: "cut",
+      timing: "none",
+      planLabel: planLabelFor(next),
+      reason: "手动调整方案",
+    });
+    expect(state.dayTargets[today]).toEqual(snapshot);
+  });
+
+  test("setProfile weight-only does not append a version", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().setProfile({ ...DEFAULT_PROFILE, weight: 75 });
+    expect(useMealStore.getState().profile.weight).toBe(75);
+    expect(useMealStore.getState().planVersions).toEqual([]);
+  });
+
+  test("completeSetup does not write a version", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved", setupCompleted: false });
+    useMealStore.getState().completeSetup({
+      profile: { ...DEFAULT_PROFILE, timing: "none" },
+      trainingDaysPerWeek: 4,
+    });
+    expect(useMealStore.getState().setupCompleted).toBe(true);
+    expect(useMealStore.getState().planVersions).toEqual([]);
+  });
+
+  test("same profile setProfile does not append", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().setProfile(DEFAULT_PROFILE);
+    expect(useMealStore.getState().planVersions).toEqual([]);
+  });
+});
+
 
 

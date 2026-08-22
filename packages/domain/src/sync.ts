@@ -1,5 +1,6 @@
 import type { SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
+import { resolvePlanVersions, type PlanVersion } from "./planVersion.ts";
 import { reminderPrefsEqual, resolveReminderPrefs, type ReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
@@ -49,6 +50,8 @@ export type SavedState = {
   // F3-01：体重时间序列。不进 Profile。缺字段 = []，不 grandfather 假称重点。
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
+  // F3-04：方案调整版本。不进 Profile。缺字段 = []，不 grandfather 一条当前方案。
+  planVersions: PlanVersion[];
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -96,7 +99,15 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     reminderPrefs: resolveReminderPrefs(local.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(local.hapticEnabled),
     ...mergeWeightLogs(local, remote),
+    planVersions: mergePlanVersions(local, remote),
   };
+}
+
+function mergePlanVersions(local: SavedState, remote: SavedState): PlanVersion[] {
+  const byId = new Map<string, PlanVersion>();
+  for (const item of resolvePlanVersions(remote.planVersions)) byId.set(item.id, item);
+  for (const item of resolvePlanVersions(local.planVersions)) byId.set(item.id, item);
+  return [...byId.values()];
 }
 
 function mergeWeightLogs(local: SavedState, remote: SavedState): { weightLogs: WeightLog[]; deletedWeightDates: string[] } {
@@ -234,7 +245,19 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs)) &&
     resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled) &&
     weightLogsEqual(a.weightLogs, b.weightLogs) &&
-    sameStringSet(resolveDeletedWeightDates(a.deletedWeightDates), resolveDeletedWeightDates(b.deletedWeightDates))
+    sameStringSet(resolveDeletedWeightDates(a.deletedWeightDates), resolveDeletedWeightDates(b.deletedWeightDates)) &&
+    byIdEqual(resolvePlanVersions(a.planVersions), resolvePlanVersions(b.planVersions), planVersionsEqual)
+  );
+}
+
+function planVersionsEqual(a: PlanVersion, b: PlanVersion): boolean {
+  return (
+    a.id === b.id &&
+    a.effectiveDate === b.effectiveDate &&
+    a.goal === b.goal &&
+    a.timing === b.timing &&
+    a.planLabel === b.planLabel &&
+    a.reason === b.reason
   );
 }
 
