@@ -80,5 +80,15 @@ export {
   resolveReminderPrefs,
 } from "./reminders.ts";
 export type { ClockHM, NextReminderFiresInput, ReminderCopy, ReminderFire, ReminderPrefs } from "./reminders.ts";
+export {
+  DEFAULT_HAPTIC_ENABLED,
+  FEEDBACK_DISMISS_MS,
+  formatLogFeedbackCopy,
+  hapticEnableLabel,
+  logFeedbackKind,
+  logFeedbackLabel,
+  resolveHapticEnabled,
+} from "./logFeedback.ts";
+export type { LogFeedbackCopy, LogFeedbackKind } from "./logFeedback.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

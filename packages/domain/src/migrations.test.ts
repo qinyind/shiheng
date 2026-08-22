@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
+import { DEFAULT_HAPTIC_ENABLED } from "./logFeedback.ts";
 import { DEFAULT_REMINDER_PREFS } from "./reminders.ts";
 import { LEGACY_MEAL_ID_MAP, fromWebState, hasLegacyMealIDs, legacyMealIDMapFor, maybeMigrateEntries, migrateDayLogs, migrateEntries, migrateMetas, normalizeImport, normalizeStoredState } from "./migrations.ts";
 import type { DayLog, FoodEntry, MealPreset } from "./types.ts";
@@ -522,4 +523,41 @@ test("normalizeImport: missing reminderPrefs → defaults; explicit kept", () =>
     reminderPrefs: { ...DEFAULT_REMINDER_PREFS, mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, lunch: true } },
   });
   assert.equal(explicit?.reminderPrefs.mealEnabled.lunch, true);
+});
+
+test("normalizeStoredState: missing hapticEnabled → true", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.equal(parsed?.state.hapticEnabled, true);
+});
+
+test("normalizeStoredState: explicit hapticEnabled false kept", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    hapticEnabled: false,
+  });
+  assert.equal(parsed?.state.hapticEnabled, false);
+});
+
+test("fromWebState: old web backup has default-on hapticEnabled", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.equal(state.hapticEnabled, DEFAULT_HAPTIC_ENABLED);
+});
+
+test("normalizeImport: missing hapticEnabled → true; explicit kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.equal(missing?.hapticEnabled, true);
+  const explicit = normalizeImport({ profile: DEFAULT_PROFILE, entries: [], hapticEnabled: false });
+  assert.equal(explicit?.hapticEnabled, false);
 });

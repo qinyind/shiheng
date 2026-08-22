@@ -55,6 +55,7 @@ function renderTodayScreen() {
 
 const initialMealState = useMealStore.getState();
 function resetStore() {
+  useMealStore.getState().clearLogFeedback();
   useMealStore.setState(initialMealState, true);
 }
 
@@ -525,3 +526,76 @@ describe("F1-06 首页 AI 可用性", () => {
     expect(mockPush).toHaveBeenCalledWith("/ai-analyze");
   });
 });
+
+describe("F2-05 记录后的轻量反馈", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    useMealStore.getState().clearLogFeedback();
+    jest.useRealTimers();
+  });
+
+  test("加餐后出现已记下", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+    await renderTodayScreen();
+    await act(async () => {
+      useMealStore.getState().addFood(RICE, 100, "lunch");
+    });
+    expect(screen.getByText("已记下")).toBeTruthy();
+  });
+
+  test("保存失败时不显示成功句", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      persistState: "saved",
+      lastFeedback: { kind: "logged", atMs: 1 },
+    });
+    await renderTodayScreen();
+    expect(screen.getByText("已记下")).toBeTruthy();
+    await act(async () => {
+      useMealStore.setState({ persistState: "error", persistMessage: "disk full" });
+    });
+    expect(screen.queryByText("已记下")).toBeNull();
+    expect(screen.getByText("保存失败，点按重试")).toBeTruthy();
+  });
+
+  test("撤销条优先于成功句", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      lastFeedback: { kind: "logged", atMs: 1 },
+      lastRemoved: {
+        entry: {
+          id: "e1",
+          dateKey: today,
+          mealID: "lunch",
+          foodName: "熟米饭",
+          grams: 100,
+          per100: RICE.per100,
+        },
+      },
+    });
+    await renderTodayScreen();
+    expect(screen.queryByText("已记下")).toBeNull();
+    expect(screen.getByText(/已删除 熟米饭/)).toBeTruthy();
+  });
+});
+

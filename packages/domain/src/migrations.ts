@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
+import { resolveHapticEnabled } from "./logFeedback.ts";
 import { DEFAULT_REMINDER_PREFS, resolveReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
@@ -155,6 +156,7 @@ export function fromWebState(webState: WebState): SavedState {
     templates: [],
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
+    hapticEnabled: resolveHapticEnabled(undefined),
   };
 }
 
@@ -174,6 +176,7 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       templates: record.templates ?? [],
       deletedTemplateIDs: record.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(record.reminderPrefs),
+      hapticEnabled: resolveHapticEnabled(record.hapticEnabled),
     } as unknown as SavedState;
     return { kind: "native", state };
   }
@@ -206,5 +209,6 @@ export function normalizeImport(raw: unknown): SavedState | null {
     templates: state.templates ?? [],
     deletedTemplateIDs: state.deletedTemplateIDs ?? [],
     reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
+    hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
   };
 }

@@ -33,6 +33,7 @@ jest.mock("expo-router", () => ({
 // 模块级单例 store：每个用例前恢复初始状态（actions 一并恢复，replace=true）。
 const initialMealState = useMealStore.getState();
 function resetStore() {
+  useMealStore.getState().clearLogFeedback();
   useMealStore.setState(initialMealState, true);
 }
 

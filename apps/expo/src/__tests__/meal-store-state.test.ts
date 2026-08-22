@@ -66,8 +66,13 @@ const SERVER = "https://server.test";
 // 模块级单例 store：每例前恢复初始状态（actions 一并恢复，replace=true）。
 const initialMealState = useMealStore.getState();
 function resetStore() {
+  useMealStore.getState().clearLogFeedback();
   useMealStore.setState(initialMealState, true);
 }
+
+afterEach(() => {
+  useMealStore.getState().clearLogFeedback();
+});
 
 // 排空串行写盘链（多轮微任务 + 一个 macrotask）。
 async function flush() {
@@ -1527,6 +1532,221 @@ describe("F2-04 reminderPrefs", () => {
     useMealStore.getState().addFood(RICE, 100, "breakfast");
     const after = upcomingFiresFromStore(useMealStore.getState(), nowMs);
     expect(after.some((fire) => fire.mealID === "breakfast" && fire.dateKey === today)).toBe(false);
+  });
+});
+
+describe("F2-05 lastFeedback + hapticEnabled", () => {
+  const today = "2026-08-16";
+  const RICE_PER100 = RICE.per100;
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("init hapticEnabled true; lastFeedback null; not in snapshot", () => {
+    expect(useMealStore.getState().hapticEnabled).toBe(true);
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.hapticEnabled).toBe(true);
+    expect(parsed.lastFeedback).toBeUndefined();
+  });
+
+  test("addFood 正克数写 lastFeedback logged", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const feedback = useMealStore.getState().lastFeedback;
+    expect(feedback?.kind).toBe("logged");
+    expect(typeof feedback?.atMs).toBe("number");
+  });
+
+  test("addFood grams<=0 不写 lastFeedback", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, persistState: "saved" });
+    useMealStore.getState().addFood(RICE, 0, "lunch");
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+  });
+
+  test("copyMealEntries / addEstimate / updateEntry 写 lastFeedback；空草稿不写", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+    useMealStore.getState().copyMealEntries("lunch", []);
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+
+    useMealStore.getState().copyMealEntries("lunch", [{ foodName: "熟米饭", grams: 100, per100: RICE_PER100 }]);
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("logged");
+    useMealStore.setState({ lastFeedback: null });
+
+    useMealStore.getState().addEstimate(
+      {
+        name: "便当",
+        grams: 100,
+        carbs: 30,
+        protein: 2.6,
+        fat: 0.3,
+        kcal: 133,
+        confidence: "high",
+        note: "",
+        ingredients: [{ name: "熟米饭", grams: 100, carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 }],
+      },
+      "lunch",
+      [false],
+    );
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("logged");
+
+    const id = useMealStore.getState().entries[0].id;
+    useMealStore.setState({ lastFeedback: null });
+    useMealStore.getState().updateEntry(id, { grams: 180 });
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("logged");
+    useMealStore.setState({ lastFeedback: null, persistState: "saved" });
+    useMealStore.getState().updateEntry(id, { grams: 180 });
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("removeEntry / setReminderPrefs / toggleFavorite 不写 lastFeedback", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE_PER100 }],
+    });
+    useMealStore.getState().removeEntry("e1");
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+    useMealStore.getState().toggleFavorite("熟米饭");
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+    useMealStore.getState().setReminderPrefs({
+      ...DEFAULT_REMINDER_PREFS,
+      mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true },
+    });
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+  });
+
+  test("pending 未冻仍 logged", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      dayTypes: {},
+      dayTargets: {},
+    });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("logged");
+  });
+
+  test("null→inRange 为 enteredRange；已 inRange 再记 logged", () => {
+    const snap = freezeDayTarget(DEFAULT_PROFILE, "training");
+    const bandFood = {
+      id: "band",
+      name: "测试餐",
+      category: "主食",
+      per100: { carbs: 0, protein: snap.target.protein, fat: 0, kcal: snap.target.kcal },
+    };
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      dayTypes: { [today]: "training" },
+      dayTargets: { [today]: snap },
+    });
+    useMealStore.getState().addFood(bandFood, 100, "lunch");
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("enteredRange");
+    useMealStore.getState().addFood(RICE, 100, "dinner");
+    expect(useMealStore.getState().lastFeedback?.kind).toBe("logged");
+  });
+
+  test("persist error 清成功句", async () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+    mockJsonStore.write.mockImplementation((key: string) =>
+      key === STATE_KEY ? Promise.reject(new Error("disk full")) : Promise.resolve(),
+    );
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().lastFeedback).not.toBeNull();
+    await flush();
+    expect(useMealStore.getState().persistState).toBe("error");
+    expect(useMealStore.getState().lastFeedback).toBeNull();
+  });
+
+  test("FEEDBACK_DISMISS_MS 后清空", () => {
+    jest.useFakeTimers();
+    try {
+      useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+      useMealStore.getState().addFood(RICE, 100, "lunch");
+      expect(useMealStore.getState().lastFeedback).not.toBeNull();
+      act(() => {
+        jest.advanceTimersByTime(2499);
+      });
+      expect(useMealStore.getState().lastFeedback).not.toBeNull();
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(useMealStore.getState().lastFeedback).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("hydrate 缺字段 → true；显式 false 保留", async () => {
+    mockJsonStore.read.mockImplementation((key: string) => {
+      if (key === STATE_KEY) {
+        return Promise.resolve(
+          JSON.stringify({
+            profile: DEFAULT_PROFILE,
+            entries: [],
+            customFoods: [],
+            dayTypes: {},
+            dayTargets: {},
+            deletedEntryIDs: [],
+            deletedFoodIDs: [],
+          }),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().hapticEnabled).toBe(true);
+
+    resetStore();
+    mockJsonStore.read.mockImplementation((key: string) => {
+      if (key === STATE_KEY) {
+        return Promise.resolve(
+          JSON.stringify({
+            profile: DEFAULT_PROFILE,
+            entries: [],
+            customFoods: [],
+            dayTypes: {},
+            dayTargets: {},
+            deletedEntryIDs: [],
+            deletedFoodIDs: [],
+            hapticEnabled: false,
+          }),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().hapticEnabled).toBe(false);
+  });
+
+  test("setHapticEnabled false 写盘且不进 profile；wipe 回到开", async () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().setHapticEnabled(false);
+    expect(useMealStore.getState().hapticEnabled).toBe(false);
+    expect(useMealStore.getState().profile).toEqual(DEFAULT_PROFILE);
+    expect(useMealStore.getState().persistState).toBe("saving");
+    await flush();
+    const written = mockJsonStore.write.mock.calls.find((call) => call[0] === STATE_KEY)?.[1] as string;
+    expect(JSON.parse(written).hapticEnabled).toBe(false);
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().hapticEnabled).toBe(true);
+    expect(useMealStore.getState().lastFeedback).toBeNull();
   });
 });
 

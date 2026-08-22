@@ -1,4 +1,5 @@
 import type { SavedMealTemplate } from "./mealTemplates.ts";
+import { resolveHapticEnabled } from "./logFeedback.ts";
 import { reminderPrefsEqual, resolveReminderPrefs, type ReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
@@ -42,6 +43,8 @@ export type SavedState = {
   deletedTemplateIDs: string[];
   // F2-04：餐次提醒。不进 Profile（资料页按 8 字段重建会抹掉）。缺字段 = 全关默认，不 grandfather 成开启。
   reminderPrefs: ReminderPrefs;
+  // F2-05：记餐触觉。不进 Profile。缺字段 = 开（grandfather on）。
+  hapticEnabled: boolean;
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -87,6 +90,7 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     templates,
     deletedTemplateIDs: [...templateTombstones],
     reminderPrefs: resolveReminderPrefs(local.reminderPrefs),
+    hapticEnabled: resolveHapticEnabled(local.hapticEnabled),
   };
 }
 
@@ -203,6 +207,7 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y) &&
     byIdEqual(a.templates ?? [], b.templates ?? [], templatesEqual) &&
     sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? []) &&
-    reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs))
+    reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs)) &&
+    resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled)
   );
 }

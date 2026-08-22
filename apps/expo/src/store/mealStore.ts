@@ -11,8 +11,11 @@ import {
   findCopySources,
   foodNameKey,
   freezeDayTarget,
+  DEFAULT_HAPTIC_ENABLED,
+  FEEDBACK_DISMISS_MS,
   isFavorite,
   isSameState,
+  logFeedbackKind,
   keyForDate,
   recentFoodsForMeal,
   maybeMigrateEntries,
@@ -47,6 +50,8 @@ import {
   type SavedEntry,
   type SavedMealTemplate,
   type DaySummary,
+  type LogFeedbackKind,
+  resolveHapticEnabled,
   type SavedState,
   type Timing,
 } from "@diet/domain";
@@ -61,6 +66,11 @@ export type SyncState = "local" | "dirty" | "syncing" | "synced" | "error";
 export type UndoRecord = {
   entry: SavedEntry;
   dayTarget?: DayTargetSnapshot;
+};
+
+export type LogFeedback = {
+  kind: LogFeedbackKind;
+  atMs: number;
 };
 
 // 本地 id 生成：与 Web 版 Date.now()+随机数 一致，够用即可。
@@ -145,6 +155,7 @@ function snapshotState(state: {
   templates: SavedMealTemplate[];
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
+  hapticEnabled: boolean;
 }): SavedState {
   return {
     profile: state.profile,
@@ -161,6 +172,7 @@ function snapshotState(state: {
     templates: state.templates,
     deletedTemplateIDs: state.deletedTemplateIDs,
     reminderPrefs: state.reminderPrefs,
+    hapticEnabled: state.hapticEnabled,
   };
 }
 
@@ -179,6 +191,7 @@ type PersistedState = {
   templates: SavedMealTemplate[];
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
+  hapticEnabled: boolean;
 };
 
 export type MealStoreState = PersistedState & {
@@ -188,6 +201,7 @@ export type MealStoreState = PersistedState & {
   baselineToday: string;
   // F0-06：最近一次单条删除，供 8s 内撤销（非持久化，不进 snapshotState）。
   lastRemoved: UndoRecord | null;
+  lastFeedback: LogFeedback | null;
   dismissedDayTypeAskDate: string | null;
   syncState: SyncState;
   syncMessage: string | null;
@@ -204,6 +218,8 @@ export type MealStoreState = PersistedState & {
   setDayType: (type: DayType) => void;
   setTrainingDaysPerWeek: (days: number | null) => void;
   setReminderPrefs: (prefs: ReminderPrefs) => void;
+  setHapticEnabled: (enabled: boolean) => void;
+  clearLogFeedback: () => void;
   dismissDayTypeAsk: () => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
@@ -242,6 +258,7 @@ let suppressPersist = false;
 // F0-06 撤销窗口：单条删除后 8s 内可撤销，超时自动清空。模块级单例 timer（复用 persistChain 先例）。
 const UNDO_WINDOW_MS = 8000;
 let undoTimeout: ReturnType<typeof setTimeout> | null = null;
+let feedbackTimeout: ReturnType<typeof setTimeout> | null = null;
 
 // 本地编辑后的同步状态：未配对 → local；syncing/error 保留原信号（交给 syncNow 收尾或重试）；其余 → dirty。
 function nextSyncOnLocalEdit(prev: SyncState, serverURL: string): SyncState {
@@ -305,6 +322,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       templates: state.templates ?? [],
       deletedTemplateIDs: state.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
+      hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
     });
   }
 
@@ -324,6 +342,32 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       };
     });
 
+  function startFeedbackTimer() {
+    if (feedbackTimeout) {
+      clearTimeout(feedbackTimeout);
+      feedbackTimeout = null;
+    }
+    feedbackTimeout = setTimeout(() => get().clearLogFeedback(), FEEDBACK_DISMISS_MS);
+  }
+
+  function withLogFeedback(state: MealStoreState, update: Partial<MealStoreState>): Partial<MealStoreState> {
+    const next = { ...state, ...update };
+    return {
+      ...update,
+      lastFeedback: {
+        kind: logFeedbackKind({ before: daySummaryFor(state), after: daySummaryFor(next) }),
+        atMs: Date.now(),
+      },
+    };
+  }
+
+  // 有正克数写入才发完成感：commit 后 lastFeedback 引用变了才开 2.5s 定时器。
+  const commitLog = (updater: (state: MealStoreState) => Partial<MealStoreState>) => {
+    const prev = get().lastFeedback;
+    commit(updater);
+    if (get().lastFeedback !== prev) startFeedbackTimer();
+  };
+
   // 串行写盘链 + 递增 seq：只认最新一次；成功/失败由 seq 守卫决定是否 set 状态。
   // 写盘成功/失败后的 set 只改 persistState，subscribe 的 isSameState 早退保证不递归。
   const enqueuePersist = (snapshot: SavedState): Promise<void> => {
@@ -336,7 +380,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           await jsonStore.write(STATE_KEY, JSON.stringify(snapshot));
           if (seq === persistSeq) set({ persistState: "saved", persistMessage: null });
         } catch (error) {
-          if (seq === persistSeq) set({ persistState: "error", persistMessage: persistErrorMessage(error) });
+          if (seq === persistSeq) set({ persistState: "error", persistMessage: persistErrorMessage(error), lastFeedback: null });
         }
       });
     return persistChain;
@@ -371,10 +415,12 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     templates: [],
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
+    hapticEnabled: DEFAULT_HAPTIC_ENABLED,
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
     lastRemoved: null,
+    lastFeedback: null,
     dismissedDayTypeAskDate: null,
     syncState: "local",
     syncMessage: null,
@@ -466,6 +512,17 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     setReminderPrefs: (prefs) => commit(() => ({ reminderPrefs: resolveReminderPrefs(prefs) })),
 
+    setHapticEnabled: (enabled) => commit(() => ({ hapticEnabled: resolveHapticEnabled(enabled) })),
+
+    clearLogFeedback: () => {
+      if (feedbackTimeout) {
+        clearTimeout(feedbackTimeout);
+        feedbackTimeout = null;
+      }
+      if (!get().lastFeedback) return;
+      set({ lastFeedback: null });
+    },
+
     dismissDayTypeAsk: () => set({ dismissedDayTypeAskDate: todayString() }),
 
     updateProfile: (key, value) =>
@@ -491,11 +548,11 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     skipSetup: () => undefined,
 
     addFood: (food, grams, mealID) =>
-      commit((state) => {
+      commitLog((state) => {
         // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则强制为当前方案第一餐。
         // UI 层已用 effectiveMealId 净化，此为兜底护栏（任何调用方都不产出幽灵条目）。
         const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
-        return {
+        const update = {
           entries: [
             ...state.entries,
             { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: food.name, grams, per100: food.per100 },
@@ -504,6 +561,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           dayTargets: freezeForDate(state, state.selectedDate),
           defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: food.name, grams }]),
         };
+        return grams > 0 ? withLogFeedback(state, update) : update;
       }),
 
     toggleFavorite: (name) =>
@@ -554,7 +612,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     // F1-05：同 id 不可变替换。换食物必须成对带 foodName+per100；不改 dateKey、不冻、不写 tombstone。
     updateEntry: (id, patch) =>
-      commit((state) => {
+      commitLog((state) => {
         const current = state.entries.find((entry) => entry.id === id);
         if (!current) return {};
         const hasFoodName = patch.foodName !== undefined;
@@ -576,21 +634,21 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           per100.fat === current.per100.fat &&
           per100.kcal === current.per100.kcal;
         if (nextName === current.foodName && grams === current.grams && mealID === current.mealID && sameMacro) return {};
-        return {
+        return withLogFeedback(state, {
           entries: state.entries.map((entry) =>
             entry.id === id ? { ...current, foodName: nextName, grams, mealID, per100 } : entry,
           ),
           defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: nextName, grams }]),
-        };
+        });
       }),
 
     // F1-02：把预览草稿一次写入 selectedDate。新 uuid，不回读源 id，不回查目录。
     copyMealEntries: (mealID, drafts) => {
       const additions = drafts.filter((draft) => draft.grams > 0 && draft.foodName.trim());
       if (additions.length === 0) return;
-      commit((state) => {
+      commitLog((state) => {
         const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
-        return {
+        return withLogFeedback(state, {
           entries: [
             ...state.entries,
             ...additions.map((draft) => ({
@@ -607,7 +665,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             state.defaultPortions,
             additions.map((draft) => ({ name: draft.foodName, grams: draft.grams })),
           ),
-        };
+        });
       });
     },
 
@@ -698,7 +756,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       })),
 
     addEstimate: (estimate, mealID, saveFlags) =>
-      commit((state) => {
+      commitLog((state) => {
         // F0-07：0 克/空名成分不入餐、不污染食材库（saveFlags 按下标对齐，跳过不影响其余 flag）。
         const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
         let customFoods = state.customFoods;
@@ -722,7 +780,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             customFoods = [...customFoods, { id: `custom-${uuid()}`, name: ingredient.name, category: "我的食材", per100 }];
           }
         });
-        return {
+        const update = {
           entries: [...state.entries, ...additions],
           customFoods,
           deletedFoodIDs,
@@ -733,6 +791,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             additions.map((entry) => ({ name: entry.foodName, grams: entry.grams })),
           ),
         };
+        return additions.length > 0 ? withLogFeedback(state, update) : update;
       }),
 
     retryPersist: async () => {
@@ -828,6 +887,10 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         await jsonStore.remove(STATE_KEY);
         await jsonStore.remove(SERVER_URL_KEY);
         lastServerURL = null;
+        if (feedbackTimeout) {
+          clearTimeout(feedbackTimeout);
+          feedbackTimeout = null;
+        }
         set({
           profile: DEFAULT_PROFILE,
           entries: [],
@@ -843,10 +906,12 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           templates: [],
           deletedTemplateIDs: [],
           reminderPrefs: DEFAULT_REMINDER_PREFS,
+          hapticEnabled: DEFAULT_HAPTIC_ENABLED,
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),
           lastRemoved: null,
+          lastFeedback: null,
           dismissedDayTypeAskDate: null,
           syncState: "local",
           syncMessage: null,

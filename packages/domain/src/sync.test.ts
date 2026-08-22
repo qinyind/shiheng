@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
+import { DEFAULT_HAPTIC_ENABLED } from "./logFeedback.ts";
 import { DEFAULT_REMINDER_PREFS, type ReminderPrefs } from "./reminders.ts";
 import { isSameState, merge } from "./sync.ts";
 import type { DayTargetSnapshot, SavedEntry, SavedState } from "./sync.ts";
@@ -32,6 +33,7 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   templates: [],
   deletedTemplateIDs: [],
   reminderPrefs: DEFAULT_REMINDER_PREFS,
+  hapticEnabled: DEFAULT_HAPTIC_ENABLED,
   ...overrides,
 });
 
@@ -388,6 +390,30 @@ test("isSameState returns false when only a reminder clock differs", () => {
 test("isSameState treats missing reminderPrefs as default-off equal", () => {
   const a = { ...state(), reminderPrefs: undefined as unknown as ReminderPrefs };
   const b = { ...state(), reminderPrefs: undefined as unknown as ReminderPrefs };
+  assert.equal(isSameState(a, b), true);
+  assert.equal(isSameState(a, state()), true);
+});
+
+test("merge hapticEnabled keeps local", () => {
+  const local = state({ hapticEnabled: false });
+  const remote = state({ hapticEnabled: true });
+  assert.equal(merge(local, remote).hapticEnabled, false);
+});
+
+test("merge missing local hapticEnabled → true (not remote false)", () => {
+  const local = state();
+  delete (local as { hapticEnabled?: boolean }).hapticEnabled;
+  const remote = state({ hapticEnabled: false });
+  assert.equal(merge(local, remote).hapticEnabled, true);
+});
+
+test("isSameState returns false when only hapticEnabled differs", () => {
+  assert.equal(isSameState(state({ hapticEnabled: false }), state()), false);
+});
+
+test("isSameState treats missing hapticEnabled as default-on equal", () => {
+  const a = { ...state(), hapticEnabled: undefined as unknown as boolean };
+  const b = { ...state(), hapticEnabled: undefined as unknown as boolean };
   assert.equal(isSameState(a, b), true);
   assert.equal(isSameState(a, state()), true);
 });

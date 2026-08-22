@@ -3,6 +3,7 @@ import { Stack, useRouter, type Href } from "expo-router";
 import "../global.css";
 import { HydrationGate } from "../components/HydrationGate";
 import { useDateContext } from "../hooks/useDateContext";
+import { useLogFeedback } from "../hooks/useLogFeedback";
 import { useReminders } from "../hooks/useReminders";
 import { useSync } from "../hooks/useSync";
 import { consumeSetupPresentation } from "../setup/presentation";
@@ -32,6 +33,7 @@ export default function RootLayout() {
   useSync();
   useDateContext();
   useReminders();
+  useLogFeedback();
 
   // 不挂全局 <StatusBar>：它在 hydrate/useSync 触发的重渲染中反复断言 dark，
   // 会覆盖各 tab 页 useFocusEffect 设置的样式。各页自行 setStatusBarStyle，

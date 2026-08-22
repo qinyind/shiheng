@@ -5,7 +5,7 @@ import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { examplePlanLabel, round, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
+import { examplePlanLabel, logFeedbackLabel, round, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
 import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
@@ -15,6 +15,7 @@ import { DaySummaryCard } from "../../components/DaySummaryCard";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
+import { LogFeedbackBar } from "../../components/LogFeedbackBar";
 import { UndoBar } from "../../components/UndoBar";
 import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
@@ -297,6 +298,13 @@ export default function TodayScreen() {
           <UndoBar label={`已删除 ${store.lastRemoved.entry.foodName}`} onUndo={store.undoRemoval} />
         </View>
       )}
+
+      {/* F2-05：记餐完成感。失败芯片 / 撤销条优先，不挡加餐与清空。 */}
+      {store.lastFeedback && store.persistState !== "error" && !store.lastRemoved ? (
+        <View style={[styles.undoHost, { bottom: insets.bottom + 56 }]} pointerEvents="none">
+          <LogFeedbackBar label={logFeedbackLabel(store.lastFeedback.kind)} />
+        </View>
+      ) : null}
 
       {templateMealID ? (
         <MealTemplateModal

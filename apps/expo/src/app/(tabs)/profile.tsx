@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, usePathname, useRouter, type Href } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PLAN_OPTIONS,
   TRAINING_DAYS_OPTIONS,
+  formatLogFeedbackCopy,
   formatReminderCopy,
+  hapticEnableLabel,
   round,
   validateProfileNumber,
   type Goal,
@@ -84,7 +86,10 @@ export default function ProfileScreen() {
   const serverURL = useMealStore((state) => state.serverURL);
   const setProfile = useMealStore((state) => state.setProfile);
   const setTrainingDaysPerWeek = useMealStore((state) => state.setTrainingDaysPerWeek);
+  const hapticEnabled = useMealStore((state) => state.hapticEnabled);
+  const setHapticEnabled = useMealStore((state) => state.setHapticEnabled);
   const store = useMealStore();
+  const hapticCopy = formatLogFeedbackCopy();
   const insets = useSafeAreaInsets();
 
   const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile, trainingDaysPerWeek));
@@ -307,6 +312,25 @@ export default function ProfileScreen() {
         </View>
         <Text style={styles.serverBtnText}>{formatReminderCopy().profileEnter}</Text>
       </Pressable>
+
+      <View style={styles.serverCard}>
+        <View style={styles.serverText}>
+          <Text style={styles.serverTitle}>{hapticCopy.profileTitle}</Text>
+          <Text style={styles.serverBody}>
+            {hapticCopy.profileBody}
+            {Platform.OS === "web" ? `\n${hapticCopy.webBanner}` : ""}
+          </Text>
+        </View>
+        <Switch
+          value={hapticEnabled}
+          onValueChange={setHapticEnabled}
+          trackColor={{ true: colors.green, false: colors.line }}
+          thumbColor={colors.white}
+          accessibilityRole="switch"
+          accessibilityLabel={hapticEnableLabel(hapticEnabled)}
+          accessibilityState={{ checked: hapticEnabled }}
+        />
+      </View>
 
       <Pressable style={styles.serverCard} onPress={() => router.push("/data-rights")} accessibilityRole="button" accessibilityLabel="数据与隐私">
         <View style={styles.serverText}>

@@ -197,4 +197,19 @@ describe("ProfileScreen 草稿表单", () => {
     expect(useMealStore.getState().profile).toEqual(DEFAULT_PROFILE);
     expect(useMealStore.getState().dayTypes).toEqual({ "2026-08-16": "training" });
   });
+
+  test("触感开关默认开，关掉写入 store 且不脏草稿", async () => {
+    await renderProfile();
+    expect(screen.getByText("触感反馈")).toBeTruthy();
+    expect(screen.getByText("记餐成功时轻震一下")).toBeTruthy();
+    expect(screen.getByLabelText("关闭触感反馈")).toBeTruthy();
+    expect(useMealStore.getState().hapticEnabled).toBe(true);
+    await act(async () => {
+      fireEvent(screen.getByLabelText("关闭触感反馈"), "valueChange", false);
+    });
+    expect(useMealStore.getState().hapticEnabled).toBe(false);
+    expect(screen.getByLabelText("开启触感反馈")).toBeTruthy();
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+  });
 });
+

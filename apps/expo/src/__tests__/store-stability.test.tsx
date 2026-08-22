@@ -58,6 +58,7 @@ jest.mock("../api/serverClient", () => {
 
 const initialMealState = useMealStore.getState();
 function resetStore() {
+  useMealStore.getState().clearLogFeedback();
   useMealStore.setState(initialMealState, true);
 }
 
