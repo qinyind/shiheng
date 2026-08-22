@@ -54,6 +54,12 @@ describe("ProfileScreen 草稿表单", () => {
     mockPathname = "/profile";
   });
 
+  test("餐次提醒入口可见", async () => {
+    await renderProfile();
+    expect(screen.getByLabelText("餐次提醒")).toBeTruthy();
+    expect(screen.getByText("按餐开启，练前练后跟训练时间走")).toBeTruthy();
+  });
+
   test("初始：无「未保存」、保存禁用、数值显示 String(profile)", async () => {
     await renderProfile();
     expect(screen.queryByLabelText("未保存")).toBeNull();

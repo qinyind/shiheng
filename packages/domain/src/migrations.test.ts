@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
+import { DEFAULT_REMINDER_PREFS } from "./reminders.ts";
 import { LEGACY_MEAL_ID_MAP, fromWebState, hasLegacyMealIDs, legacyMealIDMapFor, maybeMigrateEntries, migrateDayLogs, migrateEntries, migrateMetas, normalizeImport, normalizeStoredState } from "./migrations.ts";
 import type { DayLog, FoodEntry, MealPreset } from "./types.ts";
 
@@ -472,4 +473,53 @@ test("normalizeImport: missing templates → []; explicit kept", () => {
   });
   assert.deepEqual(explicit?.templates, templates);
   assert.deepEqual(explicit?.deletedTemplateIDs, ["gone"]);
+});
+
+// ---- F2-04：reminderPrefs 缺字段 = 默认全关，不 grandfather 成开启 ----
+
+test("normalizeStoredState: missing reminderPrefs → defaults all-off", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.deepEqual(parsed?.state.reminderPrefs, DEFAULT_REMINDER_PREFS);
+  assert.equal(parsed?.state.reminderPrefs.mealEnabled.breakfast, false);
+});
+
+test("normalizeStoredState: explicit reminderPrefs kept", () => {
+  const reminderPrefs = {
+    ...DEFAULT_REMINDER_PREFS,
+    mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true },
+  };
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    reminderPrefs,
+  });
+  assert.equal(parsed?.state.reminderPrefs.mealEnabled.breakfast, true);
+});
+
+test("fromWebState: old web backup has default-off reminderPrefs", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.deepEqual(state.reminderPrefs, DEFAULT_REMINDER_PREFS);
+});
+
+test("normalizeImport: missing reminderPrefs → defaults; explicit kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.deepEqual(missing?.reminderPrefs, DEFAULT_REMINDER_PREFS);
+
+  const explicit = normalizeImport({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    reminderPrefs: { ...DEFAULT_REMINDER_PREFS, mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, lunch: true } },
+  });
+  assert.equal(explicit?.reminderPrefs.mealEnabled.lunch, true);
 });

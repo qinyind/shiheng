@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PLAN_OPTIONS,
   TRAINING_DAYS_OPTIONS,
+  formatReminderCopy,
   round,
   validateProfileNumber,
   type Goal,
@@ -298,6 +299,14 @@ export default function ProfileScreen() {
           <Text style={styles.serverBtnText}>{serverURL ? "管理" : "配对"}</Text>
         </Pressable>
       </View>
+
+      <Pressable style={styles.serverCard} onPress={() => router.push("/reminders" as Href)} accessibilityRole="button" accessibilityLabel={formatReminderCopy().profileTitle}>
+        <View style={styles.serverText}>
+          <Text style={styles.serverTitle}>{formatReminderCopy().profileTitle}</Text>
+          <Text style={styles.serverBody}>{formatReminderCopy().profileBody}</Text>
+        </View>
+        <Text style={styles.serverBtnText}>{formatReminderCopy().profileEnter}</Text>
+      </Pressable>
 
       <Pressable style={styles.serverCard} onPress={() => router.push("/data-rights")} accessibilityRole="button" accessibilityLabel="数据与隐私">
         <View style={styles.serverText}>

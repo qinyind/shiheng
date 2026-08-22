@@ -191,4 +191,13 @@ describe("hydrate", () => {
     expect(useMealStore.getState().templates).toEqual([]);
     expect(useMealStore.getState().deletedTemplateIDs).toEqual([]);
   });
+
+  test("旧 STATE_KEY 缺 reminderPrefs → 全关", async () => {
+    mockJsonStore.read.mockImplementation((key: string) =>
+      key === STATE_KEY ? Promise.resolve(nativeRaw) : Promise.resolve(null),
+    );
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().reminderPrefs.mealEnabled.breakfast).toBe(false);
+    expect(useMealStore.getState().reminderPrefs.quietHours.enabled).toBe(true);
+  });
 });

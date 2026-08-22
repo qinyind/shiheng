@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
+import { DEFAULT_REMINDER_PREFS, type ReminderPrefs } from "./reminders.ts";
 import { isSameState, merge } from "./sync.ts";
 import type { DayTargetSnapshot, SavedEntry, SavedState } from "./sync.ts";
 
@@ -30,6 +31,7 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   defaultPortions: {},
   templates: [],
   deletedTemplateIDs: [],
+  reminderPrefs: DEFAULT_REMINDER_PREFS,
   ...overrides,
 });
 
@@ -343,4 +345,49 @@ test("isSameState treats both sides missing templates as equal", () => {
   const a = { ...state(), templates: undefined as unknown as [], deletedTemplateIDs: undefined as unknown as [] };
   const b = { ...state(), templates: undefined as unknown as [], deletedTemplateIDs: undefined as unknown as [] };
   assert.equal(isSameState(a, b), true);
+});
+
+// ---- F2-04：reminderPrefs 整包本地赢；缺字段 = 默认全关 ----
+
+const breakfastOn: ReminderPrefs = {
+  ...DEFAULT_REMINDER_PREFS,
+  mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true },
+};
+
+test("merge reminderPrefs keeps local whole object", () => {
+  const local = state({ reminderPrefs: breakfastOn });
+  const remote = state({
+    reminderPrefs: {
+      ...DEFAULT_REMINDER_PREFS,
+      mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, lunch: true },
+    },
+  });
+  assert.equal(merge(local, remote).reminderPrefs.mealEnabled.breakfast, true);
+  assert.equal(merge(local, remote).reminderPrefs.mealEnabled.lunch, false);
+});
+
+test("merge missing local reminderPrefs → defaults (not remote enabled)", () => {
+  const local = state();
+  delete (local as { reminderPrefs?: ReminderPrefs }).reminderPrefs;
+  const remote = state({ reminderPrefs: breakfastOn });
+  assert.deepEqual(merge(local, remote).reminderPrefs, DEFAULT_REMINDER_PREFS);
+});
+
+test("isSameState returns false when only a reminder toggle differs", () => {
+  assert.equal(isSameState(state({ reminderPrefs: breakfastOn }), state()), false);
+});
+
+test("isSameState returns false when only a reminder clock differs", () => {
+  const shifted = {
+    ...DEFAULT_REMINDER_PREFS,
+    clocks: { ...DEFAULT_REMINDER_PREFS.clocks, breakfast: { hour: 7, minute: 30 } },
+  };
+  assert.equal(isSameState(state({ reminderPrefs: shifted }), state()), false);
+});
+
+test("isSameState treats missing reminderPrefs as default-off equal", () => {
+  const a = { ...state(), reminderPrefs: undefined as unknown as ReminderPrefs };
+  const b = { ...state(), reminderPrefs: undefined as unknown as ReminderPrefs };
+  assert.equal(isSameState(a, b), true);
+  assert.equal(isSameState(a, state()), true);
 });

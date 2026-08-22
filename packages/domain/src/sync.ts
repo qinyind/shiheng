@@ -1,4 +1,5 @@
 import type { SavedMealTemplate } from "./mealTemplates.ts";
+import { reminderPrefsEqual, resolveReminderPrefs, type ReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
 
@@ -39,6 +40,8 @@ export type SavedState = {
   // F1-04：整餐模板。items 是快照，不含 foodId / 源 entry id。缺字段 = []，不 grandfather。
   templates: SavedMealTemplate[];
   deletedTemplateIDs: string[];
+  // F2-04：餐次提醒。不进 Profile（资料页按 8 字段重建会抹掉）。缺字段 = 全关默认，不 grandfather 成开启。
+  reminderPrefs: ReminderPrefs;
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -83,6 +86,7 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     defaultPortions: { ...(remote.defaultPortions ?? {}), ...(local.defaultPortions ?? {}) },
     templates,
     deletedTemplateIDs: [...templateTombstones],
+    reminderPrefs: resolveReminderPrefs(local.reminderPrefs),
   };
 }
 
@@ -198,6 +202,7 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     recordsEqual(a.favorites, b.favorites, (x, y) => x === y) &&
     recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y) &&
     byIdEqual(a.templates ?? [], b.templates ?? [], templatesEqual) &&
-    sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? [])
+    sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? []) &&
+    reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs))
   );
 }

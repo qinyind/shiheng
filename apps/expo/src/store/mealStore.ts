@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   DEFAULT_PROFILE,
+  DEFAULT_REMINDER_PREFS,
   FOODS,
   REST_MEALS,
   calculate,
@@ -12,15 +13,19 @@ import {
   freezeDayTarget,
   isFavorite,
   isSameState,
+  keyForDate,
   recentFoodsForMeal,
   maybeMigrateEntries,
   merge,
+  nextReminderFires,
   normalizeImport,
   normalizeStoredState,
   normalizeTrainingDaysPerWeek,
   planLabelFor,
+  resolveReminderPrefs,
   resolveSetupCompleted,
   resolveTrainingDaysPerWeek,
+  shiftDate,
   sortTemplatesForDayType,
   summarizeDay,
   targetsFor,
@@ -36,6 +41,8 @@ import {
   type MealPreset,
   type Profile,
   type RecentFood,
+  type ReminderFire,
+  type ReminderPrefs,
   type SavedCustomFood,
   type SavedEntry,
   type SavedMealTemplate,
@@ -137,6 +144,7 @@ function snapshotState(state: {
   defaultPortions: Record<string, number>;
   templates: SavedMealTemplate[];
   deletedTemplateIDs: string[];
+  reminderPrefs: ReminderPrefs;
 }): SavedState {
   return {
     profile: state.profile,
@@ -152,6 +160,7 @@ function snapshotState(state: {
     defaultPortions: state.defaultPortions,
     templates: state.templates,
     deletedTemplateIDs: state.deletedTemplateIDs,
+    reminderPrefs: state.reminderPrefs,
   };
 }
 
@@ -169,6 +178,7 @@ type PersistedState = {
   defaultPortions: Record<string, number>;
   templates: SavedMealTemplate[];
   deletedTemplateIDs: string[];
+  reminderPrefs: ReminderPrefs;
 };
 
 export type MealStoreState = PersistedState & {
@@ -193,6 +203,7 @@ export type MealStoreState = PersistedState & {
   setDate: (date: string) => void;
   setDayType: (type: DayType) => void;
   setTrainingDaysPerWeek: (days: number | null) => void;
+  setReminderPrefs: (prefs: ReminderPrefs) => void;
   dismissDayTypeAsk: () => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
@@ -293,6 +304,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       defaultPortions: state.defaultPortions ?? {},
       templates: state.templates ?? [],
       deletedTemplateIDs: state.deletedTemplateIDs ?? [],
+      reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
     });
   }
 
@@ -358,6 +370,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     defaultPortions: {},
     templates: [],
     deletedTemplateIDs: [],
+    reminderPrefs: DEFAULT_REMINDER_PREFS,
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
@@ -450,6 +463,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     setTrainingDaysPerWeek: (days) =>
       commit(() => ({ trainingDaysPerWeek: normalizeTrainingDaysPerWeek(days) })),
+
+    setReminderPrefs: (prefs) => commit(() => ({ reminderPrefs: resolveReminderPrefs(prefs) })),
 
     dismissDayTypeAsk: () => set({ dismissedDayTypeAskDate: todayString() }),
 
@@ -827,6 +842,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           defaultPortions: {},
           templates: [],
           deletedTemplateIDs: [],
+          reminderPrefs: DEFAULT_REMINDER_PREFS,
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),
@@ -873,10 +889,28 @@ export function dailyTarget(state: MealStoreState): Macro {
   return targetsFor(state.profile, dayTypeForDate(state, state.selectedDate));
 }
 
-export function mealsFor(state: MealStoreState): MealPreset[] {
-  const dayType = effectiveDayType(state);
+export function mealsForDate(state: MealStoreState, dateKey: string): MealPreset[] {
+  const dayType = dayTypeForDate(state, dateKey);
   if (dayType === "rest") return REST_MEALS;
   return trainingMeals(state.profile.timing);
+}
+
+export function mealsFor(state: MealStoreState): MealPreset[] {
+  return mealsForDate(state, state.selectedDate);
+}
+
+export function upcomingFiresFromStore(state: MealStoreState, nowMs: number): ReminderFire[] {
+  const today = keyForDate(new Date(nowMs));
+  const tomorrow = shiftDate(today, 1);
+  return [today, tomorrow].flatMap((dateKey) =>
+    nextReminderFires({
+      prefs: state.reminderPrefs,
+      meals: mealsForDate(state, dateKey),
+      entries: state.entries,
+      dateKey,
+      nowMs,
+    }),
+  );
 }
 
 // F2-02：日终总结。无快照 → null。不要当 Zustand selector（每次新对象，#185）。

@@ -1,9 +1,9 @@
 /// <reference types="jest" />
 import { act } from "@testing-library/react-native";
-import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
+import { DEFAULT_PROFILE, DEFAULT_REMINDER_PREFS, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, templatesFor, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, mealsForDate, templatesFor, upcomingFiresFromStore, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -1443,6 +1443,90 @@ describe("F1-05 编辑条目", () => {
     useMealStore.getState().updateEntry("e-rice", { grams: 150 });
     expect(useMealStore.getState().entries[0].grams).toBe(150);
     expect(useMealStore.getState().dayTargets).toEqual({});
+  });
+});
+
+describe("F2-04 reminderPrefs", () => {
+  const today = "2026-08-16";
+  const nowMs = new Date(2026, 7, 16, 6, 0, 0, 0).getTime();
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("init missing prefs → all off", () => {
+    expect(useMealStore.getState().reminderPrefs).toEqual(DEFAULT_REMINDER_PREFS);
+    expect(useMealStore.getState().reminderPrefs.mealEnabled.breakfast).toBe(false);
+  });
+
+  test("setReminderPrefs persists, does not touch profile, marks saving", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    const next = {
+      ...DEFAULT_REMINDER_PREFS,
+      mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true },
+    };
+    useMealStore.getState().setReminderPrefs(next);
+    const state = useMealStore.getState();
+    expect(state.reminderPrefs.mealEnabled.breakfast).toBe(true);
+    expect(state.profile).toEqual(DEFAULT_PROFILE);
+    expect(state.persistState).toBe("saving");
+  });
+
+  test("setProfile 8-field rebuild does not drop reminderPrefs", () => {
+    const next = {
+      ...DEFAULT_REMINDER_PREFS,
+      mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, lunch: true },
+    };
+    useMealStore.setState({ hydrated: true, reminderPrefs: next });
+    useMealStore.getState().setProfile({ ...DEFAULT_PROFILE, weight: 80 });
+    expect(useMealStore.getState().reminderPrefs.mealEnabled.lunch).toBe(true);
+    expect(useMealStore.getState().profile.weight).toBe(80);
+  });
+
+  test("wipeAllData resets prefs to defaults", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      reminderPrefs: { ...DEFAULT_REMINDER_PREFS, mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true } },
+    });
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().reminderPrefs).toEqual(DEFAULT_REMINDER_PREFS);
+  });
+
+  test("mealsForDate pending/none → REST_MEALS (no pre/post)", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      dayTypes: {},
+      dayTargets: {},
+    });
+    expect(mealsForDate(useMealStore.getState(), today).map((meal) => meal.id)).toEqual(["breakfast", "lunch", "dinner", "snack"]);
+    useMealStore.setState({ profile: { ...DEFAULT_PROFILE, timing: "none" }, dayTypes: { [today]: "training" } });
+    expect(mealsForDate(useMealStore.getState(), today).some((meal) => meal.id === "pre")).toBe(false);
+  });
+
+  test("opening breakfast switch queues a breakfast fire; addFood removes it", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      dayTypes: { [today]: "training" },
+      reminderPrefs: { ...DEFAULT_REMINDER_PREFS, mealEnabled: { ...DEFAULT_REMINDER_PREFS.mealEnabled, breakfast: true } },
+    });
+    const queued = upcomingFiresFromStore(useMealStore.getState(), nowMs);
+    expect(queued.some((fire) => fire.mealID === "breakfast" && fire.dateKey === today)).toBe(true);
+    useMealStore.getState().addFood(RICE, 100, "breakfast");
+    const after = upcomingFiresFromStore(useMealStore.getState(), nowMs);
+    expect(after.some((fire) => fire.mealID === "breakfast" && fire.dateKey === today)).toBe(false);
   });
 });
 

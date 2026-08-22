@@ -64,5 +64,21 @@ export type { WebState } from "./migrations.ts";
 export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
 export { examplePlanLabel, normalizeTrainingDaysPerWeek, resolveSetupCompleted, resolveTrainingDaysPerWeek, TRAINING_DAYS_OPTIONS } from "./setup.ts";
+export {
+  DEFAULT_REMINDER_PREFS,
+  POST_OFFSET_MINUTES,
+  PRE_OFFSET_MINUTES,
+  formatClock,
+  formatReminderCopy,
+  nextReminderFires,
+  postClockFromTraining,
+  preClockFromTraining,
+  reminderEnableLabel,
+  reminderNotificationTitle,
+  reminderPrefsEqual,
+  reminderTimeLabel,
+  resolveReminderPrefs,
+} from "./reminders.ts";
+export type { ClockHM, NextReminderFiresInput, ReminderCopy, ReminderFire, ReminderPrefs } from "./reminders.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";

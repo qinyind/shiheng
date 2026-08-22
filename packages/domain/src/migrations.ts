@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
+import { DEFAULT_REMINDER_PREFS, resolveReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
 import type { DayLog, DayMeta, DayType, Food, Profile, Timing } from "./types.ts";
@@ -153,6 +154,7 @@ export function fromWebState(webState: WebState): SavedState {
     defaultPortions: {},
     templates: [],
     deletedTemplateIDs: [],
+    reminderPrefs: DEFAULT_REMINDER_PREFS,
   };
 }
 
@@ -171,6 +173,7 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       defaultPortions: record.defaultPortions ?? {},
       templates: record.templates ?? [],
       deletedTemplateIDs: record.deletedTemplateIDs ?? [],
+      reminderPrefs: resolveReminderPrefs(record.reminderPrefs),
     } as unknown as SavedState;
     return { kind: "native", state };
   }
@@ -202,5 +205,6 @@ export function normalizeImport(raw: unknown): SavedState | null {
     defaultPortions: state.defaultPortions ?? {},
     templates: state.templates ?? [],
     deletedTemplateIDs: state.deletedTemplateIDs ?? [],
+    reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
   };
 }
