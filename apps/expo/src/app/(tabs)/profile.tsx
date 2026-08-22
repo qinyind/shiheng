@@ -9,6 +9,7 @@ import {
   formatLogFeedbackCopy,
   formatPlanChangeCopy,
   formatReminderCopy,
+  formatUserFeedbackCopy,
   hapticEnableLabel,
   planChanged,
   previewPlanChange,
@@ -96,6 +97,7 @@ export default function ProfileScreen() {
   const setHapticEnabled = useMealStore((state) => state.setHapticEnabled);
   const store = useMealStore();
   const hapticCopy = formatLogFeedbackCopy();
+  const feedbackCopy = formatUserFeedbackCopy();
   const insets = useSafeAreaInsets();
 
   const [draft, setDraft] = useState<ProfileDraft>(() => profileToDraft(profile, trainingDaysPerWeek));
@@ -363,6 +365,14 @@ export default function ProfileScreen() {
           <Text style={styles.serverBody}>导出、导入、查看设备、删除数据</Text>
         </View>
         <Text style={styles.serverBtnText}>进入</Text>
+      </Pressable>
+
+      <Pressable style={styles.serverCard} onPress={() => router.push("/feedback" as Href)} accessibilityRole="button" accessibilityLabel={feedbackCopy.profileTitle}>
+        <View style={styles.serverText}>
+          <Text style={styles.serverTitle}>{feedbackCopy.profileTitle}</Text>
+          <Text style={styles.serverBody}>{feedbackCopy.profileBody}</Text>
+        </View>
+        <Text style={styles.serverBtnText}>{feedbackCopy.profileEnter}</Text>
       </Pressable>
       </ScrollView>
 

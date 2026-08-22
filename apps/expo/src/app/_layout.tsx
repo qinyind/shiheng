@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Stack, useRouter, type Href } from "expo-router";
+import { formatUserFeedbackCopy } from "@diet/domain";
 import "../global.css";
 import { HydrationGate } from "../components/HydrationGate";
 import { useDateContext } from "../hooks/useDateContext";
@@ -46,6 +47,7 @@ export default function RootLayout() {
         <Stack.Screen name="ai-analyze" options={{ presentation: "modal", headerShown: true, title: "AI 智能识餐" }} />
         <Stack.Screen name="server-setup" options={{ presentation: "modal", headerShown: true, title: "服务器配对" }} />
         <Stack.Screen name="data-rights" options={{ presentation: "modal", headerShown: true, title: "数据与隐私" }} />
+        <Stack.Screen name="feedback" options={{ presentation: "modal", headerShown: true, title: formatUserFeedbackCopy().screenTitle }} />
         <Stack.Screen name="reminders" options={{ presentation: "modal", headerShown: true, title: "餐次提醒" }} />
         <Stack.Screen name="setup" options={{ presentation: "modal", headerShown: true, title: "开始使用" }} />
       </Stack>
