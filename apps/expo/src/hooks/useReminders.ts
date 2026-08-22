@@ -6,7 +6,7 @@ import { upcomingFiresFromStore, useMealStore } from "../store/mealStore";
 
 function reschedule(): void {
   if (!useMealStore.getState().hydrated) return;
-  void syncScheduledReminders(upcomingFiresFromStore(useMealStore.getState(), Date.now()));
+  void syncScheduledReminders(upcomingFiresFromStore(useMealStore.getState(), Date.now())).catch(() => undefined);
 }
 
 export function useReminders(): void {

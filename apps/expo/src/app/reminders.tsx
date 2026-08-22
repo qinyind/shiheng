@@ -76,11 +76,16 @@ export default function RemindersScreen() {
   }
 
   async function toggleMeal(id: MealID, enabled: boolean) {
-    if (enabled) await requestReminderPermission().then(setPermission);
     commit({
       ...prefs,
       mealEnabled: { ...prefs.mealEnabled, [id]: enabled },
     });
+    if (!enabled) return;
+    try {
+      setPermission(await requestReminderPermission());
+    } catch {
+      setPermission("denied");
+    }
   }
 
   return (

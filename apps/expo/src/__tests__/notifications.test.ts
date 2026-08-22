@@ -119,4 +119,32 @@ describe("notifications adapter", () => {
     expect(handler).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
+
+  test("stale schedule pass does not resurrect a cancelled fire", async () => {
+    setOS("ios");
+    let releaseFirst: () => void = () => undefined;
+    mocked.cancelAllScheduledNotificationsAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirst = () => resolve(undefined);
+        }),
+    );
+    const first = syncScheduledReminders([fire]);
+    for (let i = 0; i < 20 && mocked.cancelAllScheduledNotificationsAsync.mock.calls.length === 0; i++) {
+      await Promise.resolve();
+    }
+    expect(mocked.cancelAllScheduledNotificationsAsync).toHaveBeenCalled();
+    const second = syncScheduledReminders([]);
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(mocked.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+
+  test("native permission throw is denied, schedule does not reject", async () => {
+    setOS("ios");
+    mocked.getPermissionsAsync.mockRejectedValue(new Error("unavailable"));
+    await expect(getReminderPermission()).resolves.toBe("denied");
+    await expect(syncScheduledReminders([fire])).resolves.toBeUndefined();
+    expect(mocked.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
 });

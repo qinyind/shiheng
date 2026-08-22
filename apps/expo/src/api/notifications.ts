@@ -10,6 +10,7 @@ const CHANNEL_ID = "meals";
 const TAP_KIND = "meal-reminder";
 
 let handlerReady = false;
+let scheduleSeq = 0;
 
 function isWeb(): boolean {
   return Platform.OS === "web";
@@ -49,44 +50,61 @@ export function reminderIdentifier(dateKey: string, mealID: string): string {
 
 export async function getReminderPermission(): Promise<ReminderPermission> {
   if (isWeb()) return "unsupported";
-  ensureNativeSetup();
-  const status = await Notifications.getPermissionsAsync();
-  return mapStatus(status);
+  try {
+    ensureNativeSetup();
+    const status = await Notifications.getPermissionsAsync();
+    return mapStatus(status);
+  } catch {
+    return "denied";
+  }
 }
 
 export async function requestReminderPermission(): Promise<ReminderPermission> {
   if (isWeb()) return "unsupported";
-  ensureNativeSetup();
-  await ensureAndroidChannel();
-  const status = await Notifications.requestPermissionsAsync();
-  return mapStatus(status);
+  try {
+    ensureNativeSetup();
+    await ensureAndroidChannel();
+    const status = await Notifications.requestPermissionsAsync();
+    return mapStatus(status);
+  } catch {
+    return "denied";
+  }
 }
 
 export async function syncScheduledReminders(fires: ReminderFire[]): Promise<void> {
   if (isWeb()) return;
-  ensureNativeSetup();
-  const permission = await getReminderPermission();
-  await Notifications.cancelAllScheduledNotificationsAsync();
-  if (permission !== "granted") return;
-  await ensureAndroidChannel();
-  const copy = formatReminderCopy();
-  const now = Date.now();
-  for (const fire of fires) {
-    if (fire.fireAtMs - now < 1000) continue;
-    await Notifications.scheduleNotificationAsync({
-      identifier: reminderIdentifier(fire.dateKey, fire.mealID),
-      content: {
-        title: reminderNotificationTitle(fire.mealName),
-        body: copy.notificationBody,
-        data: { kind: TAP_KIND, dateKey: fire.dateKey, mealID: fire.mealID },
-        sound: true,
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: fire.fireAtMs,
-        channelId: CHANNEL_ID,
-      },
-    });
+  const seq = ++scheduleSeq;
+  try {
+    ensureNativeSetup();
+    const permission = await getReminderPermission();
+    if (seq !== scheduleSeq) return;
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    if (seq !== scheduleSeq) return;
+    if (permission !== "granted") return;
+    await ensureAndroidChannel();
+    if (seq !== scheduleSeq) return;
+    const copy = formatReminderCopy();
+    const now = Date.now();
+    for (const fire of fires) {
+      if (seq !== scheduleSeq) return;
+      if (fire.fireAtMs - now < 1000) continue;
+      await Notifications.scheduleNotificationAsync({
+        identifier: reminderIdentifier(fire.dateKey, fire.mealID),
+        content: {
+          title: reminderNotificationTitle(fire.mealName),
+          body: copy.notificationBody,
+          data: { kind: TAP_KIND, dateKey: fire.dateKey, mealID: fire.mealID },
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: fire.fireAtMs,
+          channelId: CHANNEL_ID,
+        },
+      });
+    }
+  } catch {
+    return;
   }
 }
 
@@ -110,18 +128,26 @@ function consumeTap(response: Notifications.NotificationResponse | null, seen: S
   if (!tap) return;
   if (identifier) seen.add(identifier);
   handler(tap);
-  Notifications.clearLastNotificationResponse();
+  try {
+    Notifications.clearLastNotificationResponse();
+  } catch {
+    // 清不掉也不重复处理：本会话 seen 已记下。
+  }
 }
 
 export function subscribeReminderTaps(handler: (tap: ReminderTap) => void): () => void {
   if (isWeb()) return () => undefined;
-  ensureNativeSetup();
-  const seen = new Set<string>();
-  const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-    consumeTap(response, seen, handler);
-  });
-  consumeTap(Notifications.getLastNotificationResponse(), seen, handler);
-  return () => subscription.remove();
+  try {
+    ensureNativeSetup();
+    const seen = new Set<string>();
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      consumeTap(response, seen, handler);
+    });
+    consumeTap(Notifications.getLastNotificationResponse(), seen, handler);
+    return () => subscription.remove();
+  } catch {
+    return () => undefined;
+  }
 }
 
 export function parseReminderTapData(data: unknown): ReminderTap | null {

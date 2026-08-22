@@ -104,4 +104,14 @@ describe("RemindersScreen", () => {
     expect(useMealStore.getState().reminderPrefs.mealEnabled.breakfast).toBe(true);
     expect(useMealStore.getState().reminderPrefs).not.toEqual(DEFAULT_REMINDER_PREFS);
   });
+
+  test("要权限抛错仍写入开关", async () => {
+    (Notify.getReminderPermission as jest.Mock).mockResolvedValue("undetermined");
+    (Notify.requestReminderPermission as jest.Mock).mockRejectedValue(new Error("unavailable"));
+    await renderReminders();
+    await act(async () => {
+      fireEvent(screen.getByLabelText("开启早饭提醒"), "valueChange", true);
+    });
+    expect(useMealStore.getState().reminderPrefs.mealEnabled.breakfast).toBe(true);
+  });
 });
