@@ -2041,5 +2041,91 @@ describe("F3-05 entry source", () => {
   });
 });
 
+describe("F3-05 entry original", () => {
+  const today = "2026-08-22";
+  const rice = { name: "熟米饭", grams: 100, carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 };
+  const estimate = {
+    name: "便当",
+    grams: 100,
+    carbs: 30,
+    protein: 2.6,
+    fat: 0.3,
+    kcal: 133,
+    confidence: "high" as const,
+    note: "",
+    ingredients: [rice],
+  };
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+    useMealStore.setState({ hydrated: true, selectedDate: today, persistState: "saved" });
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("addEstimate with original snapshots server grams", () => {
+    const edited = {
+      ...estimate,
+      grams: 150,
+      ingredients: [{ ...rice, grams: 150, carbs: 45, protein: 3.9, fat: 0.45, kcal: 199.5 }],
+    };
+    useMealStore.getState().addEstimate(edited, "lunch", [false], estimate);
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.grams).toBe(150);
+    expect(entry.source).toBe("ai");
+    expect(entry.original?.foodName).toBe("熟米饭");
+    expect(entry.original?.grams).toBe(100);
+  });
+
+  test("addEstimate without original omits the field", () => {
+    useMealStore.getState().addEstimate(estimate, "lunch", [false]);
+    expect(useMealStore.getState().entries[0].original).toBeUndefined();
+  });
+
+  test("invalid original ingredient omits the field", () => {
+    useMealStore.getState().addEstimate(estimate, "lunch", [false], {
+      ...estimate,
+      ingredients: [{ ...rice, name: "   " }],
+    });
+    expect(useMealStore.getState().entries[0].original).toBeUndefined();
+  });
+
+  test("updateEntry grams keeps original snapshot", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      entries: [
+        {
+          id: "e-ai",
+          dateKey: today,
+          mealID: "lunch",
+          foodName: "熟米饭",
+          grams: 100,
+          per100: RICE.per100,
+          source: "ai",
+          original: { foodName: "熟米饭", grams: 100, per100: RICE.per100 },
+        },
+      ],
+    });
+    useMealStore.getState().updateEntry("e-ai", { grams: 150 });
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.grams).toBe(150);
+    expect(entry.original?.grams).toBe(100);
+    expect(entry.original?.foodName).toBe("熟米饭");
+  });
+
+  test("addFood has no original", () => {
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().entries[0].original).toBeUndefined();
+  });
+});
+
 
 

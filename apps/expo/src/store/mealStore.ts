@@ -8,6 +8,7 @@ import {
   daySituationOnDate,
   dayTypeOnDate,
   effectiveMealIdFor,
+  entryOriginalFromIngredient,
   findCopySources,
   foodNameKey,
   freezeDayTarget,
@@ -24,6 +25,7 @@ import {
   normalizeImport,
   normalizeStoredState,
   normalizeTrainingDaysPerWeek,
+  per100FromPortion,
   appendPlanVersion,
   makePlanVersion,
   planChanged,
@@ -116,13 +118,7 @@ export function sumSaved(entries: SavedEntry[]): Macro {
 }
 
 export function per100For(grams: number, macros: Macro): Macro {
-  const scale = 100 / Math.max(grams, 0.1);
-  return {
-    carbs: macros.carbs * scale,
-    protein: macros.protein * scale,
-    fat: macros.fat * scale,
-    kcal: macros.kcal * scale,
-  };
+  return per100FromPortion(grams, macros);
 }
 
 // ---- F0-05 每日目标冻结 ----
@@ -279,7 +275,7 @@ export type MealStoreState = PersistedState & {
   clearDay: () => void;
   addCustomFood: (name: string, category: string, per100: Macro) => void;
   removeCustomFood: (id: string) => void;
-  addEstimate: (estimate: AiEstimate, mealID: string, saveFlags: boolean[]) => void;
+  addEstimate: (estimate: AiEstimate, mealID: string, saveFlags: boolean[], original?: AiEstimate | null) => void;
   pair: (serverURL: string, pairingCode: string) => Promise<ServerErrorCode | null>;
   disconnectServer: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -838,9 +834,10 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         customFoods: state.customFoods.filter((food) => food.id !== id),
       })),
 
-    addEstimate: (estimate, mealID, saveFlags) =>
+    addEstimate: (estimate, mealID, saveFlags, original) =>
       commitLog((state) => {
         // F0-07：0 克/空名成分不入餐、不污染食材库（saveFlags 按下标对齐，跳过不影响其余 flag）。
+        // F3-05：original 按下标对齐服务端刚返回的克隆；无效则省略字段，不写 undefined。
         const safeMealID = effectiveMealIdFor(mealID, mealsFor(state).map((meal) => meal.id));
         let customFoods = state.customFoods;
         let deletedFoodIDs = state.deletedFoodIDs;
@@ -848,6 +845,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         estimate.ingredients.forEach((ingredient, index) => {
           if (ingredient.grams <= 0 || !ingredient.name.trim()) return;
           const per100 = per100For(ingredient.grams, ingredient);
+          const originalSnap = entryOriginalFromIngredient(original?.ingredients[index]);
           additions.push({
             id: uuid(),
             dateKey: state.selectedDate,
@@ -856,6 +854,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             grams: ingredient.grams,
             per100,
             source: "ai",
+            ...(originalSnap ? { original: originalSnap } : {}),
           });
           if (saveFlags[index]) {
             const replaced = customFoods.filter((food) => foodNameKey(food.name) === foodNameKey(ingredient.name));

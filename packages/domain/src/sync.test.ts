@@ -540,3 +540,24 @@ test("isSameState returns false when only entry source differs", () => {
   const ai = state({ entries: [{ ...entry("1"), source: "ai" }] });
   assert.equal(isSameState(manual, ai), false);
 });
+
+test("isSameState treats missing entry original as equal", () => {
+  const missing = state({ entries: [{ ...entry("1"), source: "ai" }] });
+  const alsoMissing = state({ entries: [{ ...entry("1"), source: "ai" }] });
+  assert.equal(isSameState(missing, alsoMissing), true);
+});
+
+test("isSameState returns false when only entry original differs", () => {
+  const none = state({ entries: [{ ...entry("1"), source: "ai" }] });
+  const snap = {
+    foodName: "熟米饭",
+    grams: 100,
+    per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 },
+  };
+  const withOriginal = state({ entries: [{ ...entry("1"), source: "ai", original: snap }] });
+  const otherGrams = state({
+    entries: [{ ...entry("1"), source: "ai", original: { ...snap, grams: 150 } }],
+  });
+  assert.equal(isSameState(none, withOriginal), false);
+  assert.equal(isSameState(withOriginal, otherGrams), false);
+});

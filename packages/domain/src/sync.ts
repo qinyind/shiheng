@@ -1,3 +1,4 @@
+import { originalsEqual, resolveEntryOriginal, type EntryOriginal } from "./entryOriginal.ts";
 import { resolveEntrySource, type EntrySource } from "./entrySource.ts";
 import type { SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
@@ -9,6 +10,7 @@ import { resolveDeletedWeightDates, resolveWeightLogs, type WeightLog } from "./
 
 // 与 SwiftUI FoodEntry 对应的 canonical 条目（dateKey + mealID + per100）。
 // F3-05：source 可选；缺字段/非法值读成 manual，hydrate 不回写。
+// original 可选：AI 服务端刚返回的名/克/per100 快照；缺/非法当缺，不丢条目，hydrate 不回填。
 export type SavedEntry = {
   id: string;
   dateKey: string;
@@ -17,6 +19,7 @@ export type SavedEntry = {
   grams: number;
   per100: Macro;
   source?: EntrySource;
+  original?: EntryOriginal;
 };
 
 // 与 SwiftUI Food 对应的自定义食材（per100 内聚）。
@@ -161,7 +164,8 @@ function entriesEqual(a: SavedEntry, b: SavedEntry): boolean {
     a.foodName === b.foodName &&
     a.grams === b.grams &&
     macrosEqual(a.per100, b.per100) &&
-    resolveEntrySource(a.source) === resolveEntrySource(b.source)
+    resolveEntrySource(a.source) === resolveEntrySource(b.source) &&
+    originalsEqual(resolveEntryOriginal(a.original), resolveEntryOriginal(b.original))
   );
 }
 

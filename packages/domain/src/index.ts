@@ -23,7 +23,7 @@ export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, effectiveMealIdFor, isValidMe
 export type { MealID } from "./constants.ts";
 export { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, trainingMeals } from "./plans.ts";
 export type { MealGuideCopy } from "./plans.ts";
-export { calculate, freezeDayTarget, macroForFood, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
+export { calculate, freezeDayTarget, macroForFood, per100FromPortion, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
 export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./matching.ts";
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
@@ -65,6 +65,8 @@ export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
 export { formatEntrySourceLabel, resolveEntrySource } from "./entrySource.ts";
 export type { EntrySource } from "./entrySource.ts";
+export { entryOriginalFromIngredient, originalsEqual, resolveEntryOriginal } from "./entryOriginal.ts";
+export type { EntryOriginal } from "./entryOriginal.ts";
 export {
   appendPlanVersion,
   formatPlanChangeCopy,

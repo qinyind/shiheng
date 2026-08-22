@@ -88,6 +88,17 @@ export function scaleMacro(per100: Macro, grams: number): Macro {
   };
 }
 
+// 份量宏量 → 每 100g（AI 估计、自定义食材入库共用，避免和 mealStore.per100For 漂移）。
+export function per100FromPortion(grams: number, macros: Macro): Macro {
+  const scale = 100 / Math.max(grams, 0.1);
+  return {
+    carbs: macros.carbs * scale,
+    protein: macros.protein * scale,
+    fat: macros.fat * scale,
+    kcal: macros.kcal * scale,
+  };
+}
+
 export function macroForFood(entry: FoodEntry): Macro {
   return scaleMacro(entry.per100, entry.grams);
 }

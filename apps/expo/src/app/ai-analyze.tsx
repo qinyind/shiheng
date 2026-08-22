@@ -10,6 +10,10 @@ import { colors, font, radius, spacing } from "../theme/tokens";
 
 const INGREDIENT_KEYS = ["carbs", "protein", "fat", "kcal"] as const;
 
+function cloneEstimate(estimate: AiEstimate): AiEstimate {
+  return { ...estimate, ingredients: estimate.ingredients.map((ingredient) => ({ ...ingredient })) };
+}
+
 // F0-08 AI 知情同意：模块级缓存防首帧闪烁（未读键时短暂闪现同意弹窗）。
 let aiConsentCache: boolean | null = null;
 
@@ -32,6 +36,7 @@ export default function AiAnalyzeScreen() {
   const [description, setDescription] = useState("");
   const [image, setImage] = useState<PickedImage | null>(null);
   const [estimate, setEstimate] = useState<AiEstimate | null>(null);
+  const [original, setOriginal] = useState<AiEstimate | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
@@ -144,10 +149,12 @@ export default function AiAnalyzeScreen() {
     setError("");
     setSaved(false);
     setEstimate(null);
+    setOriginal(null);
     try {
       const result = await ServerAPI.analyze(serverURL, description.trim(), image?.dataURL, controller.signal);
       if (gen !== analyzeGen.current) return;
-      setEstimate(result.estimate);
+      setEstimate(cloneEstimate(result.estimate));
+      setOriginal(cloneEstimate(result.estimate));
       if (result.remaining != null) setRemaining(result.remaining);
       setSaveFlags(result.estimate.ingredients.map((ingredient) => !matchingFood(ingredient.name, foods)));
     } catch (reason) {
@@ -155,6 +162,7 @@ export default function AiAnalyzeScreen() {
       if (reason instanceof ServerAPI.ServerAPIError && reason.code === "aborted") {
         setError("");
         setEstimate(null);
+        setOriginal(null);
         return;
       }
       setError(reason instanceof Error ? reason.message : "暂时无法完成识别，请稍后重试。");
@@ -165,7 +173,7 @@ export default function AiAnalyzeScreen() {
 
   function addToMeal() {
     if (!estimate) return;
-    addEstimate(estimate, selectedMealId, saveFlags);
+    addEstimate(estimate, selectedMealId, saveFlags, original);
     setSaved(true);
     router.back();
   }

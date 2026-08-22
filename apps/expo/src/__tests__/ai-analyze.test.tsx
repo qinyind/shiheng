@@ -197,3 +197,61 @@ describe("F1-06 取消分析不保留旧结果", () => {
     expect(screen.queryByText("已取消")).toBeNull();
   });
 });
+
+describe("F3-05 original snapshot", () => {
+  const riceEstimate = {
+    name: "熟米饭",
+    grams: 100,
+    carbs: 30,
+    protein: 2.6,
+    fat: 0.3,
+    kcal: 133,
+    confidence: "high" as const,
+    note: "",
+    ingredients: [{ name: "熟米饭", grams: 100, carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 }],
+  };
+
+  beforeEach(() => {
+    mockJsonStore.read.mockResolvedValue("1");
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue("token");
+    resetStore();
+    jest.clearAllMocks();
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    analyze.mockResolvedValue({ estimate: riceEstimate, remaining: 6 });
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("加入记录 keeps server grams on original after in-screen edit", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    expect(screen.getByText(/种基础食材/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByDisplayValue("100"), "150");
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.grams).toBe(150);
+    expect(entry.original?.grams).toBe(100);
+    expect(entry.original?.foodName).toBe("熟米饭");
+  });
+
+  test("renaming an ingredient does not mutate original.foodName", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    await fireEvent.changeText(screen.getByLabelText("基础食材"), "糙米");
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    const entry = useMealStore.getState().entries[0];
+    expect(entry.foodName).toBe("糙米");
+    expect(entry.original?.foodName).toBe("熟米饭");
+  });
+});
