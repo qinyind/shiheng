@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getRecommendation, guideForMeal, round, type DayType, type Goal, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
+import { MealGuidePanel } from "./MealGuidePanel";
 import { macroForSaved, sumSaved } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
@@ -46,6 +47,7 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
       </View>
 
       <Text style={styles.guide}>{guide.summary}</Text>
+      <MealGuidePanel mealName={meal.name} guide={guide} />
 
       {entries.length > 0 && (
         <View style={styles.entries}>

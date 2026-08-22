@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { REST_MEALS } from "@diet/domain";
 import { MealCard } from "../components/MealCard";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
@@ -100,3 +101,80 @@ describe("MealCard F1-05", () => {
     expect(onRemove).toHaveBeenCalledWith("e1");
   });
 });
+
+describe("MealCard F2-03", () => {
+  const breakfast = REST_MEALS[0];
+  const lunch = REST_MEALS[1];
+
+  test("默认折叠：按钮未展开，不见推荐选择", async () => {
+    await render(
+      <MealCard
+        meal={breakfast}
+        target={TARGET}
+        entries={[]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "展开早饭指南" }).props.accessibilityState).toEqual({ expanded: false });
+    expect(screen.queryByText("推荐选择")).toBeNull();
+    expect(screen.queryByText("注意事项")).toBeNull();
+  });
+
+  test("展开后可见锁定列表，再点收起", async () => {
+    await render(
+      <MealCard
+        meal={breakfast}
+        target={TARGET}
+        entries={[]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+      />,
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "展开早饭指南" }));
+    expect(screen.getByText("收起指南")).toBeTruthy();
+    expect(screen.getByText("推荐选择")).toBeTruthy();
+    expect(screen.getByText("注意事项")).toBeTruthy();
+    expect(screen.getByText("主食任选：米饭/粥、馒头、切片面包、燕麦、薯类")).toBeTruthy();
+    expect(screen.getByText("鸡蛋可以水煮、做茶叶蛋或鸡蛋羹，但不能用油煎蛋替代。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "收起早饭指南" }).props.accessibilityState).toEqual({ expanded: true });
+    expect(screen.getByText("+ 添加")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "收起早饭指南" }));
+    expect(screen.queryByText("推荐选择")).toBeNull();
+    expect(screen.getByRole("button", { name: "展开早饭指南" }).props.accessibilityState).toEqual({ expanded: false });
+  });
+
+  test("展开早饭不影响午饭", async () => {
+    await render(
+      <>
+        <MealCard
+          meal={breakfast}
+          target={TARGET}
+          entries={[]}
+          goal="cut"
+          dayType="training"
+          onAddFood={jest.fn()}
+          onRemove={jest.fn()}
+        />
+        <MealCard
+          meal={lunch}
+          target={TARGET}
+          entries={[]}
+          goal="cut"
+          dayType="training"
+          onAddFood={jest.fn()}
+          onRemove={jest.fn()}
+        />
+      </>,
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "展开早饭指南" }));
+    expect(screen.getByRole("button", { name: "展开午饭指南" }).props.accessibilityState).toEqual({ expanded: false });
+    expect(screen.getByText("主食任选：米饭/粥、馒头、切片面包、燕麦、薯类")).toBeTruthy();
+  });
+});
+

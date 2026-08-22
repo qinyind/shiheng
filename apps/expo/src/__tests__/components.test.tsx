@@ -124,9 +124,12 @@ describe("MealCard", () => {
       />,
     );
 
-    // 餐名 + 指南摘要（guideForMeal 派生）。
+    // 餐名 + 指南摘要（guideForMeal 派生）。折叠时只见摘要和「查看指南」。
     expect(screen.getByText("早饭")).toBeTruthy();
     expect(screen.getByText(/早餐同时建立碳水、蛋白质和基础脂肪来源/)).toBeTruthy();
+    expect(screen.getByText("查看指南")).toBeTruthy();
+    expect(screen.queryByText("推荐选择")).toBeNull();
+    expect(screen.queryByText("注意事项")).toBeNull();
 
     // 已记录食物：名称、克数、宏量。
     expect(screen.getByText("熟鸡胸肉")).toBeTruthy();

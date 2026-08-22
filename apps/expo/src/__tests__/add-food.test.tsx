@@ -56,6 +56,7 @@ describe("AddFoodScreen", () => {
     expect(screen.getByText(/记录到 \d+月\d+日/)).toBeTruthy();
     expect(screen.getByText("熟米饭")).toBeTruthy();
     expect(screen.getByText("熟鸡胸肉")).toBeTruthy();
+    expect(screen.queryByText("查看指南")).toBeNull();
   });
 
   test("加餐交互：选中食物后添加 → store 出现新条目并返回", async () => {

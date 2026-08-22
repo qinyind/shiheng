@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FOODS } from "./constants.ts";
-import { getRecommendation, guideForMeal, mealRole, trainingMeals } from "./plans.ts";
+import { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, trainingMeals } from "./plans.ts";
 import type { Timing } from "./types.ts";
 
 const timings: Timing[] = ["breakfastEarly", "breakfastLate", "beforeLunch", "afterLunch", "beforeDinner", "afterDinner", "lateNight", "none"];
@@ -112,3 +112,23 @@ test("getRecommendation covers snack, over-target, protein and carb branches", (
   assert.match(postNear.text, /练后餐已接近目标/);
   assert.equal(getRecommendation({ carbs: 5, protein: 0, fat: 0, kcal: 20 }, { carbs: 0, protein: 0, fat: 0, kcal: 0 }, meals.pre).foodId, "banana");
 });
+
+test("formatMealGuide locks chrome and passes choices/cautions through", () => {
+  const guide = guideForMeal(trainingMeals("beforeDinner")[3], "cut", "training");
+  const copy = formatMealGuide(guide);
+  assert.equal(copy.summary, guide.summary);
+  assert.equal(copy.toggleCollapsed, "查看指南");
+  assert.equal(copy.toggleExpanded, "收起指南");
+  assert.equal(copy.choicesLabel, "推荐选择");
+  assert.equal(copy.cautionsLabel, "注意事项");
+  assert.deepEqual(copy.choices, guide.choices);
+  assert.deepEqual(copy.cautions, guide.cautions);
+  assert.match(copy.cautions.join(""), /水果必须置换主食/);
+});
+
+test("mealGuideToggleLabel uses meal name", () => {
+  assert.equal(mealGuideToggleLabel("早饭", false), "展开早饭指南");
+  assert.equal(mealGuideToggleLabel("早饭", true), "收起早饭指南");
+  assert.equal(mealGuideToggleLabel("晚饭 · 练后", false), "展开晚饭 · 练后指南");
+});
+

@@ -77,6 +77,32 @@ export function mealRole(meal: MealPreset): MealRole {
   return "regular";
 }
 
+export type MealGuideCopy = {
+  summary: string;
+  toggleCollapsed: string;
+  toggleExpanded: string;
+  choicesLabel: string;
+  cautionsLabel: string;
+  choices: string[];
+  cautions: string[];
+};
+
+export function formatMealGuide(guide: MealGuide): MealGuideCopy {
+  return {
+    summary: guide.summary,
+    toggleCollapsed: "查看指南",
+    toggleExpanded: "收起指南",
+    choicesLabel: "推荐选择",
+    cautionsLabel: "注意事项",
+    choices: guide.choices,
+    cautions: guide.cautions,
+  };
+}
+
+export function mealGuideToggleLabel(mealName: string, expanded: boolean): string {
+  return expanded ? `收起${mealName}指南` : `展开${mealName}指南`;
+}
+
 export function guideForMeal(meal: MealPreset, goal: Goal, dayType: DayType): MealGuide {
   const role = mealRole(meal);
   const leanMeatRule = "肉类只选瘦肉：无白色脂肪层的猪牛羊肉、去皮鸡鸭肉、鱼虾贝，或肝肾肚血。";
