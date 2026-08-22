@@ -11,6 +11,7 @@ import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
 import { MealTemplateModal } from "../../components/MealTemplateModal";
 import { DayToolbar, formatDate } from "../../components/DayToolbar";
+import { DaySummaryCard } from "../../components/DaySummaryCard";
 import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
@@ -22,6 +23,7 @@ import {
   calcFor,
   copySourcesFor,
   dailyTarget,
+  daySummaryFor,
   effectiveDayType,
   effectiveSituation,
   mealsFor,
@@ -167,6 +169,7 @@ export default function TodayScreen() {
     store.profile.timing !== "none" &&
     store.dismissedDayTypeAskDate !== today;
   const clearCount = store.entries.filter((entry) => entry.dateKey === store.selectedDate).length;
+  const summary = daySummaryFor(store);
 
   function openAddFood(mealID: string) {
     router.push({ pathname: "/add-food", params: { mealID } });
@@ -280,6 +283,8 @@ export default function TodayScreen() {
 
         {/* F0-07：方案切换后不可见条目（旧 pre/post）——不静默迁移，显式列出可逐条删除 */}
         {unmatched.length > 0 && <UnmatchedEntries entries={unmatched} onRemove={store.removeEntry} onEdit={setEditEntryID} />}
+
+        {summary ? <DaySummaryCard summary={summary} /> : null}
 
         <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} pending={pending} />
 

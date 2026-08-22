@@ -30,6 +30,16 @@ export { round } from "./numbers.ts";
 export { isoWeekDates, isoWeekStart, keyForDate, shiftDate, todayString } from "./dates.ts";
 export { daySituationOnDate, dayTypeOnDate, suggestedDayType } from "./dayType.ts";
 export type { DaySituation, DaySituationInput } from "./dayType.ts";
+export { formatDaySummary, mealsForSnapshot, summarizeDay, KCAL_BAND_HIGH, KCAL_BAND_LOW } from "./daySummary.ts";
+export type {
+  DaySummary,
+  DaySummaryAction,
+  DaySummaryCopy,
+  DaySummaryEntry,
+  KcalBand,
+  ProteinStatus,
+  SummarizeDayInput,
+} from "./daySummary.ts";
 export { findCopySources } from "./copyMeal.ts";
 export type { CopySource, CopySourceKind, FindCopySourcesInput } from "./copyMeal.ts";
 export { gramsForFood, isFavorite, recentFoodsForMeal } from "./foodPrefs.ts";

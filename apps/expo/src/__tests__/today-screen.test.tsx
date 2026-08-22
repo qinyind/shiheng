@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import TodayScreen from "../app/(tabs)/index";
 import { useMealStore } from "../store/mealStore";
-import { DEFAULT_PROFILE } from "@diet/domain";
+import { DEFAULT_PROFILE, freezeDayTarget } from "@diet/domain";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
@@ -253,6 +253,50 @@ describe("F2-01 每日训练情境确认", () => {
     expect(screen.queryByText("今天训练还是休息？")).toBeNull();
     expect(screen.getByText("待确认今天是力训还是休息")).toBeTruthy();
     expect(useMealStore.getState().dayTypes[today]).toBeUndefined();
+  });
+});
+
+describe("F2-02 日终总结", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("无快照不显示今日总结", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+    await renderTodayScreen();
+    expect(screen.queryByLabelText("今日总结")).toBeNull();
+  });
+
+  test("有快照且摄入偏低显示热量偏低", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+      dayTargets: { [today]: freezeDayTarget(DEFAULT_PROFILE, "training") },
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+    });
+    await renderTodayScreen();
+    expect(screen.getByText("今日总结")).toBeTruthy();
+    expect(screen.getByText("热量偏低")).toBeTruthy();
+    expect(screen.getByText("补记早饭")).toBeTruthy();
+    expect(screen.getByText("明天的一件事")).toBeTruthy();
   });
 });
 

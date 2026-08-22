@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, effectiveDayType, effectiveSituation, templatesFor, useMealStore } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, templatesFor, useMealStore } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -237,6 +237,7 @@ describe("F0-05 每日目标冻结", () => {
     expect(snap!.target).toEqual(targetsFor(useMealStore.getState().profile, "training"));
     expect(snap!.planLabel).toBe(planLabelFor(useMealStore.getState().profile));
     expect(snap!.weight).toBe(73);
+    expect(snap!.timing).toBe(DEFAULT_PROFILE.timing);
   });
 
   test("二次 addFood 不覆盖已冻结快照（改体重后仍保持原值）", () => {
@@ -797,6 +798,39 @@ describe("F2-01 每日训练情境", () => {
     expect(state.trainingDaysPerWeek).toBe(6);
     expect(state.dayTypes).toEqual({ [today]: "training", "2026-08-10": "rest" });
     expect(state.profile.timing).toBe(DEFAULT_PROFILE.timing);
+  });
+
+  test("冻后改体重和 timing，总结仍用快照目标与冻时段", () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      dayTypes: { [today]: "training" },
+    });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    const before = daySummaryFor(useMealStore.getState());
+    expect(before?.kcalBand).toBe("low");
+    expect(before?.mealTotal).toBe(4);
+    useMealStore.getState().updateProfile("weight", 80);
+    useMealStore.getState().changePlan("gain", "none");
+    const after = daySummaryFor(useMealStore.getState());
+    expect(after?.kcalBand).toBe("low");
+    expect(after?.mealTotal).toBe(4);
+    expect(after?.unrecordedNames).toEqual(before?.unrecordedNames);
+  });
+
+  test("pending addFood 无快照则无总结", () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      trainingDaysPerWeek: 4,
+      selectedDate: today,
+      dayTypes: {},
+      dayTargets: {},
+    });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().dayTargets[today]).toBeUndefined();
+    expect(daySummaryFor(useMealStore.getState())).toBeNull();
   });
 
   test("选 0 天不自动改 timing", () => {

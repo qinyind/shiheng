@@ -18,6 +18,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { DEFAULT_PROFILE, REST_MEALS, shiftDate, type Macro, type SavedEntry } from "@diet/domain";
 import { CalorieRing } from "../components/CalorieRing";
+import { DaySummaryCard } from "../components/DaySummaryCard";
 import { SummaryCard } from "../components/SummaryCard";
 import { MealCard } from "../components/MealCard";
 import { DayToolbar } from "../components/DayToolbar";
@@ -76,6 +77,32 @@ describe("SummaryCard", () => {
   test("pending → 待确认配额标题", async () => {
     await render(<SummaryCard dayType="rest" goal="cut" consumed={consumed} target={macro} pending />);
     expect(screen.getByText("待确认 · 减脂配额")).toBeTruthy();
+  });
+});
+
+describe("DaySummaryCard", () => {
+  test("渲染锁定文案", async () => {
+    await render(
+      <DaySummaryCard
+        summary={{
+          recordedCount: 1,
+          mealTotal: 4,
+          unrecordedNames: ["早饭", "练前餐", "晚饭 · 练后"],
+          kcalBand: "low",
+          protein: "unmet",
+          largestGapMealName: "晚饭 · 练后",
+          action: { kind: "logMeal", mealName: "早饭" },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("今日总结")).toBeTruthy();
+    expect(screen.getByText("已记录 1/4 餐")).toBeTruthy();
+    expect(screen.getByText("未记：早饭、练前餐、晚饭 · 练后")).toBeTruthy();
+    expect(screen.getByText("热量偏低")).toBeTruthy();
+    expect(screen.getByText("蛋白质未达标")).toBeTruthy();
+    expect(screen.getByText("缺口最大：晚饭 · 练后")).toBeTruthy();
+    expect(screen.getByText("明天的一件事")).toBeTruthy();
+    expect(screen.getByText("补记早饭")).toBeTruthy();
   });
 });
 

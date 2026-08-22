@@ -149,8 +149,8 @@ function sameStringSet(a: string[], b: string[]): boolean {
   return a.every((item) => bSet.has(item));
 }
 
-// dayTargets 语义相等：key 数相等 + 逐 key 比 dayType/target/planLabel/weight。
-// `?? {}` 容忍旧 payload（F0-05 前无该字段）。
+// dayTargets 语义相等：key 数相等 + 逐 key 比 dayType/target/planLabel/weight/timing。
+// `?? {}` 容忍旧 payload（F0-05 前无该字段）。缺 timing 与缺 timing 相等，一边有一边无则不等。
 function dayTargetsEqual(a: Record<string, DayTargetSnapshot>, b: Record<string, DayTargetSnapshot>): boolean {
   const aKeys = Object.keys(a ?? {});
   const bKeys = Object.keys(b ?? {});
@@ -158,7 +158,15 @@ function dayTargetsEqual(a: Record<string, DayTargetSnapshot>, b: Record<string,
   return aKeys.every((key) => {
     const av = a[key];
     const bv = b[key];
-    return !!av && !!bv && av.dayType === bv.dayType && macrosEqual(av.target, bv.target) && av.planLabel === bv.planLabel && av.weight === bv.weight;
+    return (
+      !!av &&
+      !!bv &&
+      av.dayType === bv.dayType &&
+      macrosEqual(av.target, bv.target) &&
+      av.planLabel === bv.planLabel &&
+      av.weight === bv.weight &&
+      av.timing === bv.timing
+    );
   });
 }
 

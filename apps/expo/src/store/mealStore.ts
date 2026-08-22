@@ -22,6 +22,7 @@ import {
   resolveSetupCompleted,
   resolveTrainingDaysPerWeek,
   sortTemplatesForDayType,
+  summarizeDay,
   targetsFor,
   todayString,
   trainingMeals,
@@ -38,6 +39,7 @@ import {
   type SavedCustomFood,
   type SavedEntry,
   type SavedMealTemplate,
+  type DaySummary,
   type SavedState,
   type Timing,
 } from "@diet/domain";
@@ -875,6 +877,15 @@ export function mealsFor(state: MealStoreState): MealPreset[] {
   const dayType = effectiveDayType(state);
   if (dayType === "rest") return REST_MEALS;
   return trainingMeals(state.profile.timing);
+}
+
+// F2-02：日终总结。无快照 → null。不要当 Zustand selector（每次新对象，#185）。
+export function daySummaryFor(state: MealStoreState): DaySummary | null {
+  return summarizeDay({
+    snapshot: state.dayTargets[state.selectedDate],
+    entries: state.entries.filter((entry) => entry.dateKey === state.selectedDate),
+    fallbackTiming: state.profile.timing,
+  });
 }
 
 // customFoods 优先，内置 FOODS 按 foodNameKey 去重（与 Web/MealStore.foods 一致）。

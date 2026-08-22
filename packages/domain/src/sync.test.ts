@@ -166,6 +166,13 @@ test("isSameState returns false when dayTarget dayType/planLabel/weight differ",
   assert.equal(isSameState(state({ dayTargets: base }), state({ dayTargets: { "2026-08-06": snapshot({ weight: 80 }) } })), false);
 });
 
+test("isSameState treats missing timing as equal and differs when only one side has it", () => {
+  const without = snapshot();
+  const withTiming = snapshot({ timing: "beforeDinner" });
+  assert.equal(isSameState(state({ dayTargets: { "2026-08-06": without } }), state({ dayTargets: { "2026-08-06": snapshot() } })), true);
+  assert.equal(isSameState(state({ dayTargets: { "2026-08-06": without } }), state({ dayTargets: { "2026-08-06": withTiming } })), false);
+});
+
 test("isSameState returns false when dayTarget key set differs", () => {
   const a = state({ dayTargets: { "2026-08-06": snapshot() } });
   const b = state({ dayTargets: { "2026-08-06": snapshot(), "2026-08-05": snapshot() } });

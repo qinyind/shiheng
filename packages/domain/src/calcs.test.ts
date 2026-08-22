@@ -124,16 +124,18 @@ test("planLabelFor derives label from goal + timing only", () => {
   assert.equal(planLabelFor({ ...DEFAULT_PROFILE, goal: "cut", timing: "breakfastEarly" }), "1 减脂 · 晨间训练");
 });
 
-test("freezeDayTarget captures dayType, target, planLabel, weight", () => {
+test("freezeDayTarget captures dayType, target, planLabel, weight, timing", () => {
   const profile = { ...DEFAULT_PROFILE, weight: 80 };
   const snap = freezeDayTarget(profile, "training");
   assert.equal(snap.dayType, "training");
   assert.deepEqual(snap.target, targetsFor(profile, "training"));
   assert.equal(snap.planLabel, planLabelFor(profile));
   assert.equal(snap.weight, 80);
+  assert.equal(snap.timing, profile.timing);
   // rest 档也正确
   const rest = freezeDayTarget(profile, "rest");
   assert.equal(rest.dayType, "rest");
   assert.deepEqual(rest.target, targetsFor(profile, "rest"));
   assert.equal(rest.weight, 80);
+  assert.equal(rest.timing, profile.timing);
 });

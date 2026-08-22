@@ -63,6 +63,7 @@ export type DayTargetSnapshot = {
   target: Macro; // 冻结的当日目标
   planLabel: string; // 冻结时的方案 label（如 "5 减脂 · 晚饭前训练"）
   weight: number; // 冻结时体重（历史展示）
+  timing?: Timing; // F2-02：冻当时训练时段，日终总结重建餐槽；旧快照缺字段
 };
 export type SyncStatus = "connecting" | "saving" | "synced" | "local";
 export type MealRole = "breakfast" | "regular" | "pre" | "post" | "snack";
