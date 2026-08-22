@@ -54,6 +54,7 @@ import {
   type SavedEntry,
   type SavedMealTemplate,
   type DaySummary,
+  type EntrySource,
   type LogFeedbackKind,
   type WeekSummary,
   resolveHapticEnabled,
@@ -265,7 +266,11 @@ export type MealStoreState = PersistedState & {
   skipSetup: () => void;
   addFood: (food: { id: string; name: string; category: string; per100: Macro }, grams: number, mealID: string) => void;
   toggleFavorite: (name: string) => void;
-  copyMealEntries: (mealID: string, drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>) => void;
+  copyMealEntries: (
+    mealID: string,
+    drafts: ReadonlyArray<{ foodName: string; grams: number; per100: Macro }>,
+    source: EntrySource,
+  ) => void;
   updateEntry: (id: string, patch: { foodName?: string; grams?: number; mealID?: string; per100?: Macro }) => void;
   saveMealTemplate: (mealID: string, name: string, dayType: DayType) => void;
   updateMealTemplate: (id: string, name: string, dayType: DayType) => void;
@@ -631,7 +636,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const update = {
           entries: [
             ...state.entries,
-            { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: food.name, grams, per100: food.per100 },
+            { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: food.name, grams, per100: food.per100, source: "manual" as const },
           ],
           // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
           dayTargets: freezeForDate(state, state.selectedDate),
@@ -719,7 +724,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       }),
 
     // F1-02：把预览草稿一次写入 selectedDate。新 uuid，不回读源 id，不回查目录。
-    copyMealEntries: (mealID, drafts) => {
+    // F3-05：source 必传——加餐篮=manual，复制昨天=copy，套用模板=template。
+    copyMealEntries: (mealID, drafts, source) => {
       const additions = drafts.filter((draft) => draft.grams > 0 && draft.foodName.trim());
       if (additions.length === 0) return;
       commitLog((state) => {
@@ -734,6 +740,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
               foodName: draft.foodName,
               grams: draft.grams,
               per100: { ...draft.per100 },
+              source,
             })),
           ],
           dayTargets: freezeForDate(state, state.selectedDate),
@@ -848,6 +855,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
             foodName: ingredient.name,
             grams: ingredient.grams,
             per100,
+            source: "ai",
           });
           if (saveFlags[index]) {
             const replaced = customFoods.filter((food) => foodNameKey(food.name) === foodNameKey(ingredient.name));

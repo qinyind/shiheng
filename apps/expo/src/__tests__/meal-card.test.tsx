@@ -64,6 +64,31 @@ describe("MealCard F1-04", () => {
   });
 });
 
+describe("MealCard F3-05", () => {
+  test("ai source shows muted AI tag; manual and missing do not", async () => {
+    await render(
+      <MealCard
+        meal={MEAL}
+        target={TARGET}
+        entries={[
+          ENTRY,
+          { ...ENTRY, id: "e2", foodName: "香蕉", grams: 80, source: "manual" },
+          { ...ENTRY, id: "e3", foodName: "熟鸡胸肉", grams: 120, source: "ai" },
+        ]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+      />,
+    );
+    expect(screen.getByText("100g")).toBeTruthy();
+    expect(screen.getByText("80g")).toBeTruthy();
+    expect(screen.getByText("120g · AI")).toBeTruthy();
+    expect(screen.queryByText("复制")).toBeNull();
+    expect(screen.queryByText("模板")).toBeNull();
+  });
+});
+
 describe("MealCard F1-05", () => {
   test("无 onEdit 不出编辑行", async () => {
     await render(

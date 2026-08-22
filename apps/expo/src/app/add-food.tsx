@@ -176,6 +176,7 @@ export default function AddFoodScreen() {
     store.copyMealEntries(
       effectiveMealId,
       ready.map((item) => ({ foodName: item.foodName, grams: item.grams, per100: item.per100 })),
+      "manual",
     );
     router.back();
   }

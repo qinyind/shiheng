@@ -338,7 +338,7 @@ export default function TodayScreen() {
           onCancel={() => setTemplateMealID(null)}
           onSave={(name, type) => store.saveMealTemplate(templateMealID, name, type)}
           onApply={(drafts) => {
-            store.copyMealEntries(templateMealID, drafts);
+            store.copyMealEntries(templateMealID, drafts, "template");
             setTemplateMealID(null);
           }}
           onUpdate={store.updateMealTemplate}
@@ -372,7 +372,7 @@ export default function TodayScreen() {
           sources={copySourcesFor(store, copyMealID)}
           onCancel={() => setCopyMealID(null)}
           onConfirm={(drafts) => {
-            store.copyMealEntries(copyMealID, drafts);
+            store.copyMealEntries(copyMealID, drafts, "copy");
             setCopyMealID(null);
           }}
         />

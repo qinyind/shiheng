@@ -73,6 +73,7 @@ describe("AddFoodScreen", () => {
     expect(entries[0].foodName).toBe("熟米饭");
     expect(entries[0].mealID).toBe("breakfast");
     expect(entries[0].grams).toBeGreaterThan(0);
+    expect(entries[0].source).toBe("manual");
 
     // 加餐完成后回退上一屏。
     expect(mockBack).toHaveBeenCalled();

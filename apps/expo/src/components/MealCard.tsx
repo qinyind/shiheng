@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { getRecommendation, guideForMeal, round, type DayType, type Goal, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
+import { formatEntrySourceLabel, getRecommendation, guideForMeal, resolveEntrySource, round, type DayType, type Goal, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
 import { MealGuidePanel } from "./MealGuidePanel";
 import { macroForSaved, sumSaved } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
@@ -53,11 +53,14 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
         <View style={styles.entries}>
           {entries.map((entry) => {
             const macro = macroForSaved(entry);
+            const sourceLabel = formatEntrySourceLabel(resolveEntrySource(entry.source));
             const body = (
               <>
                 <View style={styles.entryLeft}>
                   <Text style={styles.entryName}>{entry.foodName}</Text>
-                  <Text style={styles.entryGrams}>{round(entry.grams)}g</Text>
+                  <Text style={styles.entryGrams}>
+                    {round(entry.grams)}g{sourceLabel ? ` · ${sourceLabel}` : ""}
+                  </Text>
                 </View>
                 <Text style={styles.entryMacro}>
                   {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}

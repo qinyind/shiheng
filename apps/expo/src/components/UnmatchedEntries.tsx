@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { round, type SavedEntry } from "@diet/domain";
+import { formatEntrySourceLabel, resolveEntrySource, round, type SavedEntry } from "@diet/domain";
 import { macroForSaved } from "../store/mealStore";
 import { colors, font, radius, spacing } from "../theme/tokens";
 
@@ -18,11 +18,14 @@ export function UnmatchedEntries({ entries, onRemove, onEdit }: Props) {
       <Text style={styles.note}>这些记录来自切换方案前的餐次，仍计入全天总量。</Text>
       {entries.map((entry) => {
         const macro = macroForSaved(entry);
+        const sourceLabel = formatEntrySourceLabel(resolveEntrySource(entry.source));
         const body = (
           <>
             <View style={styles.entryLeft}>
               <Text style={styles.entryName}>{entry.foodName}</Text>
-              <Text style={styles.entryGrams}>{round(entry.grams)}g</Text>
+              <Text style={styles.entryGrams}>
+                {round(entry.grams)}g{sourceLabel ? ` · ${sourceLabel}` : ""}
+              </Text>
             </View>
             <Text style={styles.entryMacro}>
               {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}

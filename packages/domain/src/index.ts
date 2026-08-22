@@ -63,6 +63,8 @@ export {
 export type { WebState } from "./migrations.ts";
 export { isSameState, merge } from "./sync.ts";
 export type { RemoteStateEnvelope, SavedCustomFood, SavedEntry, SavedState } from "./sync.ts";
+export { formatEntrySourceLabel, resolveEntrySource } from "./entrySource.ts";
+export type { EntrySource } from "./entrySource.ts";
 export {
   appendPlanVersion,
   formatPlanChangeCopy,

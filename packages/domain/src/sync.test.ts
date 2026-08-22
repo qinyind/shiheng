@@ -528,3 +528,15 @@ test("isSameState treats both sides missing planVersions as equal", () => {
   assert.equal(isSameState(a, b), true);
   assert.equal(isSameState(a, state()), true);
 });
+
+test("isSameState treats missing entry source as equal to explicit manual", () => {
+  const missing = state({ entries: [entry("1")] });
+  const manual = state({ entries: [{ ...entry("1"), source: "manual" }] });
+  assert.equal(isSameState(missing, manual), true);
+});
+
+test("isSameState returns false when only entry source differs", () => {
+  const manual = state({ entries: [{ ...entry("1"), source: "manual" }] });
+  const ai = state({ entries: [{ ...entry("1"), source: "ai" }] });
+  assert.equal(isSameState(manual, ai), false);
+});

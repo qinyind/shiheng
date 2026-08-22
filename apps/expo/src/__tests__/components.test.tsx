@@ -329,6 +329,20 @@ describe("UnmatchedEntries", () => {
     expect(screen.queryByLabelText("编辑香蕉")).toBeNull();
   });
 
+  test("ai source shows muted AI tag; missing does not", async () => {
+    await render(
+      <UnmatchedEntries
+        entries={[
+          unmatched[0],
+          { ...unmatched[1], source: "ai" },
+        ]}
+        onRemove={jest.fn()}
+      />,
+    );
+    expect(screen.getByText("100g")).toBeTruthy();
+    expect(screen.getByText("150g · AI")).toBeTruthy();
+  });
+
   test("有 onEdit 才可点行", async () => {
     const onEdit = jest.fn();
     await render(<UnmatchedEntries entries={unmatched} onRemove={jest.fn()} onEdit={onEdit} />);

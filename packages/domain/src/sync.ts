@@ -1,3 +1,4 @@
+import { resolveEntrySource, type EntrySource } from "./entrySource.ts";
 import type { SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
 import { resolvePlanVersions, type PlanVersion } from "./planVersion.ts";
@@ -7,6 +8,7 @@ import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
 import { resolveDeletedWeightDates, resolveWeightLogs, type WeightLog } from "./weightLog.ts";
 
 // 与 SwiftUI FoodEntry 对应的 canonical 条目（dateKey + mealID + per100）。
+// F3-05：source 可选；缺字段/非法值读成 manual，hydrate 不回写。
 export type SavedEntry = {
   id: string;
   dateKey: string;
@@ -14,6 +16,7 @@ export type SavedEntry = {
   foodName: string;
   grams: number;
   per100: Macro;
+  source?: EntrySource;
 };
 
 // 与 SwiftUI Food 对应的自定义食材（per100 内聚）。
@@ -157,7 +160,8 @@ function entriesEqual(a: SavedEntry, b: SavedEntry): boolean {
     a.mealID === b.mealID &&
     a.foodName === b.foodName &&
     a.grams === b.grams &&
-    macrosEqual(a.per100, b.per100)
+    macrosEqual(a.per100, b.per100) &&
+    resolveEntrySource(a.source) === resolveEntrySource(b.source)
   );
 }
 
