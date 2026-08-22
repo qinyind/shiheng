@@ -3,8 +3,9 @@ import { useCallback, useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
-import { round } from "@diet/domain";
+import { round, todayString } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
+import { WeightHistorySection } from "../../components/WeightHistorySection";
 import { buildHistoryRows, useMealStore, type HistoryRow } from "../../store/mealStore";
 import { colors, radius, spacing } from "../../theme/tokens";
 
@@ -17,6 +18,9 @@ export default function HistoryScreen() {
   const setupCompleted = useMealStore((state) => state.setupCompleted);
   const trainingDaysPerWeek = useMealStore((state) => state.trainingDaysPerWeek);
   const setDate = useMealStore((state) => state.setDate);
+  const weightLogs = useMealStore((state) => state.weightLogs);
+  const upsertWeightLog = useMealStore((state) => state.upsertWeightLog);
+  const removeWeightLog = useMealStore((state) => state.removeWeightLog);
   const insets = useSafeAreaInsets();
 
   useFocusEffect(
@@ -40,7 +44,16 @@ export default function HistoryScreen() {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + 49 + spacing.lg }]}
+      keyboardShouldPersistTaps="handled"
     >
+      <WeightHistorySection
+        logs={weightLogs}
+        today={todayString()}
+        initialKg={profile.weight}
+        onSave={(dateKey, kg) => upsertWeightLog({ dateKey, kg })}
+        onRemove={removeWeightLog}
+      />
+
       {rows.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyIcon}>○</Text>

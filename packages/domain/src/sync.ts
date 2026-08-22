@@ -3,6 +3,7 @@ import { resolveHapticEnabled } from "./logFeedback.ts";
 import { reminderPrefsEqual, resolveReminderPrefs, type ReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted } from "./setup.ts";
 import type { DayTargetSnapshot, DayType, Macro, Profile } from "./types.ts";
+import { resolveDeletedWeightDates, resolveWeightLogs, type WeightLog } from "./weightLog.ts";
 
 // 与 SwiftUI FoodEntry 对应的 canonical 条目（dateKey + mealID + per100）。
 export type SavedEntry = {
@@ -45,6 +46,9 @@ export type SavedState = {
   reminderPrefs: ReminderPrefs;
   // F2-05：记餐触觉。不进 Profile。缺字段 = 开（grandfather on）。
   hapticEnabled: boolean;
+  // F3-01：体重时间序列。不进 Profile。缺字段 = []，不 grandfather 假称重点。
+  weightLogs: WeightLog[];
+  deletedWeightDates: string[];
 };
 
 // 服务端同步信封（/v1/sync 的 GET/PUT 返回；version 乐观锁）。
@@ -91,7 +95,27 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     deletedTemplateIDs: [...templateTombstones],
     reminderPrefs: resolveReminderPrefs(local.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(local.hapticEnabled),
+    ...mergeWeightLogs(local, remote),
   };
+}
+
+function mergeWeightLogs(local: SavedState, remote: SavedState): { weightLogs: WeightLog[]; deletedWeightDates: string[] } {
+  const localLogs = resolveWeightLogs(local.weightLogs);
+  const remoteLogs = resolveWeightLogs(remote.weightLogs);
+  const tombstones = new Set([
+    ...resolveDeletedWeightDates(local.deletedWeightDates),
+    ...resolveDeletedWeightDates(remote.deletedWeightDates),
+  ]);
+  for (const item of localLogs) tombstones.delete(item.dateKey);
+  const byDate = new Map<string, WeightLog>();
+  for (const item of remoteLogs) {
+    if (!tombstones.has(item.dateKey)) byDate.set(item.dateKey, item);
+  }
+  for (const item of localLogs) byDate.set(item.dateKey, item);
+  const weightLogs = [...byDate.values()]
+    .filter((item) => !tombstones.has(item.dateKey))
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  return { weightLogs, deletedWeightDates: [...tombstones] };
 }
 
 // ---- isSameState：语义相等，用于同步 dirty 判定与本地写盘 diff ----
@@ -208,6 +232,19 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     byIdEqual(a.templates ?? [], b.templates ?? [], templatesEqual) &&
     sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? []) &&
     reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs)) &&
-    resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled)
+    resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled) &&
+    weightLogsEqual(a.weightLogs, b.weightLogs) &&
+    sameStringSet(resolveDeletedWeightDates(a.deletedWeightDates), resolveDeletedWeightDates(b.deletedWeightDates))
   );
+}
+
+function weightLogsEqual(a: WeightLog[] | undefined, b: WeightLog[] | undefined): boolean {
+  const left = resolveWeightLogs(a);
+  const right = resolveWeightLogs(b);
+  if (left.length !== right.length) return false;
+  const rightByDate = new Map(right.map((item) => [item.dateKey, item]));
+  return left.every((item) => {
+    const other = rightByDate.get(item.dateKey);
+    return !!other && other.kg === item.kg && other.source === item.source;
+  });
 }

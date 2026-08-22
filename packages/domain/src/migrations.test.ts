@@ -561,3 +561,56 @@ test("normalizeImport: missing hapticEnabled → true; explicit kept", () => {
   const explicit = normalizeImport({ profile: DEFAULT_PROFILE, entries: [], hapticEnabled: false });
   assert.equal(explicit?.hapticEnabled, false);
 });
+
+// ---- F3-01：weightLogs / deletedWeightDates 缺字段 = []，不 grandfather ----
+
+test("normalizeStoredState: missing weightLogs → []", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+  });
+  assert.deepEqual(parsed?.state.weightLogs, []);
+  assert.deepEqual(parsed?.state.deletedWeightDates, []);
+});
+
+test("normalizeStoredState: explicit weightLogs kept; invalid rows dropped", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    customFoods: [],
+    dayTypes: {},
+    deletedEntryIDs: [],
+    deletedFoodIDs: [],
+    weightLogs: [
+      { dateKey: "2026-08-16", kg: 74, source: "manual" },
+      { dateKey: "nope", kg: 70, source: "manual" },
+    ],
+    deletedWeightDates: ["2026-08-10", "bad"],
+  });
+  assert.deepEqual(parsed?.state.weightLogs, [{ dateKey: "2026-08-16", kg: 74, source: "manual" }]);
+  assert.deepEqual(parsed?.state.deletedWeightDates, ["2026-08-10"]);
+});
+
+test("fromWebState: old web backup has empty weightLogs", () => {
+  const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
+  assert.deepEqual(state.weightLogs, []);
+  assert.deepEqual(state.deletedWeightDates, []);
+});
+
+test("normalizeImport: missing weightLogs → []; explicit kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.deepEqual(missing?.weightLogs, []);
+  assert.deepEqual(missing?.deletedWeightDates, []);
+  const explicit = normalizeImport({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    weightLogs: [{ dateKey: "2026-08-16", kg: 74, source: "import" }],
+    deletedWeightDates: ["2026-08-10"],
+  });
+  assert.deepEqual(explicit?.weightLogs, [{ dateKey: "2026-08-16", kg: 74, source: "import" }]);
+  assert.deepEqual(explicit?.deletedWeightDates, ["2026-08-10"]);
+});

@@ -4,6 +4,7 @@ import { DEFAULT_REMINDER_PREFS, resolveReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
 import type { DayLog, DayMeta, DayType, Food, Profile, Timing } from "./types.ts";
+import { resolveDeletedWeightDates, resolveWeightLogs } from "./weightLog.ts";
 
 // 旧版本里真实餐次用了带练前/练后位置的 ID，导致切换训练日/休息日时记录互相不可见。
 // 统一为真实餐次 ID（breakfast/lunch/dinner）后，把旧数据一次性迁移过去。
@@ -157,6 +158,8 @@ export function fromWebState(webState: WebState): SavedState {
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
     hapticEnabled: resolveHapticEnabled(undefined),
+    weightLogs: [],
+    deletedWeightDates: [],
   };
 }
 
@@ -177,6 +180,8 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       deletedTemplateIDs: record.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(record.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(record.hapticEnabled),
+      weightLogs: resolveWeightLogs(record.weightLogs),
+      deletedWeightDates: resolveDeletedWeightDates(record.deletedWeightDates),
     } as unknown as SavedState;
     return { kind: "native", state };
   }
@@ -210,5 +215,7 @@ export function normalizeImport(raw: unknown): SavedState | null {
     deletedTemplateIDs: state.deletedTemplateIDs ?? [],
     reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
+    weightLogs: resolveWeightLogs(state.weightLogs),
+    deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
   };
 }

@@ -599,3 +599,76 @@ describe("F2-05 记录后的轻量反馈", () => {
   });
 });
 
+describe("F3-01 每周称重询问", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function completedToday() {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+  }
+
+  test("本周无称出记一下体重", async () => {
+    completedToday();
+    await renderTodayScreen();
+    expect(screen.getByText("记一下体重")).toBeTruthy();
+    expect(screen.getByText("本周还没称体重")).toBeTruthy();
+    expect(screen.getByLabelText("在午饭添加食物")).toBeTruthy();
+  });
+
+  test("稍后再说后询问消失", async () => {
+    completedToday();
+    await renderTodayScreen();
+    await fireEvent.press(screen.getByLabelText("稍后再说记体重"));
+    expect(screen.queryByText("记一下体重")).toBeNull();
+  });
+
+  test("记下体重后询问消失且写入 logs", async () => {
+    completedToday();
+    await renderTodayScreen();
+    await fireEvent.changeText(screen.getByLabelText("本次体重"), "74.2");
+    await fireEvent.press(screen.getByLabelText("记下体重"));
+    expect(screen.queryByText("记一下体重")).toBeNull();
+    expect(useMealStore.getState().weightLogs).toEqual([{ dateKey: today, kg: 74.2, source: "manual" }]);
+    expect(useMealStore.getState().profile.weight).toBe(74.2);
+  });
+
+  test("未完成设置或在看历史日不出询问", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: false,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+    await renderTodayScreen();
+    expect(screen.queryByText("记一下体重")).toBeNull();
+
+    await act(async () => {
+      useMealStore.setState({
+        setupCompleted: true,
+        selectedDate: "2026-08-10",
+        baselineToday: today,
+        dayTypes: { [today]: "training" },
+      });
+    });
+    expect(screen.queryByText("记一下体重")).toBeNull();
+  });
+});
+
+

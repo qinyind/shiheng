@@ -5,7 +5,7 @@ import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { examplePlanLabel, logFeedbackLabel, round, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
+import { examplePlanLabel, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
 import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
@@ -16,6 +16,7 @@ import { MealCard } from "../../components/MealCard";
 import { PlanGuidance } from "../../components/PlanGuidance";
 import { SummaryCard } from "../../components/SummaryCard";
 import { LogFeedbackBar } from "../../components/LogFeedbackBar";
+import { WeighInCard } from "../../components/WeighInCard";
 import { UndoBar } from "../../components/UndoBar";
 import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
@@ -169,6 +170,15 @@ export default function TodayScreen() {
     store.setupCompleted &&
     store.profile.timing !== "none" &&
     store.dismissedDayTypeAskDate !== today;
+  const showWeighAsk =
+    !showAsk &&
+    shouldAskWeighIn({
+      setupCompleted: store.setupCompleted,
+      selectedDate: store.selectedDate,
+      today,
+      logs: store.weightLogs,
+      dismissedDate: store.dismissedWeighAskDate,
+    });
   const clearCount = store.entries.filter((entry) => entry.dateKey === store.selectedDate).length;
   const summary = daySummaryFor(store);
 
@@ -178,7 +188,7 @@ export default function TodayScreen() {
 
   return (
     <>
-      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 49 + spacing.lg }]}>
+      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 49 + spacing.lg }]} keyboardShouldPersistTaps="handled">
         <View style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
           <View style={styles.topbar}>
             <View style={styles.brand}>
@@ -230,6 +240,14 @@ export default function TodayScreen() {
             <Text style={styles.bannerText}>示例方案 · 点此用真实资料计算目标</Text>
           </Pressable>
         )}
+
+        {showWeighAsk ? (
+          <WeighInCard
+            initialKg={store.profile.weight}
+            onSave={(kg) => store.upsertWeightLog({ dateKey: today, kg })}
+            onLater={store.dismissWeighAsk}
+          />
+        ) : null}
 
         <DayToolbar
           date={store.selectedDate}

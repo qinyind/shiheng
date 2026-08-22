@@ -52,8 +52,17 @@ import {
   type DaySummary,
   type LogFeedbackKind,
   resolveHapticEnabled,
+  resolveDeletedWeightDates,
+  resolveWeightLogs,
+  profileWeightAfterDelete,
+  profileWeightAfterWeighIn,
+  removeWeightLog as dropWeightLog,
+  upsertWeightLog as replaceWeightLog,
+  isWeightDateKey,
   type SavedState,
   type Timing,
+  type WeightLog,
+  type WeightLogSource,
 } from "@diet/domain";
 import * as ServerAPI from "../api/serverClient";
 import type { ServerErrorCode } from "../api/serverClient";
@@ -156,6 +165,8 @@ function snapshotState(state: {
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
   hapticEnabled: boolean;
+  weightLogs: WeightLog[];
+  deletedWeightDates: string[];
 }): SavedState {
   return {
     profile: state.profile,
@@ -173,6 +184,8 @@ function snapshotState(state: {
     deletedTemplateIDs: state.deletedTemplateIDs,
     reminderPrefs: state.reminderPrefs,
     hapticEnabled: state.hapticEnabled,
+    weightLogs: state.weightLogs,
+    deletedWeightDates: state.deletedWeightDates,
   };
 }
 
@@ -192,6 +205,8 @@ type PersistedState = {
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
   hapticEnabled: boolean;
+  weightLogs: WeightLog[];
+  deletedWeightDates: string[];
 };
 
 export type MealStoreState = PersistedState & {
@@ -203,6 +218,7 @@ export type MealStoreState = PersistedState & {
   lastRemoved: UndoRecord | null;
   lastFeedback: LogFeedback | null;
   dismissedDayTypeAskDate: string | null;
+  dismissedWeighAskDate: string | null;
   syncState: SyncState;
   syncMessage: string | null;
   persistState: PersistState;
@@ -221,6 +237,9 @@ export type MealStoreState = PersistedState & {
   setHapticEnabled: (enabled: boolean) => void;
   clearLogFeedback: () => void;
   dismissDayTypeAsk: () => void;
+  dismissWeighAsk: () => void;
+  upsertWeightLog: (input: { dateKey: string; kg: number; source?: WeightLogSource }) => void;
+  removeWeightLog: (dateKey: string) => void;
   updateProfile: (key: keyof Profile, value: Profile[keyof Profile]) => void;
   changePlan: (goal: Goal, timing: Timing) => void;
   setProfile: (profile: Profile) => void;
@@ -323,6 +342,8 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       deletedTemplateIDs: state.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
+      weightLogs: resolveWeightLogs(state.weightLogs),
+      deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
     });
   }
 
@@ -416,12 +437,15 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
     hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+    weightLogs: [],
+    deletedWeightDates: [],
     serverURL: "",
     selectedDate: todayString(),
     baselineToday: todayString(),
     lastRemoved: null,
     lastFeedback: null,
     dismissedDayTypeAskDate: null,
+    dismissedWeighAskDate: null,
     syncState: "local",
     syncMessage: null,
     persistState: "saved",
@@ -524,6 +548,37 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     },
 
     dismissDayTypeAsk: () => set({ dismissedDayTypeAskDate: todayString() }),
+
+    dismissWeighAsk: () => set({ dismissedWeighAskDate: todayString() }),
+
+    upsertWeightLog: (input) =>
+      commit((state) => {
+        const today = todayString();
+        if (!isWeightDateKey(input.dateKey) || input.dateKey > today) return {};
+        const written = resolveWeightLogs([{ dateKey: input.dateKey, kg: input.kg, source: input.source ?? "manual" }])[0];
+        if (!written) return {};
+        const weightLogs = replaceWeightLog(state.weightLogs, written);
+        const deletedWeightDates = state.deletedWeightDates.filter((dateKey) => dateKey !== written.dateKey);
+        const nextKg = profileWeightAfterWeighIn(weightLogs, written, state.profile.weight);
+        return {
+          weightLogs,
+          deletedWeightDates,
+          profile: nextKg === state.profile.weight ? state.profile : { ...state.profile, weight: nextKg },
+        };
+      }),
+
+    removeWeightLog: (dateKey) =>
+      commit((state) => {
+        if (!state.weightLogs.some((item) => item.dateKey === dateKey)) return {};
+        const weightLogs = dropWeightLog(state.weightLogs, dateKey);
+        const deletedWeightDates = resolveDeletedWeightDates([...state.deletedWeightDates, dateKey]);
+        const nextKg = profileWeightAfterDelete(weightLogs, state.profile.weight);
+        return {
+          weightLogs,
+          deletedWeightDates,
+          profile: nextKg === state.profile.weight ? state.profile : { ...state.profile, weight: nextKg },
+        };
+      }),
 
     updateProfile: (key, value) =>
       commit((state) => ({ profile: { ...state.profile, [key]: value } })),
@@ -907,12 +962,15 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           deletedTemplateIDs: [],
           reminderPrefs: DEFAULT_REMINDER_PREFS,
           hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+          weightLogs: [],
+          deletedWeightDates: [],
           serverURL: "",
           selectedDate: todayString(),
           baselineToday: todayString(),
           lastRemoved: null,
           lastFeedback: null,
           dismissedDayTypeAskDate: null,
+          dismissedWeighAskDate: null,
           syncState: "local",
           syncMessage: null,
           persistState: "saved",

@@ -34,6 +34,8 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   deletedTemplateIDs: [],
   reminderPrefs: DEFAULT_REMINDER_PREFS,
   hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+  weightLogs: [],
+  deletedWeightDates: [],
   ...overrides,
 });
 
@@ -414,6 +416,69 @@ test("isSameState returns false when only hapticEnabled differs", () => {
 test("isSameState treats missing hapticEnabled as default-on equal", () => {
   const a = { ...state(), hapticEnabled: undefined as unknown as boolean };
   const b = { ...state(), hapticEnabled: undefined as unknown as boolean };
+  assert.equal(isSameState(a, b), true);
+  assert.equal(isSameState(a, state()), true);
+});
+
+// ---- F3-01：weightLogs 同日本地赢；tombstone 挡住远端复活 ----
+
+const weigh = (dateKey: string, kg: number, source: "manual" | "import" = "manual") => ({ dateKey, kg, source });
+
+test("merge weightLogs prefers local on same date, unions other dates, drops tombstones", () => {
+  const local = state({
+    weightLogs: [weigh("2026-08-16", 74), weigh("2026-08-10", 72)],
+    deletedWeightDates: ["2026-08-12"],
+  });
+  const remote = state({
+    weightLogs: [weigh("2026-08-16", 80), weigh("2026-08-12", 71), weigh("2026-08-11", 73)],
+    deletedWeightDates: ["2026-08-09"],
+  });
+  const merged = merge(local, remote);
+  assert.deepEqual(
+    merged.weightLogs,
+    [weigh("2026-08-10", 72), weigh("2026-08-11", 73), weigh("2026-08-16", 74)],
+  );
+  assert.deepEqual(merged.deletedWeightDates.sort(), ["2026-08-09", "2026-08-12"]);
+});
+
+test("merge local re-log of a tombstoned date clears that tombstone", () => {
+  const local = state({ weightLogs: [weigh("2026-08-12", 71)] });
+  const remote = state({
+    weightLogs: [weigh("2026-08-12", 70)],
+    deletedWeightDates: ["2026-08-12"],
+  });
+  const merged = merge(local, remote);
+  assert.deepEqual(merged.weightLogs, [weigh("2026-08-12", 71)]);
+  assert.equal(merged.deletedWeightDates.includes("2026-08-12"), false);
+});
+
+test("merge tolerates missing weightLogs on either side", () => {
+  const withLogs = state({ weightLogs: [weigh("2026-08-16", 74)], deletedWeightDates: ["2026-08-10"] });
+  const missing = state();
+  delete (missing as { weightLogs?: unknown }).weightLogs;
+  delete (missing as { deletedWeightDates?: unknown }).deletedWeightDates;
+  assert.deepEqual(merge(missing, withLogs).weightLogs, [weigh("2026-08-16", 74)]);
+  assert.deepEqual(merge(withLogs, missing).weightLogs, [weigh("2026-08-16", 74)]);
+  assert.deepEqual(merge(withLogs, missing).deletedWeightDates, ["2026-08-10"]);
+});
+
+test("isSameState returns false when only weightLogs differ", () => {
+  assert.equal(isSameState(state({ weightLogs: [weigh("2026-08-16", 74)] }), state()), false);
+});
+
+test("isSameState returns false when only deletedWeightDates differ", () => {
+  assert.equal(isSameState(state({ deletedWeightDates: ["2026-08-16"] }), state()), false);
+});
+
+test("isSameState treats weightLogs with same dates in different order as equal", () => {
+  const a = state({ weightLogs: [weigh("2026-08-10", 72), weigh("2026-08-16", 74)] });
+  const b = state({ weightLogs: [weigh("2026-08-16", 74), weigh("2026-08-10", 72)] });
+  assert.equal(isSameState(a, b), true);
+});
+
+test("isSameState treats both sides missing weightLogs as equal", () => {
+  const a = { ...state(), weightLogs: undefined as unknown as [], deletedWeightDates: undefined as unknown as [] };
+  const b = { ...state(), weightLogs: undefined as unknown as [], deletedWeightDates: undefined as unknown as [] };
   assert.equal(isSameState(a, b), true);
   assert.equal(isSameState(a, state()), true);
 });

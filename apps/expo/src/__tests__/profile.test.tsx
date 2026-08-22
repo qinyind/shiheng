@@ -211,5 +211,14 @@ describe("ProfileScreen 草稿表单", () => {
     expect(screen.getByLabelText("开启触感反馈")).toBeTruthy();
     expect(screen.queryByLabelText("未保存")).toBeNull();
   });
+
+  test("资料页改体重不写称重记录", async () => {
+    await renderProfile();
+    await fireEvent.changeText(screen.getByLabelText("体重"), "80");
+    await fireEvent.press(screen.getByLabelText("保存修改"));
+    expect(useMealStore.getState().profile.weight).toBe(80);
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+  });
 });
+
 

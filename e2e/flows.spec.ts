@@ -260,7 +260,7 @@ test('验收1：冻结天改体重后今日目标不变', async ({ page }) => {
 
   // 我的页把体重从 73 改为 80 并保存
   await page.getByRole('tab', { name: '我的' }).click()
-  await page.getByLabel('体重').fill('80')
+  await page.getByRole('textbox', { name: '体重', exact: true }).fill('80')
   await page.getByText('保存', { exact: true }).click()
 
   // 回今日：冻结的今日目标不变（仍是 1738，而不是按新体重重算的 ~1802）

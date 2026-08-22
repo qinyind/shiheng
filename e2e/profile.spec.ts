@@ -46,7 +46,7 @@ async function gotoProfile(page: Page) {
   await page.goto('/')
   await waitForHome(page)
   await page.getByRole('tab', { name: '我的' }).click()
-  await expect(page.getByLabel('体重')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: '体重', exact: true })).toBeVisible()
 }
 
 async function storedProfile(page: Page) {
@@ -59,10 +59,10 @@ async function storedProfile(page: Page) {
 test('草稿编辑不落盘；点保存后体重更新到 localStorage', async ({ page }) => {
   await seedState(page)
   await gotoProfile(page)
-  await expect(page.getByLabel('体重')).toHaveValue('73')
+  await expect(page.getByRole('textbox', { name: '体重', exact: true })).toHaveValue('73')
 
   // 编辑草稿：未保存 pill 出现、保存可用
-  await page.getByLabel('体重').fill('75')
+  await page.getByRole('textbox', { name: '体重', exact: true }).fill('75')
   await expect(page.getByLabel('未保存')).toBeVisible()
   await expect(page.getByLabel('保存修改')).toBeEnabled()
 
@@ -73,7 +73,7 @@ test('草稿编辑不落盘；点保存后体重更新到 localStorage', async (
   // 点保存 → pill 消失、输入回正、localStorage 异步写盘为 75
   await page.getByLabel('保存修改').click()
   await expect(page.getByLabel('未保存')).toHaveCount(0)
-  await expect(page.getByLabel('体重')).toHaveValue('75')
+  await expect(page.getByRole('textbox', { name: '体重', exact: true })).toHaveValue('75')
   await expect.poll(async () => (await storedProfile(page)).weight).toBe(75)
 })
 
@@ -83,11 +83,11 @@ test('草稿编辑不落盘；点保存后体重更新到 localStorage', async (
 test('越界体重显示行内错误并禁用保存；改回合法值恢复', async ({ page }) => {
   await gotoProfile(page)
 
-  await page.getByLabel('体重').fill('5')
+  await page.getByRole('textbox', { name: '体重', exact: true }).fill('5')
   await expect(page.getByText('有效范围 30–300kg')).toBeVisible()
   await expect(page.getByLabel('保存修改')).toBeDisabled()
 
-  await page.getByLabel('体重').fill('75')
+  await page.getByRole('textbox', { name: '体重', exact: true }).fill('75')
   await expect(page.getByText('有效范围 30–300kg')).toHaveCount(0)
   await expect(page.getByLabel('保存修改')).toBeEnabled()
 })
@@ -98,13 +98,13 @@ test('越界体重显示行内错误并禁用保存；改回合法值恢复', as
 test('脏草稿切 tab：确认弹窗 → 放弃修改 → 落在今日页、修改不落盘', async ({ page }) => {
   await seedState(page)
   await gotoProfile(page)
-  await page.getByLabel('体重').fill('75')
+  await page.getByRole('textbox', { name: '体重', exact: true }).fill('75')
   await expect(page.getByLabel('未保存')).toBeVisible()
 
   // 点「今日」tab → 守卫拦截，弹确认，仍停在我的页
   await page.getByRole('tab', { name: '今日' }).click()
   await expect(page.getByText('未保存的修改')).toBeVisible()
-  await expect(page.getByLabel('体重')).toHaveValue('75')
+  await expect(page.getByRole('textbox', { name: '体重', exact: true })).toHaveValue('75')
 
   // 放弃修改 → 单跳离开到今日页
   await page.getByText('放弃修改').click()

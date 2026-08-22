@@ -1750,3 +1750,123 @@ describe("F2-05 lastFeedback + hapticEnabled", () => {
   });
 });
 
+describe("F3-01 weightLogs", () => {
+  const today = "2026-08-16";
+  const monday = "2026-08-10";
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(`${today}T10:00:00`));
+  });
+
+  afterEach(async () => {
+    jest.useRealTimers();
+    await flush();
+  });
+
+  test("init empty logs; dismissed not in snapshot", () => {
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+    expect(useMealStore.getState().deletedWeightDates).toEqual([]);
+    expect(useMealStore.getState().dismissedWeighAskDate).toBeNull();
+    const parsed = JSON.parse(useMealStore.getState().exportJSON());
+    expect(parsed.weightLogs).toEqual([]);
+    expect(parsed.deletedWeightDates).toEqual([]);
+    expect(parsed.dismissedWeighAskDate).toBeUndefined();
+  });
+
+  test("upsert latest date writes log and syncs profile.weight", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().upsertWeightLog({ dateKey: today, kg: 74.2 });
+    expect(useMealStore.getState().weightLogs).toEqual([{ dateKey: today, kg: 74.2, source: "manual" }]);
+    expect(useMealStore.getState().profile.weight).toBe(74.2);
+    expect(useMealStore.getState().persistState).toBe("saving");
+  });
+
+  test("backfill older date does not clobber profile when a later log exists", () => {
+    useMealStore.setState({
+      hydrated: true,
+      persistState: "saved",
+      profile: { ...DEFAULT_PROFILE, weight: 80 },
+      weightLogs: [{ dateKey: today, kg: 74, source: "manual" }],
+    });
+    useMealStore.getState().upsertWeightLog({ dateKey: monday, kg: 70 });
+    expect(useMealStore.getState().weightLogs).toEqual([
+      { dateKey: monday, kg: 70, source: "manual" },
+      { dateKey: today, kg: 74, source: "manual" },
+    ]);
+    expect(useMealStore.getState().profile.weight).toBe(80);
+  });
+
+  test("setProfile weight does not write logs", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved", weightLogs: [{ dateKey: monday, kg: 72, source: "manual" }] });
+    useMealStore.getState().setProfile({ ...DEFAULT_PROFILE, weight: 80 });
+    expect(useMealStore.getState().profile.weight).toBe(80);
+    expect(useMealStore.getState().weightLogs).toEqual([{ dateKey: monday, kg: 72, source: "manual" }]);
+  });
+
+  test("empty logs do not block addFood", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    expect(useMealStore.getState().entries).toHaveLength(1);
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+  });
+
+  test("future date and invalid kg are no-ops", () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().upsertWeightLog({ dateKey: "2026-08-17", kg: 74 });
+    useMealStore.getState().upsertWeightLog({ dateKey: today, kg: 29 });
+    useMealStore.getState().upsertWeightLog({ dateKey: "nope", kg: 74 });
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+    expect(useMealStore.getState().persistState).toBe("saved");
+    expect(useMealStore.getState().profile.weight).toBe(DEFAULT_PROFILE.weight);
+  });
+
+  test("remove latest falls back; remove last keeps profile", () => {
+    useMealStore.setState({
+      hydrated: true,
+      persistState: "saved",
+      profile: { ...DEFAULT_PROFILE, weight: 74 },
+      weightLogs: [
+        { dateKey: monday, kg: 72, source: "manual" },
+        { dateKey: today, kg: 74, source: "manual" },
+      ],
+    });
+    useMealStore.getState().removeWeightLog(today);
+    expect(useMealStore.getState().weightLogs).toEqual([{ dateKey: monday, kg: 72, source: "manual" }]);
+    expect(useMealStore.getState().profile.weight).toBe(72);
+    expect(useMealStore.getState().deletedWeightDates).toEqual([today]);
+    useMealStore.getState().removeWeightLog(monday);
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+    expect(useMealStore.getState().profile.weight).toBe(72);
+  });
+
+  test("re-upsert of a deleted date clears tombstone", () => {
+    useMealStore.setState({
+      hydrated: true,
+      persistState: "saved",
+      weightLogs: [{ dateKey: today, kg: 74, source: "manual" }],
+    });
+    useMealStore.getState().removeWeightLog(today);
+    useMealStore.getState().upsertWeightLog({ dateKey: today, kg: 73.5 });
+    expect(useMealStore.getState().weightLogs).toEqual([{ dateKey: today, kg: 73.5, source: "manual" }]);
+    expect(useMealStore.getState().deletedWeightDates).toEqual([]);
+  });
+
+  test("dismissWeighAsk is session-only; wipe clears logs", async () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().upsertWeightLog({ dateKey: today, kg: 74 });
+    useMealStore.getState().dismissWeighAsk();
+    expect(useMealStore.getState().dismissedWeighAskDate).toBe(today);
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().weightLogs).toEqual([]);
+    expect(useMealStore.getState().deletedWeightDates).toEqual([]);
+    expect(useMealStore.getState().dismissedWeighAskDate).toBeNull();
+  });
+});
+
+

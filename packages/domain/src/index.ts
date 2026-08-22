@@ -90,5 +90,23 @@ export {
   resolveHapticEnabled,
 } from "./logFeedback.ts";
 export type { LogFeedbackCopy, LogFeedbackKind } from "./logFeedback.ts";
+export {
+  WEIGHT_MA_WINDOW_DAYS,
+  formatWeightCopy,
+  hasWeighInThisIsoWeek,
+  isWeightDateKey,
+  latestWeightLog,
+  movingAverageKg,
+  profileWeightAfterDelete,
+  profileWeightAfterWeighIn,
+  removeWeightLog,
+  resolveDeletedWeightDates,
+  resolveWeightLogs,
+  shouldAskWeighIn,
+  upsertWeightLog,
+  weighAskLabel,
+  weightTrendLabel,
+} from "./weightLog.ts";
+export type { WeightCopy, WeightLog, WeightLogSource } from "./weightLog.ts";
 export { applyIngredientEdit } from "./ai.ts";
 export type { AiIngredientKey } from "./ai.ts";
