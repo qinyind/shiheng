@@ -161,6 +161,13 @@ describe("AI 知情同意", () => {
     await flush();
     expect(analyze).toHaveBeenCalledTimes(1);
   });
+
+  test("F4-04 识餐页 hint 写出每日上限", async () => {
+    mockJsonStore.read.mockResolvedValue("1");
+    await renderAi();
+    await flush();
+    expect(screen.getByText("今日剩余 7 / 8 次")).toBeTruthy();
+  });
 });
 
 describe("F1-06 取消分析不保留旧结果", () => {

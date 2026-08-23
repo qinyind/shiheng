@@ -24,14 +24,14 @@ class MemoryRepository {
   }
   async getAnalysis(_userID, key) { return this.analyses.get(key) || null; }
   async saveAnalysis(_userID, key, value) { this.analyses.set(key, value); }
-  async consumeAIQuota(deviceID, dailyLimit) {
-    const count = this.usage.get(deviceID) || 0;
+  async consumeAIQuota(userID, dailyLimit) {
+    const count = this.usage.get(userID) || 0;
     if (count >= dailyLimit) return { allowed: false, remaining: 0 };
-    this.usage.set(deviceID, count + 1);
+    this.usage.set(userID, count + 1);
     return { allowed: true, remaining: dailyLimit - count - 1 };
   }
-  async peekAIQuota(deviceID, dailyLimit) {
-    const count = this.usage.get(deviceID) || 0;
+  async peekAIQuota(userID, dailyLimit) {
+    const count = this.usage.get(userID) || 0;
     return { remaining: Math.max(0, dailyLimit - count) };
   }
   // F0-08 数据权利：设备列表 / 撤销 / 删除全部 / 清 AI 缓存
@@ -49,12 +49,11 @@ class MemoryRepository {
   async wipeUserData(userID) {
     const devices = [...this.devices.values()].filter((d) => d.userID === userID);
     for (const device of devices) device.revokedAt = new Date().toISOString();
-    const usage = [...this.usage.keys()].filter((id) => devices.some((d) => d.deviceID === id)).length;
-    for (const id of [...this.usage.keys()]) if (devices.some((d) => d.deviceID === id)) this.usage.delete(id);
+    // F4-04：账号日配额不随 wipe 清零，避免再配对灌满。
     const analyses = this.analyses.size;
     this.analyses.clear();
     this.state = { version: 0, state: {}, updatedAt: new Date().toISOString() };
-    return { states: 1, analyses, usage, devicesRevoked: devices.length };
+    return { states: 1, analyses, usage: 0, devicesRevoked: devices.length };
   }
   // analyses 内存版不分 user（测试单用户），入参 userID 无需使用
   async clearAiCache() {
@@ -132,7 +131,7 @@ test("配对请求体有独立大小上限", async () => {
   await app.close();
 });
 
-test("AI 每设备每日配额独立于 IP 限流", async () => {
+test("AI 每日配额独立于 IP 限流", async () => {
   const limitedConfig = { ...config, aiDailyLimit: 1 };
   const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
   const app = await buildApp({
@@ -151,6 +150,56 @@ test("AI 每设备每日配额独立于 IP 限流", async () => {
   assert.equal(first.statusCode, 200);
   assert.equal(exhausted.statusCode, 429);
   assert.equal(exhausted.json().error, "今日 AI 识餐次数已用完");
+  await app.close();
+});
+
+test("F4-04 同一账号两台设备共享每日配额", async () => {
+  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
+  const app = await buildApp({
+    config: { ...config, aiDailyLimit: 1 },
+    repository: new MemoryRepository(),
+    logger: false,
+    fetchImpl: async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  const { headersFirst, headersSecond } = await pairTwoDevices(app);
+  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "100克米饭" } });
+  const second = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersSecond, payload: { description: "另一碗米饭" } });
+  assert.equal(first.statusCode, 200);
+  assert.equal(second.statusCode, 429);
+  assert.equal(second.json().error, "今日 AI 识餐次数已用完");
+  await app.close();
+});
+
+test("F4-04 删除数据后再配对不灌满当日额度", async () => {
+  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
+  const app = await buildApp({
+    config: { ...config, aiDailyLimit: 1 },
+    repository: new MemoryRepository(),
+    logger: false,
+    fetchImpl: async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "100克米饭" } });
+  assert.equal(first.statusCode, 200);
+  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers });
+  assert.equal(wipe.statusCode, 200);
+  const repaired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "新设备" } });
+  assert.equal(repaired.statusCode, 201);
+  const again = await app.inject({
+    method: "POST",
+    url: "/v1/ai/analyze-food",
+    headers: { authorization: `Bearer ${repaired.json().token}` },
+    payload: { description: "另一碗米饭" },
+  });
+  assert.equal(again.statusCode, 429);
+  assert.equal(again.json().error, "今日 AI 识餐次数已用完");
   await app.close();
 });
 
@@ -272,7 +321,7 @@ test("删除服务端数据后旧 token 无法再访问（验收④）", async (
   assert.equal(body.ok, true);
   assert.ok(body.deleted.states >= 1);
   assert.ok(body.deleted.analyses >= 1);
-  assert.ok(body.deleted.usage >= 1);
+  assert.equal(body.deleted.usage, 0);
   assert.ok(body.deleted.devicesRevoked >= 1);
   // 请求方 token 也被撤销 → 旧 token 再也无法访问
   const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
@@ -373,8 +422,7 @@ test("F1-06 GET /v1/ai/status 无密钥 configured=false 且不消耗额度", as
   assert.deepEqual(response.json(), { configured: false, remaining: 0, dailyLimit: 100 });
   const again = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
   assert.deepEqual(again.json(), { configured: false, remaining: 0, dailyLimit: 100 });
-  const deviceID = [...repository.devices.values()][0].deviceID;
-  assert.equal(repository.usage.get(deviceID) || 0, 0);
+  assert.equal(repository.usage.size, 0);
   await app.close();
 });
 

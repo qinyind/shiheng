@@ -47,6 +47,14 @@ CREATE TABLE IF NOT EXISTS ai_daily_usage (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (device_id, usage_date)
 );
+
+CREATE TABLE IF NOT EXISTS ai_user_daily_usage (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  usage_date date NOT NULL,
+  request_count integer NOT NULL CHECK (request_count > 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, usage_date)
+);
 `;
 
 export const personalUserID = "00000000-0000-4000-8000-000000000001";
@@ -152,6 +160,8 @@ export class PostgresRepository {
         [userID],
       );
       const analyses = await client.query("DELETE FROM food_analyses WHERE user_id = $1", [userID]);
+      // F4-04：不删 ai_user_daily_usage，避免 wipe 后再配对灌满当日额度。
+      // 旧按设备表不再写入，顺手清掉遗留行；计数不代表账号额度被重置。
       const usage = await client.query(
         `DELETE FROM ai_daily_usage
          WHERE device_id IN (SELECT id FROM device_tokens WHERE user_id = $1)`,
@@ -178,25 +188,25 @@ export class PostgresRepository {
     return result.rowCount;
   }
 
-  async consumeAIQuota(deviceID, dailyLimit) {
+  async consumeAIQuota(userID, dailyLimit) {
     const result = await this.pool.query(
-      `INSERT INTO ai_daily_usage (device_id, usage_date, request_count)
+      `INSERT INTO ai_user_daily_usage (user_id, usage_date, request_count)
        VALUES ($1, (now() AT TIME ZONE 'Asia/Shanghai')::date, 1)
-       ON CONFLICT (device_id, usage_date) DO UPDATE
-       SET request_count = ai_daily_usage.request_count + 1, updated_at = now()
-       WHERE ai_daily_usage.request_count < $2
+       ON CONFLICT (user_id, usage_date) DO UPDATE
+       SET request_count = ai_user_daily_usage.request_count + 1, updated_at = now()
+       WHERE ai_user_daily_usage.request_count < $2
        RETURNING request_count`,
-      [deviceID, dailyLimit],
+      [userID, dailyLimit],
     );
     const count = result.rows[0]?.request_count;
     return count ? { allowed: true, remaining: dailyLimit - Number(count) } : { allowed: false, remaining: 0 };
   }
 
-  async peekAIQuota(deviceID, dailyLimit) {
+  async peekAIQuota(userID, dailyLimit) {
     const result = await this.pool.query(
-      `SELECT request_count FROM ai_daily_usage
-       WHERE device_id = $1 AND usage_date = (now() AT TIME ZONE 'Asia/Shanghai')::date`,
-      [deviceID],
+      `SELECT request_count FROM ai_user_daily_usage
+       WHERE user_id = $1 AND usage_date = (now() AT TIME ZONE 'Asia/Shanghai')::date`,
+      [userID],
     );
     const count = Number(result.rows[0]?.request_count || 0);
     return { remaining: Math.max(0, dailyLimit - count) };

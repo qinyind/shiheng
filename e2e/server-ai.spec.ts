@@ -490,8 +490,8 @@ test('AI 识餐：输入描述→分析→展示 estimate→保存后首页出�
   await expect(page.getByText('食衡').first()).toBeVisible()
   await expect(page.getByText('鲜虾仁', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('芦笋', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('120g', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('80g', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/120g · AI/).first()).toBeVisible()
+  await expect(page.getByText(/80g · AI/).first()).toBeVisible()
 
   // store（localStorage）出现对应条目
   const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}'), STATE_KEY)

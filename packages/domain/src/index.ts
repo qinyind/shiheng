@@ -107,6 +107,8 @@ export {
 export type { LogFeedbackCopy, LogFeedbackKind } from "./logFeedback.ts";
 export { FEEDBACK_PRIORITIES, formatUserFeedbackCopy, priorityLabel } from "./userFeedback.ts";
 export type { FeedbackPriority, FeedbackPriorityCopy, UserFeedbackCopy } from "./userFeedback.ts";
+export { aiQuotaHint, aiQuotaRemainingA11y, aiQuotaRemainingLabel, formatAiQuotaCopy } from "./aiQuota.ts";
+export type { AiQuotaCopy } from "./aiQuota.ts";
 export {
   WEIGHT_MA_WINDOW_DAYS,
   formatWeightCopy,

@@ -521,8 +521,9 @@ describe("F1-06 首页 AI 可用性", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.getByLabelText("AI 识餐，今日剩余 7 次")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("AI 识餐，今日剩余 7 次"));
+    expect(screen.getByLabelText("AI 识餐，今日剩余 7 次，上限 8 次")).toBeTruthy();
+    expect(screen.getByText("AI 识餐 ✦ · 剩 7/8 次")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("AI 识餐，今日剩余 7 次，上限 8 次"));
     expect(mockPush).toHaveBeenCalledWith("/ai-analyze");
   });
 });

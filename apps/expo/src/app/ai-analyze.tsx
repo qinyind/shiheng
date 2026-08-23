@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { applyIngredientEdit, effectiveMealIdFor, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
+import { aiQuotaHint, applyIngredientEdit, effectiveMealIdFor, formatAiQuotaCopy, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
 import { AI_CONSENT_KEY, jsonStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
@@ -42,6 +42,7 @@ export default function AiAnalyzeScreen() {
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
   const [saved, setSaved] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
+  const [dailyLimit, setDailyLimit] = useState<number | null>(null);
   const [configured, setConfigured] = useState(true);
   const analyzeGen = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -72,6 +73,7 @@ export default function AiAnalyzeScreen() {
         if (!active) return;
         setConfigured(status.configured);
         setRemaining(status.remaining);
+        setDailyLimit(status.dailyLimit);
       })
       .catch(() => undefined);
     return () => {
@@ -243,10 +245,10 @@ export default function AiAnalyzeScreen() {
         </Text>
       ) : remaining === 0 ? (
         <Text style={styles.error} role="alert">
-          今日 AI 识餐次数已用完
+          {formatAiQuotaCopy().exhaustedA11y}
         </Text>
-      ) : remaining != null ? (
-        <Text style={styles.photoHint}>今日剩余 {remaining} 次</Text>
+      ) : remaining != null && dailyLimit != null ? (
+        <Text style={styles.photoHint}>{aiQuotaHint(remaining, dailyLimit)}</Text>
       ) : null}
 
       <Pressable

@@ -107,7 +107,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
   }, async (request) => {
     if (!config.aiKey) return { configured: false, remaining: 0, dailyLimit: config.aiDailyLimit };
-    const { remaining } = await repository.peekAIQuota(request.identity.deviceID, config.aiDailyLimit);
+    const { remaining } = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit);
     return { configured: true, remaining, dailyLimit: config.aiDailyLimit };
   });
 
@@ -126,7 +126,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const inputHash = analysisHash(description, imageDataURL);
     const cached = await repository.getAnalysis(request.identity.userID, inputHash);
     if (cached) {
-      const { remaining } = await repository.peekAIQuota(request.identity.deviceID, config.aiDailyLimit);
+      const { remaining } = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit);
       return { estimate: cached, cached: true, quota: { remaining } };
     }
     if (activeAIRequests >= config.aiMaxConcurrent) {
@@ -134,7 +134,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     }
     activeAIRequests += 1;
     try {
-      const quota = await repository.consumeAIQuota(request.identity.deviceID, config.aiDailyLimit);
+      const quota = await repository.consumeAIQuota(request.identity.userID, config.aiDailyLimit);
       if (!quota.allowed) return reply.code(429).send({ error: "今日 AI 识餐次数已用完" });
       const estimate = await analyzeFood({
         description,

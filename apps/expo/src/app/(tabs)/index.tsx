@@ -5,7 +5,7 @@ import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { examplePlanLabel, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
+import { aiQuotaRemainingA11y, aiQuotaRemainingLabel, examplePlanLabel, formatAiQuotaCopy, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
 import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
@@ -42,23 +42,24 @@ import { colors, font, radius, spacing } from "../../theme/tokens";
 type AiAvail =
   | { kind: "unpaired" }
   | { kind: "loading" }
-  | { kind: "ready"; remaining: number }
+  | { kind: "ready"; remaining: number; dailyLimit: number }
   | { kind: "exhausted" }
   | { kind: "unconfigured" }
   | { kind: "unknown" };
 
 function aiCta(avail: AiAvail): { label: string; accessibilityLabel: string; href: "/server-setup" | "/ai-analyze" } {
+  const quotaCopy = formatAiQuotaCopy();
   switch (avail.kind) {
     case "unpaired":
       return { label: "去配对后使用 AI", accessibilityLabel: "去配对后使用 AI", href: "/server-setup" };
     case "unconfigured":
-      return { label: "服务器尚未配置 AI", accessibilityLabel: "服务器尚未配置 AI", href: "/ai-analyze" };
+      return { label: quotaCopy.unconfigured, accessibilityLabel: quotaCopy.unconfigured, href: "/ai-analyze" };
     case "exhausted":
-      return { label: "今日 AI 次数已用完", accessibilityLabel: "今日 AI 识餐次数已用完", href: "/ai-analyze" };
+      return { label: quotaCopy.exhausted, accessibilityLabel: quotaCopy.exhaustedA11y, href: "/ai-analyze" };
     case "ready":
       return {
-        label: `AI 识餐 ✦ · 剩 ${avail.remaining} 次`,
-        accessibilityLabel: `AI 识餐，今日剩余 ${avail.remaining} 次`,
+        label: `AI 识餐 ✦ · ${aiQuotaRemainingLabel(avail.remaining, avail.dailyLimit)}`,
+        accessibilityLabel: aiQuotaRemainingA11y(avail.remaining, avail.dailyLimit),
         href: "/ai-analyze",
       };
     default:
@@ -119,7 +120,7 @@ export default function TodayScreen() {
           if (!active) return;
           if (!status.configured) setAiAvail({ kind: "unconfigured" });
           else if (status.remaining <= 0) setAiAvail({ kind: "exhausted" });
-          else setAiAvail({ kind: "ready", remaining: status.remaining });
+          else setAiAvail({ kind: "ready", remaining: status.remaining, dailyLimit: status.dailyLimit });
         })
         .catch((error) => {
           if (!active) return;
