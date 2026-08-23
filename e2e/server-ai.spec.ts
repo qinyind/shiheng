@@ -194,7 +194,7 @@ test('配对：填 URL+配对码提交 → pair 被调、token 落盘、回首�
 
   // 填 URL + 配对码并提交
   await page.getByPlaceholder('https://example.com').fill(SERVER_URL)
-  await page.getByPlaceholder('6 位配对码').fill('123456')
+  await page.getByPlaceholder('至少 12 位配对码').fill('123456')
   await page.getByText('配对并同步', { exact: true }).click()
 
   // pair 请求发出，body 携带配对码
@@ -514,7 +514,7 @@ test('F1-06 非法 URL 显示字段错误', async ({ page }) => {
   await gotoHome(page)
   await page.getByLabel('服务器配对').click()
   await page.getByPlaceholder('https://example.com').fill('not-a-url')
-  await page.getByPlaceholder('6 位配对码').fill('123456')
+  await page.getByPlaceholder('至少 12 位配对码').fill('123456')
   await page.getByText('配对并同步', { exact: true }).click()
   await expect(page.getByText('服务器地址无效，请填写 https:// 开头的地址。')).toBeVisible()
 })
@@ -524,7 +524,7 @@ test('F1-06 配对码错误显示在码框下', async ({ page }) => {
   await gotoHome(page)
   await page.getByLabel('服务器配对').click()
   await page.getByPlaceholder('https://example.com').fill(SERVER_URL)
-  await page.getByPlaceholder('6 位配对码').fill('000000')
+  await page.getByPlaceholder('至少 12 位配对码').fill('000000')
   await page.getByText('配对并同步', { exact: true }).click()
   await expect(page.getByText('配对码错误').first()).toBeVisible()
 })

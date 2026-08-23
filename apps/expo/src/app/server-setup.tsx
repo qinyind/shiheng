@@ -121,7 +121,7 @@ export default function ServerSetupScreen() {
             style={styles.input}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="6 位配对码"
+            placeholder="至少 12 位配对码"
             placeholderTextColor={colors.muted}
             value={codeInput}
             onChangeText={(value) => {

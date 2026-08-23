@@ -61,7 +61,7 @@ describe("F1-06 配对字段级错误", () => {
     useMealStore.setState({ pair });
     const view = await renderSetup();
     await fireEvent.changeText(view.getByPlaceholderText("https://example.com"), "not-a-url");
-    await fireEvent.changeText(view.getByPlaceholderText("6 位配对码"), "123456");
+    await fireEvent.changeText(view.getByPlaceholderText("至少 12 位配对码"), "123456");
     await fireEvent.press(view.getByText("配对并同步"));
     expect(view.getByText("服务器地址无效，请填写 https:// 开头的地址。")).toBeTruthy();
     expect(pair).not.toHaveBeenCalled();
@@ -85,7 +85,7 @@ describe("F1-06 配对字段级错误", () => {
     useMealStore.setState({ pair });
     const view = await renderSetup();
     await fireEvent.changeText(view.getByPlaceholderText("https://example.com"), "https://server.test");
-    await fireEvent.changeText(view.getByPlaceholderText("6 位配对码"), "000000");
+    await fireEvent.changeText(view.getByPlaceholderText("至少 12 位配对码"), "000000");
     await fireEvent.press(view.getByText("配对并同步"));
     expect(view.getAllByText("配对码错误").length).toBeGreaterThan(0);
     expect(pair).toHaveBeenCalledWith("https://server.test", "000000");
