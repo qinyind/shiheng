@@ -68,6 +68,7 @@
 - 改 `calculate()` / `targetsFor()`
 - 不要建工单后台 / 不要在周记里重复开问题表（问题记 `docs/feedback.md`）
 - 把填好的周记提交进 git
+- 不要把种子用户真名或身体数据写进 git；观察按 `docs/seed-users.md`，填好的放 `data/seed-users/`
 
 ---
 
