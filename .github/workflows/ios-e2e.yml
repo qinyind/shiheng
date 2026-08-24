@@ -1,7 +1,10 @@
 name: ios-e2e
 
 # 手动触发：Actions 页面 → Run workflow → 跑 iOS 模拟器 Release 构建 + Maestro 交互流
-# 使用 .maestro/smoke.yaml（与 Android/Web 共用同一批关键流）
+# 何时点 Run：改了原生壳 / 手势 / 无障碍标签 / .maestro yaml。
+# 不必点：只改 domain 计算、主题色 token（走自动 ci）。
+# 主题色对不对 Maestro 断言不了，视觉验收见 README（局域网 Mac + Expo Go 截图）。
+# 使用 .maestro/smoke.yaml（与 Android 共用）
 # 费用：macOS runner 仅在【公开仓库】免费 —— 本仓库已切 public
 # 缓存：ios/（原生工程 + Pods）+ CocoaPods。命中 ios/ 免 prebuild + pod install，省 ~5min；
 # 其余编译阶段每次全量跑（~28min）——已实测恢复的 DerivedData/build.db 被 XCBuild 判

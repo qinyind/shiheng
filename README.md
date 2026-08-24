@@ -62,7 +62,11 @@ CI 由 3 个 workflow 组成（全部免费 runner）：
 | `build-android` | 手动 | 构建 APK（arm64 / x86_64 / debug）+ Android 模拟器 Maestro 冒烟 |
 | `ios-e2e` | 手动 | iOS 模拟器 Release 构建 + Maestro 冒烟（macOS runner） |
 
-iOS/Android 冒烟共用 `.maestro/smoke.yaml`（首页渲染 → 加餐 → 训练日切换 → 历史），与 Web E2E 覆盖同一批关键流。
+iOS/Android 冒烟共用 `.maestro/smoke.yaml`（首页 → 加餐 → 弹窗开合 → 训练日 → 历史 → 食物 → 外观），与 Web E2E 覆盖同一批关键交互。Maestro 只断言文案/可见性，**不断言颜色**。
+
+**何时点 `ios-e2e` / `build-android`：** 改了原生壳、手势、无障碍文案或 `.maestro/` 本身。不必点：只改 domain 计算、主题色 token（走自动 `ci`）。macOS runner 每次全量编译约 28 分钟。
+
+**主题色 / 截图不像：** 不进 CI。本机 Linux 没有模拟器，rsync 到局域网 Mac（`x@192.168.0.110`），`expo start --go` 打开 Expo Go，截几张关键屏。需要代点时用 idb，用完停 Metro，不当常驻设施。
 
 ## 部署
 

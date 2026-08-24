@@ -1,6 +1,8 @@
 name: build-android
 
 # 手动触发：Actions 页面 → Run workflow → 下载 APK artifact
+# 何时点 Run：改了原生壳 / 手势 / 无障碍标签 / .maestro yaml（与 ios-e2e 同一条冒烟）。
+# 不必点：只改 domain 计算、主题色 token（走自动 ci）。
 # build-release / build-debug：各自独立 runner，单 ABI arm64-v8a 控制磁盘；
 #   gradle 缓存（~/.gradle）跨 run 复用，冷编译 ~20min → 有缓存 ~5-8min
 # smoke-android：只等 build-release-x86（不等较慢的 debug），起模拟器

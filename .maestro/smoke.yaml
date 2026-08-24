@@ -1,9 +1,11 @@
 # 食衡 跨平台冒烟流（iOS / Android 模拟器共用，Maestro 驱动）
-# 与 Web Playwright E2E 覆盖同一批关键流：首页渲染 → 加餐 → 训练日切换 → 历史。
+# 覆盖：首页渲染 → 加餐 → 复制/模板/编辑弹窗开合 → 训练日切换 → 历史 → 食物 → 外观。
+# 不断言颜色。主题色/间距对不对是人工视觉验收（局域网 Mac + Expo Go 截图），不进本文件。
 # 注意：Maestro 文本匹配是「正则全串匹配」——iOS 会把相邻文本合并成一个
 # accessibilityText（如 "熟米饭, 133 kcal/100g"），因此用 "熟米饭.*" 这类正则。
 # 克数输入用 decimal-pad 键盘，RN 无标准 dismiss action（hideKeyboard 失效），
 # 故不碰输入框、用默认克数直接添加（domain 数值由 Web/单测覆盖，原生冒烟验交互链）。
+# 食物页全新安装无自定义食材，记录到餐弹窗要有食材才能打开，不在冒烟里造数据。
 appId: com.shiheng.app
 ---
 - launchApp:
@@ -45,6 +47,21 @@ appId: com.shiheng.app
 # 回到首页：加餐条目出现（滚动位置保留在餐次卡区域）
 - assertVisible: "熟米饭.*"
 
+# 弹窗开合：只打开再取消，不提交、不碰克数框。全新安装没有可复制来源 → 「复制 0 项」。
+- scrollUntilVisible:
+    element:
+      text: "复制到午饭"
+    direction: DOWN
+- tapOn: "复制到午饭"
+- assertVisible: "复制 0 项"
+- tapOn: "取消"
+- tapOn: "打开午饭模板"
+- assertVisible: "午饭模板"
+- tapOn: "取消"
+- tapOn: "编辑熟米饭"
+- assertVisible: "编辑条目"
+- tapOn: "取消"
+
 # 训练日切换：滚动回顶部区域 → 力训日 → 休息日 → 回力训日
 - scrollUntilVisible:
     element:
@@ -58,3 +75,21 @@ appId: com.shiheng.app
 # 历史页渲染（底部 tab 常驻；iOS tab 的 accessibilityText 带 ", tab, N of 4" 后缀）
 - tapOn: "历史.*"
 - assertVisible: "每天的变化，都留得住"
+
+# 食物页：空库文案（记录弹窗见文件头注，不在此造食材）
+- tapOn: "食物.*"
+- assertVisible: "还没有自定义食材"
+
+# 我的页：外观选择器可点。点「玫瑰」只证明按键能点；色值不对 Maestro 测不了。
+- tapOn: "我的.*"
+- scrollUntilVisible:
+    element:
+      text: "外观"
+    direction: DOWN
+- assertVisible: "点选即时生效.*"
+- scrollUntilVisible:
+    element:
+      text: "玫瑰"
+    direction: DOWN
+- tapOn: "玫瑰"
+- assertVisible: "外观"
