@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FOODS } from "./constants.ts";
-import { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, trainingMeals } from "./plans.ts";
+import { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, mealsForPlan, trainingMeals } from "./plans.ts";
 import type { Timing } from "./types.ts";
 
 const timings: Timing[] = ["breakfastEarly", "breakfastLate", "beforeLunch", "afterLunch", "beforeDinner", "afterDinner", "lateNight", "none"];
@@ -16,6 +16,17 @@ test("trainingMeals only ever use real meal IDs (no breakfast-pre / lunch-post)"
       assert.ok(["breakfast", "lunch", "dinner", "snack", "pre", "post"].includes(id), `${timing} has unexpected id ${id}`);
     }
   }
+});
+
+test("mealsForPlan uses early rest shares when breakfastEarly is a rest day", () => {
+  const restEarly = mealsForPlan("breakfastEarly", "rest");
+  assert.equal(restEarly.find((m) => m.id === "breakfast")?.carbShare, 0.15);
+  assert.equal(restEarly.find((m) => m.id === "lunch")?.carbShare, 0.375);
+  assert.deepEqual(restEarly.map((m) => m.id), ["breakfast", "lunch", "dinner", "snack"]);
+  const restDinner = mealsForPlan("beforeDinner", "rest");
+  assert.equal(restDinner.find((m) => m.id === "breakfast")?.carbShare, 0.2);
+  const none = mealsForPlan("none", "training");
+  assert.deepEqual(none.map((m) => m.id), ["breakfast", "lunch", "dinner", "snack"]);
 });
 
 test("specific meal names are preserved after unification", () => {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import { DEFAULT_HAPTIC_ENABLED } from "./logFeedback.ts";
+import { DEFAULT_THEME_ID } from "./theme.ts";
 import { DEFAULT_REMINDER_PREFS, type ReminderPrefs } from "./reminders.ts";
 import { isSameState, merge } from "./sync.ts";
 import type { DayTargetSnapshot, SavedEntry, SavedState } from "./sync.ts";
@@ -34,6 +35,7 @@ const state = (overrides: Partial<SavedState> = {}): SavedState => ({
   deletedTemplateIDs: [],
   reminderPrefs: DEFAULT_REMINDER_PREFS,
   hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+  themeId: DEFAULT_THEME_ID,
   weightLogs: [],
   deletedWeightDates: [],
   planVersions: [],
@@ -412,6 +414,29 @@ test("merge missing local hapticEnabled → true (not remote false)", () => {
 
 test("isSameState returns false when only hapticEnabled differs", () => {
   assert.equal(isSameState(state({ hapticEnabled: false }), state()), false);
+});
+
+test("merge themeId keeps local", () => {
+  const local = state({ themeId: "navy" });
+  const remote = state({ themeId: "crimson" });
+  assert.equal(merge(local, remote).themeId, "navy");
+});
+
+test("merge missing local themeId → warm-green (not remote)", () => {
+  const local = state();
+  delete (local as { themeId?: string }).themeId;
+  const remote = state({ themeId: "navy" });
+  assert.equal(merge(local, remote).themeId, DEFAULT_THEME_ID);
+});
+
+test("isSameState returns false when only themeId differs", () => {
+  assert.equal(isSameState(state({ themeId: "navy" }), state()), false);
+});
+
+test("isSameState treats missing themeId as default equal", () => {
+  const a = { ...state(), themeId: undefined as unknown as typeof DEFAULT_THEME_ID };
+  const b = { ...state(), themeId: undefined as unknown as typeof DEFAULT_THEME_ID };
+  assert.equal(isSameState(a, b), true);
 });
 
 test("isSameState treats missing hapticEnabled as default-on equal", () => {

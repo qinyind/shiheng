@@ -1,4 +1,4 @@
-import { FOODS, REST_MEALS } from "./constants.ts";
+import { EARLY_REST_MEALS, FOODS, REST_MEALS } from "./constants.ts";
 import { round } from "./numbers.ts";
 import type { DayType, Goal, Macro, MealGuide, MealPreset, MealRole, Timing } from "./types.ts";
 
@@ -50,6 +50,14 @@ export function trainingMeals(timing: Timing): MealPreset[] {
     default:
       return REST_MEALS;
   }
+}
+
+// 休息日早饭「和绿表早饭完全相同」：早饭后练（早起）绿表早饭是 0.15/0.2，休息日用 EARLY_REST_MEALS。
+export function mealsForPlan(timing: Timing, dayType: DayType): MealPreset[] {
+  if (timing === "none" || dayType === "rest") {
+    return timing === "breakfastEarly" ? EARLY_REST_MEALS : REST_MEALS;
+  }
+  return trainingMeals(timing);
 }
 
 function standardTimedMeals(preName: string, postName: string, dinnerName: string, key: string): MealPreset[] {

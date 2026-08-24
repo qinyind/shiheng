@@ -1,5 +1,6 @@
 import type { Food, Goal, MealPreset, Profile, Timing } from "./types.ts";
 
+// 主宏量优先套表 19《日常食物营养率》。与套表不一致时用权威成分表：苹果 USDA 13.81g/52kcal；牛奶保留市售/USDA 而非套表口诀；熟鱼虾蛋白质改回套表熟肉 25%；一般熟瘦肉脂肪按套表「不超过 5%」。
 export const FOODS: Food[] = [
   { id: "rice", name: "熟米饭", category: "主食", carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 },
   { id: "mantou", name: "馒头 / 花卷", category: "主食", carbs: 50, protein: 7, fat: 1, kcal: 237 },
@@ -8,10 +9,10 @@ export const FOODS: Food[] = [
   { id: "potato", name: "蒸煮土豆", category: "主食", carbs: 18, protein: 2, fat: 0.1, kcal: 81 },
   { id: "bread", name: "切片面包", category: "主食", carbs: 50, protein: 9, fat: 4, kcal: 272 },
   { id: "banana", name: "香蕉（可食部）", category: "水果", carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 },
-  { id: "apple", name: "苹果（可食部）", category: "水果", carbs: 14, protein: 0.3, fat: 0.2, kcal: 57 },
+  { id: "apple", name: "苹果（可食部）", category: "水果", carbs: 13.8, protein: 0.3, fat: 0.2, kcal: 52 },
   { id: "chicken", name: "熟鸡胸肉", category: "蛋白质", carbs: 0, protein: 25, fat: 4, kcal: 136 },
-  { id: "lean-meat", name: "一般熟瘦肉", category: "蛋白质", carbs: 0, protein: 25, fat: 6, kcal: 154 },
-  { id: "fish", name: "熟鱼虾", category: "蛋白质", carbs: 0, protein: 23, fat: 3, kcal: 119 },
+  { id: "lean-meat", name: "一般熟瘦肉", category: "蛋白质", carbs: 0, protein: 25, fat: 5, kcal: 145 },
+  { id: "fish", name: "熟鱼虾", category: "蛋白质", carbs: 0, protein: 25, fat: 3, kcal: 127 },
   { id: "egg", name: "全蛋", category: "蛋白质", carbs: 1.1, protein: 12.6, fat: 10.6, kcal: 143 },
   { id: "milk", name: "全脂牛奶", category: "蛋白质", carbs: 4.8, protein: 3.2, fat: 3.3, kcal: 61 },
   { id: "whey", name: "蛋白粉", category: "蛋白质", carbs: 8, protein: 75, fat: 6, kcal: 386 },

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import { DEFAULT_HAPTIC_ENABLED } from "./logFeedback.ts";
+import { DEFAULT_THEME_ID } from "./theme.ts";
 import { DEFAULT_REMINDER_PREFS } from "./reminders.ts";
 import { LEGACY_MEAL_ID_MAP, fromWebState, hasLegacyMealIDs, legacyMealIDMapFor, maybeMigrateEntries, migrateDayLogs, migrateEntries, migrateMetas, normalizeImport, normalizeStoredState } from "./migrations.ts";
 import type { DayLog, FoodEntry, MealPreset } from "./types.ts";
@@ -553,6 +554,31 @@ test("normalizeStoredState: explicit hapticEnabled false kept", () => {
 test("fromWebState: old web backup has default-on hapticEnabled", () => {
   const state = fromWebState({ profile: DEFAULT_PROFILE, logs: {} });
   assert.equal(state.hapticEnabled, DEFAULT_HAPTIC_ENABLED);
+  assert.equal(state.themeId, DEFAULT_THEME_ID);
+});
+
+test("normalizeStoredState: missing themeId → warm-green", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+  });
+  assert.equal(parsed?.state.themeId, DEFAULT_THEME_ID);
+});
+
+test("normalizeStoredState: explicit themeId kept", () => {
+  const parsed = normalizeStoredState({
+    profile: DEFAULT_PROFILE,
+    entries: [],
+    themeId: "navy",
+  });
+  assert.equal(parsed?.state.themeId, "navy");
+});
+
+test("normalizeImport: missing themeId → warm-green; explicit kept", () => {
+  const missing = normalizeImport({ profile: DEFAULT_PROFILE, entries: [] });
+  assert.equal(missing?.themeId, DEFAULT_THEME_ID);
+  const explicit = normalizeImport({ profile: DEFAULT_PROFILE, entries: [], themeId: "charcoal" });
+  assert.equal(explicit?.themeId, "charcoal");
 });
 
 test("normalizeImport: missing hapticEnabled → true; explicit kept", () => {

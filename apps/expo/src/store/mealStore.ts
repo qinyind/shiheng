@@ -3,7 +3,7 @@ import {
   DEFAULT_PROFILE,
   DEFAULT_REMINDER_PREFS,
   FOODS,
-  REST_MEALS,
+  mealsForPlan,
   calculate,
   daySituationOnDate,
   dayTypeOnDate,
@@ -40,7 +40,6 @@ import {
   summarizeWeek,
   targetsFor,
   todayString,
-  trainingMeals,
   type AiEstimate,
   type CopySource,
   type DaySituation,
@@ -1053,9 +1052,7 @@ export function dailyTarget(state: MealStoreState): Macro {
 }
 
 export function mealsForDate(state: MealStoreState, dateKey: string): MealPreset[] {
-  const dayType = dayTypeForDate(state, dateKey);
-  if (dayType === "rest") return REST_MEALS;
-  return trainingMeals(state.profile.timing);
+  return mealsForPlan(state.profile.timing, dayTypeForDate(state, dateKey));
 }
 
 export function mealsFor(state: MealStoreState): MealPreset[] {

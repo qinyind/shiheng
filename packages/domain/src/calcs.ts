@@ -38,6 +38,13 @@ export function strengthCalories(sex: Sex, level: Level) {
   return table[level === "beginner" ? 0 : level === "intermediate" ? 1 : 2];
 }
 
+// 套表：减脂有力训 64/36，减脂无力训者（表 8）68/32，增肌 70/30。
+function carbRatioFor(profile: Profile): number {
+  if (profile.goal === "gain") return 0.7;
+  if (profile.timing === "none") return 0.68;
+  return 0.64;
+}
+
 export function calculate(profile: Profile) {
   const { sex, age, height, weight, goal, cardioDaily, level, timing } = profile;
   const bmr = weight * 9.99 + height * 6.25 - age * 4.92 + (sex === "male" ? 5 : -161);
@@ -50,7 +57,7 @@ export function calculate(profile: Profile) {
   const trainingKcal = trainMaintenance * factor;
   const restKcal = restMaintenance * factor;
   const remaining = Math.max(0, trainingKcal - fat * 9);
-  const carbRatio = goal === "cut" ? 0.64 : 0.7;
+  const carbRatio = carbRatioFor(profile);
   const proteinRatio = 1 - carbRatio;
   const protein = (remaining * proteinRatio) / 4;
   const trainingCarbs = (remaining * carbRatio) / 4;
@@ -58,23 +65,13 @@ export function calculate(profile: Profile) {
   return { bmr, base, strength, trainMaintenance, restMaintenance, trainingKcal, restKcal, fat, protein, trainingCarbs, restCarbs };
 }
 
-// 按日类型组合当日目标（与 SwiftUI MealStore.targets(for:) 一致）。
+// 当日目标：训练/休息都从 calculate 取值。休息日脂肪和蛋白质与训练日相同，剩余热量给碳水（套表原文）。
 export function targetsFor(profile: Profile, type: DayType): Macro {
-  const { sex, age, height, weight, goal, cardioDaily, level, timing } = profile;
-  const bmr = weight * 9.99 + height * 6.25 - age * 4.92 + (sex === "male" ? 5 : -161);
-  const base = bmr / 0.7;
-  const strength = timing === "none" ? 0 : strengthCalories(sex, level);
-  const maintenance = base + cardioDaily + (type === "training" ? strength : 0);
-  const factor = goal === "cut" ? 0.64 : 0.84;
-  const fat = goal === "cut" ? (weight >= 120 ? 70 : sex === "male" ? 60 : 50) : sex === "male" ? 80 : 70;
-  const kcal = maintenance * factor;
-  const remaining = Math.max(0, kcal - fat * 9);
-  const carbRatio = goal === "cut" ? 0.64 : 0.7;
-  const protein = (remaining * (1 - carbRatio)) / 4;
-  const trainingCarbs = (remaining * carbRatio) / 4;
-  const restCarbs = Math.max(0, (kcal - fat * 9 - protein * 4) / 4);
-  const carbs = type === "training" ? trainingCarbs : restCarbs;
-  return { carbs, protein, fat, kcal };
+  const calc = calculate(profile);
+  if (type === "training") {
+    return { carbs: calc.trainingCarbs, protein: calc.protein, fat: calc.fat, kcal: calc.trainingKcal };
+  }
+  return { carbs: calc.restCarbs, protein: calc.protein, fat: calc.fat, kcal: calc.restKcal };
 }
 
 // F0-07：每 100g 宏量按克数缩放（营养预览、macroForFood 等共用，避免公式漂移）。

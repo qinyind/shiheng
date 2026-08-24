@@ -21,7 +21,7 @@ export type {
 
 export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, effectiveMealIdFor, isValidMealID, MEAL_IDS, PLAN_OPTIONS, REST_MEALS } from "./constants.ts";
 export type { MealID } from "./constants.ts";
-export { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, trainingMeals } from "./plans.ts";
+export { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, mealsForPlan, trainingMeals } from "./plans.ts";
 export type { MealGuideCopy } from "./plans.ts";
 export { calculate, freezeDayTarget, macroForFood, per100FromPortion, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
 export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./matching.ts";

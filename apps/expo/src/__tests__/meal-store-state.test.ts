@@ -1523,6 +1523,19 @@ describe("F2-04 reminderPrefs", () => {
     expect(mealsForDate(useMealStore.getState(), today).some((meal) => meal.id === "pre")).toBe(false);
   });
 
+  test("mealsForDate breakfastEarly rest uses early rest breakfast share", () => {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      profile: { ...DEFAULT_PROFILE, timing: "breakfastEarly" },
+      dayTypes: { [today]: "rest" },
+      dayTargets: {},
+    });
+    const breakfast = mealsForDate(useMealStore.getState(), today).find((meal) => meal.id === "breakfast");
+    expect(breakfast?.carbShare).toBe(0.15);
+  });
+
   test("opening breakfast switch queues a breakfast fire; addFood removes it", () => {
     useMealStore.setState({
       hydrated: true,
@@ -1737,6 +1750,62 @@ describe("F2-05 lastFeedback + hapticEnabled", () => {
     });
     await useMealStore.getState().hydrate();
     expect(useMealStore.getState().hapticEnabled).toBe(false);
+  });
+
+  test("init themeId warm-green; hydrate missing → default; explicit kept", async () => {
+    expect(useMealStore.getState().themeId).toBe("warm-green");
+    mockJsonStore.read.mockImplementation((key: string) => {
+      if (key === STATE_KEY) {
+        return Promise.resolve(
+          JSON.stringify({
+            profile: DEFAULT_PROFILE,
+            entries: [],
+            customFoods: [],
+            dayTypes: {},
+            dayTargets: {},
+            deletedEntryIDs: [],
+            deletedFoodIDs: [],
+          }),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().themeId).toBe("warm-green");
+
+    resetStore();
+    mockJsonStore.read.mockImplementation((key: string) => {
+      if (key === STATE_KEY) {
+        return Promise.resolve(
+          JSON.stringify({
+            profile: DEFAULT_PROFILE,
+            entries: [],
+            customFoods: [],
+            dayTypes: {},
+            dayTargets: {},
+            deletedEntryIDs: [],
+            deletedFoodIDs: [],
+            themeId: "navy",
+          }),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    await useMealStore.getState().hydrate();
+    expect(useMealStore.getState().themeId).toBe("navy");
+  });
+
+  test("setThemeId 写盘且不进 profile；wipe 回到暖绿", async () => {
+    useMealStore.setState({ hydrated: true, persistState: "saved" });
+    useMealStore.getState().setThemeId("charcoal");
+    expect(useMealStore.getState().themeId).toBe("charcoal");
+    expect(useMealStore.getState().profile).toEqual(DEFAULT_PROFILE);
+    expect(useMealStore.getState().persistState).toBe("saving");
+    await flush();
+    const written = mockJsonStore.write.mock.calls.find((call) => call[0] === STATE_KEY)?.[1] as string;
+    expect(JSON.parse(written).themeId).toBe("charcoal");
+    await useMealStore.getState().wipeAllData();
+    expect(useMealStore.getState().themeId).toBe("warm-green");
   });
 
   test("setHapticEnabled false 写盘且不进 profile；wipe 回到开", async () => {

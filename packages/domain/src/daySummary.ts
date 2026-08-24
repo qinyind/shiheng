@@ -1,6 +1,5 @@
-import { REST_MEALS } from "./constants.ts";
 import { scaleMacro, targetForMeal } from "./calcs.ts";
-import { mealRole, trainingMeals } from "./plans.ts";
+import { mealRole, mealsForPlan } from "./plans.ts";
 import type { DayTargetSnapshot, Macro, MealPreset, Timing } from "./types.ts";
 
 export const KCAL_BAND_LOW = 0.9;
@@ -47,8 +46,7 @@ export type SummarizeDayInput = {
 
 export function mealsForSnapshot(snapshot: DayTargetSnapshot, fallbackTiming: Timing): MealPreset[] {
   const timing = snapshot.timing ?? fallbackTiming;
-  if (snapshot.dayType === "rest" || timing === "none") return REST_MEALS;
-  return trainingMeals(timing);
+  return mealsForPlan(timing, snapshot.dayType);
 }
 
 function sumEntries(entries: DaySummaryEntry[]): Macro {

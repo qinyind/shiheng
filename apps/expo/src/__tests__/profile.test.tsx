@@ -198,6 +198,15 @@ describe("ProfileScreen 草稿表单", () => {
     expect(useMealStore.getState().dayTypes).toEqual({ "2026-08-16": "training" });
   });
 
+  test("外观主题默认暖绿，点选靛蓝写入 store 且不脏草稿", async () => {
+    await renderProfile();
+    expect(screen.getByText("外观")).toBeTruthy();
+    expect(useMealStore.getState().themeId).toBe("warm-green");
+    await fireEvent.press(screen.getByLabelText("冷灰 + 靛蓝"));
+    expect(useMealStore.getState().themeId).toBe("navy");
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+  });
+
   test("触感开关默认开，关掉写入 store 且不脏草稿", async () => {
     await renderProfile();
     expect(screen.getByText("触感反馈")).toBeTruthy();

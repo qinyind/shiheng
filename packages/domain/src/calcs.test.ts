@@ -23,13 +23,16 @@ test("targetsFor composes training/rest targets", () => {
   const calc = calculate(DEFAULT_PROFILE);
   const training = targetsFor(DEFAULT_PROFILE, "training");
   const rest = targetsFor(DEFAULT_PROFILE, "rest");
-  // 训练档与 Web calculate 完全一致
+  // 训练档与 calculate 完全一致
   assert.equal(training.carbs, calc.trainingCarbs);
   assert.equal(training.protein, calc.protein);
   assert.equal(training.kcal, calc.trainingKcal);
   assert.equal(training.fat, calc.fat);
-  // 休息档：kcal 一致，但 carbs 用休息档自身的 protein 重算（Swift 语义），与 Web 的 restCarbs 有差异
+  // 休息档：脂肪和蛋白质与训练日相同，剩余热量给碳水（套表原文）
   assert.equal(rest.kcal, calc.restKcal);
+  assert.equal(rest.protein, calc.protein);
+  assert.equal(rest.carbs, calc.restCarbs);
+  assert.equal(rest.fat, calc.fat);
   assert.ok(training.kcal > rest.kcal);
   assert.ok(training.carbs > rest.carbs);
 });
@@ -84,6 +87,16 @@ test("calculate with timing none yields zero strength and equal maintenance", ()
   assert.equal(calc.strength, 0);
   assert.equal(calc.trainMaintenance, calc.restMaintenance);
   assert.equal(targetsFor({ ...DEFAULT_PROFILE, timing: "none" }, "training").kcal, targetsFor({ ...DEFAULT_PROFILE, timing: "none" }, "rest").kcal);
+});
+
+test("cut with no training splits remaining kcal 68/32 per sheet 8", () => {
+  const profile = { ...DEFAULT_PROFILE, timing: "none" as const };
+  const calc = calculate(profile);
+  const remaining = calc.trainingKcal - calc.fat * 9;
+  assert.ok(Math.abs(calc.trainingCarbs - (remaining * 0.68) / 4) < 1e-9);
+  assert.ok(Math.abs(calc.protein - (remaining * 0.32) / 4) < 1e-9);
+  assert.equal(targetsFor(profile, "rest").protein, calc.protein);
+  assert.equal(targetsFor(profile, "training").carbs, calc.trainingCarbs);
 });
 
 test("strengthCalories intermediate levels", () => {

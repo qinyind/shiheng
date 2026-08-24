@@ -23,6 +23,18 @@ test("FOODS contains every id referenced by recommendations", () => {
   }
 });
 
+test("FOODS primary rates match sheet 19, with internet authority on conflicts", () => {
+  const byId = Object.fromEntries(FOODS.map((f) => [f.id, f]));
+  assert.equal(byId.rice.carbs, 30);
+  assert.equal(byId.apple.carbs, 13.8);
+  assert.equal(byId.apple.kcal, 52);
+  assert.equal(byId["lean-meat"].protein, 25);
+  assert.equal(byId["lean-meat"].fat, 5);
+  assert.equal(byId.fish.protein, 25);
+  assert.equal(byId.milk.protein, 3.2);
+  assert.equal(byId.milk.carbs, 4.8);
+});
+
 test("DEFAULT_PROFILE is a complete profile", () => {
   assert.equal(DEFAULT_PROFILE.goal, "cut");
   assert.equal(DEFAULT_PROFILE.timing, "beforeDinner");
