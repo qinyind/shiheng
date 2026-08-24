@@ -1,6 +1,7 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { round, type DayType, type Profile } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   profile: Profile;
@@ -12,6 +13,21 @@ type Props = {
 
 // 方案与身体数据提示卡（对应 Web 版 PlanGuidance 的摘要区）。
 export function PlanGuidance({ profile, dayType, bmi, planLabel, pending = false }: Props) {
+  const styles = useThemedStyles((colors) => ({
+    card: {
+      backgroundColor: colors.formula,
+      borderRadius: radius.panel,
+      marginHorizontal: spacing.lg,
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    title: { fontSize: font.h2, fontWeight: "800" as const, color: colors.ink, letterSpacing: -0.3 },
+    stats: { flexDirection: "row" as const, gap: spacing.sm, marginTop: spacing.sm },
+    stat: { flex: 1, backgroundColor: colors.card, borderRadius: radius.md, paddingVertical: 10, alignItems: "center" as const, gap: 2 },
+    statValue: { fontSize: 16, fontWeight: "800" as const, color: colors.ink },
+    statLabel: { fontSize: 11, color: colors.muted },
+    body: { fontSize: font.small, lineHeight: 20, color: colors.muted, marginTop: spacing.xs },
+  }));
   const dayTitle =
     profile.timing === "none"
       ? "无训练安排"
@@ -42,19 +58,3 @@ export function PlanGuidance({ profile, dayType, bmi, planLabel, pending = false
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.formula,
-    borderRadius: radius.panel,
-    marginHorizontal: spacing.lg,
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  title: { fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
-  stats: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
-  stat: { flex: 1, backgroundColor: colors.card, borderRadius: radius.md, paddingVertical: 10, alignItems: "center", gap: 2 },
-  statValue: { fontSize: 16, fontWeight: "800", color: colors.ink },
-  statLabel: { fontSize: 11, color: colors.muted },
-  body: { fontSize: font.small, lineHeight: 20, color: colors.muted, marginTop: spacing.xs },
-});

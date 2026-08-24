@@ -104,6 +104,8 @@ export {
   logFeedbackLabel,
   resolveHapticEnabled,
 } from "./logFeedback.ts";
+export { DEFAULT_THEME_ID, THEME_IDS, resolveThemeId } from "./theme.ts";
+export type { ThemeId } from "./theme.ts";
 export type { LogFeedbackCopy, LogFeedbackKind } from "./logFeedback.ts";
 export { FEEDBACK_PRIORITIES, formatUserFeedbackCopy, priorityLabel } from "./userFeedback.ts";
 export type { FeedbackPriority, FeedbackPriorityCopy, UserFeedbackCopy } from "./userFeedback.ts";

@@ -1,6 +1,7 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import type { DayType } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   visible: boolean;
@@ -16,6 +17,17 @@ function suggestionBody(suggestion: DayType | null): string {
 }
 
 export function DayTypeConfirmModal({ visible, suggestion, onConfirm, onLater }: Props) {
+  const styles = useThemedStyles((colors) => ({
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center" as const, alignItems: "center" as const, padding: spacing.xl },
+    card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+    title: { fontSize: font.body, fontWeight: "800" as const, color: colors.ink },
+    body: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+    actions: { flexDirection: "row" as const, gap: spacing.md, marginTop: spacing.sm },
+    btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" as const },
+    confirm: { backgroundColor: colors.green },
+    confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" as const },
+    later: { color: colors.muted, fontSize: 14, fontWeight: "700" as const, textAlign: "center" as const, paddingVertical: 4 },
+  }));
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onLater}>
       <View style={styles.backdrop}>
@@ -48,15 +60,3 @@ export function DayTypeConfirmModal({ visible, suggestion, onConfirm, onLater }:
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
-  title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  body: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
-  actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
-  btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  confirm: { backgroundColor: colors.green },
-  confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-  later: { color: colors.muted, fontSize: 14, fontWeight: "700", textAlign: "center", paddingVertical: 4 },
-});

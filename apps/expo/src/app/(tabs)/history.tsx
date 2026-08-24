@@ -1,6 +1,6 @@
 import { useRouter, useFocusEffect } from "expo-router";
 import { useCallback, useMemo } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
 import { round, todayString } from "@diet/domain";
@@ -8,9 +8,12 @@ import { formatDate } from "../../components/DayToolbar";
 import { WeekSummaryCard } from "../../components/WeekSummaryCard";
 import { WeightHistorySection } from "../../components/WeightHistorySection";
 import { buildHistoryRows, useMealStore, weekSummaryFor, type HistoryRow } from "../../store/mealStore";
-import { colors, radius, spacing } from "../../theme/tokens";
+import type { Colors } from "../../theme/palettes";
+import { radius, spacing } from "../../theme/tokens";
+import { useThemedStyles } from "../../theme/useThemedStyles";
 
 export default function HistoryScreen() {
+  const styles = useThemedStyles(historyStyles);
   const router = useRouter();
   const entries = useMealStore((state) => state.entries);
   const dayTypes = useMealStore((state) => state.dayTypes);
@@ -106,7 +109,8 @@ export default function HistoryScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function historyStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   empty: { alignItems: "center", paddingVertical: 48, gap: 8 },
@@ -136,4 +140,5 @@ const styles = StyleSheet.create({
   rowPct: { fontSize: 16, fontWeight: "800", color: colors.green },
   rowOver: { color: colors.red },
   rowKcal: { fontSize: 11, color: colors.muted },
-});
+  };
+}

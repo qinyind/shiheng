@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   PLAN_OPTIONS,
   REST_MEALS,
@@ -18,7 +18,9 @@ import {
 } from "@diet/domain";
 import { SelectField, type SelectOption } from "../components/SelectField";
 import { useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 const BODY_FIELDS: Array<{ key: ProfileNumberKey; label: string; unit: string }> = [
   { key: "age", label: "年龄", unit: "岁" },
@@ -27,6 +29,7 @@ const BODY_FIELDS: Array<{ key: ProfileNumberKey; label: string; unit: string }>
 ];
 
 export default function SetupScreen() {
+  const styles = useThemedStyles(setupStyles);
   const router = useRouter();
   const store = useMealStore();
   const [goal, setGoal] = useState<Goal>(store.profile.goal);
@@ -156,6 +159,7 @@ export default function SetupScreen() {
 }
 
 function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const styles = useThemedStyles(setupStyles);
   return (
     <Pressable
       style={[styles.chip, selected && styles.chipOn]}
@@ -169,7 +173,8 @@ function Chip({ label, selected, onPress }: { label: string; selected: boolean; 
   );
 }
 
-const styles = StyleSheet.create({
+function setupStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xl * 2 },
   kicker: { fontSize: font.eyebrow, color: colors.muted, fontWeight: "700" },
@@ -217,4 +222,5 @@ const styles = StyleSheet.create({
   primaryText: { color: colors.white, fontSize: 15, fontWeight: "800" },
   secondary: { paddingVertical: 12, alignItems: "center" },
   secondaryText: { color: colors.muted, fontSize: 14, fontWeight: "700" },
-});
+  };
+}

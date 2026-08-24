@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { formatMealGuide, mealGuideToggleLabel, type MealGuide } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = { mealName: string; guide: MealGuide };
 
@@ -9,6 +10,27 @@ export function MealGuidePanel({ mealName, guide }: Props) {
   const [expanded, setExpanded] = useState(false);
   const copy = formatMealGuide(guide);
   const label = mealGuideToggleLabel(mealName, expanded);
+  const styles = useThemedStyles((colors) => ({
+    toggle: {
+      alignSelf: "flex-start" as const,
+      backgroundColor: colors.field,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: colors.line,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+    toggleText: { color: colors.ink, fontSize: 13, fontWeight: "700" as const },
+    body: { gap: spacing.sm, marginTop: spacing.sm },
+    heading: { fontSize: font.eyebrow, fontWeight: "800" as const, letterSpacing: 1, color: colors.muted, textTransform: "uppercase" as const },
+    line: { fontSize: font.small, lineHeight: 20, color: colors.ink },
+    cautions: {
+      backgroundColor: colors.dangerBg,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+  }));
 
   function toggle() {
     setExpanded((current) => !current);
@@ -59,25 +81,3 @@ export function MealGuidePanel({ mealName, guide }: Props) {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  toggle: {
-    alignSelf: "flex-start",
-    backgroundColor: colors.field,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.line,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  toggleText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  body: { gap: spacing.sm, marginTop: spacing.sm },
-  heading: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase" },
-  line: { fontSize: font.small, lineHeight: 20, color: colors.ink },
-  cautions: {
-    backgroundColor: colors.dangerBg,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-});

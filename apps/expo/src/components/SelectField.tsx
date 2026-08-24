@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 export type SelectOption = {
   label: string;
@@ -22,6 +23,42 @@ export function SelectField({ value, options, onChange, enabled = true }: Props)
   const [open, setOpen] = useState(false);
   const selected = options.find((option) => option.value === value);
   const disabled = !enabled;
+  const colors = useColors();
+  const styles = useThemedStyles((c) => ({
+    box: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      justifyContent: "space-between" as const,
+      borderWidth: 1,
+      borderColor: c.line,
+      borderRadius: radius.md,
+      backgroundColor: c.field,
+      paddingHorizontal: 12,
+      height: 46,
+    },
+    boxDisabled: { opacity: 0.5 },
+    value: { fontSize: 15, fontWeight: "700" as const, color: c.ink },
+    valueDisabled: { color: c.muted },
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" as const },
+    sheet: {
+      backgroundColor: c.card,
+      borderTopLeftRadius: radius.panel,
+      borderTopRightRadius: radius.panel,
+      paddingVertical: spacing.md,
+      paddingBottom: spacing.xxl,
+      maxHeight: "60%",
+    },
+    option: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      justifyContent: "space-between" as const,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: 14,
+    },
+    optionActive: { backgroundColor: c.quick },
+    optionText: { fontSize: font.body, color: c.ink, fontWeight: "600" as const },
+    optionTextActive: { color: c.green, fontWeight: "800" as const },
+  }));
 
   function choose(optionValue: string) {
     setOpen(false);
@@ -69,39 +106,3 @@ export function SelectField({ value, options, onChange, enabled = true }: Props)
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  box: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.md,
-    backgroundColor: colors.field,
-    paddingHorizontal: 12,
-    height: 46,
-  },
-  boxDisabled: { opacity: 0.5 },
-  value: { fontSize: 15, fontWeight: "700", color: colors.ink },
-  valueDisabled: { color: colors.muted },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" },
-  sheet: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: radius.panel,
-    borderTopRightRadius: radius.panel,
-    paddingVertical: spacing.md,
-    paddingBottom: spacing.xxl,
-    maxHeight: "60%",
-  },
-  option: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 14,
-  },
-  optionActive: { backgroundColor: colors.quick },
-  optionText: { fontSize: font.body, color: colors.ink, fontWeight: "600" },
-  optionTextActive: { color: colors.green, fontWeight: "800" },
-});

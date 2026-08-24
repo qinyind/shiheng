@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { isPaired } from "../api/serverClient";
 import { useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 export default function ServerSetupScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(serverSetupStyles);
   const serverURL = useMealStore((state) => state.serverURL);
   const syncState = useMealStore((state) => state.syncState);
   const syncMessage = useMealStore((state) => state.syncMessage);
@@ -165,7 +169,8 @@ export default function ServerSetupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function serverSetupStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
   title: { fontSize: 24, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 },
@@ -183,4 +188,5 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: colors.white, fontSize: 16, fontWeight: "800" },
   dangerBtn: { alignItems: "center", paddingVertical: 10 },
   dangerBtnText: { fontSize: 13, color: colors.red, textDecorationLine: "underline" },
-});
+  };
+}

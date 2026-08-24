@@ -1,11 +1,22 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { round } from "@diet/domain";
-import { colors, font, radius } from "../theme/tokens";
+import { font, radius } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = { label: string; value: number; target: number; color: string };
 
 // 与 Web 版 Progress（.progress-row/.progress-track）一致：超标（>110%）变红。
 export function Progress({ label, value, target, color }: Props) {
+  const colors = useColors();
+  const styles = useThemedStyles((c) => ({
+    row: { gap: 6 },
+    labelRow: { flexDirection: "row" as const, justifyContent: "space-between" as const, alignItems: "baseline" as const },
+    label: { fontSize: font.eyebrow, color: c.muted, fontWeight: "600" as const },
+    values: { fontSize: font.small, color: c.ink, fontWeight: "700" as const },
+    danger: { color: c.red },
+    track: { height: 8, borderRadius: radius.pill, backgroundColor: c.line, overflow: "hidden" as const },
+    fill: { height: "100%" as const, borderRadius: radius.pill },
+  }));
   const pct = target > 0 ? (value / target) * 100 : value > 0 ? 120 : 0;
   const over = pct > 110;
   return (
@@ -24,13 +35,3 @@ export function Progress({ label, value, target, color }: Props) {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  row: { gap: 6 },
-  labelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  label: { fontSize: font.eyebrow, color: colors.muted, fontWeight: "600" },
-  values: { fontSize: font.small, color: colors.ink, fontWeight: "700" },
-  danger: { color: colors.red },
-  track: { height: 8, borderRadius: radius.pill, backgroundColor: colors.line, overflow: "hidden" },
-  fill: { height: "100%", borderRadius: radius.pill },
-});

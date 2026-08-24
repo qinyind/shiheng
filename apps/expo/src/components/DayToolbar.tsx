@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { shiftDate, type DayType } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 // 供 history.tsx 复用：key "2026-08-06" → "8月6日 周四"。
 export function formatDate(dateKey: string): string {
@@ -22,6 +23,33 @@ type Props = {
 };
 
 export function DayToolbar({ date, today, dayType, pending = false, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
+  const styles = useThemedStyles((colors) => ({
+    wrap: {
+      backgroundColor: colors.card,
+      borderRadius: radius.panel,
+      borderWidth: 1,
+      borderColor: colors.line,
+      marginHorizontal: spacing.lg,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    dateRow: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.md },
+    step: { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: colors.field, alignItems: "center" as const, justifyContent: "center" as const },
+    stepText: { fontSize: 20, color: colors.ink, fontWeight: "700" as const, marginTop: -2 },
+    dateLabelWrap: { flex: 1, alignItems: "center" as const, gap: 2 },
+    dateLabel: { fontSize: font.body, fontWeight: "800" as const, color: colors.ink },
+    dateMeta: { fontSize: font.eyebrow, color: colors.muted },
+    today: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
+    todayText: { color: colors.white, fontSize: 12, fontWeight: "800" as const },
+    controls: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.sm },
+    seg: { flex: 1, flexDirection: "row" as const, backgroundColor: colors.toggle, borderRadius: radius.pill, padding: 3, gap: 2 },
+    segBtn: { flex: 1, alignItems: "center" as const, justifyContent: "center" as const, paddingVertical: 7, borderRadius: radius.pill },
+    segBtnActive: { backgroundColor: colors.green },
+    segText: { fontSize: 13, fontWeight: "700" as const, color: colors.muted },
+    segTextActive: { color: colors.white },
+    clear: { paddingHorizontal: 12, paddingVertical: 8 },
+    clearText: { fontSize: 13, color: colors.red, fontWeight: "600" as const },
+  }));
   const isToday = date === today;
   return (
     <View style={styles.wrap}>
@@ -72,31 +100,3 @@ export function DayToolbar({ date, today, dayType, pending = false, timingNone, 
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: colors.card,
-    borderRadius: radius.panel,
-    borderWidth: 1,
-    borderColor: colors.line,
-    marginHorizontal: spacing.lg,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  dateRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  step: { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: colors.field, alignItems: "center", justifyContent: "center" },
-  stepText: { fontSize: 20, color: colors.ink, fontWeight: "700", marginTop: -2 },
-  dateLabelWrap: { flex: 1, alignItems: "center", gap: 2 },
-  dateLabel: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  dateMeta: { fontSize: font.eyebrow, color: colors.muted },
-  today: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
-  todayText: { color: colors.white, fontSize: 12, fontWeight: "800" },
-  controls: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  seg: { flex: 1, flexDirection: "row", backgroundColor: colors.toggle, borderRadius: radius.pill, padding: 3, gap: 2 },
-  segBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 7, borderRadius: radius.pill },
-  segBtnActive: { backgroundColor: colors.green },
-  segText: { fontSize: 13, fontWeight: "700", color: colors.muted },
-  segTextActive: { color: colors.white },
-  clear: { paddingHorizontal: 12, paddingVertical: 8 },
-  clearText: { fontSize: 13, color: colors.red, fontWeight: "600" },
-});

@@ -1,17 +1,21 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ServerAPI from "../api/serverClient";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 // F0-08 数据权利：导出 JSON / 导入恢复 / 已配对设备 / 删除本机与服务端数据 /
 // 清除 AI 缓存 / AI 用途与保留期披露。三种破坏性操作（断开/撤销/删除）各有独立确认。
 // 断开连接在 server-setup.tsx（仅本地）；撤销在 /v1/devices/:id/revoke；删除走 /v1/data。
 
 export default function DataRightsScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(dataRightsStyles);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const store = useMealStore();
@@ -261,7 +265,8 @@ export default function DataRightsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function dataRightsStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   title: { fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
@@ -288,4 +293,5 @@ const styles = StyleSheet.create({
   deviceMeta: { fontSize: 11, color: colors.muted, lineHeight: 16 },
   btnSmall: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 8 },
   btnSmallText: { color: colors.red, fontSize: 13, fontWeight: "700" },
-});
+  };
+}

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { round, scaleMacro, type CopySource, type DayType, type Macro } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 import { formatDate } from "./DayToolbar";
 
 type Draft = { key: string; foodName: string; grams: string; per100: Macro; selected: boolean };
@@ -38,6 +40,7 @@ function sourceLabel(kind: CopySource["kind"], dayType: DayType): string {
 }
 
 export function CopyMealModal({ visible, mealName, selectedDate, dayType, sources, onCancel, onConfirm }: Props) {
+  const styles = useThemedStyles(copyMealStyles);
   const [activeKind, setActiveKind] = useState<CopySource["kind"]>(sources[0]?.kind ?? "yesterday");
   const [drafts, setDrafts] = useState<Draft[]>(() => toDrafts(sources[0]));
   const active = sources.find((source) => source.kind === activeKind) ?? sources[0];
@@ -152,33 +155,35 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
-  title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
-  tabs: { flexDirection: "row", gap: 8 },
-  tab: { flex: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, paddingVertical: 8, alignItems: "center" },
-  tabOn: { backgroundColor: colors.successBg, borderColor: colors.green },
-  tabText: { fontSize: 13, fontWeight: "700", color: colors.muted },
-  tabTextOn: { color: colors.green },
-  caption: { fontSize: font.eyebrow, color: colors.muted },
-  list: { maxHeight: 280 },
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 8 },
-  check: { width: 22, height: 22, borderRadius: 4, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, alignItems: "center", justifyContent: "center" },
-  checkOn: { backgroundColor: colors.green, borderColor: colors.green },
-  checkMark: { color: colors.white, fontSize: 13, fontWeight: "800" },
-  rowBody: { flex: 1, gap: 2 },
-  foodName: { fontSize: 14, fontWeight: "600", color: colors.ink },
-  macro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] },
-  gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
-  grams: { width: 56, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 14, color: colors.ink, backgroundColor: colors.field, textAlign: "right" },
-  gramsUnit: { fontSize: 12, color: colors.muted },
-  actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
-  btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
-  cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-  confirm: { backgroundColor: colors.green },
-  confirmOff: { opacity: 0.45 },
-  confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+function copyMealStyles(colors: Colors) {
+  return {
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+    card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
+    title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+    banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+    tabs: { flexDirection: "row", gap: 8 },
+    tab: { flex: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, paddingVertical: 8, alignItems: "center" },
+    tabOn: { backgroundColor: colors.successBg, borderColor: colors.green },
+    tabText: { fontSize: 13, fontWeight: "700", color: colors.muted },
+    tabTextOn: { color: colors.green },
+    caption: { fontSize: font.eyebrow, color: colors.muted },
+    list: { maxHeight: 280 },
+    row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 8 },
+    check: { width: 22, height: 22, borderRadius: 4, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, alignItems: "center", justifyContent: "center" },
+    checkOn: { backgroundColor: colors.green, borderColor: colors.green },
+    checkMark: { color: colors.white, fontSize: 13, fontWeight: "800" },
+    rowBody: { flex: 1, gap: 2 },
+    foodName: { fontSize: 14, fontWeight: "600", color: colors.ink },
+    macro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] },
+    gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
+    grams: { width: 56, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 14, color: colors.ink, backgroundColor: colors.field, textAlign: "right" },
+    gramsUnit: { fontSize: 12, color: colors.muted },
+    actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+    btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+    cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+    confirm: { backgroundColor: colors.green },
+    confirmOff: { opacity: 0.45 },
+    confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" },
+  };
+}

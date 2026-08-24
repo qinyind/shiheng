@@ -1,13 +1,15 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
 import { effectiveMealIdFor, gramsForFood, isFavorite, round, todayString, type Food, type Macro } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
 import { RecordToMealModal } from "../../components/RecordToMealModal";
 import { favoriteFoods, mealsFor, useMealStore } from "../../store/mealStore";
-import { colors, font, radius, spacing } from "../../theme/tokens";
+import type { Colors } from "../../theme/palettes";
+import { font, radius, spacing } from "../../theme/tokens";
+import { useColors, useThemedStyles } from "../../theme/useThemedStyles";
 
 
 type Draft = { name: string; carbs: string; protein: string; fat: string; kcal: string };
@@ -15,6 +17,8 @@ type Draft = { name: string; carbs: string; protein: string; fat: string; kcal: 
 type ConfirmTarget = { id: string; name: string };
 
 export default function FoodsScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(foodsStyles);
   // 与加餐页一致：整 store 订阅，避免 mealsFor/availableFoods 当 selector 触发 #185。
   const store = useMealStore();
   const customFoods = store.customFoods;
@@ -217,7 +221,8 @@ export default function FoodsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function foodsStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
@@ -266,4 +271,5 @@ const styles = StyleSheet.create({
   modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   modalDiscard: { backgroundColor: colors.red },
   modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+  };
+}

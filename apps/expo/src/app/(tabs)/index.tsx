@@ -3,7 +3,7 @@ import { useFocusEffect, useRouter, type Href } from "expo-router";
 import * as ServerAPI from "../../api/serverClient";
 import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { aiQuotaRemainingA11y, aiQuotaRemainingLabel, examplePlanLabel, formatAiQuotaCopy, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
@@ -35,7 +35,9 @@ import {
   type PersistState,
   type SyncState,
 } from "../../store/mealStore";
-import { colors, font, radius, spacing } from "../../theme/tokens";
+import type { Colors } from "../../theme/palettes";
+import { font, radius, spacing } from "../../theme/tokens";
+import { useThemedStyles, useThemeInfo } from "../../theme/useThemedStyles";
 
 // 状态区推导：本地保存（saving/saved/error）与远端同步（dirty/syncing/synced/error）两维度合一。
 // 保存失败优先级最高（数据落盘失败是最高信任风险）；dirty 需 serverURL 才显示「待同步」。
@@ -67,7 +69,10 @@ function aiCta(avail: AiAvail): { label: string; accessibilityLabel: string; hre
   }
 }
 
-function syncStatus(state: { persistState: PersistState; syncState: SyncState; serverURL: string }) {
+function syncStatus(
+  state: { persistState: PersistState; syncState: SyncState; serverURL: string },
+  styles: { syncDotRed: object; syncDotMuted: object; syncDotGreen: object; syncDotAmber: object },
+) {
   if (state.persistState === "error") return { title: "保存失败，点按重试", color: styles.syncDotRed };
   if (state.persistState === "saving") return { title: "正在保存…", color: styles.syncDotMuted };
   switch (state.syncState) {
@@ -87,6 +92,8 @@ function syncStatus(state: { persistState: PersistState; syncState: SyncState; s
 }
 
 export default function TodayScreen() {
+  const styles = useThemedStyles(todayStyles);
+  const theme = useThemeInfo();
   const router = useRouter();
   const store = useMealStore();
   const insets = useSafeAreaInsets();
@@ -102,9 +109,9 @@ export default function TodayScreen() {
   useFocusEffect(
     useCallback(() => {
       setTodayFocused(true);
-      setStatusBarStyle("light");
+      setStatusBarStyle(theme.lightHeader ? "dark" : "light");
       return () => setTodayFocused(false);
-    }, []),
+    }, [theme.lightHeader]),
   );
 
   useFocusEffect(
@@ -153,7 +160,7 @@ export default function TodayScreen() {
   const label = store.setupCompleted ? activePlanLabel(store) : examplePlanLabel(activePlanLabel(store));
   const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
-  const status = syncStatus(store);
+  const status = syncStatus(store, styles as { syncDotRed: object; syncDotMuted: object; syncDotGreen: object; syncDotAmber: object });
   // F0-06：真实今天与历史态（UI 每次渲染自算，即便 AppState 事件漏触发也能如实呈现历史/今天）。
   const today = todayString();
   const isToday = store.selectedDate === today;
@@ -419,7 +426,8 @@ export default function TodayScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function todayStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { gap: spacing.md },
   hero: {
@@ -471,4 +479,5 @@ const styles = StyleSheet.create({
   modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   modalDiscard: { backgroundColor: colors.red },
   modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+  };
+}

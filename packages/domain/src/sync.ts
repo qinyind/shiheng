@@ -2,6 +2,7 @@ import { originalsEqual, resolveEntryOriginal, type EntryOriginal } from "./entr
 import { resolveEntrySource, type EntrySource } from "./entrySource.ts";
 import type { SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
+import { resolveThemeId, type ThemeId } from "./theme.ts";
 import { resolvePlanVersions, type PlanVersion } from "./planVersion.ts";
 import { reminderPrefsEqual, resolveReminderPrefs, type ReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted } from "./setup.ts";
@@ -53,6 +54,8 @@ export type SavedState = {
   reminderPrefs: ReminderPrefs;
   // F2-05：记餐触觉。不进 Profile。缺字段 = 开（grandfather on）。
   hapticEnabled: boolean;
+  // 外观主题。不进 Profile。缺字段 = 现用暖绿。同步时本地赢。
+  themeId: ThemeId;
   // F3-01：体重时间序列。不进 Profile。缺字段 = []，不 grandfather 假称重点。
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
@@ -104,6 +107,7 @@ export function merge(local: SavedState, remote: SavedState): SavedState {
     deletedTemplateIDs: [...templateTombstones],
     reminderPrefs: resolveReminderPrefs(local.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(local.hapticEnabled),
+    themeId: resolveThemeId(local.themeId),
     ...mergeWeightLogs(local, remote),
     planVersions: mergePlanVersions(local, remote),
   };
@@ -252,6 +256,7 @@ export function isSameState(a: SavedState, b: SavedState): boolean {
     sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? []) &&
     reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs)) &&
     resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled) &&
+    resolveThemeId(a.themeId) === resolveThemeId(b.themeId) &&
     weightLogsEqual(a.weightLogs, b.weightLogs) &&
     sameStringSet(resolveDeletedWeightDates(a.deletedWeightDates), resolveDeletedWeightDates(b.deletedWeightDates)) &&
     byIdEqual(resolvePlanVersions(a.planVersions), resolvePlanVersions(b.planVersions), planVersionsEqual)

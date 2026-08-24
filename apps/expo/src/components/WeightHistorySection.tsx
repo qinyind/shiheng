@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, Text, TextInput, View } from "react-native";
 import {
   formatWeightCopy,
   movingAverageKg,
@@ -10,7 +10,9 @@ import {
   type WeightLog,
 } from "@diet/domain";
 import { formatDate } from "./DayToolbar";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   logs: WeightLog[];
@@ -21,6 +23,7 @@ type Props = {
 };
 
 export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove }: Props) {
+  const styles = useThemedStyles(weightHistoryStyles);
   const copy = formatWeightCopy();
   const [formOpen, setFormOpen] = useState(false);
   const [formDate, setFormDate] = useState(today);
@@ -154,64 +157,66 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm, marginBottom: spacing.sm },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  headerText: { gap: 2, flex: 1 },
-  title: { fontSize: 16, fontWeight: "800", color: colors.ink },
-  trend: { fontSize: 13, color: colors.muted },
-  logEntry: { fontSize: 14, fontWeight: "800", color: colors.green },
-  form: {
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 14,
-    gap: spacing.sm,
-  },
-  dateRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.md },
-  dateLabel: { fontSize: 15, fontWeight: "800", color: colors.ink, textAlign: "center" },
-  step: { fontSize: 22, color: colors.ink, paddingHorizontal: 8 },
-  numberBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.field,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.line,
-    paddingHorizontal: spacing.md,
-  },
-  numberBoxError: { borderColor: colors.red },
-  numberInput: { flex: 1, fontSize: 16, color: colors.ink, paddingVertical: 10 },
-  unit: { fontSize: 13, color: colors.muted, fontWeight: "700" },
-  fieldError: { fontSize: 12, color: colors.red },
-  save: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  saveDisabled: { opacity: 0.45 },
-  saveText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-  empty: { paddingVertical: spacing.md, gap: 4 },
-  emptyTitle: { fontSize: 14, fontWeight: "800", color: colors.ink },
-  emptyBody: { fontSize: 13, color: colors.muted, lineHeight: 19 },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 14,
-    gap: 10,
-  },
-  rowMain: { flex: 1, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  rowDate: { fontSize: 15, fontWeight: "800", color: colors.ink },
-  rowKg: { fontSize: 15, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
-  delete: { fontSize: 13, fontWeight: "700", color: colors.red },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  modal: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
-  modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  modalActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
-  modalBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  modalCancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
-  modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-  modalDiscard: { backgroundColor: colors.red },
-  modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+function weightHistoryStyles(colors: Colors) {
+  return {
+    section: { gap: spacing.sm, marginBottom: spacing.sm },
+    header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    headerText: { gap: 2, flex: 1 },
+    title: { fontSize: 16, fontWeight: "800", color: colors.ink },
+    trend: { fontSize: 13, color: colors.muted },
+    logEntry: { fontSize: 14, fontWeight: "800", color: colors.green },
+    form: {
+      backgroundColor: colors.card,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.line,
+      padding: 14,
+      gap: spacing.sm,
+    },
+    dateRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.md },
+    dateLabel: { fontSize: 15, fontWeight: "800", color: colors.ink, textAlign: "center" },
+    step: { fontSize: 22, color: colors.ink, paddingHorizontal: 8 },
+    numberBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.field,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.line,
+      paddingHorizontal: spacing.md,
+    },
+    numberBoxError: { borderColor: colors.red },
+    numberInput: { flex: 1, fontSize: 16, color: colors.ink, paddingVertical: 10 },
+    unit: { fontSize: 13, color: colors.muted, fontWeight: "700" },
+    fieldError: { fontSize: 12, color: colors.red },
+    save: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    saveDisabled: { opacity: 0.45 },
+    saveText: { color: colors.white, fontSize: 14, fontWeight: "800" },
+    empty: { paddingVertical: spacing.md, gap: 4 },
+    emptyTitle: { fontSize: 14, fontWeight: "800", color: colors.ink },
+    emptyBody: { fontSize: 13, color: colors.muted, lineHeight: 19 },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.card,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.line,
+      padding: 14,
+      gap: 10,
+    },
+    rowMain: { flex: 1, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    rowDate: { fontSize: 15, fontWeight: "800", color: colors.ink },
+    rowKg: { fontSize: 15, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
+    delete: { fontSize: 13, fontWeight: "700", color: colors.red },
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+    modal: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
+    modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+    modalActions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+    modalBtn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    modalCancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+    modalCancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+    modalDiscard: { backgroundColor: colors.red },
+    modalDiscardText: { color: colors.white, fontSize: 14, fontWeight: "800" },
+  };
+}

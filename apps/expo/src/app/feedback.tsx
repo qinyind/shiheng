@@ -1,8 +1,10 @@
-import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Constants from "expo-constants";
 import { formatUserFeedbackCopy } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 function diagnosticLine(): string {
   const version = Constants.expoConfig?.version ?? "dev";
@@ -10,6 +12,7 @@ function diagnosticLine(): string {
 }
 
 export default function FeedbackScreen() {
+  const styles = useThemedStyles(feedbackStyles);
   const insets = useSafeAreaInsets();
   const copy = formatUserFeedbackCopy();
 
@@ -40,7 +43,8 @@ export default function FeedbackScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function feedbackStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   title: { fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
@@ -49,4 +53,5 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 15, fontWeight: "800", color: colors.ink },
   cardBody: { fontSize: font.small, color: colors.muted, lineHeight: 18 },
   diagnostic: { fontSize: font.small, color: colors.muted, fontVariant: ["tabular-nums"] },
-});
+  };
+}

@@ -1,5 +1,6 @@
 import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
+import { resolveThemeId } from "./theme.ts";
 import { DEFAULT_REMINDER_PREFS, resolveReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
 import type { SavedEntry, SavedState } from "./sync.ts";
@@ -159,6 +160,7 @@ export function fromWebState(webState: WebState): SavedState {
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
     hapticEnabled: resolveHapticEnabled(undefined),
+    themeId: resolveThemeId(undefined),
     weightLogs: [],
     deletedWeightDates: [],
     planVersions: [],
@@ -182,6 +184,7 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       deletedTemplateIDs: record.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(record.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(record.hapticEnabled),
+      themeId: resolveThemeId(record.themeId),
       weightLogs: resolveWeightLogs(record.weightLogs),
       deletedWeightDates: resolveDeletedWeightDates(record.deletedWeightDates),
       planVersions: resolvePlanVersions(record.planVersions),
@@ -218,6 +221,7 @@ export function normalizeImport(raw: unknown): SavedState | null {
     deletedTemplateIDs: state.deletedTemplateIDs ?? [],
     reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
+    themeId: resolveThemeId(state.themeId),
     weightLogs: resolveWeightLogs(state.weightLogs),
     deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
     planVersions: resolvePlanVersions(state.planVersions),

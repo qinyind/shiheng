@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { round, type DayType, type Goal, type Macro } from "@diet/domain";
 import { CalorieRing } from "./CalorieRing";
 import { Progress } from "./Progress";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   dayType: DayType;
@@ -17,6 +18,28 @@ type Props = {
 
 // 配额汇总卡：左环 + 右进度条（并排压缩高度），底部可挂主操作（AI 识餐）。
 export function SummaryCard({ dayType, goal, consumed, target, footer, example = false, pending = false }: Props) {
+  const colors = useColors();
+  const styles = useThemedStyles((c) => ({
+    card: {
+      backgroundColor: c.card,
+      borderRadius: radius.panel,
+      borderWidth: 1.5,
+      borderColor: c.sumBorder,
+      marginHorizontal: spacing.lg,
+      padding: spacing.md,
+      gap: spacing.md,
+    },
+    head: { flexDirection: "row" as const, justifyContent: "space-between" as const, alignItems: "baseline" as const },
+    title: { color: c.green, fontSize: font.body, fontWeight: "800" as const },
+    subtitle: { color: c.muted, fontSize: font.eyebrow },
+    body: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.lg },
+    progressList: { flex: 1, gap: spacing.sm },
+    footer: {
+      borderTopWidth: 1,
+      borderTopColor: c.line,
+      paddingTop: spacing.md,
+    },
+  }));
   const progress = target.kcal > 0 ? consumed.kcal / target.kcal : 0;
   const quota = goal === "cut" ? "减脂配额" : "增肌配额";
   const baseTitle = pending ? `待确认 · ${quota}` : `${dayType === "training" ? "力训日" : "休息日"} · ${quota}`;
@@ -39,26 +62,3 @@ export function SummaryCard({ dayType, goal, consumed, target, footer, example =
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  // 首屏配额卡：环与进度条并排，竖向占用压缩到一屏能装下「早饭」卡
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radius.panel,
-    borderWidth: 1.5,
-    borderColor: colors.sumBorder,
-    marginHorizontal: spacing.lg,
-    padding: spacing.md,
-    gap: spacing.md,
-  },
-  head: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  title: { color: colors.green, fontSize: font.body, fontWeight: "800" },
-  subtitle: { color: colors.muted, fontSize: font.eyebrow },
-  body: { flexDirection: "row", alignItems: "center", gap: spacing.lg },
-  progressList: { flex: 1, gap: spacing.sm },
-  footer: {
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
-    paddingTop: spacing.md,
-  },
-});

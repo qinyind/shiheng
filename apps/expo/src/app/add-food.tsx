@@ -1,10 +1,12 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { effectiveMealIdFor, foodNameKey, getRecommendation, gramsForFood, isFavorite, resolveFoodId, round, scaleMacro, sumMacros, targetForMeal, todayString, type Food, type Macro, type RecentFood } from "@diet/domain";
 import { formatDate } from "../components/DayToolbar";
 import { availableFoods, dailyTarget, favoriteFoods, mealsFor, recentsForMeal, sumSaved, useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 type CustomDraft = { name: string; carbs: string; protein: string; fat: string; kcal: string; grams: string };
 type BasketItem = { key: string; foodName: string; grams: string; per100: Macro };
@@ -21,6 +23,8 @@ type FoodChipProps = {
 };
 
 function FoodChip({ food, selected, favorited, caption, onSelect, onToggleFavorite }: FoodChipProps) {
+  const colors = useColors();
+  const styles = useThemedStyles(addFoodStyles);
   const starColor = selected ? colors.white : favorited ? colors.green : colors.muted;
   return (
     <Pressable
@@ -55,6 +59,8 @@ function parsedGrams(value: string): number {
 }
 
 export default function AddFoodScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(addFoodStyles);
   const router = useRouter();
   const { mealID } = useLocalSearchParams<{ mealID: string }>();
   const mealId = typeof mealID === "string" ? mealID : "";
@@ -357,7 +363,8 @@ export default function AddFoodScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function addFoodStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
   dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
@@ -402,4 +409,5 @@ const styles = StyleSheet.create({
   addBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center", marginTop: 8 },
   addBtnOff: { opacity: 0.45 },
   addBtnText: { color: colors.white, fontSize: 16, fontWeight: "800" },
-});
+  };
+}

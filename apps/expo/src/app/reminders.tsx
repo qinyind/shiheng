@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, ScrollView, Switch, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -17,7 +17,9 @@ import {
 import { getReminderPermission, requestReminderPermission, type ReminderPermission } from "../api/notifications";
 import { SelectField } from "../components/SelectField";
 import { useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
   label: String(hour).padStart(2, "0"),
@@ -35,6 +37,7 @@ function isClockMeal(id: MealID): id is ClockMealID {
 }
 
 function TimeField({ label, value, onChange }: { label: string; value: ClockHM; onChange: (clock: ClockHM) => void }) {
+  const styles = useThemedStyles(remindersStyles);
   return (
     <View style={styles.timeRow}>
       <Text style={styles.timeLabel}>{reminderTimeLabel(label)}</Text>
@@ -51,6 +54,8 @@ function TimeField({ label, value, onChange }: { label: string; value: ClockHM; 
 }
 
 export default function RemindersScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(remindersStyles);
   const insets = useSafeAreaInsets();
   const copy = formatReminderCopy();
   const prefs = useMealStore((state) => state.reminderPrefs);
@@ -177,7 +182,8 @@ export default function RemindersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function remindersStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   banner: {
@@ -198,4 +204,5 @@ const styles = StyleSheet.create({
   timeLabel: { fontSize: font.eyebrow, fontWeight: "700", color: colors.muted },
   timeFields: { flexDirection: "row", gap: spacing.sm },
   timeField: { flex: 1 },
-});
+  };
+}

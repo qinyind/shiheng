@@ -13,6 +13,7 @@ import {
   foodNameKey,
   freezeDayTarget,
   DEFAULT_HAPTIC_ENABLED,
+  DEFAULT_THEME_ID,
   FEEDBACK_DISMISS_MS,
   isFavorite,
   isSameState,
@@ -60,6 +61,7 @@ import {
   type LogFeedbackKind,
   type WeekSummary,
   resolveHapticEnabled,
+  resolveThemeId,
   resolveDeletedWeightDates,
   resolvePlanVersions,
   resolveWeightLogs,
@@ -69,6 +71,7 @@ import {
   upsertWeightLog as replaceWeightLog,
   isWeightDateKey,
   type SavedState,
+  type ThemeId,
   type Timing,
   type WeightLog,
   type WeightLogSource,
@@ -177,6 +180,7 @@ function snapshotState(state: {
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
   hapticEnabled: boolean;
+  themeId: ThemeId;
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
   planVersions: PlanVersion[];
@@ -197,6 +201,7 @@ function snapshotState(state: {
     deletedTemplateIDs: state.deletedTemplateIDs,
     reminderPrefs: state.reminderPrefs,
     hapticEnabled: state.hapticEnabled,
+    themeId: state.themeId,
     weightLogs: state.weightLogs,
     deletedWeightDates: state.deletedWeightDates,
     planVersions: state.planVersions,
@@ -219,6 +224,7 @@ type PersistedState = {
   deletedTemplateIDs: string[];
   reminderPrefs: ReminderPrefs;
   hapticEnabled: boolean;
+  themeId: ThemeId;
   weightLogs: WeightLog[];
   deletedWeightDates: string[];
   planVersions: PlanVersion[];
@@ -250,6 +256,7 @@ export type MealStoreState = PersistedState & {
   setTrainingDaysPerWeek: (days: number | null) => void;
   setReminderPrefs: (prefs: ReminderPrefs) => void;
   setHapticEnabled: (enabled: boolean) => void;
+  setThemeId: (themeId: ThemeId) => void;
   clearLogFeedback: () => void;
   dismissDayTypeAsk: () => void;
   dismissWeighAsk: () => void;
@@ -361,6 +368,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       deletedTemplateIDs: state.deletedTemplateIDs ?? [],
       reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
+      themeId: resolveThemeId(state.themeId),
       weightLogs: resolveWeightLogs(state.weightLogs),
       deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
       planVersions: resolvePlanVersions(state.planVersions),
@@ -457,6 +465,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     deletedTemplateIDs: [],
     reminderPrefs: DEFAULT_REMINDER_PREFS,
     hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+    themeId: DEFAULT_THEME_ID,
     weightLogs: [],
     deletedWeightDates: [],
     planVersions: [],
@@ -558,6 +567,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     setReminderPrefs: (prefs) => commit(() => ({ reminderPrefs: resolveReminderPrefs(prefs) })),
 
     setHapticEnabled: (enabled) => commit(() => ({ hapticEnabled: resolveHapticEnabled(enabled) })),
+    setThemeId: (themeId) => commit(() => ({ themeId: resolveThemeId(themeId) })),
 
     clearLogFeedback: () => {
       if (feedbackTimeout) {
@@ -990,6 +1000,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           deletedTemplateIDs: [],
           reminderPrefs: DEFAULT_REMINDER_PREFS,
           hapticEnabled: DEFAULT_HAPTIC_ENABLED,
+          themeId: DEFAULT_THEME_ID,
           weightLogs: [],
           deletedWeightDates: [],
           planVersions: [],

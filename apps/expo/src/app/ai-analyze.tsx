@@ -1,12 +1,14 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { aiQuotaHint, applyIngredientEdit, effectiveMealIdFor, formatAiQuotaCopy, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
 import { AI_CONSENT_KEY, jsonStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
 import { availableFoods, mealsFor, useMealStore } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 const INGREDIENT_KEYS = ["carbs", "protein", "fat", "kcal"] as const;
 
@@ -18,6 +20,8 @@ function cloneEstimate(estimate: AiEstimate): AiEstimate {
 let aiConsentCache: boolean | null = null;
 
 export default function AiAnalyzeScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(aiAnalyzeStyles);
   const router = useRouter();
   const { mealID } = useLocalSearchParams<{ mealID: string }>();
   const mealParam = typeof mealID === "string" ? mealID : "";
@@ -366,7 +370,8 @@ export default function AiAnalyzeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function aiAnalyzeStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
   copy: { gap: 6 },
@@ -427,4 +432,5 @@ const styles = StyleSheet.create({
   consentLaterText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   consentOk: { backgroundColor: colors.green },
   consentOkText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+  };
+}

@@ -1,8 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { formatEntrySourceLabel, getRecommendation, guideForMeal, resolveEntrySource, round, type DayType, type Goal, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
 import { MealGuidePanel } from "./MealGuidePanel";
 import { macroForSaved, sumSaved } from "../store/mealStore";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   meal: MealPreset;
@@ -19,6 +20,40 @@ type Props = {
 
 // 逐餐卡片：指南摘要 + 已记录食物 + 本餐目标余量 + 下一口建议（对应 Web 版 MealCard）。
 export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onEdit, onCopy, onTemplates }: Props) {
+  const styles = useThemedStyles((colors) => ({
+    card: {
+      backgroundColor: colors.card,
+      borderRadius: radius.panel,
+      borderWidth: 1,
+      borderColor: colors.line,
+      marginHorizontal: spacing.lg,
+      padding: spacing.lg,
+      gap: spacing.md,
+    },
+    head: { flexDirection: "row" as const, alignItems: "flex-start" as const, justifyContent: "space-between" as const, gap: spacing.md },
+    headText: { flex: 1, gap: 2 },
+    mealName: { fontSize: font.body, fontWeight: "800" as const, color: colors.ink },
+    mealNote: { fontSize: font.eyebrow, color: colors.muted },
+    headActions: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
+    copyBtn: { backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 8 },
+    copyBtnText: { color: colors.ink, fontSize: 13, fontWeight: "700" as const },
+    addBtn: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
+    addBtnText: { color: colors.white, fontSize: 13, fontWeight: "700" as const },
+    guide: { fontSize: font.small, lineHeight: 20, color: colors.ink },
+    entries: { gap: 8 },
+    entry: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.sm, backgroundColor: colors.field, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10 },
+    entryBody: { flex: 1, flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.sm },
+    entryLeft: { flex: 1, gap: 1 },
+    entryName: { fontSize: 14, fontWeight: "600" as const, color: colors.ink },
+    entryGrams: { fontSize: 11, color: colors.muted },
+    entryMacro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] as const },
+    entryRemove: { fontSize: 18, color: colors.red, paddingHorizontal: 4, fontWeight: "700" as const },
+    footer: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.sm },
+    remainRow: { flexDirection: "row" as const, justifyContent: "space-between" as const, alignItems: "baseline" as const },
+    remainLabel: { fontSize: font.eyebrow, color: colors.muted, fontWeight: "600" as const },
+    remainValue: { fontSize: font.eyebrow, color: colors.ink, fontWeight: "700" as const, fontVariant: ["tabular-nums"] as const },
+    recommendation: { fontSize: 12, lineHeight: 18, color: colors.muted },
+  }));
   const guide = guideForMeal(meal, goal, dayType);
   const total = sumSaved(entries);
   const recommendation = getRecommendation(target, total, meal);
@@ -97,38 +132,3 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radius.panel,
-    borderWidth: 1,
-    borderColor: colors.line,
-    marginHorizontal: spacing.lg,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  head: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: spacing.md },
-  headText: { flex: 1, gap: 2 },
-  mealName: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  mealNote: { fontSize: font.eyebrow, color: colors.muted },
-  headActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  copyBtn: { backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 8 },
-  copyBtnText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  addBtn: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
-  addBtnText: { color: colors.white, fontSize: 13, fontWeight: "700" },
-  guide: { fontSize: font.small, lineHeight: 20, color: colors.ink },
-  entries: { gap: 8 },
-  entry: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.field, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10 },
-  entryBody: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  entryLeft: { flex: 1, gap: 1 },
-  entryName: { fontSize: 14, fontWeight: "600", color: colors.ink },
-  entryGrams: { fontSize: 11, color: colors.muted },
-  entryMacro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] },
-  entryRemove: { fontSize: 18, color: colors.red, paddingHorizontal: 4, fontWeight: "700" },
-  footer: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.sm },
-  remainRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  remainLabel: { fontSize: font.eyebrow, color: colors.muted, fontWeight: "600" },
-  remainValue: { fontSize: font.eyebrow, color: colors.ink, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  recommendation: { fontSize: 12, lineHeight: 18, color: colors.muted },
-});

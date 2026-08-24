@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, usePathname, useRouter, type Href } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PLAN_OPTIONS,
@@ -25,8 +25,11 @@ import {
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { PlanVersionsSection } from "../../components/PlanVersionsSection";
 import { SelectField, type SelectOption } from "../../components/SelectField";
+import { ThemePicker } from "../../components/ThemePicker";
 import { calcFor, effectiveDayType, planLabel, useMealStore } from "../../store/mealStore";
-import { colors, font, radius, spacing } from "../../theme/tokens";
+import type { Colors } from "../../theme/palettes";
+import { font, radius, spacing } from "../../theme/tokens";
+import { useColors, useThemedStyles } from "../../theme/useThemedStyles";
 
 // F0-03 草稿表单：编辑暂存在本地 draft（数值为字符串），点「保存」才整体写入 store。
 // 避免每次敲键把 Number("")=0 这类中间态直接写盘/同步。
@@ -84,6 +87,8 @@ function draftEqualsProfile(draft: ProfileDraft, profile: Profile, trainingDays:
 }
 
 export default function ProfileScreen() {
+  const colors = useColors();
+  const styles = useThemedStyles(profileStyles);
   const router = useRouter();
   const pathname = usePathname();
   const profile = useMealStore((state) => state.profile);
@@ -340,6 +345,8 @@ export default function ProfileScreen() {
         <Text style={styles.serverBtnText}>{formatReminderCopy().profileEnter}</Text>
       </Pressable>
 
+      <ThemePicker />
+
       <View style={styles.serverCard}>
         <View style={styles.serverText}>
           <Text style={styles.serverTitle}>{hapticCopy.profileTitle}</Text>
@@ -407,7 +414,8 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function profileStyles(colors: Colors) {
+  return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md },
   titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
@@ -464,4 +472,5 @@ const styles = StyleSheet.create({
   serverBody: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   serverBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 10 },
   serverBtnText: { color: colors.white, fontSize: 13, fontWeight: "800" },
-});
+  };
+}

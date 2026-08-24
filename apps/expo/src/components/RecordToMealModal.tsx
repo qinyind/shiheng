@@ -1,6 +1,8 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import type { MealPreset } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 import { formatDate } from "./DayToolbar";
 
 type Props = {
@@ -13,6 +15,7 @@ type Props = {
 };
 
 export function RecordToMealModal({ visible, foodName, selectedDate, meals, onCancel, onConfirm }: Props) {
+  const styles = useThemedStyles(recordToMealStyles);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.backdrop}>
@@ -41,14 +44,16 @@ export function RecordToMealModal({ visible, foodName, selectedDate, meals, onCa
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
-  title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
-  meals: { gap: 8 },
-  mealBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  mealBtnText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-  cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-});
+function recordToMealStyles(colors: Colors) {
+  return {
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+    card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
+    title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+    banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+    meals: { gap: 8 },
+    mealBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    mealBtnText: { color: colors.white, fontSize: 14, fontWeight: "800" },
+    cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  };
+}

@@ -1,13 +1,21 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { round } from "@diet/domain";
-import { colors } from "../theme/tokens";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = { kcal: number; target: number; progress: number; size?: number };
 
 // 热量环：react-native-svg 圆环（替代 Web 版 conic-gradient）。progress ∈ [0,1]。
 // size 可调：今日页配额卡并排布局用 110，默认 140。
 export function CalorieRing({ kcal, target, progress, size = 140 }: Props) {
+  const colors = useColors();
+  const styles = useThemedStyles((c) => ({
+    wrap: { alignItems: "center" as const, justifyContent: "center" as const, position: "relative" as const },
+    center: { position: "absolute" as const, alignItems: "center" as const },
+    kcal: { color: c.ink, fontSize: 28, fontWeight: "800" as const, letterSpacing: -1 },
+    over: { color: c.red },
+    suffix: { color: c.muted, fontSize: 12, marginTop: 1 },
+  }));
   const strokeWidth = 12;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -37,11 +45,3 @@ export function CalorieRing({ kcal, target, progress, size = 140 }: Props) {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: { alignItems: "center", justifyContent: "center", position: "relative" },
-  center: { position: "absolute", alignItems: "center" },
-  kcal: { color: colors.ink, fontSize: 28, fontWeight: "800", letterSpacing: -1 },
-  over: { color: colors.red },
-  suffix: { color: colors.muted, fontSize: 12, marginTop: 1 },
-});

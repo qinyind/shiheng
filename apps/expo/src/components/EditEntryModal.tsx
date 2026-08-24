@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { round, scaleMacro, type Food, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
-import { colors, font, radius, spacing } from "../theme/tokens";
+import type { Colors } from "../theme/palettes";
+import { font, radius, spacing } from "../theme/tokens";
+import { useThemedStyles } from "../theme/useThemedStyles";
 import { formatDate } from "./DayToolbar";
 
 type Props = {
@@ -20,6 +22,7 @@ function parsedGrams(value: string): number {
 }
 
 export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onCancel, onSave }: Props) {
+  const styles = useThemedStyles(editEntryStyles);
   const [foodName, setFoodName] = useState(entry.foodName);
   const [per100, setPer100] = useState(entry.per100);
   const [grams, setGrams] = useState(String(entry.grams));
@@ -139,32 +142,34 @@ export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onC
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
-  title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
-  banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
-  foodName: { fontSize: 16, fontWeight: "700", color: colors.ink },
-  swapBtn: { alignSelf: "flex-start", backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 6 },
-  swapText: { fontSize: 13, fontWeight: "700", color: colors.ink },
-  foodList: { maxHeight: 160 },
-  label: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase" },
-  gramRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
-  grams: { width: 76, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 16, fontWeight: "700", color: colors.ink, backgroundColor: colors.field, textAlign: "center" },
-  gramsUnit: { fontSize: 12, color: colors.muted },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, paddingHorizontal: 12, paddingVertical: 8 },
-  chipOn: { backgroundColor: colors.successBg, borderColor: colors.green },
-  chipText: { fontSize: 13, fontWeight: "700", color: colors.muted },
-  chipTextOn: { color: colors.green },
-  previewCard: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12 },
-  previewValue: { fontSize: 14, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
-  actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
-  btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
-  cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
-  cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-  confirm: { backgroundColor: colors.green },
-  confirmOff: { opacity: 0.45 },
-  confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" },
-});
+function editEntryStyles(colors: Colors) {
+  return {
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
+    card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 400, width: "100%", gap: spacing.md },
+    title: { fontSize: font.body, fontWeight: "800", color: colors.ink },
+    banner: { fontSize: font.small, color: colors.muted, lineHeight: 19 },
+    foodName: { fontSize: 16, fontWeight: "700", color: colors.ink },
+    swapBtn: { alignSelf: "flex-start", backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 6 },
+    swapText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+    foodList: { maxHeight: 160 },
+    label: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase" },
+    gramRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
+    grams: { width: 76, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 16, fontWeight: "700", color: colors.ink, backgroundColor: colors.field, textAlign: "center" },
+    gramsUnit: { fontSize: 12, color: colors.muted },
+    chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, paddingHorizontal: 12, paddingVertical: 8 },
+    chipOn: { backgroundColor: colors.successBg, borderColor: colors.green },
+    chipText: { fontSize: 13, fontWeight: "700", color: colors.muted },
+    chipTextOn: { color: colors.green },
+    previewCard: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12 },
+    previewValue: { fontSize: 14, fontWeight: "800", color: colors.ink, fontVariant: ["tabular-nums"] },
+    actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
+    btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    cancel: { backgroundColor: colors.field, borderWidth: 1, borderColor: colors.line },
+    cancelText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+    confirm: { backgroundColor: colors.green },
+    confirmOff: { opacity: 0.45 },
+    confirmText: { color: colors.white, fontSize: 14, fontWeight: "800" },
+  };
+}
