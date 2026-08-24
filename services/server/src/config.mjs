@@ -7,7 +7,7 @@ export function readConfig(env = process.env) {
     trustProxy: env.TRUST_PROXY || false,
     aiBaseURL: env.AI_BASE_URL || env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     aiKey: env.AI_API_KEY || env.OPENAI_API_KEY || "",
-    aiModel: env.AI_MODEL || env.OPENAI_MODEL || "gpt-5.6-luna",
+    aiModel: env.AI_MODEL || env.OPENAI_MODEL || "gemini-3.7-flash-high",
     aiDailyLimit: Number(env.AI_DAILY_LIMIT || 100),
     aiMaxConcurrent: Number(env.AI_MAX_CONCURRENT || 2),
   };

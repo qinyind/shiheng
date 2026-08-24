@@ -67,7 +67,7 @@ const config = {
   pairingCode: "correct-horse",
   aiBaseURL: "http://cpa.internal:8317/v1/",
   aiKey: "test-key",
-  aiModel: "gpt-5.6-luna",
+  aiModel: "gemini-3.7-flash-high",
   aiDailyLimit: 100,
   aiMaxConcurrent: 2,
 };
@@ -96,12 +96,13 @@ test("AI 识餐使用结构化结果并缓存", async () => {
   let calls = 0;
   const fetchImpl = async (url, options) => {
     calls += 1;
-    assert.equal(url, "http://cpa.internal:8317/v1/responses");
+    assert.equal(url, "http://cpa.internal:8317/v1/chat/completions");
     const request = JSON.parse(options.body);
-    assert.equal(request.model, "gpt-5.6-luna");
-    assert.deepEqual(request.reasoning, { effort: "none" });
-    assert.equal(request.text.format.type, "json_schema");
-    assert.equal(request.text.format.schema.properties.ingredients.type, "array");
+    assert.equal(request.model, "gemini-3.7-flash-high");
+    assert.deepEqual(request.thinking, { type: "disabled" });
+    assert.equal(request.messages[0].role, "user");
+    assert.equal(typeof request.messages[0].content, "string");
+    assert.match(request.messages[0].content, /只返回一个 JSON 对象/);
     return new Response(JSON.stringify({ output_text: JSON.stringify(aiEstimate("米饭鸡胸肉", { name: "熟米饭", grams: 150, carbs: 45, protein: 3.9, fat: 0.5, kcal: 200 }, { name: "熟鸡胸肉", grams: 100, carbs: 0, protein: 25, fat: 4, kcal: 136 })) }), { status: 200, headers: { "content-type": "application/json" } });
   };
   const app = await buildApp({ config, repository, fetchImpl, logger: false });
@@ -117,6 +118,29 @@ test("AI 识餐使用结构化结果并缓存", async () => {
   assert.equal(first.json().quota.remaining, 99);
   assert.equal(second.json().cached, true);
   assert.equal(calls, 1);
+  await app.close();
+});
+
+test("AI 识餐解析 chat completions 正文", async () => {
+  const estimate = aiEstimate("香蕉", { name: "香蕉", grams: 80, carbs: 18, protein: 0.9, fat: 0.2, kcal: 72 });
+  const app = await buildApp({
+    config,
+    repository: new MemoryRepository(),
+    logger: false,
+    fetchImpl: async () => new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: JSON.stringify(estimate) } }],
+    }), { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/ai/analyze-food",
+    headers: { authorization: `Bearer ${paired.json().token}` },
+    payload: { description: "一根香蕉" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().estimate.name, "香蕉");
+  assert.equal(response.json().estimate.carbs, 18);
   await app.close();
 });
 

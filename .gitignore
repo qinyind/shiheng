@@ -50,6 +50,10 @@ test-results/
 playwright-report/
 blob-report/
 
+# --- Local tooling artifacts (not committed) ---
+.mcp.json
+temp/
+
 # --- Native (apps/native) build output ---
 apps/native/capacitor-shell/
 apps/native/ios/App/App/public/
