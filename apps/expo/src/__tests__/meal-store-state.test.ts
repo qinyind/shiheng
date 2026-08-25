@@ -578,6 +578,28 @@ describe("F0-07 记录一致性与跨平台断链", () => {
     expect(state.dayTargets[today]).toBeDefined();
   });
 
+  test("addEstimate kcal 为 0 但宏量有值 → 入库补热量", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: today });
+    useMealStore.getState().addEstimate(
+      {
+        name: "鸡胸",
+        grams: 100,
+        carbs: 0,
+        protein: 25,
+        fat: 4,
+        kcal: 0,
+        confidence: "medium" as const,
+        note: "",
+        ingredients: [{ name: "熟鸡胸肉（我的）", grams: 100, carbs: 0, protein: 25, fat: 4, kcal: 0 }],
+      },
+      "lunch",
+      [true],
+    );
+    const state = useMealStore.getState();
+    expect(state.customFoods[0].per100.kcal).toBe(25 * 4 + 4 * 9);
+    expect(state.entries[0].per100.kcal).toBe(25 * 4 + 4 * 9);
+  });
+
   test("addEstimate 非法 mealID → 强制为当前方案第一餐", () => {
     useMealStore.setState({ hydrated: true, selectedDate: today });
     const estimate = {
@@ -2262,6 +2284,15 @@ describe("自定义食材编辑", () => {
     expect(state.customFoods[0].name).toBe("隔夜燕麦");
     expect(state.customFoods[0].per100).toEqual(OAT_FIXED);
     expect(state.deletedFoodIDs).toEqual(["c2"]);
+  });
+
+  test("kcal 为 0 且宏量有值时保存补热量", () => {
+    seedOat();
+    useMealStore.setState({
+      customFoods: [{ id: "c1", name: "燕麦碗", category: "我的食材", per100: { carbs: 60, protein: 13, fat: 7, kcal: 0 } }],
+    });
+    useMealStore.getState().updateCustomFood("c1", "燕麦碗", { carbs: 60, protein: 13, fat: 7, kcal: 0 });
+    expect(useMealStore.getState().customFoods[0].per100.kcal).toBe(60 * 4 + 13 * 4 + 7 * 9);
   });
 
   test("找不到 / 空名 / 同值 no-op，persist 保持 saved", () => {

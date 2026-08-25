@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
-import { effectiveMealIdFor, gramsForFood, isFavorite, round, todayString, type Food, type Macro, type SavedCustomFood } from "@diet/domain";
+import { effectiveMealIdFor, fillKcal, gramsForFood, isFavorite, round, todayString, type Food, type Macro, type SavedCustomFood } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
 import { RecordToMealModal } from "../../components/RecordToMealModal";
 import { favoriteFoods, mealsFor, useMealStore } from "../../store/mealStore";
@@ -20,12 +20,13 @@ const EMPTY_DRAFT: Draft = { name: "", carbs: "0", protein: "0", fat: "0", kcal:
 const FIELD_LABELS = { carbs: "碳水", protein: "蛋白质", fat: "脂肪", kcal: "热量" } as const;
 
 function draftFromFood(food: SavedCustomFood): Draft {
+  const per100 = fillKcal(food.per100);
   return {
     name: food.name,
-    carbs: String(food.per100.carbs),
-    protein: String(food.per100.protein),
-    fat: String(food.per100.fat),
-    kcal: String(food.per100.kcal),
+    carbs: String(per100.carbs),
+    protein: String(per100.protein),
+    fat: String(per100.fat),
+    kcal: String(per100.kcal),
   };
 }
 
@@ -176,14 +177,15 @@ export default function FoodsScreen() {
       ) : (
         <View style={styles.list}>
           {customFoods.map((food) => {
-            const asFood: Food = { id: food.id, name: food.name, category: food.category, ...food.per100 };
+            const per100 = fillKcal(food.per100);
+            const asFood: Food = { id: food.id, name: food.name, category: food.category, ...per100 };
             const favorited = isFavorite(food.name, store.favorites);
             return (
               <View style={styles.row} key={food.id}>
                 <Pressable style={styles.rowText} onPress={() => openEdit(food)} accessibilityLabel={`编辑${food.name}`}>
                   <Text style={styles.rowName}>{food.name}</Text>
                   <Text style={styles.rowMacros}>
-                    每100g · 碳水 {round(food.per100.carbs, 1)}g · 蛋白质 {round(food.per100.protein, 1)}g · 脂肪 {round(food.per100.fat, 1)}g · {round(food.per100.kcal)} kcal
+                    每100g · 碳水 {round(per100.carbs, 1)}g · 蛋白质 {round(per100.protein, 1)}g · 脂肪 {round(per100.fat, 1)}g · {round(per100.kcal)} kcal
                   </Text>
                 </Pressable>
                 <Pressable

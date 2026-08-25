@@ -85,15 +85,23 @@ export function scaleMacro(per100: Macro, grams: number): Macro {
   };
 }
 
+// kcal 为 0 但碳水/蛋白/脂肪有值时，按 Atwater 4/4/9 补热量。已有正数热量不改（标签常和公式不一致）。
+export function fillKcal(macro: Macro): Macro {
+  if (macro.kcal > 0) return macro;
+  const kcal = macro.carbs * 4 + macro.protein * 4 + macro.fat * 9;
+  if (!(kcal > 0)) return macro;
+  return { ...macro, kcal };
+}
+
 // 份量宏量 → 每 100g（AI 估计、自定义食材入库共用，避免和 mealStore.per100For 漂移）。
 export function per100FromPortion(grams: number, macros: Macro): Macro {
   const scale = 100 / Math.max(grams, 0.1);
-  return {
+  return fillKcal({
     carbs: macros.carbs * scale,
     protein: macros.protein * scale,
     fat: macros.fat * scale,
     kcal: macros.kcal * scale,
-  };
+  });
 }
 
 export function macroForFood(entry: FoodEntry): Macro {

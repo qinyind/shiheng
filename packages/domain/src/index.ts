@@ -23,7 +23,7 @@ export { DEFAULT_PROFILE, EARLY_REST_MEALS, FOODS, effectiveMealIdFor, isValidMe
 export type { MealID } from "./constants.ts";
 export { formatMealGuide, getRecommendation, guideForMeal, mealGuideToggleLabel, mealRole, mealsForPlan, trainingMeals } from "./plans.ts";
 export type { MealGuideCopy } from "./plans.ts";
-export { calculate, freezeDayTarget, macroForFood, per100FromPortion, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
+export { calculate, fillKcal, freezeDayTarget, macroForFood, per100FromPortion, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor, TIMING_ORDER, TIMING_TITLES } from "./calcs.ts";
 export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./matching.ts";
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";

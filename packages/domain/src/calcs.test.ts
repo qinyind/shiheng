@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculate, freezeDayTarget, macroForFood, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
+import { calculate, fillKcal, freezeDayTarget, macroForFood, per100FromPortion, planLabelFor, scaleMacro, strengthCalories, sumMacros, targetForMeal, targetsFor } from "./calcs.ts";
 import { DEFAULT_PROFILE } from "./constants.ts";
 import type { FoodEntry } from "./types.ts";
 
@@ -152,3 +152,28 @@ test("freezeDayTarget captures dayType, target, planLabel, weight, timing", () =
   assert.equal(rest.weight, 80);
   assert.equal(rest.timing, profile.timing);
 });
+
+test("fillKcal infers Atwater when kcal is 0 but macros exist", () => {
+  assert.deepEqual(fillKcal({ carbs: 30, protein: 2.6, fat: 0.3, kcal: 0 }), {
+    carbs: 30,
+    protein: 2.6,
+    fat: 0.3,
+    kcal: 30 * 4 + 2.6 * 4 + 0.3 * 9,
+  });
+  assert.deepEqual(fillKcal({ carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 }), {
+    carbs: 30,
+    protein: 2.6,
+    fat: 0.3,
+    kcal: 133,
+  });
+  assert.deepEqual(fillKcal({ carbs: 0, protein: 0, fat: 0, kcal: 0 }), { carbs: 0, protein: 0, fat: 0, kcal: 0 });
+});
+
+test("per100FromPortion infers kcal when portion kcal is 0", () => {
+  const per100 = per100FromPortion(200, { carbs: 60, protein: 5.2, fat: 0.6, kcal: 0 });
+  assert.equal(per100.carbs, 30);
+  assert.equal(per100.protein, 2.6);
+  assert.equal(per100.fat, 0.3);
+  assert.equal(per100.kcal, 30 * 4 + 2.6 * 4 + 0.3 * 9);
+});
+

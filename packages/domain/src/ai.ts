@@ -1,3 +1,4 @@
+import { fillKcal } from "./calcs.ts";
 import { round } from "./numbers.ts";
 import type { AiEstimate, AiIngredient } from "./types.ts";
 
@@ -51,7 +52,7 @@ export function applyIngredientEdit(ingredient: AiIngredient, key: AiIngredientK
   const numericValue = Math.max(0, Number(value) || 0);
   if (key === "grams") {
     const ratio = ingredient.grams > 0 ? numericValue / ingredient.grams : 1;
-    return {
+    const scaled = {
       ...ingredient,
       grams: numericValue,
       carbs: round(ingredient.carbs * ratio, 2),
@@ -59,10 +60,11 @@ export function applyIngredientEdit(ingredient: AiIngredient, key: AiIngredientK
       fat: round(ingredient.fat * ratio, 2),
       kcal: round(ingredient.kcal * ratio, 1),
     };
+    return { ...scaled, kcal: fillKcal(scaled).kcal };
   }
   const updated = { ...ingredient, [key]: numericValue };
   if (key === "carbs" || key === "protein" || key === "fat") {
     updated.kcal = round(updated.carbs * 4 + updated.protein * 4 + updated.fat * 9, 1);
   }
-  return updated;
+  return { ...updated, kcal: fillKcal(updated).kcal };
 }

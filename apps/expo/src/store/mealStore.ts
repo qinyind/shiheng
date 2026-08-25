@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   DEFAULT_PROFILE,
   DEFAULT_REMINDER_PREFS,
+  fillKcal,
   FOODS,
   mealsForPlan,
   calculate,
@@ -835,7 +836,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
     addCustomFood: (name, category, per100) =>
       commit((state) => ({
-        customFoods: [...state.customFoods, { id: `custom-${uuid()}`, name, category, per100 }],
+        customFoods: [...state.customFoods, { id: `custom-${uuid()}`, name, category, per100: fillKcal(per100) }],
       })),
 
     // 同 id 覆盖目录项。不改 entries（历史快照）。同名其他自定义写 tombstone。
@@ -845,17 +846,18 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         if (!current) return {};
         const nextName = name.trim();
         if (!nextName) return {};
+        const nextPer100 = fillKcal(per100);
         const sameMacro =
-          per100.carbs === current.per100.carbs &&
-          per100.protein === current.per100.protein &&
-          per100.fat === current.per100.fat &&
-          per100.kcal === current.per100.kcal;
+          nextPer100.carbs === current.per100.carbs &&
+          nextPer100.protein === current.per100.protein &&
+          nextPer100.fat === current.per100.fat &&
+          nextPer100.kcal === current.per100.kcal;
         if (nextName === current.name && sameMacro) return {};
         const nextKey = foodNameKey(nextName);
         const replaced = state.customFoods.filter((food) => food.id !== id && foodNameKey(food.name) === nextKey);
         const customFoods = state.customFoods
           .filter((food) => food.id === id || foodNameKey(food.name) !== nextKey)
-          .map((food) => (food.id === id ? { ...current, name: nextName, per100: { ...per100 } } : food));
+          .map((food) => (food.id === id ? { ...current, name: nextName, per100: { ...nextPer100 } } : food));
         const oldKey = foodNameKey(current.name);
         let favorites = state.favorites;
         let defaultPortions = state.defaultPortions;
@@ -1142,7 +1144,10 @@ export function weekSummaryFor(state: WeekSummaryState, asOf = todayString()): W
 // customFoods 优先，内置 FOODS 按 foodNameKey 去重（与 Web/MealStore.foods 一致）。
 export function availableFoods(state: MealStoreState) {
   const customNames = new Set(state.customFoods.map((food) => foodNameKey(food.name)));
-  const custom = state.customFoods.map((food) => ({ id: food.id, name: food.name, category: food.category, ...food.per100 }));
+  const custom = state.customFoods.map((food) => {
+    const per100 = fillKcal(food.per100);
+    return { id: food.id, name: food.name, category: food.category, ...per100 };
+  });
   const builtin = FOODS.filter((food) => !customNames.has(foodNameKey(food.name)));
   return [...custom, ...builtin];
 }

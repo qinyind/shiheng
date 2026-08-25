@@ -42,6 +42,13 @@ test("grams edit with zero base grams keeps ratio 1", () => {
   assert.equal(next.kcal, 0);
 });
 
+test("grams edit with zero kcal infers from macros", () => {
+  const next = applyIngredientEdit({ name: "鸡胸", grams: 100, carbs: 0, protein: 25, fat: 4, kcal: 0 }, "grams", 150);
+  assert.equal(next.protein, 37.5);
+  assert.equal(next.fat, 6);
+  assert.equal(next.kcal, 37.5 * 4 + 6 * 9);
+});
+
 test("kcal edit updates kcal without recalculating macros", () => {
   const next = applyIngredientEdit(ingredient, "kcal", 300);
   assert.equal(next.kcal, 300);
