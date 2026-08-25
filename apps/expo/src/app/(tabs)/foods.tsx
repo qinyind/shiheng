@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setStatusBarStyle } from "expo-status-bar";
-import { effectiveMealIdFor, gramsForFood, isFavorite, round, todayString, type Food, type Macro } from "@diet/domain";
+import { effectiveMealIdFor, gramsForFood, isFavorite, round, todayString, type Food, type Macro, type SavedCustomFood } from "@diet/domain";
 import { formatDate } from "../../components/DayToolbar";
 import { RecordToMealModal } from "../../components/RecordToMealModal";
 import { favoriteFoods, mealsFor, useMealStore } from "../../store/mealStore";
@@ -16,6 +16,19 @@ type Draft = { name: string; carbs: string; protein: string; fat: string; kcal: 
 // F0-07：跨平台删除确认（RNW 的 Alert.alert 是空实现，Web 上会静默 no-op → 改用自定义 Modal）。
 type ConfirmTarget = { id: string; name: string };
 
+const EMPTY_DRAFT: Draft = { name: "", carbs: "0", protein: "0", fat: "0", kcal: "" };
+const FIELD_LABELS = { carbs: "碳水", protein: "蛋白质", fat: "脂肪", kcal: "热量" } as const;
+
+function draftFromFood(food: SavedCustomFood): Draft {
+  return {
+    name: food.name,
+    carbs: String(food.per100.carbs),
+    protein: String(food.per100.protein),
+    fat: String(food.per100.fat),
+    kcal: String(food.per100.kcal),
+  };
+}
+
 export default function FoodsScreen() {
   const colors = useColors();
   const styles = useThemedStyles(foodsStyles);
@@ -27,7 +40,8 @@ export default function FoodsScreen() {
   const isToday = store.selectedDate === todayString();
 
   const [formOpen, setFormOpen] = useState(false);
-  const [draft, setDraft] = useState<Draft>({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
   const [recordFood, setRecordFood] = useState<Food | null>(null);
   const insets = useSafeAreaInsets();
@@ -38,6 +52,28 @@ export default function FoodsScreen() {
       setStatusBarStyle("dark");
     }, []),
   );
+
+  function closeForm() {
+    setFormOpen(false);
+    setEditingId(null);
+    setDraft({ ...EMPTY_DRAFT });
+  }
+
+  function openAdd() {
+    if (formOpen) {
+      closeForm();
+      return;
+    }
+    setEditingId(null);
+    setDraft({ ...EMPTY_DRAFT });
+    setFormOpen(true);
+  }
+
+  function openEdit(food: SavedCustomFood) {
+    setEditingId(food.id);
+    setDraft(draftFromFood(food));
+    setFormOpen(true);
+  }
 
   function submit() {
     const carbs = Number(draft.carbs) || 0;
@@ -50,9 +86,9 @@ export default function FoodsScreen() {
       kcal: Number(draft.kcal) || carbs * 4 + protein * 4 + fat * 9,
     };
     if (!draft.name.trim()) return;
-    store.addCustomFood(draft.name.trim(), "我的食材", per100);
-    setDraft({ name: "", carbs: "0", protein: "0", fat: "0", kcal: "" });
-    setFormOpen(false);
+    if (editingId) store.updateCustomFood(editingId, draft.name.trim(), per100);
+    else store.addCustomFood(draft.name.trim(), "我的食材", per100);
+    closeForm();
   }
 
   return (
@@ -94,11 +130,11 @@ export default function FoodsScreen() {
           <Text style={styles.eyebrow}>我的食材</Text>
           <Text style={styles.title}>已保存 {customFoods.length} 种</Text>
         </View>
-        <Pressable style={styles.addBtn} onPress={() => setFormOpen((value) => !value)}>
+        <Pressable style={styles.addBtn} onPress={openAdd}>
           <Text style={styles.addBtnText}>{formOpen ? "收起" : "＋ 新增"}</Text>
         </Pressable>
       </View>
-      <Text style={styles.hint}>删除后不会影响已经记录的历史餐次。</Text>
+      <Text style={styles.hint}>修改或删除都不会改写已经记下的餐次。</Text>
 
       {formOpen && (
         <View style={styles.form}>
@@ -108,23 +144,23 @@ export default function FoodsScreen() {
             placeholderTextColor={colors.muted}
             value={draft.name}
             onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
+            accessibilityLabel="食物名称"
           />
           {(["carbs", "protein", "fat", "kcal"] as const).map((key) => (
             <View style={styles.fieldRow} key={key}>
-              <Text style={styles.fieldLabel}>
-                {key === "carbs" ? "碳水" : key === "protein" ? "蛋白质" : key === "fat" ? "脂肪" : "热量"}/100g
-              </Text>
+              <Text style={styles.fieldLabel}>{FIELD_LABELS[key]}/100g</Text>
               <TextInput
                 style={styles.inputSmall}
                 keyboardType="decimal-pad"
                 value={draft[key]}
                 onChangeText={(value) => setDraft((current) => ({ ...current, [key]: value }))}
+                accessibilityLabel={`${FIELD_LABELS[key]}/100g`}
               />
               <Text style={styles.unit}>{key === "kcal" ? "kcal" : "g"}</Text>
             </View>
           ))}
           <Pressable style={styles.submitBtn} onPress={submit} disabled={!draft.name.trim()}>
-            <Text style={styles.submitBtnText}>保存食材</Text>
+            <Text style={styles.submitBtnText}>{editingId ? "保存修改" : "保存食材"}</Text>
           </Pressable>
         </View>
       )}
@@ -144,12 +180,12 @@ export default function FoodsScreen() {
             const favorited = isFavorite(food.name, store.favorites);
             return (
               <View style={styles.row} key={food.id}>
-                <View style={styles.rowText}>
+                <Pressable style={styles.rowText} onPress={() => openEdit(food)} accessibilityLabel={`编辑${food.name}`}>
                   <Text style={styles.rowName}>{food.name}</Text>
                   <Text style={styles.rowMacros}>
                     每100g · 碳水 {round(food.per100.carbs, 1)}g · 蛋白质 {round(food.per100.protein, 1)}g · 脂肪 {round(food.per100.fat, 1)}g · {round(food.per100.kcal)} kcal
                   </Text>
-                </View>
+                </Pressable>
                 <Pressable
                   onPress={() => store.toggleFavorite(food.name)}
                   accessibilityLabel={favorited ? `取消收藏${food.name}` : `收藏${food.name}`}

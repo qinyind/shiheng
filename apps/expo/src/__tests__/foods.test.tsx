@@ -98,4 +98,29 @@ describe("FoodsScreen F1-03", () => {
     await renderFoods();
     expect(screen.getByText("还没有自定义食材")).toBeTruthy();
   });
+
+  test("点行打开编辑，保存覆盖同 id，收起不写", async () => {
+    useMealStore.setState({
+      customFoods: [{ id: "c1", name: "燕麦碗", category: "我的食材", per100: { carbs: 60, protein: 13, fat: 7, kcal: 379 } }],
+    });
+    await renderFoods();
+    await fireEvent.press(screen.getByLabelText("编辑燕麦碗"));
+    expect(screen.getByText("保存修改")).toBeTruthy();
+    expect(screen.getByDisplayValue("燕麦碗")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("蛋白质/100g"), "15");
+    await fireEvent.press(screen.getByText("收起"));
+    expect(useMealStore.getState().customFoods[0].per100.protein).toBe(13);
+
+    await fireEvent.press(screen.getByLabelText("编辑燕麦碗"));
+    await fireEvent.changeText(screen.getByLabelText("蛋白质/100g"), "15");
+    await fireEvent.press(screen.getByText("保存修改"));
+    expect(useMealStore.getState().customFoods[0]).toEqual({
+      id: "c1",
+      name: "燕麦碗",
+      category: "我的食材",
+      per100: { carbs: 60, protein: 15, fat: 7, kcal: 379 },
+    });
+    expect(screen.queryByText("保存修改")).toBeNull();
+  });
 });
+

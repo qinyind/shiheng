@@ -2196,5 +2196,88 @@ describe("F3-05 entry original", () => {
   });
 });
 
+describe("自定义食材编辑", () => {
+  const today = "2026-08-16";
+  const OAT = { carbs: 60, protein: 13, fat: 7, kcal: 379 };
+  const OAT_FIXED = { carbs: 60, protein: 15, fat: 7, kcal: 387 };
+
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue(null);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  function seedOat() {
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      persistState: "saved",
+      customFoods: [{ id: "c1", name: "燕麦碗", category: "我的食材", per100: OAT }],
+      entries: [{ id: "e1", dateKey: today, mealID: "lunch", foodName: "燕麦碗", grams: 100, per100: OAT }],
+    });
+  }
+
+  test("改 per100 同 id，历史条目快照不动", () => {
+    seedOat();
+    useMealStore.getState().updateCustomFood("c1", "燕麦碗", OAT_FIXED);
+    const food = useMealStore.getState().customFoods[0];
+    expect(food.id).toBe("c1");
+    expect(food.per100).toEqual(OAT_FIXED);
+    expect(useMealStore.getState().entries[0].per100).toEqual(OAT);
+    expect(useMealStore.getState().deletedFoodIDs).toEqual([]);
+  });
+
+  test("改名同 id，收藏和默认份量跟到新 key", () => {
+    seedOat();
+    useMealStore.setState({ favorites: { 燕麦碗: true }, defaultPortions: { 燕麦碗: 180 } });
+    useMealStore.getState().updateCustomFood("c1", "隔夜燕麦", OAT);
+    const state = useMealStore.getState();
+    expect(state.customFoods).toHaveLength(1);
+    expect(state.customFoods[0].id).toBe("c1");
+    expect(state.customFoods[0].name).toBe("隔夜燕麦");
+    expect(state.favorites["隔夜燕麦"]).toBe(true);
+    expect(state.favorites["燕麦碗"]).toBe(false);
+    expect(state.defaultPortions["隔夜燕麦"]).toBe(180);
+    expect(state.entries[0].foodName).toBe("燕麦碗");
+  });
+
+  test("改成已有同名自定义则覆盖对方并写 tombstone", () => {
+    seedOat();
+    useMealStore.setState({
+      customFoods: [
+        { id: "c1", name: "燕麦碗", category: "我的食材", per100: OAT },
+        { id: "c2", name: "隔夜燕麦", category: "我的食材", per100: { carbs: 50, protein: 10, fat: 5, kcal: 300 } },
+      ],
+    });
+    useMealStore.getState().updateCustomFood("c1", "隔夜燕麦", OAT_FIXED);
+    const state = useMealStore.getState();
+    expect(state.customFoods).toHaveLength(1);
+    expect(state.customFoods[0].id).toBe("c1");
+    expect(state.customFoods[0].name).toBe("隔夜燕麦");
+    expect(state.customFoods[0].per100).toEqual(OAT_FIXED);
+    expect(state.deletedFoodIDs).toEqual(["c2"]);
+  });
+
+  test("找不到 / 空名 / 同值 no-op，persist 保持 saved", () => {
+    seedOat();
+    useMealStore.getState().updateCustomFood("missing", "燕麦碗", OAT_FIXED);
+    useMealStore.getState().updateCustomFood("c1", "   ", OAT_FIXED);
+    useMealStore.getState().updateCustomFood("c1", "燕麦碗", OAT);
+    expect(useMealStore.getState().customFoods[0]).toEqual({
+      id: "c1",
+      name: "燕麦碗",
+      category: "我的食材",
+      per100: OAT,
+    });
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+});
+
 
 

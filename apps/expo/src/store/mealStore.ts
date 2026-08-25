@@ -280,6 +280,7 @@ export type MealStoreState = PersistedState & {
   removeEntry: (id: string) => void;
   clearDay: () => void;
   addCustomFood: (name: string, category: string, per100: Macro) => void;
+  updateCustomFood: (id: string, name: string, per100: Macro) => void;
   removeCustomFood: (id: string) => void;
   addEstimate: (estimate: AiEstimate, mealID: string, saveFlags: boolean[], original?: AiEstimate | null) => void;
   pair: (serverURL: string, pairingCode: string) => Promise<ServerErrorCode | null>;
@@ -836,6 +837,43 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       commit((state) => ({
         customFoods: [...state.customFoods, { id: `custom-${uuid()}`, name, category, per100 }],
       })),
+
+    // 同 id 覆盖目录项。不改 entries（历史快照）。同名其他自定义写 tombstone。
+    updateCustomFood: (id, name, per100) =>
+      commit((state) => {
+        const current = state.customFoods.find((food) => food.id === id);
+        if (!current) return {};
+        const nextName = name.trim();
+        if (!nextName) return {};
+        const sameMacro =
+          per100.carbs === current.per100.carbs &&
+          per100.protein === current.per100.protein &&
+          per100.fat === current.per100.fat &&
+          per100.kcal === current.per100.kcal;
+        if (nextName === current.name && sameMacro) return {};
+        const nextKey = foodNameKey(nextName);
+        const replaced = state.customFoods.filter((food) => food.id !== id && foodNameKey(food.name) === nextKey);
+        const customFoods = state.customFoods
+          .filter((food) => food.id === id || foodNameKey(food.name) !== nextKey)
+          .map((food) => (food.id === id ? { ...current, name: nextName, per100: { ...per100 } } : food));
+        const oldKey = foodNameKey(current.name);
+        let favorites = state.favorites;
+        let defaultPortions = state.defaultPortions;
+        if (oldKey && nextKey && oldKey !== nextKey) {
+          if (state.favorites[oldKey] === true) {
+            favorites = { ...state.favorites, [nextKey]: true, [oldKey]: false };
+          }
+          if (state.defaultPortions[oldKey] !== undefined && state.defaultPortions[nextKey] === undefined) {
+            defaultPortions = { ...state.defaultPortions, [nextKey]: state.defaultPortions[oldKey] };
+          }
+        }
+        return {
+          customFoods,
+          ...(replaced.length > 0 ? { deletedFoodIDs: [...state.deletedFoodIDs, ...replaced.map((food) => food.id)] } : {}),
+          favorites,
+          defaultPortions,
+        };
+      }),
 
     removeCustomFood: (id) =>
       commit((state) => ({
