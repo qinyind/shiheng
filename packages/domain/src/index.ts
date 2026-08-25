@@ -27,7 +27,7 @@ export { calculate, freezeDayTarget, macroForFood, per100FromPortion, planLabelF
 export { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./matching.ts";
 export { PROFILE_BOUNDS, validateProfileNumber } from "./profile.ts";
 export type { ProfileNumberKey } from "./profile.ts";
-export { round } from "./numbers.ts";
+export { isDecimalDraft, parseDecimalInput, round } from "./numbers.ts";
 export { isoWeekDates, isoWeekStart, keyForDate, rollingWindowDates, shiftDate, todayString } from "./dates.ts";
 export { daySituationOnDate, dayTypeOnDate, suggestedDayType } from "./dayType.ts";
 export type { DaySituation, DaySituationInput } from "./dayType.ts";
@@ -136,5 +136,5 @@ export {
   weekSummaryTitle,
 } from "./weekSummary.ts";
 export type { SummarizeWeekInput, WeekAction, WeekSummary, WeekSummaryCopy, WeekSummaryEntry } from "./weekSummary.ts";
-export { applyIngredientEdit } from "./ai.ts";
-export type { AiIngredientKey } from "./ai.ts";
+export { applyIngredientEdit, asWholeEstimate, estimateFromWholeIngredient, formatAiResultModeCopy, wholeIngredientFromEstimate } from "./ai.ts";
+export type { AiIngredientKey, AiResultMode } from "./ai.ts";

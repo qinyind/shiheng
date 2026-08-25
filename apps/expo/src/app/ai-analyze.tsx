@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { aiQuotaHint, applyIngredientEdit, effectiveMealIdFor, formatAiQuotaCopy, matchingFood, round, type AiEstimate, type AiIngredient } from "@diet/domain";
+import { aiQuotaHint, applyIngredientEdit, asWholeEstimate, effectiveMealIdFor, estimateFromWholeIngredient, formatAiQuotaCopy, formatAiResultModeCopy, matchingFood, parseDecimalInput, round, wholeIngredientFromEstimate, type AiEstimate, type AiIngredient, type AiIngredientKey, type AiResultMode } from "@diet/domain";
 import { pickPhoto, type PickedImage } from "../api/image";
 import { AI_CONSENT_KEY, jsonStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
@@ -11,13 +11,16 @@ import { font, radius, spacing } from "../theme/tokens";
 import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 const INGREDIENT_KEYS = ["carbs", "protein", "fat", "kcal"] as const;
+type NumericKey = "grams" | (typeof INGREDIENT_KEYS)[number];
+type ConsentStatus = "loading" | "needed" | "dismissed" | "granted";
 
 function cloneEstimate(estimate: AiEstimate): AiEstimate {
   return { ...estimate, ingredients: estimate.ingredients.map((ingredient) => ({ ...ingredient })) };
 }
 
-// F0-08 AI 知情同意：模块级缓存防首帧闪烁（未读键时短暂闪现同意弹窗）。
-let aiConsentCache: boolean | null = null;
+function numericDraftKey(index: number, key: NumericKey): string {
+  return `${index}:${key}`;
+}
 
 export default function AiAnalyzeScreen() {
   const colors = useColors();
@@ -44,25 +47,25 @@ export default function AiAnalyzeScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
+  const [resultMode, setResultMode] = useState<AiResultMode>("parts");
+  const [saveWhole, setSaveWhole] = useState(false);
   const [saved, setSaved] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [dailyLimit, setDailyLimit] = useState<number | null>(null);
   const [configured, setConfigured] = useState(true);
   const analyzeGen = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  // F0-08 AI 同意：挂载时读偏好；未同意时显示披露 Modal，analyze 也被门控。
-  const [consented, setConsented] = useState<boolean>(() => (aiConsentCache ?? false));
-  const [consentOpen, setConsentOpen] = useState(() => aiConsentCache !== true);
+  const [consentStatus, setConsentStatus] = useState<ConsentStatus>("loading");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const consented = consentStatus === "granted";
+  const consentOpen = consentStatus === "needed";
 
   useEffect(() => {
     let active = true;
     (async () => {
       const stored = await jsonStore.read(AI_CONSENT_KEY);
-      const value = stored === "1";
-      aiConsentCache = value;
       if (!active) return;
-      setConsented(value);
-      setConsentOpen(!value);
+      setConsentStatus(stored === "1" ? "granted" : "needed");
     })();
     return () => {
       active = false;
@@ -90,9 +93,7 @@ export default function AiAnalyzeScreen() {
   }
 
   function acceptConsent() {
-    aiConsentCache = true;
-    setConsented(true);
-    setConsentOpen(false);
+    setConsentStatus("granted");
     jsonStore.write(AI_CONSENT_KEY, "1");
   }
 
@@ -133,10 +134,78 @@ export default function AiAnalyzeScreen() {
     setSaved(false);
   }
 
+  function numericFieldValue(index: number, key: NumericKey, numeric: number): string {
+    const draft = drafts[numericDraftKey(index, key)];
+    if (draft != null) return draft;
+    return String(round(numeric, 1));
+  }
+
+  function changeNumericField(index: number, key: NumericKey, text: string) {
+    const normalized = text.replace(",", ".");
+    setDrafts((current) => ({ ...current, [numericDraftKey(index, key)]: normalized }));
+    const parsed = parseDecimalInput(normalized);
+    if (parsed == null) return;
+    updateIngredient(index, key, parsed);
+  }
+
+  function blurNumericField(index: number, key: NumericKey) {
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[numericDraftKey(index, key)];
+      return next;
+    });
+  }
+
+  function wholeDraftKey(key: NumericKey): string {
+    return `whole:${key}`;
+  }
+
+  function wholeFieldValue(key: NumericKey, numeric: number): string {
+    const draft = drafts[wholeDraftKey(key)];
+    if (draft != null) return draft;
+    return String(round(numeric, 1));
+  }
+
+  function updateWhole(key: AiIngredientKey, value: string | number) {
+    setEstimate((current) => {
+      if (!current) return current;
+      return estimateFromWholeIngredient(current, applyIngredientEdit(wholeIngredientFromEstimate(current), key, value));
+    });
+    setSaved(false);
+  }
+
+  function changeWholeField(key: NumericKey, text: string) {
+    const normalized = text.replace(",", ".");
+    setDrafts((current) => ({ ...current, [wholeDraftKey(key)]: normalized }));
+    const parsed = parseDecimalInput(normalized);
+    if (parsed == null) return;
+    updateWhole(key, parsed);
+  }
+
+  function blurWholeField(key: NumericKey) {
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[wholeDraftKey(key)];
+      return next;
+    });
+  }
+
+  function switchResultMode(mode: AiResultMode) {
+    setResultMode(mode);
+    setDrafts({});
+  }
+
   async function analyze() {
-    if (!consented) {
-      // F0-08 双保险：即便同意 Modal 未弹出，也阻止任何 AI 请求。
-      setConsentOpen(true);
+    if (consentStatus === "loading") {
+      const stored = await jsonStore.read(AI_CONSENT_KEY);
+      if (stored === "1") {
+        setConsentStatus("granted");
+      } else {
+        setConsentStatus("needed");
+        return;
+      }
+    } else if (!consented) {
+      setConsentStatus("needed");
       return;
     }
     if (!description.trim() && !image) {
@@ -156,6 +225,7 @@ export default function AiAnalyzeScreen() {
     setSaved(false);
     setEstimate(null);
     setOriginal(null);
+    setDrafts({});
     try {
       const result = await ServerAPI.analyze(serverURL, description.trim(), image?.dataURL, controller.signal);
       if (gen !== analyzeGen.current) return;
@@ -163,12 +233,15 @@ export default function AiAnalyzeScreen() {
       setOriginal(cloneEstimate(result.estimate));
       if (result.remaining != null) setRemaining(result.remaining);
       setSaveFlags(result.estimate.ingredients.map((ingredient) => !matchingFood(ingredient.name, foods)));
+      setResultMode("parts");
+      setSaveWhole(!matchingFood(result.estimate.name, foods));
     } catch (reason) {
       if (gen !== analyzeGen.current) return;
       if (reason instanceof ServerAPI.ServerAPIError && reason.code === "aborted") {
         setError("");
         setEstimate(null);
         setOriginal(null);
+        setDrafts({});
         return;
       }
       setError(reason instanceof Error ? reason.message : "暂时无法完成识别，请稍后重试。");
@@ -179,17 +252,33 @@ export default function AiAnalyzeScreen() {
 
   function addToMeal() {
     if (!estimate) return;
-    addEstimate(estimate, selectedMealId, saveFlags, original);
+    if (resultMode === "whole") {
+      addEstimate(asWholeEstimate(estimate), selectedMealId, [saveWhole], original ? asWholeEstimate(original) : original);
+    } else {
+      addEstimate(estimate, selectedMealId, saveFlags, original);
+    }
     setSaved(true);
     router.back();
   }
 
   const confidenceLabel = estimate?.confidence === "high" ? "较高" : estimate?.confidence === "medium" ? "中等" : "较低";
+  const modeCopy = formatAiResultModeCopy();
   const saveCount =
     estimate?.ingredients.filter((ingredient, index) => saveFlags[index] && ingredient.grams > 0 && ingredient.name.trim()).length || 0;
+  const wholeMatched = estimate ? matchingFood(estimate.name, foods) : undefined;
+  const saveBtnLabel = saved
+    ? "已加入记录"
+    : resultMode === "whole"
+      ? saveWhole
+        ? modeCopy.addWholeAndSave
+        : modeCopy.addWhole
+      : saveCount
+        ? `保存 ${saveCount} 种食材并加入记录`
+        : "加入记录";
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <View style={styles.screen}>
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.copy}>
         <Text style={styles.eyebrow}>04 · AI 智能识餐</Text>
         <Text style={styles.title}>说出来，或拍下来</Text>
@@ -272,13 +361,77 @@ export default function AiAnalyzeScreen() {
         <View style={styles.result}>
           <View style={styles.resultHead}>
             <Text style={styles.resultName}>
-              {estimate.name} · {estimate.ingredients.length} 种基础食材
+              {resultMode === "whole" ? estimate.name : `${estimate.name} · ${estimate.ingredients.length} 种基础食材`}
             </Text>
             <Text style={styles.resultConfidence}>置信度{confidenceLabel}</Text>
             <Text style={styles.resultNote}>{estimate.note}</Text>
           </View>
-          <Text style={styles.editTip}>可直接修改下方结果：调整重量会按比例换算营养；修改碳水、蛋白质或脂肪会自动重算热量。</Text>
-          {estimate.ingredients.map((ingredient, index) => {
+          <View style={styles.modeRow}>
+            {(["parts", "whole"] as const).map((mode) => {
+              const selected = resultMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  style={[styles.modeBtn, selected && styles.modeBtnOn]}
+                  onPress={() => switchResultMode(mode)}
+                  accessibilityRole="button"
+                  accessibilityLabel={mode === "parts" ? modeCopy.partsA11y : modeCopy.wholeA11y}
+                  accessibilityState={{ selected }}
+                >
+                  <Text style={[styles.modeText, selected && styles.modeTextOn]}>{mode === "parts" ? modeCopy.parts : modeCopy.whole}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.editTip}>{resultMode === "whole" ? modeCopy.wholeTip : modeCopy.partsTip}</Text>
+          {resultMode === "whole" ? (
+            <View style={styles.ingredientCard}>
+              <Pressable style={styles.saveToggle} onPress={() => setSaveWhole((value) => !value)}>
+                <View style={[styles.checkbox, saveWhole && styles.checkboxOn]}>
+                  {saveWhole ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                </View>
+                <Text style={styles.saveToggleText}>
+                  {wholeMatched ? `已匹配：${wholeMatched.name}；勾选可保存更正` : "未收录，保存到食材库"}
+                </Text>
+              </Pressable>
+              <View style={styles.fields}>
+                <TextInput
+                  style={styles.input}
+                  value={estimate.name}
+                  onChangeText={(value) => updateWhole("name", value)}
+                  accessibilityLabel="整项名称"
+                />
+                <View style={styles.fieldRow}>
+                  <Text style={styles.fieldLabel}>重量</Text>
+                  <TextInput
+                    style={styles.inputSmall}
+                    keyboardType="decimal-pad"
+                    value={wholeFieldValue("grams", estimate.grams)}
+                    onChangeText={(value) => changeWholeField("grams", value)}
+                    onBlur={() => blurWholeField("grams")}
+                    accessibilityLabel="整项重量"
+                  />
+                  <Text style={styles.unit}>g</Text>
+                </View>
+                {INGREDIENT_KEYS.map((key) => (
+                  <View style={styles.fieldRow} key={key}>
+                    <Text style={styles.fieldLabel}>
+                      {key === "carbs" ? "碳水" : key === "protein" ? "蛋白质" : key === "fat" ? "脂肪" : "热量"}
+                    </Text>
+                    <TextInput
+                      style={styles.inputSmall}
+                      keyboardType="decimal-pad"
+                      value={wholeFieldValue(key, estimate[key])}
+                      onChangeText={(value) => changeWholeField(key, value)}
+                      onBlur={() => blurWholeField(key)}
+                      accessibilityLabel={key === "carbs" ? "整项碳水" : key === "protein" ? "整项蛋白质" : key === "fat" ? "整项脂肪" : "整项热量"}
+                    />
+                    <Text style={styles.unit}>{key === "kcal" ? "kcal" : "g"}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : estimate.ingredients.map((ingredient, index) => {
             const matched = matchingFood(ingredient.name, foods);
             return (
               <View style={styles.ingredientCard} key={index}>
@@ -305,8 +458,10 @@ export default function AiAnalyzeScreen() {
                     <TextInput
                       style={styles.inputSmall}
                       keyboardType="decimal-pad"
-                      value={String(round(ingredient.grams, 1))}
-                      onChangeText={(value) => updateIngredient(index, "grams", Number(value))}
+                      value={numericFieldValue(index, "grams", ingredient.grams)}
+                      onChangeText={(value) => changeNumericField(index, "grams", value)}
+                      onBlur={() => blurNumericField(index, "grams")}
+                      accessibilityLabel="重量"
                     />
                     <Text style={styles.unit}>g</Text>
                   </View>
@@ -318,8 +473,10 @@ export default function AiAnalyzeScreen() {
                       <TextInput
                         style={styles.inputSmall}
                         keyboardType="decimal-pad"
-                        value={String(round(ingredient[key], 1))}
-                        onChangeText={(value) => updateIngredient(index, key, Number(value))}
+                        value={numericFieldValue(index, key, ingredient[key])}
+                        onChangeText={(value) => changeNumericField(index, key, value)}
+                        onBlur={() => blurNumericField(index, key)}
+                        accessibilityLabel={key === "carbs" ? "碳水" : key === "protein" ? "蛋白质" : key === "fat" ? "脂肪" : "热量"}
                       />
                       <Text style={styles.unit}>{key === "kcal" ? "kcal" : "g"}</Text>
                     </View>
@@ -329,50 +486,53 @@ export default function AiAnalyzeScreen() {
             );
           })}
           <View style={styles.total}>
-            <Text style={styles.totalLabel}>按 {estimate.ingredients.length} 种食材之和计算</Text>
+            <Text style={styles.totalLabel}>
+              {resultMode === "whole" ? "整项合计" : `按 ${estimate.ingredients.length} 种食材之和计算`}
+            </Text>
             <Text style={styles.totalValue}>
               {round(estimate.grams, 1)}g · 碳水 {round(estimate.carbs, 1)}g · 蛋白质 {round(estimate.protein, 1)}g · 脂肪 {round(estimate.fat, 1)}g · {round(estimate.kcal)} kcal
             </Text>
           </View>
           <Pressable style={styles.saveBtn} onPress={addToMeal} disabled={saved}>
-            <Text style={styles.saveBtnText}>
-              {saved ? "已加入记录" : saveCount ? `保存 ${saveCount} 种食材并加入记录` : "加入记录"}
-            </Text>
+            <Text style={styles.saveBtnText}>{saveBtnLabel}</Text>
           </Pressable>
           <Text style={styles.saveHint}>保存时按每 100g 换算；同名食材将以你的更正值为准。0 克或未命名食材不会加入记录。</Text>
         </View>
       )}
 
-      {/* F0-08 AI 知情确认：使用前须同意用途与保留，未同意不发任何 AI 请求。 */}
-      <Modal visible={consentOpen} transparent animationType="fade" onRequestClose={() => setConsentOpen(false)}>
-        <View style={styles.backdrop}>
-          <View style={styles.consentCard}>
-            <Text style={styles.consentTitle}>使用 AI 识餐前，请确认</Text>
-            <ScrollView style={styles.consentScroll}>
-              <Text style={styles.consentBody}>
-                你提交的文字/照片仅用于本次识别，识别完成后即被丢弃；服务器只保存去标识化的营养估算结果用于去重缓存，可随时在「数据与隐私」中清除。
-                {"\n\n"}
-                是否同意使用 AI 识餐？
-              </Text>
-            </ScrollView>
-            <View style={styles.consentActions}>
-              <Pressable style={[styles.consentBtn, styles.consentLater]} onPress={() => setConsentOpen(false)} accessibilityRole="button">
-                <Text style={styles.consentLaterText}>暂不</Text>
-              </Pressable>
-              <Pressable style={[styles.consentBtn, styles.consentOk]} onPress={acceptConsent} accessibilityRole="button" accessibilityLabel="同意并继续">
-                <Text style={styles.consentOkText}>同意并继续</Text>
-              </Pressable>
+    </ScrollView>
+      {consentOpen ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setConsentStatus("dismissed")}>
+          <View style={styles.backdrop}>
+            <View style={styles.consentCard}>
+              <Text style={styles.consentTitle}>使用 AI 识餐前，请确认</Text>
+              <ScrollView style={styles.consentScroll}>
+                <Text style={styles.consentBody}>
+                  你提交的文字/照片仅用于本次识别，识别完成后即被丢弃；服务器只保存去标识化的营养估算结果用于去重缓存，可随时在「数据与隐私」中清除。
+                  {"\n\n"}
+                  是否同意使用 AI 识餐？
+                </Text>
+              </ScrollView>
+              <View style={styles.consentActions}>
+                <Pressable style={[styles.consentBtn, styles.consentLater]} onPress={() => setConsentStatus("dismissed")} accessibilityRole="button">
+                  <Text style={styles.consentLaterText}>暂不</Text>
+                </Pressable>
+                <Pressable style={[styles.consentBtn, styles.consentOk]} onPress={acceptConsent} accessibilityRole="button" accessibilityLabel="同意并继续">
+                  <Text style={styles.consentOkText}>同意并继续</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
-        </View>
-      </Modal>
-    </ScrollView>
+        </Modal>
+      ) : null}
+    </View>
   );
 }
 
 function aiAnalyzeStyles(colors: Colors) {
   return {
   screen: { flex: 1, backgroundColor: colors.paper },
+  scroll: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
   copy: { gap: 6 },
   eyebrow: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.green, textTransform: "uppercase" },
@@ -399,6 +559,11 @@ function aiAnalyzeStyles(colors: Colors) {
   error: { color: colors.red, fontSize: 13, lineHeight: 19 },
   result: { gap: spacing.md },
   resultHead: { gap: 4 },
+  modeRow: { flexDirection: "row", backgroundColor: colors.toggle, borderRadius: radius.pill, padding: 3, gap: 2 },
+  modeBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 8, borderRadius: radius.pill },
+  modeBtnOn: { backgroundColor: colors.green },
+  modeText: { fontSize: 13, fontWeight: "700", color: colors.muted },
+  modeTextOn: { color: colors.white },
   resultName: { fontSize: 15, fontWeight: "800", color: colors.ink },
   resultConfidence: { fontSize: 12, color: colors.muted },
   resultNote: { fontSize: 13, lineHeight: 19, color: colors.ink },

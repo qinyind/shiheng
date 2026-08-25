@@ -168,6 +168,45 @@ describe("AI 知情同意", () => {
     await flush();
     expect(screen.getByText("今日剩余 7 / 8 次")).toBeTruthy();
   });
+
+  test("storage 未返回前不弹同意窗，拍照仍可点", async () => {
+    let resolveRead: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      resolveRead = resolve;
+    });
+    mockJsonStore.read.mockReturnValue(pending);
+    await renderAi();
+    expect(screen.queryByText("使用 AI 识餐前，请确认")).toBeNull();
+    expect(screen.getByText("拍照")).toBeTruthy();
+    await fireEvent.press(screen.getByText("拍照"));
+    await act(async () => {
+      resolveRead("1");
+    });
+    expect(screen.queryByText("使用 AI 识餐前，请确认")).toBeNull();
+  });
+
+  test("未同意：storage 返回前不弹，返回后才弹", async () => {
+    let resolveRead: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      resolveRead = resolve;
+    });
+    mockJsonStore.read.mockReturnValue(pending);
+    await renderAi();
+    expect(screen.queryByText("使用 AI 识餐前，请确认")).toBeNull();
+    await act(async () => {
+      resolveRead(null);
+    });
+    expect(screen.getByText("使用 AI 识餐前，请确认")).toBeTruthy();
+  });
+
+  test("点暂不关闭同意窗后按钮可点", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.press(screen.getByText("暂不"));
+    expect(screen.queryByText("使用 AI 识餐前，请确认")).toBeNull();
+    await fireEvent.press(screen.getByText("拍照"));
+    expect(screen.getByText(/开始 AI 计算/)).toBeTruthy();
+  });
 });
 
 describe("F1-06 取消分析不保留旧结果", () => {
@@ -248,6 +287,29 @@ describe("F3-05 original snapshot", () => {
     expect(entry.original?.foodName).toBe("熟米饭");
   });
 
+  test("trailing decimal point stays in the grams field and does not zero macros", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    await fireEvent.changeText(screen.getByLabelText("重量"), "100.");
+    expect(screen.getByDisplayValue("100.")).toBeTruthy();
+    expect(screen.getByDisplayValue("30")).toBeTruthy();
+  });
+
+  test("completing 100.5 writes 100.5 grams", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    await fireEvent.changeText(screen.getByLabelText("重量"), "100.5");
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    expect(useMealStore.getState().entries[0].grams).toBe(100.5);
+  });
+
   test("renaming an ingredient does not mutate original.foodName", async () => {
     await renderAi();
     await flush();
@@ -260,5 +322,68 @@ describe("F3-05 original snapshot", () => {
     const entry = useMealStore.getState().entries[0];
     expect(entry.foodName).toBe("糙米");
     expect(entry.original?.foodName).toBe("熟米饭");
+  });
+});
+
+describe("整项加入", () => {
+  const dishEstimate = {
+    name: "鸡米饭",
+    grams: 350,
+    carbs: 60,
+    protein: 35.2,
+    fat: 8.6,
+    kcal: 466,
+    confidence: "high" as const,
+    note: "",
+    ingredients: [
+      { name: "熟米饭", grams: 200, carbs: 60, protein: 5.2, fat: 0.6, kcal: 266 },
+      { name: "鸡胸肉", grams: 150, carbs: 0, protein: 30, fat: 8, kcal: 200 },
+    ],
+  };
+
+  beforeEach(() => {
+    mockJsonStore.read.mockResolvedValue("1");
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue("token");
+    resetStore();
+    jest.clearAllMocks();
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    analyze.mockResolvedValue({ estimate: dishEstimate, remaining: 6 });
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  async function analyzeDish() {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "鸡米饭");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+  }
+
+  test("整项加入 writes one AI entry with dish totals", async () => {
+    await analyzeDish();
+    await fireEvent.press(screen.getByLabelText("作为一整项加入"));
+    await fireEvent.press(screen.getByText("保存并整项加入记录"));
+    await flush();
+    const entries = useMealStore.getState().entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.foodName).toBe("鸡米饭");
+    expect(entries[0]?.grams).toBe(350);
+    expect(entries[0]?.source).toBe("ai");
+    expect(entries[0]?.original?.foodName).toBe("鸡米饭");
+    expect(entries[0]?.original?.grams).toBe(350);
+  });
+
+  test("switching to whole keeps ingredient rows when switching back", async () => {
+    await analyzeDish();
+    expect(screen.getByDisplayValue("熟米饭")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("作为一整项加入"));
+    expect(screen.getByLabelText("整项名称")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("按食材拆开加入"));
+    expect(screen.getByDisplayValue("熟米饭")).toBeTruthy();
+    expect(screen.getByDisplayValue("鸡胸肉")).toBeTruthy();
   });
 });
