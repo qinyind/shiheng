@@ -267,11 +267,11 @@ export function buildRemediationPreview(input: {
     excessKcal,
   });
 
-  // 方案 A：一键翻篇（推荐）
+  // 方案 A：一键翻篇（默认推荐）
   const optionA: RemediationOption = {
     code: "A",
     key: "flip_page",
-    title: "一键翻篇（推荐）",
+    title: "一键翻篇",
     description:
       excessKcal > 0
         ? `本次多吃约占全周预算 ${weeklyImpactPct}%，明天直接恢复正常目标，不惩罚也不节食`

@@ -837,7 +837,7 @@ export function calculateRemediationPreview({
   const optionA = {
     code: "A",
     key: REMEDIATION_OPTIONS.A,
-    title: "一键翻篇（推荐）",
+    title: "一键翻篇",
     description: safeExcess > 0
       ? `本周预算仅浮动 ${weeklyImpactPct}%，明天照常吃就能自然消化`
       : "今日未超标，保持正常节奏即可",

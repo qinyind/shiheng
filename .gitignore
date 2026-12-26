@@ -50,6 +50,7 @@ blob-report/
 # --- Local tooling artifacts (not committed) ---
 .codegraph/
 .mcp.json
+.stitch/
 temp/
 
 # --- Native Capacitor shells (generated locally when packaging) ---
