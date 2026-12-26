@@ -9,10 +9,13 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.shiheng.app",
+      "buildNumber": "3",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
-        }
+        },
+        "NSCameraUsageDescription": "用于拍摄餐食照片进行营养估算",
+        "NSPhotoLibraryUsageDescription": "用于选择餐食照片进行营养估算"
       }
     },
     "android": {
@@ -43,11 +46,19 @@
       ],
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "cameraPermission": "用于拍摄餐食照片进行营养估算",
+          "photosPermission": "用于选择餐食照片进行营养估算"
+        }
+      ],
+      [
         "expo-notifications",
         {
           "enableBackgroundRemoteNotifications": false
         }
-      ]
+      ],
+      "./plugins/withIosSceneDelegate"
     ],
     "experiments": {
       "typedRoutes": true,
