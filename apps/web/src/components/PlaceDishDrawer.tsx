@@ -89,26 +89,37 @@ export function PlaceDishDrawer({ place, onClose, onSaved }: PlaceDishDrawerProp
     },
   });
 
-  const quickPresets = [
-    ...(place?.chainMatches ?? []).map((item) => ({
-      label: item.name,
-      grams: item.grams ?? 320,
-      kcal: item.kcal,
-      proteinG: item.proteinG,
-      carbsG: item.carbsG,
-      fatG: item.fatG,
-      oilNote: item.tip || "控油推荐",
-    })),
-    ...(place?.aiSuggestion?.recommendedDishes ?? []).slice(0, 2).map((title) => ({
-      label: title,
-      grams: 320,
-      kcal: 480,
-      proteinG: 40,
-      carbsG: 46,
-      fatG: 13,
-      oilNote: "实测控油",
-    })),
-  ].slice(0, 3);
+  const chainPresets = (place?.chainMatches ?? []).map((item) => ({
+    label: item.name,
+    grams: item.grams ?? 320,
+    kcal: item.kcal,
+    proteinG: item.proteinG,
+    carbsG: item.carbsG,
+    fatG: item.fatG,
+    oilNote: item.tip || "控油推荐",
+  }));
+  const seenPresetKeys = new Set(chainPresets.map((p) => p.label.trim().toLowerCase()));
+  const aiPresets =
+    place?.aiSuggestion?.source === "chain_db"
+      ? []
+      : (place?.aiSuggestion?.recommendedDishes ?? [])
+          .filter((title) => {
+            const key = title.trim().toLowerCase();
+            if (!key || seenPresetKeys.has(key)) return false;
+            seenPresetKeys.add(key);
+            return true;
+          })
+          .slice(0, 2)
+          .map((title) => ({
+            label: title,
+            grams: 320,
+            kcal: 480,
+            proteinG: 40,
+            carbsG: 46,
+            fatG: 13,
+            oilNote: "实测控油",
+          }));
+  const quickPresets = [...chainPresets, ...aiPresets].slice(0, 3);
 
   return (
     <Drawer.Root open={Boolean(place)} onOpenChange={(open) => !open && onClose()}>

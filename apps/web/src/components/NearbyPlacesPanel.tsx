@@ -39,6 +39,7 @@ export function NearbyPlacesPanel() {
   const {
     data: nearby,
     isLoading: nearbyLoading,
+    isFetching: nearbyFetching,
     refetch: refetchNearby,
   } = useQuery<NearbyPlacesResponse>({
     queryKey: ["nearby-places", coords?.lat, coords?.lng, radiusM, budgetCny ?? "all", selectedDate],
@@ -79,10 +80,16 @@ export function NearbyPlacesPanel() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        setCoords({
+        const nextCoords = {
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
-        });
+        };
+        const sameCoords =
+          coords !== null && coords.lat === nextCoords.lat && coords.lng === nextCoords.lng;
+        setCoords(nextCoords);
+        if (sameCoords) {
+          void refetchNearby();
+        }
       },
       () => {
         setLocating(false);
@@ -143,12 +150,14 @@ export function NearbyPlacesPanel() {
 
           <button
             type="button"
-            disabled={locating}
+            disabled={locating || nearbyFetching}
             onClick={requestCurrentLocation}
             className="rounded-full bg-[#111214] px-3 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1 shrink-0 active:scale-95 transition-transform disabled:opacity-50"
           >
             <LocateFixed className="w-3.5 h-3.5" />
-            <span>{locating ? "定位中…" : coords ? "重新定位" : "使用当前定位"}</span>
+            <span>
+              {locating ? "定位中…" : nearbyFetching ? "刷新中…" : coords ? "重新定位" : "使用当前定位"}
+            </span>
           </button>
         </div>
 

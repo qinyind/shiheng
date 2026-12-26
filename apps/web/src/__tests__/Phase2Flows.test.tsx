@@ -632,4 +632,173 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     expect(screen.getByText("正在读取今日剩余额度…")).toBeInTheDocument();
     expect(screen.queryByText(/580 kcal/)).not.toBeInTheDocument();
   });
+
+  it("refetches nearby on identical live coordinates, avoids duplicate chain_db presets, and truncates long Toast cleanly", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_nearby_fix");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+    window.location.hash = "#/assistant";
+
+    let nearbyCallCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-27",
+            dayType: "training",
+            dayStatus: "complete",
+            targets: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            consumed: { kcal: 1200, proteinG: 90, carbsG: 140, fatG: 30 },
+            remaining: { kcal: 900, proteinG: 60, carbsG: 90, fatG: 30 },
+            progress: { kcalPct: 57, proteinPct: 60, carbsPct: 61, fatPct: 50 },
+            weekBudget: {
+              startDate: "2026-12-21",
+              endDate: "2026-12-27",
+              targetKcal: 14700,
+              consumedKcal: 1200,
+              remainingKcal: 13500,
+              excessKcal: 0,
+              weeklyImpactPct: 0,
+              daysLogged: 1,
+              avgDailyKcal: 1200,
+            },
+            meals: [],
+            yesterdayLunch: null,
+            suggestion: null,
+            activeRemediation: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/places/saved")) {
+        return new Response(JSON.stringify({ places: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/places/nearby")) {
+        nearbyCallCount += 1;
+        return new Response(
+          JSON.stringify({
+            amapConfigured: true,
+            cacheHit: false,
+            coordSystem: "gcj02",
+            remainingBudget: { kcal: 900, proteinG: 60, carbsG: 90, fatG: 30 },
+            savedPlaces: [],
+            discoveredPlaces: [
+              {
+                poiId: "B0CHAIN01",
+                placeId: null,
+                name: "麦当劳（中心城餐厅）",
+                category: "快餐连锁",
+                address: "中心广场 1 号",
+                lat: 31.2304,
+                lng: 121.4737,
+                distanceM: 250,
+                avgCostCny: 36,
+                businessHours: null,
+                visited: false,
+                visitCount: 0,
+                lastVisitedAt: null,
+                fitnessScore: 85,
+                fitScore: 88,
+                oilRating: null,
+                note: null,
+                dishes: [],
+                chainMatches: [
+                  {
+                    id: "c-1",
+                    brand: "麦当劳",
+                    name: "板烧鸡腿堡（去酱）",
+                    category: "快餐连锁",
+                    grams: 220,
+                    kcal: 365,
+                    proteinG: 28,
+                    carbsG: 32,
+                    fatG: 13,
+                    tip: "去沙拉酱控油",
+                  },
+                ],
+                aiSuggestion: {
+                  summary: "命中长青连锁单品。",
+                  recommendedDishes: ["板烧鸡腿堡（去酱）", "玉米杯"],
+                  avoidTips: ["避开炸薯条"],
+                  source: "chain_db",
+                },
+              },
+            ],
+            places: [],
+            notice: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/places/B0CHAIN01/dishes")) {
+        return new Response(
+          JSON.stringify({
+            place: {
+              poiId: "B0CHAIN01",
+              placeId: "sp-1",
+              name: "麦当劳（中心城餐厅）",
+              visited: true,
+              visitCount: 1,
+              dishes: [],
+            },
+            dish: {
+              id: "d-1",
+              poiId: "B0CHAIN01",
+              name: "超长测试菜品名称潮味鲜牛肉火锅吊龙匙仁清汤涮配生菜双人份",
+              kcal: 365,
+              proteinG: 28,
+              carbsG: 32,
+              fatG: 13,
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: {
+        getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) =>
+          ok({ coords: { latitude: 31.2304, longitude: 121.4737 } }),
+      },
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    await user.click(screen.getByRole("tab", { name: "附近找店" }));
+
+    // 1. Click 使用当前定位 -> first fetch; click 重新定位 with SAME coords -> second fetch!
+    await user.click(screen.getByRole("button", { name: "使用当前定位" }));
+    await waitFor(() => expect(nearbyCallCount).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "重新定位" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "重新定位" }));
+    await waitFor(() => expect(nearbyCallCount).toBe(2));
+
+    // 2. Open PlaceDishDrawer on chain_db place -> NO duplicate preset chip from recommendedDishes
+    await user.click(screen.getByRole("button", { name: /去过了 · 记录实测菜/ }));
+    await waitFor(() => expect(screen.getByText("记录实测菜品")).toBeInTheDocument());
+    expect(screen.getAllByRole("button", { name: "板烧鸡腿堡（去酱）" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "玉米杯" })).not.toBeInTheDocument();
+
+    // 3. Submit dish -> Toast pill container has max-w-full min-w-0 overflow-hidden
+    await user.click(screen.getByRole("button", { name: "绑定至该门店白名单" }));
+    await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
+    const toastPill = screen.getByRole("status").firstElementChild;
+    expect(toastPill?.className).toContain("max-w-full");
+    expect(toastPill?.className).toContain("min-w-0");
+    expect(toastPill?.className).toContain("overflow-hidden");
+  });
 });
