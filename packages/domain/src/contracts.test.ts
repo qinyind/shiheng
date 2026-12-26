@@ -3,17 +3,32 @@ import { describe, it } from "node:test";
 import * as domain from "./index.ts";
 import {
   AssistantChatSseEventSchema,
+  AudioParseFallbackResponseSchema,
+  AudioParseResponseSchema,
   FOOD_STATES,
   FoodSearchResponseSchema,
+  GroceryItemSchema,
   MealRecordSchema,
+  NearbyPlaceSchema,
+  NearbyPlacesResponseSchema,
   normalizeOilInput,
+  PlaceDishSchema,
+  PlanCommandPreviewSchema,
+  PlanCommandResponseSchema,
   POROSITY_CLASSES,
   ProfileResponseSchema,
+  RecipePlanSchema,
   RemindersResponseSchema,
+  SavedPlaceSchema,
   TodayResponseSchema,
+  UpdateGroceryChecklistRequestSchema,
   UpdateMemoryRequestSchema,
+  UpdateScheduleDayRequestSchema,
   UserProfileSchema,
   WebhookWeightRequestSchema,
+  WeeklyInsightsResponseSchema,
+  WeeklyPlanResponseSchema,
+  WeeklyScheduleDaySchema,
 } from "./contracts.ts";
 
 describe("contracts (#12 aligned Zod schemas)", () => {
@@ -269,5 +284,350 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(typeof domain.calibrateAdaptiveTdee, "function");
     assert.equal(typeof domain.buildRemediationPreview, "function");
     assert.equal(typeof domain.verifyGb28050Label, "function");
+  });
+
+  it("validates Phase 2 contracts aligned with #45/#46/#48/#49", () => {
+    const groceryItem = GroceryItemSchema.parse({
+      id: "groc_protein_abc",
+      name: "鲜虾",
+      category: "protein",
+      categoryLabel: "肉蛋水产",
+      edibleGrams: 110,
+      ediblePct: 55,
+      purchaseGrams: 200,
+      checked: false,
+      usedInDays: ["2026-04-06"],
+    });
+    assert.equal(groceryItem.purchaseGrams, 200);
+
+    const recipePlan = RecipePlanSchema.parse({
+      id: "plan-1",
+      weekStartDate: "2026-04-06",
+      title: "本周高蛋白轻油食谱",
+      preferences: {
+        daysCount: 7,
+        budgetCny: 300,
+        cookingMode: "self_cook",
+        dislikes: ["香菜"],
+        includeStaples: true,
+      },
+      days: [
+        {
+          planDate: "2026-04-06",
+          weekday: 1,
+          dayType: "training",
+          eventType: "normal",
+          targetKcal: 2100,
+          totalKcal: 2080,
+          totalProteinG: 152,
+          totalCarbsG: 235,
+          totalFatG: 58,
+          meals: [
+            {
+              mealSlot: "lunch",
+              title: "香煎鸡胸配糙米饭",
+              kcal: 680,
+              proteinG: 52,
+              carbsG: 75,
+              fatG: 16,
+              prepMinutes: 20,
+              cookingNote: "少油煎熟",
+              ingredients: [{ name: "鸡胸肉", category: "protein", edibleGrams: 180, ediblePct: 100 }],
+            },
+          ],
+        },
+      ],
+      groceryList: [groceryItem],
+      summary: "高蛋白低脂易备餐",
+      createdAt: "2026-04-06T08:00:00Z",
+      updatedAt: "2026-04-06T08:00:00Z",
+    });
+    assert.equal(recipePlan.days[0].weekday, 1);
+
+    const scheduleDays = Array.from({ length: 7 }, (_, idx) =>
+      WeeklyScheduleDaySchema.parse({
+        planDate: `2026-04-${String(6 + idx).padStart(2, "0")}`,
+        weekday: idx + 1,
+        dayType: idx % 2 === 0 ? "training" : "rest",
+        eventType: idx === 4 ? "feast" : "normal",
+        bufferKcal: idx === 4 ? 300 : 0,
+        requestedBufferKcal: idx === 4 ? 600 : 0,
+        cappedBufferKcal: idx === 4 ? 300 : 0,
+        note: idx === 4 ? "周五晚聚餐" : null,
+        baseTargetKcal: 2050,
+        effectiveTargetKcal: 2050,
+        targetProteinG: 150,
+        targetCarbsG: 220,
+        targetFatG: 62,
+        preFeastBuffer:
+          idx === 4
+            ? {
+                requestedBufferKcal: 600,
+                cappedBufferKcal: 300,
+                maxSafeBufferKcal: 300,
+                wasCapped: true,
+                adjustedDaytimeKcal: 971,
+                breakfastTargetKcal: 388,
+                lunchTargetKcal: 583,
+                dinnerBudgetKcal: 1079,
+                proteinFloorG: 135,
+                fatFloorG: 38,
+                notice: "按安全红线自动削减至 300 kcal",
+              }
+            : null,
+        updatedAt: null,
+      }),
+    );
+
+    const weeklyPlan = WeeklyPlanResponseSchema.parse({
+      weekStartDate: "2026-04-06",
+      weekEndDate: "2026-04-12",
+      days: scheduleDays,
+      safetyFloors: {
+        bmrKcal: 1738,
+        ffmKg: 58.9,
+        eaFloorKcal: 1473,
+        clinicalMinKcal: 1500,
+        minKcal: 1738,
+        minProteinG: 135,
+        minFatRegularG: 46,
+        minFatEmergencyG: 38,
+        maxDailyDeductionKcal: 300,
+        safeDailyDeductionKcal: 300,
+      },
+      mealPlan: recipePlan,
+    });
+    assert.equal(weeklyPlan.days.length, 7);
+
+    const cmdPreview = PlanCommandPreviewSchema.parse({
+      weekStartDate: "2026-04-06",
+      summary: "将周三出差挪到周四，周五晚聚餐预留 300 kcal",
+      changes: [
+        {
+          planDate: "2026-04-10",
+          weekday: 5,
+          before: { dayType: "training", eventType: "normal", bufferKcal: 0, note: null },
+          after: { dayType: "training", eventType: "feast", bufferKcal: 300, note: "周五聚餐" },
+          preFeastBuffer: scheduleDays[4].preFeastBuffer,
+          safetyNotice: "超出单日上限部分已削减",
+        },
+      ],
+      warnings: [],
+    });
+    assert.equal(
+      PlanCommandResponseSchema.safeParse({
+        preview: cmdPreview,
+        quota: { dailyLimit: 30, usedToday: 1, remaining: 29 },
+      }).success,
+      true,
+    );
+
+    const dish = PlaceDishSchema.parse({
+      id: "dish-1",
+      placeId: "place-1",
+      poiId: "B0FF001",
+      name: "嫩肉 150g",
+      grams: 150,
+      kcal: 186,
+      proteinG: 32,
+      carbsG: 0.5,
+      fatG: 6.2,
+      oilNote: "清汤涮",
+      source: "user_logged",
+      createdAt: "2026-04-10T12:00:00Z",
+    });
+
+    const savedPlace = SavedPlaceSchema.parse({
+      id: "place-1",
+      poiId: "B0FF001",
+      name: "八合里潮汕牛肉火锅",
+      category: "火锅",
+      address: "科技园路 88 号",
+      lat: 22.54,
+      lng: 113.95,
+      avgCostCny: 98,
+      businessHours: "11:00-22:00",
+      fitnessScore: 88,
+      oilRating: "light",
+      visitCount: 3,
+      note: "蘸海鲜酱油",
+      lastVisitedAt: "2026-04-10T12:00:00Z",
+      createdAt: "2026-03-01T12:00:00Z",
+      updatedAt: "2026-04-10T12:00:00Z",
+      dishes: [dish],
+    });
+    assert.equal(savedPlace.oilRating, "light");
+
+    const unvisitedNearby = NearbyPlaceSchema.parse({
+      poiId: "B0FF002",
+      placeId: null,
+      name: "麦当劳",
+      category: "快餐",
+      address: "科技园路 99 号",
+      lat: 22.541,
+      lng: 113.951,
+      distanceM: 180,
+      avgCostCny: null,
+      businessHours: null,
+      visited: false,
+      visitCount: 0,
+      lastVisitedAt: null,
+      fitnessScore: 76,
+      fitScore: 82,
+      oilRating: null,
+      note: null,
+      dishes: [],
+      chainMatches: [],
+      aiSuggestion: null,
+    });
+    assert.equal(
+      NearbyPlacesResponseSchema.safeParse({
+        amapConfigured: true,
+        cacheHit: true,
+        coordSystem: "gcj02",
+        remainingBudget: { kcal: 600, proteinG: 45, carbsG: 60, fatG: 18 },
+        savedPlaces: [],
+        discoveredPlaces: [unvisitedNearby],
+        places: [unvisitedNearby],
+        notice: null,
+      }).success,
+      true,
+    );
+
+    const insights = WeeklyInsightsResponseSchema.parse({
+      weekKey: "2026-W15",
+      weekStartDate: "2026-04-06",
+      weekEndDate: "2026-04-12",
+      dismissed: false,
+      adherence: {
+        targetDays: 5,
+        totalDays: 7,
+        greenDays: 0,
+        feastDays: 0,
+        loggedDays: 0,
+        achieved: false,
+        headline: "本周尚未开始记录",
+        days: Array.from({ length: 7 }, (_, i) => ({
+          date: `2026-04-${String(6 + i).padStart(2, "0")}`,
+          weekday: i + 1,
+          status: "unlogged",
+          consumedKcal: 0,
+          targetKcal: 2000,
+          proteinG: 0,
+          targetProteinG: 150,
+        })),
+      },
+      patternAnalysis: {
+        status: "insufficient_data",
+        daysTracked: 0,
+        minRequiredDays: 14,
+        daysRemaining: 14,
+        patterns: [],
+      },
+      summaryLines: ["满 14 天自动开启跨周洞察"],
+    });
+    assert.equal(insights.patternAnalysis.daysRemaining, 14);
+
+    const audioRes = AudioParseResponseSchema.parse({
+      transcript: "午饭吃了200克鸡胸肉和一碗白米饭",
+      durationSec: 4.5,
+      preview: {
+        title: "鸡胸肉米饭",
+        mealSlot: "lunch",
+        oilTier: "normal",
+        rinsed: false,
+        confidence: "medium",
+        needsConfirmation: false,
+        summary: "已拆解 2 项",
+        totals: { kcal: 560, proteinG: 67, carbsG: 52, fatG: 8 },
+        items: [],
+        warnings: [],
+      },
+      quota: { dailyLimit: 30, usedToday: 2, remaining: 28 },
+    });
+    assert.equal(audioRes.durationSec, 4.5);
+    assert.equal(
+      AudioParseFallbackResponseSchema.safeParse({
+        error: "Audio not supported",
+        fallback: "dictation",
+      }).success,
+      true,
+    );
+
+    // Reject invalid request refinements
+    assert.equal(UpdateScheduleDayRequestSchema.safeParse({ dayType: "rest" }).success, false);
+    assert.equal(UpdateScheduleDayRequestSchema.safeParse({ planDate: "2026-04-10", dayType: "rest" }).success, true);
+    assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({}).success, false);
+    assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({ itemId: "g1", checked: true }).success, true);
+
+    // Verify TodayResponseSchema preserves optional Phase 2 PreFeastBuffer fields (no silent stripping)
+    const todayWithSchedule = TodayResponseSchema.parse({
+      date: "2026-04-10",
+      dayType: "training",
+      dayStatus: "complete",
+      targets: {
+        kcal: 2050,
+        proteinG: 150,
+        carbsG: 220,
+        fatG: 62,
+        baseKcal: 2050,
+        remediationDeltaKcal: 0,
+        source: "cold_start",
+        preFeastBufferKcal: 322,
+        daytimeTargetKcal: 949,
+      },
+      consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+      remaining: { kcal: 2050, proteinG: 150, carbsG: 220, fatG: 62 },
+      progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+      weekBudget: {
+        startDate: "2026-04-06",
+        endDate: "2026-04-12",
+        targetKcal: 14350,
+        consumedKcal: 8200,
+        remainingKcal: 6150,
+        excessKcal: 0,
+        weeklyImpactPct: 0,
+        daysLogged: 4,
+        avgDailyKcal: 2050,
+      },
+      meals: [],
+      yesterdayLunch: null,
+      suggestion: null,
+      activeRemediation: null,
+      schedule: {
+        eventType: "feast",
+        bufferKcal: 322,
+        note: "周五聚餐",
+        preFeastBuffer: {
+          requestedBufferKcal: 600,
+          cappedBufferKcal: 600,
+          maxSafeBufferKcal: 644,
+          wasCapped: false,
+          adjustedDaytimeKcal: 949,
+          breakfastTargetKcal: 380,
+          lunchTargetKcal: 569,
+          dinnerBudgetKcal: 1379,
+          proteinFloorG: 135,
+          fatFloorG: 38,
+          notice: "两日温和蓄水",
+          priorDayPlanDate: "2026-04-09",
+          priorDayBufferKcal: 278,
+          sameDayBufferKcal: 322,
+          fatRegularFloorG: 46,
+        },
+      },
+    });
+    assert.equal(todayWithSchedule.schedule?.preFeastBuffer?.priorDayPlanDate, "2026-04-09");
+    assert.equal(todayWithSchedule.schedule?.preFeastBuffer?.fatRegularFloorG, 46);
+
+    // Ensure Phase 2 functions are exported from index.ts
+    assert.equal(typeof domain.computePreFeastBuffer, "function");
+    assert.equal(typeof domain.aggregateGroceryList, "function");
+    assert.equal(typeof domain.isInMainlandChina, "function");
+    assert.equal(typeof domain.encodeGeohash, "function");
+    assert.equal(typeof domain.haversineDistanceM, "function");
+    assert.equal(typeof domain.rankNearbyPlaces, "function");
+    assert.equal(typeof domain.computeWeeklyAdherence, "function");
+    assert.equal(typeof domain.detectHiddenPatterns, "function");
   });
 });
