@@ -30,6 +30,7 @@ export function freezeDayTarget(profile: Profile, dayType: DayType): DayTargetSn
     planLabel: planLabelFor(profile),
     weight: profile.weight,
     timing: profile.timing,
+    goal: profile.goal,
   };
 }
 

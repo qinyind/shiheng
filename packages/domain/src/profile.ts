@@ -21,7 +21,7 @@ const PROFILE_UNITS: Record<ProfileNumberKey, string> = {
 // 只认十进制数字（含小数与前后空白）：拦截 Number() 会误收的 hex/octal/指数串（如 "0x1F"、"1e2"），
 // 避免把非十进制的怪值当合法输入写盘同步。
 export function validateProfileNumber(key: ProfileNumberKey, value: string): string | null {
-  const trimmed = value.trim();
+  const trimmed = value.trim().replace(",", ".");
   if (trimmed === "") return "该项不能为空";
   if (!/^\d*\.?\d*$/.test(trimmed)) return "请输入数字";
   const n = Number(trimmed);

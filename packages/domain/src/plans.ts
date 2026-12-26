@@ -85,6 +85,11 @@ export function mealRole(meal: MealPreset): MealRole {
   return "regular";
 }
 
+function nutritionRole(meal: MealPreset): MealRole {
+  const role = mealRole(meal);
+  return role === "pre" && meal.proteinShare > 0 && meal.id === "breakfast" ? "breakfast" : role;
+}
+
 export type MealGuideCopy = {
   summary: string;
   toggleCollapsed: string;
@@ -112,7 +117,7 @@ export function mealGuideToggleLabel(mealName: string, expanded: boolean): strin
 }
 
 export function guideForMeal(meal: MealPreset, goal: Goal, dayType: DayType): MealGuide {
-  const role = mealRole(meal);
+  const role = nutritionRole(meal);
   const leanMeatRule = "肉类只选瘦肉：无白色脂肪层的猪牛羊肉、去皮鸡鸭肉、鱼虾贝，或肝肾肚血。";
   const avoidFattyMeat = "这些不算瘦肉：鸡鸭皮、排骨/大排、糖醋里脊、锅包肉、猪蹄、牛腩、牛排、肥牛肥羊、炸肉、午餐肉、肉肠、肉馅和肉丸。";
   const avoidSugarFat = `${goal === "cut" ? "减脂期严格排除" : "增肌期也只偶尔吃"}糖油混合物：饼干、蛋糕、点心、甜品、油条、煎饼、手抓饼、葱油饼、花式面包和膨化食品。`;
@@ -187,7 +192,7 @@ export function getRecommendation(target: Macro, total: Macro, meal: MealPreset)
   if (remain.carbs < -5 || remain.protein < -5 || remain.fat < -4) {
     return { text: "本餐已有指标超出，接下来优先选择无油蔬菜或停止加餐。", foodId: "broccoli", grams: 150 };
   }
-  const role = mealRole(meal);
+  const role = nutritionRole(meal);
   if (role === "snack") {
     if (remain.protein > 10) {
       const food = FOODS.find((f) => f.id === "jerky")!;

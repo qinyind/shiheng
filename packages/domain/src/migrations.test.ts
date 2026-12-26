@@ -200,7 +200,7 @@ test("maybeMigrateEntries burns all legacy ids in one pass (gate self-extinguish
   const entries = [savedEntry("1", "b"), savedEntry("2", "d"), savedEntry("3", "other"), savedEntry("4", "post")];
   const migrated = maybeMigrateEntries(entries, "beforeDinner");
   assert.equal(hasLegacyMealIDs(migrated), false);
-  assert.equal(migrated.find((e) => e.id === "4").mealID, "post");
+  assert.equal(migrated.find((e) => e.id === "4")?.mealID, "post");
 });
 
 // ---- F0-05：dayTargets 字段兜底 ----

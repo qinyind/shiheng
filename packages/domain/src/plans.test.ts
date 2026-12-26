@@ -52,6 +52,16 @@ test("mealRole infers role from meal name", () => {
   assert.equal(mealRole(preset("lunch", "午饭")), "regular");
 });
 
+test("早饭 · 练前 keeps pre mealRole for reminders while getting breakfast guidance & protein recommendation", () => {
+  const earlyBreakfast = trainingMeals("breakfastEarly").find((m) => m.id === "breakfast")!;
+  assert.equal(mealRole(earlyBreakfast), "pre");
+  const guide = guideForMeal(earlyBreakfast, "cut", "training");
+  assert.match(guide.summary, /早餐/);
+  const rec = getRecommendation({ carbs: 100, protein: 40, fat: 20, kcal: 740 }, { carbs: 0, protein: 0, fat: 0, kcal: 0 }, earlyBreakfast);
+  assert.equal(rec.foodId, "egg");
+  assert.match(rec.text, /早餐还差约/);
+});
+
 test("guideForMeal for the biggest post-training meal keeps its copy", () => {
   const guide = guideForMeal(trainingMeals("beforeDinner")[3], "cut", "training");
   assert.equal(guide.summary, "全天最大餐，最好练完后半小时内开始吃；先碳水和蛋白质。");

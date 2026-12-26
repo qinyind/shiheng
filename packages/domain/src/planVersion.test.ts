@@ -55,7 +55,8 @@ test("resolvePlanVersions drops invalid rows; last same id wins", () => {
 
 test("planChanged only looks at goal and timing", () => {
   assert.equal(planChanged(DEFAULT_PROFILE, DEFAULT_PROFILE), false);
-  assert.equal(planChanged(DEFAULT_PROFILE, { ...DEFAULT_PROFILE, weight: 80, age: 30, level: "advanced" }), false);
+  const otherOnly = { ...DEFAULT_PROFILE, weight: 80, age: 30, level: "advanced" as const };
+  assert.equal(planChanged(DEFAULT_PROFILE, otherOnly), false);
   assert.equal(planChanged(DEFAULT_PROFILE, { ...DEFAULT_PROFILE, timing: "none" }), true);
   assert.equal(planChanged(DEFAULT_PROFILE, { ...DEFAULT_PROFILE, goal: "gain" }), true);
 });

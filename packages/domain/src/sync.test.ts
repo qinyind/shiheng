@@ -5,7 +5,8 @@ import { DEFAULT_HAPTIC_ENABLED } from "./logFeedback.ts";
 import { DEFAULT_THEME_ID } from "./theme.ts";
 import { DEFAULT_REMINDER_PREFS, type ReminderPrefs } from "./reminders.ts";
 import { isSameState, merge } from "./sync.ts";
-import type { DayTargetSnapshot, SavedEntry, SavedState } from "./sync.ts";
+import type { SavedEntry, SavedState } from "./sync.ts";
+import type { DayTargetSnapshot } from "./types.ts";
 
 const entry = (id: string, dateKey = "2026-08-06"): SavedEntry => ({ id, dateKey, mealID: "breakfast", foodName: "熟米饭", grams: 100, per100: { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 } });
 
@@ -141,17 +142,37 @@ test("isSameState compares custom foods by id", () => {
 
 // ---- F0-05 dayTargets：merge 与 isSameState ----
 
-test("merge unions dayTargets, local wins on key conflict", () => {
-  const local = state({ dayTargets: { "2026-08-06": snapshot({ weight: 80 }) } });
-  const remote = state({ dayTargets: { "2026-08-06": snapshot({ weight: 73 }), "2026-08-05": snapshot() } });
+test("merge unions dayTargets for days with entries, local wins on key conflict", () => {
+  const local = state({
+    entries: [entry("e1", "2026-08-06")],
+    dayTargets: { "2026-08-06": snapshot({ weight: 80 }) },
+  });
+  const remote = state({
+    entries: [entry("e2", "2026-08-05")],
+    dayTargets: { "2026-08-06": snapshot({ weight: 73 }), "2026-08-05": snapshot() },
+  });
   const merged = merge(local, remote);
   assert.equal(merged.dayTargets["2026-08-06"].weight, 80); // 本地赢
   assert.deepEqual(merged.dayTargets["2026-08-05"], snapshot()); // 并集
 });
 
+test("merge prunes orphan dayTargets with no surviving entries", () => {
+  const local = state({
+    entries: [entry("e1", "2026-08-06")],
+    dayTargets: { "2026-08-06": snapshot(), "2026-08-05": snapshot() },
+  });
+  const remote = state({
+    entries: [entry("e2", "2026-08-04")],
+    deletedEntryIDs: ["e2"],
+    dayTargets: { "2026-08-04": snapshot(), "2026-08-03": snapshot() },
+  });
+  const merged = merge(local, remote);
+  assert.deepEqual(Object.keys(merged.dayTargets), ["2026-08-06"]);
+});
+
 test("merge tolerates missing dayTargets on either side", () => {
-  const local = state({}); // 旧 payload：无 dayTargets 字段
-  const remote = state({ dayTargets: { "2026-08-06": snapshot() } });
+  const local = state({ entries: [entry("e1", "2026-08-06")] }); // 旧 payload：无 dayTargets 字段
+  const remote = state({ entries: [entry("e1", "2026-08-06")], dayTargets: { "2026-08-06": snapshot() } });
   assert.deepEqual(merge(local, remote).dayTargets["2026-08-06"], snapshot());
   assert.deepEqual(merge(remote, local).dayTargets["2026-08-06"], snapshot());
 });
@@ -175,11 +196,16 @@ test("isSameState returns false when dayTarget dayType/planLabel/weight differ",
   assert.equal(isSameState(state({ dayTargets: base }), state({ dayTargets: { "2026-08-06": snapshot({ weight: 80 }) } })), false);
 });
 
-test("isSameState treats missing timing as equal and differs when only one side has it", () => {
+test("isSameState treats missing timing/goal as equal and differs when only one side has them", () => {
   const without = snapshot();
   const withTiming = snapshot({ timing: "beforeDinner" });
+  const withCutGoal = snapshot({ goal: "cut" });
+  const withGainGoal = snapshot({ goal: "gain" });
   assert.equal(isSameState(state({ dayTargets: { "2026-08-06": without } }), state({ dayTargets: { "2026-08-06": snapshot() } })), true);
   assert.equal(isSameState(state({ dayTargets: { "2026-08-06": without } }), state({ dayTargets: { "2026-08-06": withTiming } })), false);
+  assert.equal(isSameState(state({ dayTargets: { "2026-08-06": without } }), state({ dayTargets: { "2026-08-06": withCutGoal } })), false);
+  assert.equal(isSameState(state({ dayTargets: { "2026-08-06": withCutGoal } }), state({ dayTargets: { "2026-08-06": withGainGoal } })), false);
+  assert.equal(isSameState(state({ dayTargets: { "2026-08-06": withCutGoal } }), state({ dayTargets: { "2026-08-06": snapshot({ goal: "cut" }) } })), true);
 });
 
 test("isSameState returns false when dayTarget key set differs", () => {
@@ -585,4 +611,20 @@ test("isSameState returns false when only entry original differs", () => {
   });
   assert.equal(isSameState(none, withOriginal), false);
   assert.equal(isSameState(withOriginal, otherGrams), false);
+});
+
+test("isSameState handles duplicate tombstone/entry IDs and partial states safely", () => {
+  const dupTombstones = state({ deletedEntryIDs: ["x", "x"] });
+  const missingY = state({ deletedEntryIDs: ["x", "y"] });
+  const dedupedX = state({ deletedEntryIDs: ["x"] });
+  assert.equal(isSameState(dupTombstones, missingY), false);
+  assert.equal(isSameState(dupTombstones, dedupedX), true);
+
+  const dupEntries = state({ entries: [entry("1"), entry("1")] });
+  const twoEntries = state({ entries: [entry("1"), entry("2")] });
+  assert.equal(isSameState(dupEntries, twoEntries), false);
+
+  const partialRemote = { profile: state().profile } as unknown as ReturnType<typeof state>;
+  const merged = merge(state({ entries: [entry("1")] }), partialRemote);
+  assert.equal(merged.entries.length, 1);
 });

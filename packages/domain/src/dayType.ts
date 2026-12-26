@@ -17,8 +17,9 @@ export type DaySituationInput = {
 export function daySituationOnDate(dateKey: string, input: DaySituationInput): DaySituation {
   const snap = input.dayTargets[dateKey];
   if (snap) return snap.dayType;
-  if (input.timing === "none" || (input.setupCompleted === true && input.trainingDaysPerWeek === 0)) return "rest";
+  if (input.timing === "none") return "rest";
   if (input.dayTypes[dateKey]) return input.dayTypes[dateKey];
+  if (input.setupCompleted === true && input.trainingDaysPerWeek === 0) return "rest";
   if (input.setupCompleted === false) return "training";
   return "pending";
 }

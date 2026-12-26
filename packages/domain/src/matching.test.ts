@@ -5,8 +5,14 @@ import { foodNameKey, matchingFood, resolveFoodId, suggestedGramsFor } from "./m
 
 test("foodNameKey strips descriptors and punctuation", () => {
   assert.equal(foodNameKey("熟米饭"), "米饭");
+  assert.equal(foodNameKey("生鸡胸肉"), "鸡胸肉");
   assert.equal(foodNameKey("香蕉（可食部）"), "香蕉");
   assert.equal(foodNameKey("一般熟瘦肉"), "瘦肉");
+  assert.equal(foodNameKey("花生"), "花生");
+  assert.equal(foodNameKey("花生酱"), "花生酱");
+  assert.equal(foodNameKey("生菜"), "生菜");
+  assert.equal(foodNameKey("水煮生菜"), "生菜");
+  assert.equal(foodNameKey("熟花生"), "花生");
 });
 
 test("matchingFood finds built-in foods by normalized key", () => {

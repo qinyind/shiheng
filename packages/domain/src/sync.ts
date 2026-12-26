@@ -1,6 +1,6 @@
 import { originalsEqual, resolveEntryOriginal, type EntryOriginal } from "./entryOriginal.ts";
 import { resolveEntrySource, type EntrySource } from "./entrySource.ts";
-import type { SavedMealTemplate } from "./mealTemplates.ts";
+import { resolveDeletedTemplateIDs, resolveMealTemplates, type SavedMealTemplate } from "./mealTemplates.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
 import { resolveThemeId, type ThemeId } from "./theme.ts";
 import { resolvePlanVersions, type PlanVersion } from "./planVersion.ts";
@@ -74,27 +74,37 @@ export type RemoteStateEnvelope = {
 // profile 本地赢；entries/customFoods 按 id 合并、重复取 local、滤 tombstone；
 // dayTypes 同 key 取 local；tombstone 取并集。
 export function merge(local: SavedState, remote: SavedState): SavedState {
-  const entryTombstones = new Set([...local.deletedEntryIDs, ...remote.deletedEntryIDs]);
-  const foodTombstones = new Set([...local.deletedFoodIDs, ...remote.deletedFoodIDs]);
+  const entryTombstones = new Set([...(local.deletedEntryIDs ?? []), ...(remote.deletedEntryIDs ?? [])]);
+  const foodTombstones = new Set([...(local.deletedFoodIDs ?? []), ...(remote.deletedFoodIDs ?? [])]);
   const entriesById = new Map<string, SavedEntry>();
-  for (const entry of [...remote.entries, ...local.entries]) entriesById.set(entry.id, entry);
+  for (const entry of [...(remote.entries ?? []), ...(local.entries ?? [])]) entriesById.set(entry.id, entry);
   const entries = [...entriesById.values()]
     .filter((entry) => !entryTombstones.has(entry.id))
     .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
   const foodsById = new Map<string, SavedCustomFood>();
-  for (const food of [...remote.customFoods, ...local.customFoods]) foodsById.set(food.id, food);
+  for (const food of [...(remote.customFoods ?? []), ...(local.customFoods ?? [])]) foodsById.set(food.id, food);
   const foods = [...foodsById.values()].filter((food) => !foodTombstones.has(food.id));
-  const templateTombstones = new Set([...(local.deletedTemplateIDs ?? []), ...(remote.deletedTemplateIDs ?? [])]);
+  const templateTombstones = new Set([
+    ...resolveDeletedTemplateIDs(local.deletedTemplateIDs),
+    ...resolveDeletedTemplateIDs(remote.deletedTemplateIDs),
+  ]);
   const templatesById = new Map<string, SavedMealTemplate>();
-  for (const template of [...(remote.templates ?? []), ...(local.templates ?? [])]) templatesById.set(template.id, template);
+  for (const template of [...resolveMealTemplates(remote.templates), ...resolveMealTemplates(local.templates)]) {
+    templatesById.set(template.id, template);
+  }
   const templates = [...templatesById.values()].filter((template) => !templateTombstones.has(template.id));
+  const validEntryDates = new Set(entries.map((entry) => entry.dateKey));
+  const mergedDayTargets = { ...(remote.dayTargets ?? {}), ...(local.dayTargets ?? {}) };
+  const dayTargets = Object.fromEntries(
+    Object.entries(mergedDayTargets).filter(([dateKey]) => validEntryDates.has(dateKey)),
+  );
   return {
     profile: local.profile,
     entries,
     customFoods: foods,
-    dayTypes: { ...remote.dayTypes, ...local.dayTypes },
-    // 同 dayTypes：同 key 本地赢（本地是最新编辑），`?? {}` 容忍旧 payload 缺字段。
-    dayTargets: { ...(remote.dayTargets ?? {}), ...(local.dayTargets ?? {}) },
+    dayTypes: { ...(remote.dayTypes ?? {}), ...(local.dayTypes ?? {}) },
+    // 同 dayTypes：同 key 本地赢（本地是最新编辑），并剪除已无任何 entry 的孤儿快照。
+    dayTargets,
     deletedEntryIDs: [...entryTombstones],
     deletedFoodIDs: [...foodTombstones],
     // 任一端完成 ⇒ 完成：一侧跳过不能把另一侧已完成的设置打回示例。
@@ -190,18 +200,24 @@ function templatesEqual(a: SavedMealTemplate, b: SavedMealTemplate): boolean {
 }
 
 function byIdEqual<T extends { id: string }>(a: T[], b: T[], eq: (x: T, y: T) => boolean): boolean {
-  if (a.length !== b.length) return false;
+  const aById = new Map(a.map((item) => [item.id, item]));
   const bById = new Map(b.map((item) => [item.id, item]));
-  return a.every((item) => {
-    const match = bById.get(item.id);
-    return !!match && eq(item, match);
-  });
+  if (aById.size !== bById.size) return false;
+  for (const [id, item] of aById) {
+    const match = bById.get(id);
+    if (!match || !eq(item, match)) return false;
+  }
+  return true;
 }
 
 function sameStringSet(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
+  const aSet = new Set(a);
   const bSet = new Set(b);
-  return a.every((item) => bSet.has(item));
+  if (aSet.size !== bSet.size) return false;
+  for (const item of aSet) {
+    if (!bSet.has(item)) return false;
+  }
+  return true;
 }
 
 // dayTargets 语义相等：key 数相等 + 逐 key 比 dayType/target/planLabel/weight/timing。
@@ -220,7 +236,8 @@ function dayTargetsEqual(a: Record<string, DayTargetSnapshot>, b: Record<string,
       macrosEqual(av.target, bv.target) &&
       av.planLabel === bv.planLabel &&
       av.weight === bv.weight &&
-      av.timing === bv.timing
+      av.timing === bv.timing &&
+      av.goal === bv.goal
     );
   });
 }
@@ -241,19 +258,18 @@ function recordsEqual<T>(
 export function isSameState(a: SavedState, b: SavedState): boolean {
   return (
     profilesEqual(a.profile, b.profile) &&
-    byIdEqual(a.entries, b.entries, entriesEqual) &&
-    byIdEqual(a.customFoods, b.customFoods, foodsEqual) &&
-    Object.keys(a.dayTypes).length === Object.keys(b.dayTypes).length &&
-    Object.entries(a.dayTypes).every(([key, value]) => b.dayTypes[key] === value) &&
+    byIdEqual(a.entries ?? [], b.entries ?? [], entriesEqual) &&
+    byIdEqual(a.customFoods ?? [], b.customFoods ?? [], foodsEqual) &&
+    recordsEqual(a.dayTypes, b.dayTypes, (x, y) => x === y) &&
     dayTargetsEqual(a.dayTargets, b.dayTargets) &&
-    sameStringSet(a.deletedEntryIDs, b.deletedEntryIDs) &&
-    sameStringSet(a.deletedFoodIDs, b.deletedFoodIDs) &&
+    sameStringSet(a.deletedEntryIDs ?? [], b.deletedEntryIDs ?? []) &&
+    sameStringSet(a.deletedFoodIDs ?? [], b.deletedFoodIDs ?? []) &&
     a.setupCompleted === b.setupCompleted &&
     a.trainingDaysPerWeek === b.trainingDaysPerWeek &&
     recordsEqual(a.favorites, b.favorites, (x, y) => x === y) &&
     recordsEqual(a.defaultPortions, b.defaultPortions, (x, y) => x === y) &&
-    byIdEqual(a.templates ?? [], b.templates ?? [], templatesEqual) &&
-    sameStringSet(a.deletedTemplateIDs ?? [], b.deletedTemplateIDs ?? []) &&
+    byIdEqual(resolveMealTemplates(a.templates), resolveMealTemplates(b.templates), templatesEqual) &&
+    sameStringSet(resolveDeletedTemplateIDs(a.deletedTemplateIDs), resolveDeletedTemplateIDs(b.deletedTemplateIDs)) &&
     reminderPrefsEqual(resolveReminderPrefs(a.reminderPrefs), resolveReminderPrefs(b.reminderPrefs)) &&
     resolveHapticEnabled(a.hapticEnabled) === resolveHapticEnabled(b.hapticEnabled) &&
     resolveThemeId(a.themeId) === resolveThemeId(b.themeId) &&

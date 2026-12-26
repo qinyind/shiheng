@@ -145,11 +145,14 @@ test("freezeDayTarget captures dayType, target, planLabel, weight, timing", () =
   assert.equal(snap.planLabel, planLabelFor(profile));
   assert.equal(snap.weight, 80);
   assert.equal(snap.timing, profile.timing);
+  assert.equal(snap.goal, profile.goal);
   // rest 档也正确
   const rest = freezeDayTarget(profile, "rest");
   assert.equal(rest.dayType, "rest");
   assert.deepEqual(rest.target, targetsFor(profile, "rest"));
   assert.equal(rest.weight, 80);
+  assert.equal(rest.timing, profile.timing);
+  assert.equal(rest.goal, profile.goal);
   assert.equal(rest.timing, profile.timing);
 });
 

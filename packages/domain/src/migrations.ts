@@ -1,5 +1,6 @@
 import { DEFAULT_PROFILE, MEAL_IDS } from "./constants.ts";
 import { resolveHapticEnabled } from "./logFeedback.ts";
+import { resolveDeletedTemplateIDs, resolveMealTemplates } from "./mealTemplates.ts";
 import { resolveThemeId } from "./theme.ts";
 import { DEFAULT_REMINDER_PREFS, resolveReminderPrefs } from "./reminders.ts";
 import { resolveSetupCompleted, resolveTrainingDaysPerWeek } from "./setup.ts";
@@ -180,8 +181,8 @@ export function normalizeStoredState(raw: unknown): { kind: "web" | "native"; st
       trainingDaysPerWeek: resolveTrainingDaysPerWeek(record),
       favorites: record.favorites ?? {},
       defaultPortions: record.defaultPortions ?? {},
-      templates: record.templates ?? [],
-      deletedTemplateIDs: record.deletedTemplateIDs ?? [],
+      templates: resolveMealTemplates(record.templates),
+      deletedTemplateIDs: resolveDeletedTemplateIDs(record.deletedTemplateIDs),
       reminderPrefs: resolveReminderPrefs(record.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(record.hapticEnabled),
       themeId: resolveThemeId(record.themeId),
@@ -217,8 +218,8 @@ export function normalizeImport(raw: unknown): SavedState | null {
     trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
     favorites: state.favorites ?? {},
     defaultPortions: state.defaultPortions ?? {},
-    templates: state.templates ?? [],
-    deletedTemplateIDs: state.deletedTemplateIDs ?? [],
+    templates: resolveMealTemplates(state.templates),
+    deletedTemplateIDs: resolveDeletedTemplateIDs(state.deletedTemplateIDs),
     reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
     hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
     themeId: resolveThemeId(state.themeId),

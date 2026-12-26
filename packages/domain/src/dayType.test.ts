@@ -69,6 +69,10 @@ test("示例未完成设置、无 dayTypes → training（保持演示）", () =
 test("已完成且每周 0 天 → rest，不是 pending", () => {
   assert.equal(daySituationOnDate(DATE, { ...completed, trainingDaysPerWeek: 0 }), "rest");
   assert.equal(dayTypeOnDate(DATE, { ...completed, trainingDaysPerWeek: 0 }), "rest");
+  assert.equal(
+    daySituationOnDate(DATE, { ...completed, trainingDaysPerWeek: 0, dayTypes: { [DATE]: "training" } }),
+    "training",
+  );
 });
 
 test("有 dayTypes 覆盖 → 用覆盖值，不是 pending", () => {

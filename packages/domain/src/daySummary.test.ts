@@ -168,7 +168,8 @@ test("protein unmet action when kcal in range and meals complete", () => {
 });
 
 test("old snapshot without timing uses fallbackTiming for meal slots", () => {
-  const { timing: _ignored, ...legacy } = snap();
+  const legacy = { ...snap() };
+  delete legacy.timing;
   const summary = summarizeDay({
     snapshot: legacy,
     entries: [rice("lunch", 100)],

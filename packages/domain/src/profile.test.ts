@@ -14,6 +14,7 @@ test("validateProfileNumber returns null for valid values including boundaries",
   assert.equal(validateProfileNumber("cardioDaily", "2000"), null);
   // 前导/尾随空白容忍
   assert.equal(validateProfileNumber("weight", " 73 "), null);
+  assert.equal(validateProfileNumber("weight", "73,5"), null);
 });
 
 test("validateProfileNumber rejects empty or whitespace-only input", () => {

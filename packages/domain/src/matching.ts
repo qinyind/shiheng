@@ -4,8 +4,9 @@ import type { Food } from "./types.ts";
 export function foodNameKey(name: string) {
   return name.toLowerCase()
     .replace(/[（(][^）)]*[）)]/g, "")
-    .replace(/实际摄入|可食部|一般|蒸煮|清蒸|水煮|熟制|熟|生/g, "")
-    .replace(/[\s/·、_-]/g, "");
+    .replace(/实际摄入|可食部|一般|蒸煮|清蒸|水煮|熟制/g, "")
+    .replace(/[\s/·、_-]/g, "")
+    .replace(/^(?:熟|生(?!(?:菜|姜|抽|蚝|粉|煎|酮|鱼片)))+/, "");
 }
 
 export function matchingFood(ingredientName: string, foods: Food[]) {
