@@ -626,6 +626,8 @@ export const AiStatusResponseSchema = AiQuotaStatusSchema.extend({
   activeRequests: z.number().int().min(0),
   queuedRequests: z.number().int().min(0),
   maxConcurrent: z.number().int().min(1),
+  visionConfigured: z.boolean().optional(),
+  amapConfigured: z.boolean().optional(),
 });
 export type AiStatusResponse = z.infer<typeof AiStatusResponseSchema>;
 
@@ -744,6 +746,8 @@ export const TodayResponseSchema = z.object({
     baseKcal: z.number().min(0),
     remediationDeltaKcal: z.number(),
     source: z.enum(["cold_start", "adaptive"]),
+    preFeastBufferKcal: z.number().min(0).optional(),
+    daytimeTargetKcal: z.number().min(0).optional(),
   }),
   consumed: MacrosSchema,
   remaining: z.object({
@@ -763,6 +767,28 @@ export const TodayResponseSchema = z.object({
   yesterdayLunch: MealRecordSchema.nullable(),
   suggestion: TodaySuggestionSchema.nullable(),
   activeRemediation: ActiveRemediationSummarySchema.nullable(),
+  schedule: z
+    .object({
+      eventType: z.enum(["normal", "feast", "travel"]),
+      bufferKcal: z.number().min(0),
+      note: z.string().nullable(),
+      preFeastBuffer: z
+        .object({
+          requestedBufferKcal: z.number().min(0),
+          cappedBufferKcal: z.number().min(0),
+          maxSafeBufferKcal: z.number().min(0),
+          wasCapped: z.boolean(),
+          adjustedDaytimeKcal: z.number().min(0),
+          breakfastTargetKcal: z.number().min(0),
+          lunchTargetKcal: z.number().min(0),
+          dinnerBudgetKcal: z.number().min(0),
+          proteinFloorG: z.number().min(0),
+          fatFloorG: z.number().min(0),
+          notice: z.string(),
+        })
+        .nullable(),
+    })
+    .optional(),
 });
 export type TodayResponse = z.infer<typeof TodayResponseSchema>;
 
@@ -1058,3 +1084,512 @@ export const PushSubscribeRequestSchema = z.object({
   deviceLabel: z.string().max(80).optional(),
 });
 export type PushSubscribeRequest = z.infer<typeof PushSubscribeRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// 8. Phase 2 扩展契约：周排班/聚餐蓄水/食谱采买、高德好店飞轮、跨周洞察、语音解析
+//    三端严格对齐 #45 与 #46 定稿（100% 向后兼容 Phase 1）
+// ---------------------------------------------------------------------------
+
+export const SCHEDULE_EVENT_TYPES = ["normal", "feast", "travel"] as const;
+export const ScheduleEventTypeSchema = z.enum(SCHEDULE_EVENT_TYPES);
+export type ScheduleEventType = z.infer<typeof ScheduleEventTypeSchema>;
+
+export const GROCERY_CATEGORIES = [
+  "protein",
+  "vegetable",
+  "staple",
+  "dairy_soy",
+  "seasoning_nut",
+] as const;
+export const GroceryCategorySchema = z.enum(GROCERY_CATEGORIES);
+export type GroceryCategory = z.infer<typeof GroceryCategorySchema>;
+
+export const RECIPE_COOKING_MODES = ["self_cook", "mixed", "takeout_friendly"] as const;
+export const RecipeCookingModeSchema = z.enum(RECIPE_COOKING_MODES);
+export type RecipeCookingMode = z.infer<typeof RecipeCookingModeSchema>;
+
+export const PLACE_OIL_RATINGS = ["light", "normal", "heavy"] as const;
+export const PlaceOilRatingSchema = z.enum(PLACE_OIL_RATINGS);
+export type PlaceOilRating = z.infer<typeof PlaceOilRatingSchema>;
+
+export const PLACE_DISH_SOURCES = ["user_logged", "evergreen_chain", "ai_estimated", "manual"] as const;
+export const PlaceDishSourceSchema = z.enum(PLACE_DISH_SOURCES);
+export type PlaceDishSource = z.infer<typeof PlaceDishSourceSchema>;
+
+export const WEEKLY_ADHERENCE_DAY_STATUSES = ["green", "feast", "missed", "unlogged", "upcoming"] as const;
+export const WeeklyAdherenceDayStatusSchema = z.enum(WEEKLY_ADHERENCE_DAY_STATUSES);
+export type WeeklyAdherenceDayStatus = z.infer<typeof WeeklyAdherenceDayStatusSchema>;
+
+export const HIDDEN_PATTERN_CODES = [
+  "weekend_spillover",
+  "low_protein_lunch_evening_overage",
+  "high_low_confidence_share",
+  "fast_loss_rate",
+  "weight_plateau",
+] as const;
+export const HiddenPatternCodeSchema = z.enum(HIDDEN_PATTERN_CODES);
+export type HiddenPatternCode = z.infer<typeof HiddenPatternCodeSchema>;
+
+export const IsoWeekdaySchema = z.number().int().min(1).max(7);
+export type IsoWeekday = z.infer<typeof IsoWeekdaySchema>;
+
+export const IsoWeekKeySchema = z.string().regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/, "Expected YYYY-Www");
+export type IsoWeekKey = z.infer<typeof IsoWeekKeySchema>;
+
+// 8.1 周训练排班、聚餐提前蓄水与 AI 食谱/采买清单
+
+export const PreFeastBufferSchema = z.object({
+  requestedBufferKcal: z.number().min(0),
+  cappedBufferKcal: z.number().min(0),
+  maxSafeBufferKcal: z.number().min(0),
+  wasCapped: z.boolean(),
+  adjustedDaytimeKcal: z.number().min(0),
+  breakfastTargetKcal: z.number().min(0),
+  lunchTargetKcal: z.number().min(0),
+  dinnerBudgetKcal: z.number().min(0),
+  proteinFloorG: z.number().min(0),
+  fatFloorG: z.number().min(0),
+  notice: z.string(),
+  priorDayPlanDate: DateKeySchema.nullable().optional(),
+  priorDayBufferKcal: z.number().min(0).optional(),
+  sameDayBufferKcal: z.number().min(0).optional(),
+  fatRegularFloorG: z.number().min(0).optional(),
+});
+export type PreFeastBuffer = z.infer<typeof PreFeastBufferSchema>;
+
+export const WeeklyScheduleDaySchema = z.object({
+  planDate: DateKeySchema,
+  weekday: IsoWeekdaySchema,
+  dayType: DayTypeSchema,
+  eventType: ScheduleEventTypeSchema.default("normal"),
+  bufferKcal: z.number().min(0).max(2000).default(0),
+  requestedBufferKcal: z.number().min(0).max(2000).default(0),
+  cappedBufferKcal: z.number().min(0).default(0),
+  note: z.string().max(300).nullable().default(null),
+  baseTargetKcal: z.number().min(0),
+  effectiveTargetKcal: z.number().min(0),
+  targetProteinG: z.number().min(0),
+  targetCarbsG: z.number().min(0),
+  targetFatG: z.number().min(0),
+  preFeastBuffer: PreFeastBufferSchema.nullable().default(null),
+  updatedAt: z.string().nullable().optional(),
+});
+export type WeeklyScheduleDay = z.infer<typeof WeeklyScheduleDaySchema>;
+
+export const GroceryItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  category: GroceryCategorySchema,
+  categoryLabel: z.string().min(1),
+  edibleGrams: z.number().min(0),
+  ediblePct: z.number().min(1).max(100).default(100),
+  purchaseGrams: z.number().min(0),
+  checked: z.boolean().default(false),
+  usedInDays: z.array(DateKeySchema).default([]),
+});
+export type GroceryItem = z.infer<typeof GroceryItemSchema>;
+
+export const MealPlanPreferencesSchema = z.object({
+  daysCount: z.number().int().min(1).max(7).default(7),
+  budgetCny: z.number().positive().nullable().default(null),
+  cookingMode: RecipeCookingModeSchema.default("self_cook"),
+  dislikes: z.array(z.string()).default([]),
+  includeStaples: z.boolean().default(true),
+});
+export type MealPlanPreferences = z.infer<typeof MealPlanPreferencesSchema>;
+
+export const RecipeIngredientSchema = z.object({
+  name: z.string().min(1),
+  category: GroceryCategorySchema,
+  edibleGrams: z.number().positive(),
+  ediblePct: z.number().min(1).max(100).optional(),
+  state: FoodStateSchema.optional(),
+  yieldCategory: z.string().nullable().optional(),
+  yieldFactor: z.number().positive().optional(),
+});
+export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
+
+export const RecipeMealSchema = z.object({
+  mealSlot: MealSlotSchema,
+  title: z.string().min(1),
+  kcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  carbsG: z.number().min(0),
+  fatG: z.number().min(0),
+  prepMinutes: z.number().int().min(0).nullable().optional(),
+  cookingNote: z.string().nullable().optional(),
+  ingredients: z.array(RecipeIngredientSchema).default([]),
+});
+export type RecipeMeal = z.infer<typeof RecipeMealSchema>;
+
+export const RecipeDaySchema = z.object({
+  planDate: DateKeySchema,
+  weekday: IsoWeekdaySchema,
+  dayType: DayTypeSchema,
+  eventType: ScheduleEventTypeSchema.default("normal"),
+  targetKcal: z.number().min(0),
+  totalKcal: z.number().min(0),
+  totalProteinG: z.number().min(0),
+  totalCarbsG: z.number().min(0),
+  totalFatG: z.number().min(0),
+  meals: z.array(RecipeMealSchema),
+});
+export type RecipeDay = z.infer<typeof RecipeDaySchema>;
+
+export const RecipePlanPreviewSchema = z.object({
+  weekStartDate: DateKeySchema,
+  title: z.string().min(1),
+  preferences: MealPlanPreferencesSchema,
+  days: z.array(RecipeDaySchema),
+  groceryList: z.array(GroceryItemSchema),
+  summary: z.string().nullable().default(null),
+});
+export type RecipePlanPreview = z.infer<typeof RecipePlanPreviewSchema>;
+
+export const RecipePlanSchema = RecipePlanPreviewSchema.extend({
+  id: z.string().min(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type RecipePlan = z.infer<typeof RecipePlanSchema>;
+
+export const WeeklyPlanResponseSchema = z.object({
+  weekStartDate: DateKeySchema,
+  weekEndDate: DateKeySchema,
+  days: z.array(WeeklyScheduleDaySchema).length(7),
+  safetyFloors: RemediationSafetyFloorsSchema,
+  mealPlan: RecipePlanSchema.nullable(),
+});
+export type WeeklyPlanResponse = z.infer<typeof WeeklyPlanResponseSchema>;
+
+export const UpdateScheduleDayRequestSchema = z
+  .object({
+    planDate: DateKeySchema.optional(),
+    date: DateKeySchema.optional(),
+    dayType: DayTypeSchema.optional(),
+    eventType: ScheduleEventTypeSchema.optional(),
+    bufferKcal: z.number().min(0).max(2000).optional(),
+    note: z.string().max(300).nullable().optional(),
+  })
+  .refine((v) => v.planDate !== undefined || v.date !== undefined, {
+    message: "Either planDate or date is required",
+  });
+export type UpdateScheduleDayRequest = z.infer<typeof UpdateScheduleDayRequestSchema>;
+
+export const BatchUpdateScheduleRequestSchema = z.object({
+  startDate: DateKeySchema.optional(),
+  days: z.array(UpdateScheduleDayRequestSchema).min(1).max(7),
+});
+export type BatchUpdateScheduleRequest = z.infer<typeof BatchUpdateScheduleRequestSchema>;
+
+export const GenerateRecipesRequestSchema = z.object({
+  startDate: DateKeySchema.optional(),
+  daysCount: z.number().int().min(1).max(7).default(7),
+  budgetCny: z.number().positive().nullable().optional(),
+  cookingMode: RecipeCookingModeSchema.default("self_cook"),
+  dislikes: z.array(z.string()).default([]),
+  includeStaples: z.boolean().default(true),
+});
+export type GenerateRecipesRequest = z.infer<typeof GenerateRecipesRequestSchema>;
+
+export const GenerateRecipesResponseSchema = z.object({
+  preview: RecipePlanPreviewSchema,
+  quota: AiQuotaStatusSchema,
+});
+export type GenerateRecipesResponse = z.infer<typeof GenerateRecipesResponseSchema>;
+
+export const SaveRecipePlanRequestSchema = z.object({
+  weekStartDate: DateKeySchema,
+  title: z.string().min(1).max(120),
+  preferences: MealPlanPreferencesSchema.optional(),
+  days: z.array(RecipeDaySchema).min(1),
+  groceryList: z.array(GroceryItemSchema).optional(),
+  summary: z.string().nullable().optional(),
+});
+export type SaveRecipePlanRequest = z.infer<typeof SaveRecipePlanRequestSchema>;
+
+export const UpdateGroceryChecklistRequestSchema = z
+  .object({
+    itemId: z.string().min(1).optional(),
+    checked: z.boolean().optional(),
+    items: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          checked: z.boolean(),
+        }),
+      )
+      .optional(),
+  })
+  .refine((v) => (v.itemId !== undefined && v.checked !== undefined) || (v.items !== undefined && v.items.length > 0), {
+    message: "Provide { itemId, checked } or non-empty items array",
+  });
+export type UpdateGroceryChecklistRequest = z.infer<typeof UpdateGroceryChecklistRequestSchema>;
+
+export const PlanCommandRequestSchema = z.object({
+  command: z.string().min(1).max(500),
+  startDate: DateKeySchema.optional(),
+});
+export type PlanCommandRequest = z.infer<typeof PlanCommandRequestSchema>;
+
+export const PlanCommandDaySnapshotSchema = z.object({
+  dayType: DayTypeSchema,
+  eventType: ScheduleEventTypeSchema,
+  bufferKcal: z.number().min(0),
+  note: z.string().nullable(),
+});
+export type PlanCommandDaySnapshot = z.infer<typeof PlanCommandDaySnapshotSchema>;
+
+export const PlanCommandChangeSchema = z.object({
+  planDate: DateKeySchema,
+  weekday: IsoWeekdaySchema,
+  before: PlanCommandDaySnapshotSchema,
+  after: PlanCommandDaySnapshotSchema,
+  preFeastBuffer: PreFeastBufferSchema.nullable().default(null),
+  safetyNotice: z.string().nullable().default(null),
+});
+export type PlanCommandChange = z.infer<typeof PlanCommandChangeSchema>;
+
+export const PlanCommandPreviewSchema = z.object({
+  weekStartDate: DateKeySchema,
+  summary: z.string(),
+  changes: z.array(PlanCommandChangeSchema),
+  warnings: z.array(z.string()).default([]),
+});
+export type PlanCommandPreview = z.infer<typeof PlanCommandPreviewSchema>;
+
+export const PlanCommandResponseSchema = z.object({
+  preview: PlanCommandPreviewSchema,
+  quota: AiQuotaStatusSchema,
+});
+export type PlanCommandResponse = z.infer<typeof PlanCommandResponseSchema>;
+
+// 8.2 高德外食地理数学、连锁长青单品库与好店沉淀飞轮
+
+export const ChainItemSchema = z.object({
+  id: z.string().min(1),
+  brand: z.string().min(1),
+  name: z.string().min(1),
+  category: z.string().min(1),
+  grams: z.number().positive(),
+  kcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  carbsG: z.number().min(0),
+  fatG: z.number().min(0),
+  tip: z.string(),
+});
+export type ChainItem = z.infer<typeof ChainItemSchema>;
+
+export const PlaceDishSchema = z.object({
+  id: z.string().min(1),
+  placeId: z.string().min(1),
+  poiId: z.string().min(1),
+  name: z.string().min(1),
+  grams: z.number().positive(),
+  kcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  carbsG: z.number().min(0),
+  fatG: z.number().min(0),
+  oilNote: z.string().nullable().default(null),
+  source: PlaceDishSourceSchema.default("user_logged"),
+  createdAt: z.string(),
+});
+export type PlaceDish = z.infer<typeof PlaceDishSchema>;
+
+export const PlaceAiSuggestionSchema = z.object({
+  summary: z.string(),
+  recommendedDishes: z.array(z.string()).default([]),
+  avoidTips: z.array(z.string()).default([]),
+  source: z.enum(["ai", "rule_fallback", "chain_db"]),
+});
+export type PlaceAiSuggestion = z.infer<typeof PlaceAiSuggestionSchema>;
+
+export const SavedPlaceSchema = z.object({
+  id: z.string().min(1),
+  poiId: z.string().min(1),
+  name: z.string().min(1),
+  category: z.string().default("餐饮"),
+  address: z.string().default(""),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  distanceM: z.number().min(0).nullable().optional(),
+  avgCostCny: z.number().min(0).nullable().default(null),
+  businessHours: z.string().nullable().default(null),
+  fitnessScore: z.number().min(0).max(100).default(70),
+  oilRating: PlaceOilRatingSchema.nullable().default(null),
+  visitCount: z.number().int().min(0).default(1),
+  note: z.string().max(300).nullable().default(null),
+  lastVisitedAt: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  dishes: z.array(PlaceDishSchema).default([]),
+});
+export type SavedPlace = z.infer<typeof SavedPlaceSchema>;
+
+export const NearbyPlaceSchema = z.object({
+  poiId: z.string().min(1),
+  placeId: z.string().nullable().default(null),
+  name: z.string().min(1),
+  category: z.string().default("餐饮"),
+  address: z.string().default(""),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  distanceM: z.number().min(0),
+  avgCostCny: z.number().min(0).nullable().default(null),
+  businessHours: z.string().nullable().default(null),
+  visited: z.boolean(),
+  visitCount: z.number().int().min(0).default(0),
+  lastVisitedAt: z.string().nullable().default(null),
+  fitnessScore: z.number().min(0).max(100),
+  fitScore: z.number().min(0).max(100),
+  oilRating: PlaceOilRatingSchema.nullable().default(null),
+  note: z.string().max(300).nullable().default(null),
+  dishes: z.array(PlaceDishSchema).default([]),
+  chainMatches: z.array(ChainItemSchema).default([]),
+  aiSuggestion: PlaceAiSuggestionSchema.nullable().default(null),
+});
+export type NearbyPlace = z.infer<typeof NearbyPlaceSchema>;
+
+export const NearbyPlacesRequestSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  radiusM: z.number().int().min(300).max(3000).default(1500),
+  types: z.string().max(40).default("050000"),
+  budgetCny: z.number().positive().nullable().optional(),
+  date: DateKeySchema.optional(),
+  mealSlot: MealSlotSchema.optional(),
+});
+export type NearbyPlacesRequest = z.infer<typeof NearbyPlacesRequestSchema>;
+
+export const NearbyPlacesResponseSchema = z.object({
+  amapConfigured: z.boolean(),
+  cacheHit: z.boolean(),
+  coordSystem: z.enum(["gcj02", "wgs84"]),
+  remainingBudget: z.object({
+    kcal: z.number(),
+    proteinG: z.number(),
+    carbsG: z.number(),
+    fatG: z.number(),
+  }),
+  savedPlaces: z.array(NearbyPlaceSchema),
+  discoveredPlaces: z.array(NearbyPlaceSchema),
+  places: z.array(NearbyPlaceSchema),
+  notice: z.string().nullable().default(null),
+});
+export type NearbyPlacesResponse = z.infer<typeof NearbyPlacesResponseSchema>;
+
+export const UpsertSavedPlaceRequestSchema = z.object({
+  poiId: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+  category: z.string().max(80).default("餐饮"),
+  address: z.string().max(240).default(""),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  avgCostCny: z.number().min(0).nullable().optional(),
+  businessHours: z.string().max(120).nullable().optional(),
+  fitnessScore: z.number().min(0).max(100).optional(),
+  oilRating: PlaceOilRatingSchema.nullable().optional(),
+  note: z.string().max(300).nullable().optional(),
+});
+export type UpsertSavedPlaceRequest = z.infer<typeof UpsertSavedPlaceRequestSchema>;
+
+export const CreatePlaceDishRequestSchema = z.object({
+  name: z.string().min(1).max(120),
+  grams: z.number().positive().max(5000).default(200),
+  kcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  carbsG: z.number().min(0),
+  fatG: z.number().min(0),
+  oilNote: z.string().max(200).nullable().optional(),
+  source: PlaceDishSourceSchema.default("user_logged"),
+  place: UpsertSavedPlaceRequestSchema.omit({ poiId: true }).optional(),
+});
+export type CreatePlaceDishRequest = z.infer<typeof CreatePlaceDishRequestSchema>;
+
+export const LogPlaceDishRequestSchema = z.object({
+  logDate: DateKeySchema.optional(),
+  date: DateKeySchema.optional(),
+  mealSlot: MealSlotSchema.default("lunch"),
+  scale: z.number().positive().max(5).default(1),
+  oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
+  rinsed: z.boolean().default(false),
+  note: z.string().max(300).nullable().optional(),
+});
+export type LogPlaceDishRequest = z.infer<typeof LogPlaceDishRequestSchema>;
+
+// 8.3 跨周隐形漏洞归因与低压力周弹性达标
+
+export const WeeklyAdherenceDaySchema = z.object({
+  date: DateKeySchema,
+  weekday: IsoWeekdaySchema,
+  status: WeeklyAdherenceDayStatusSchema,
+  consumedKcal: z.number().min(0),
+  targetKcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  targetProteinG: z.number().min(0),
+});
+export type WeeklyAdherenceDay = z.infer<typeof WeeklyAdherenceDaySchema>;
+
+export const WeeklyAdherenceSchema = z.object({
+  targetDays: z.number().int().min(1).max(7).default(5),
+  totalDays: z.literal(7).default(7),
+  greenDays: z.number().int().min(0).max(7),
+  feastDays: z.number().int().min(0).max(7),
+  loggedDays: z.number().int().min(0).max(7),
+  achieved: z.boolean(),
+  headline: z.string(),
+  days: z.array(WeeklyAdherenceDaySchema).length(7),
+});
+export type WeeklyAdherence = z.infer<typeof WeeklyAdherenceSchema>;
+
+export const HiddenPatternSchema = z.object({
+  code: HiddenPatternCodeSchema,
+  severity: z.enum(["info", "warning"]),
+  title: z.string().min(1),
+  detail: z.string().min(1),
+  suggestion: z.string().min(1),
+  metrics: z.record(z.string(), z.number()),
+});
+export type HiddenPattern = z.infer<typeof HiddenPatternSchema>;
+
+export const PatternAnalysisSchema = z.object({
+  status: z.enum(["ready", "insufficient_data"]),
+  daysTracked: z.number().int().min(0),
+  minRequiredDays: z.number().int().min(1).default(14),
+  daysRemaining: z.number().int().min(0),
+  patterns: z.array(HiddenPatternSchema),
+});
+export type PatternAnalysis = z.infer<typeof PatternAnalysisSchema>;
+
+export const WeeklyInsightsResponseSchema = z.object({
+  weekKey: IsoWeekKeySchema,
+  weekStartDate: DateKeySchema,
+  weekEndDate: DateKeySchema,
+  dismissed: z.boolean().default(false),
+  adherence: WeeklyAdherenceSchema,
+  patternAnalysis: PatternAnalysisSchema,
+  summaryLines: z.array(z.string()),
+});
+export type WeeklyInsightsResponse = z.infer<typeof WeeklyInsightsResponseSchema>;
+
+export const DismissInsightRequestSchema = z.object({
+  weekKey: IsoWeekKeySchema.optional(),
+  date: DateKeySchema.optional(),
+});
+export type DismissInsightRequest = z.infer<typeof DismissInsightRequestSchema>;
+
+// 8.4 按住说话语音解析契约
+
+export const AudioParseResponseSchema = z.object({
+  transcript: z.string().min(1),
+  durationSec: z.number().min(0).max(30).nullable(),
+  preview: ParseMealPreviewSchema,
+  quota: AiQuotaStatusSchema,
+});
+export type AudioParseResponse = z.infer<typeof AudioParseResponseSchema>;
+
+export const AudioParseFallbackResponseSchema = z.object({
+  error: z.string().min(1),
+  fallback: z.literal("dictation"),
+});
+export type AudioParseFallbackResponse = z.infer<typeof AudioParseFallbackResponseSchema>;

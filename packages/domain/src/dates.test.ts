@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoWeekDates, isoWeekStart, keyForDate, rollingWindowDates, shiftDate, todayString } from "./dates.ts";
+import {
+  isoWeekday,
+  isoWeekdayLabel,
+  isoWeekDates,
+  isoWeekKey,
+  isoWeekStart,
+  keyForDate,
+  rollingWindowDates,
+  shiftDate,
+  todayString,
+} from "./dates.ts";
 
 test("todayString uses yyyy-MM-dd", () => {
   assert.match(todayString(), /^\d{4}-\d{2}-\d{2}$/);
@@ -37,4 +47,17 @@ test("rollingWindowDates 是 asOf 往前 6 天的闭区间", () => {
   assert.deepEqual(rollingWindowDates("2026-08-16"), isoWeekDates("2026-08-16"));
   assert.equal(rollingWindowDates("2026-01-02")[0], "2025-12-27");
   assert.equal(rollingWindowDates("2026-08-12").at(-1), "2026-08-12");
+});
+
+test("isoWeekday 严格返回 ISO 1..7 且 isoWeekKey 正确处理跨年周", () => {
+  assert.equal(isoWeekday("2026-04-06"), 1); // Mon
+  assert.equal(isoWeekday("2026-04-10"), 5); // Fri
+  assert.equal(isoWeekday("2026-04-12"), 7); // Sun
+  assert.equal(isoWeekdayLabel(1), "周一");
+  assert.equal(isoWeekdayLabel(7), "周日");
+
+  assert.equal(isoWeekKey("2026-01-01"), "2026-W01");
+  assert.equal(isoWeekKey("2025-12-29"), "2026-W01"); // Mon of ISO week containing Thu 2026-01-01
+  assert.equal(isoWeekKey("2020-12-31"), "2020-W53");
+  assert.equal(isoWeekKey("2026-04-12"), "2026-W15");
 });
