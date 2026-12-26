@@ -38,7 +38,7 @@ export function TodayPage() {
     },
   });
 
-  const avatarChar = (profile?.profile.displayName || user?.displayName || "我").slice(0, 1);
+  const avatarChar = (profile?.profile?.displayName || user?.displayName || "我").slice(0, 1);
   const isTraining = (today?.dayType ?? "training") === "training";
   const remainingKcal = today?.remaining.kcal ?? 0;
   const overBudget = Boolean(today) && remainingKcal < 0;

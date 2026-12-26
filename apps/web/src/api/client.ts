@@ -677,6 +677,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     async saveMealPlan(payload: {
       weekStartDate: string;
       title: string;
+      summary?: string | null;
       preferences?: MealPlanPreferences;
       days: RecipeDayPlan[];
       groceryList?: GroceryItem[];

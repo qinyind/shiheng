@@ -216,6 +216,31 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       if (url.includes("/api/v1/today")) {
         return new Response(
           JSON.stringify({
@@ -446,5 +471,165 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
         "已切换文字输入，可直接用键盘语音听写"
       );
     });
+  });
+
+  it("guards live-mode PlanPage empty dislikes, summary persistence, empty plan-command changes, and AssistantPage non-fake loading budget", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_phase2_guard");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+    window.location.hash = "#/plan";
+
+    let savedSummary: unknown = undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/plan/week")) {
+        return new Response(
+          JSON.stringify({
+            weekStartDate: "2026-12-21",
+            weekEndDate: "2026-12-27",
+            days: [
+              {
+                planDate: "2026-12-21",
+                weekday: 1,
+                dayType: "training",
+                eventType: "normal",
+                bufferKcal: 0,
+                note: null,
+                baseTargetKcal: 2100,
+                effectiveTargetKcal: 2100,
+                targetProteinG: 150,
+                targetCarbsG: 230,
+                targetFatG: 60,
+                preFeastBuffer: null,
+              },
+            ],
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            mealPlan: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/assistant/plan-command")) {
+        return new Response(
+          JSON.stringify({
+            preview: {
+              weekStartDate: "2026-12-21",
+              summary: "未识别出需要调整的日期。",
+              changes: [],
+              warnings: [],
+            },
+            quota: { dailyLimit: 100, remaining: 99 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/plan/generate-recipes")) {
+        return new Response(
+          JSON.stringify({
+            preview: {
+              weekStartDate: "2026-12-21",
+              title: "实测高蛋白周食谱",
+              summary: "已严格避开全部忌口并平衡蛋白分配。",
+              preferences: { daysCount: 3, budgetCny: 320, cookingMode: "mixed", dislikes: [], includeStaples: true },
+              days: [
+                {
+                  planDate: "2026-12-21",
+                  weekday: 1,
+                  dayType: "training",
+                  eventType: "normal",
+                  targetKcal: 2100,
+                  meals: [
+                    {
+                      mealSlot: "lunch",
+                      title: "鸡胸杂粮碗",
+                      kcal: 550,
+                      proteinG: 46,
+                      carbsG: 60,
+                      fatG: 12,
+                      ingredients: [{ name: "鸡胸肉", edibleGrams: 180, ediblePct: 100, category: "protein" }],
+                    },
+                  ],
+                },
+              ],
+              groceryList: [],
+            },
+            quota: { dailyLimit: 100, remaining: 98 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/plan/recipes/save")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        savedSummary = body.summary;
+        return new Response(
+          JSON.stringify({
+            mealPlan: {
+              id: "mp-live-1",
+              ...body,
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/today")) {
+        // Keep pending slightly to ensure live AssistantPage never flashes fake 580 kcal
+        return new Promise(() => {});
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+
+    // 1. Empty changes disables 应用排班
+    await user.type(screen.getByPlaceholderText(/一句话改排班/), "不用改了");
+    await user.click(screen.getByRole("button", { name: "解析排班指令" }));
+    await waitFor(() => expect(screen.getByTestId("plan-command-preview")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "应用排班" })).toBeDisabled();
+
+    // 2. Live mode dislikesInput starts empty (NO "香菜") & saveMealPlan forwards summary
+    await user.click(screen.getByRole("tab", { name: "食谱与采买" }));
+    expect(screen.getByPlaceholderText(/忌口食材/)).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "生成本周食谱" }));
+    await waitFor(() => expect(screen.getByText("实测高蛋白周食谱")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "保存本周食谱与清单" }));
+    await waitFor(() => expect(savedSummary).toBe("已严格避开全部忌口并平衡蛋白分配。"));
+
+    // 3. Live mode AssistantPage never flashes fake 580 kcal while today is still loading
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    expect(screen.getByText("正在读取今日剩余额度…")).toBeInTheDocument();
+    expect(screen.queryByText(/580 kcal/)).not.toBeInTheDocument();
   });
 });

@@ -716,12 +716,18 @@ export function AssistantPage() {
   };
 
   const currentRec = decideResult?.recommendations[activeRecIndex];
-  const remainingBudget = decideResult?.remainingBudget ?? {
-    kcal: Math.max(0, today?.remaining.kcal ?? 580),
-    proteinG: Math.max(0, today?.remaining.proteinG ?? 52),
-    carbsG: Math.max(0, today?.remaining.carbsG ?? 60),
-    fatG: Math.max(0, today?.remaining.fatG ?? 12),
-  };
+  const remainingBudget =
+    decideResult?.remainingBudget ??
+    (today
+      ? {
+          kcal: Math.max(0, today.remaining.kcal),
+          proteinG: Math.max(0, today.remaining.proteinG),
+          carbsG: Math.max(0, today.remaining.carbsG),
+          fatG: Math.max(0, today.remaining.fatG),
+        }
+      : isDemo
+        ? { kcal: 580, proteinG: 52, carbsG: 60, fatG: 12 }
+        : null);
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
@@ -1252,14 +1258,20 @@ export function AssistantPage() {
         <>
           {/* Compact Borderless White Pill Strip: Remaining Budget */}
           <div className="rounded-full bg-white px-4 py-2.5 diffuse-shadow flex items-center justify-center">
-            <span className="text-[12px] font-semibold text-[#525B69] tabular-nums">
-              此刻剩余{" "}
-              <span className="text-[#111214] font-bold">
-                {formatNumber(remainingBudget.kcal)} kcal
-              </span>{" "}
-              · 蛋白 {remainingBudget.proteinG}g · 碳水 {remainingBudget.carbsG}g · 脂肪{" "}
-              {remainingBudget.fatG}g
-            </span>
+            {remainingBudget ? (
+              <span className="text-[12px] font-semibold text-[#525B69] tabular-nums">
+                此刻剩余{" "}
+                <span className="text-[#111214] font-bold">
+                  {formatNumber(remainingBudget.kcal)} kcal
+                </span>{" "}
+                · 蛋白 {remainingBudget.proteinG}g · 碳水 {remainingBudget.carbsG}g · 脂肪{" "}
+                {remainingBudget.fatG}g
+              </span>
+            ) : (
+              <span className="text-[12px] font-medium text-[#525B69]">
+                正在读取今日剩余额度…
+              </span>
+            )}
           </div>
 
           {/* Nearby Places Mode OR Standard Decide Modes */}

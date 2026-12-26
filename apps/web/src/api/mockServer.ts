@@ -2113,6 +2113,7 @@ class DemoBackendStore {
   saveMealPlan(payload: {
     weekStartDate: string;
     title: string;
+    summary?: string | null;
     preferences?: MealPlanPreferences;
     days: RecipeDayPlan[];
     groceryList?: GroceryItem[];
@@ -2121,6 +2122,7 @@ class DemoBackendStore {
       id: `mp-${Date.now()}`,
       weekStartDate: payload.weekStartDate,
       title: payload.title,
+      summary: payload.summary ?? null,
       preferences: payload.preferences ?? { daysCount: payload.days.length, cookingMode: "mixed" },
       days: payload.days,
       groceryList: payload.groceryList ?? [],

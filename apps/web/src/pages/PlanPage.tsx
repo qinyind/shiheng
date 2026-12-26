@@ -68,7 +68,7 @@ function formatEventTag(dayType: DayType, eventType: ScheduleEventType, bufferKc
 }
 
 export function PlanPage() {
-  const { api, selectedDate, navigate, showToast } = useApp();
+  const { api, mode, selectedDate, navigate, showToast } = useApp();
   const queryClient = useQueryClient();
 
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
@@ -92,7 +92,7 @@ export function PlanPage() {
   const [daysCount, setDaysCount] = useState<number>(5);
   const [budgetCny, setBudgetCny] = useState<number>(320);
   const [cookingMode, setCookingMode] = useState<CookingMode>("mixed");
-  const [dislikesInput, setDislikesInput] = useState<string>("香菜");
+  const [dislikesInput, setDislikesInput] = useState<string>(mode === "demo" ? "香菜" : "");
   const [draftMealPlan, setDraftMealPlan] = useState<MealPlanRecord | null>(null);
   const [activeRecipeDayIdx, setActiveRecipeDayIdx] = useState<number>(0);
 
@@ -238,6 +238,7 @@ export function PlanPage() {
       return api.saveMealPlan({
         weekStartDate: draftMealPlan.weekStartDate,
         title: draftMealPlan.title,
+        summary: draftMealPlan.summary ?? null,
         preferences: draftMealPlan.preferences,
         days: draftMealPlan.days,
         groceryList: draftMealPlan.groceryList,
@@ -710,7 +711,7 @@ export function PlanPage() {
                 <div className="grid grid-cols-5 gap-2.5 pt-1">
                   <button
                     type="button"
-                    disabled={applyCommandMutation.isPending}
+                    disabled={applyCommandMutation.isPending || commandPreview.changes.length === 0}
                     onClick={() => applyCommandMutation.mutate()}
                     className="col-span-3 h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                   >
