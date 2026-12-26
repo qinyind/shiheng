@@ -2,16 +2,36 @@ import { createHash } from "node:crypto";
 import { DEFAULT_AI_TIMEOUT_MS } from "./config.mjs";
 import {
   DECIDE_MODES,
+  DAY_TYPES,
   FOOD_STATES,
   MEAL_SLOTS,
   POROSITY_CLASSES,
   WEIGHT_BASES,
+  clamp,
   normalizeOilSelection,
   round1,
   sumMealItems,
   verifyGb28050Label,
   verifyMealItem,
 } from "./nutritionDomain.mjs";
+import {
+  COOKING_MODES,
+  EVENT_TYPES,
+  aggregateGroceryList,
+  getIsoWeekday,
+  inferEdiblePct,
+  inferGroceryCategory,
+  parsePlanCommandDeterministically,
+} from "./phase2Domain.mjs";
+
+export class AudioFallbackError extends Error {
+  constructor(message = "当前模型暂不支持直接语音识别，已为你切换文字输入，可直接用键盘语音听写") {
+    super(message);
+    this.name = "AudioFallbackError";
+    this.statusCode = 422;
+    this.fallback = "dictation";
+  }
+}
 
 export function buildInputHash(kind, parts) {
   const hash = createHash("sha256").update(`v2:${kind}\0`);
@@ -551,4 +571,524 @@ ${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.ti
     reply: cleanText || "已收到，请问需要我帮你预览调整哪一项？",
     card,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Phase 2: Audio Multimodal Meal Parsing (with graceful 'dictation' fallback)
+// ---------------------------------------------------------------------------
+
+function resolveAudioFormat(audioMime) {
+  const base = String(audioMime || "").split(";")[0].trim().toLowerCase();
+  if (base === "audio/mp4" || base === "audio/m4a" || base === "audio/x-m4a") return "mp4";
+  if (base === "audio/wav" || base === "audio/wave" || base === "audio/x-wav") return "wav";
+  if (base === "audio/mpeg" || base === "audio/mp3") return "mp3";
+  if (base === "audio/ogg") return "ogg";
+  return "webm";
+}
+
+export async function parseAudioWithAI({
+  audioBuffer,
+  audioMime = "audio/webm",
+  durationSec = null,
+  mealSlot = "lunch",
+  oilTier = "normal",
+  rinsed = false,
+  userMemory = "",
+  userID,
+  repository,
+  apiKey,
+  model,
+  baseURL,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  fetchImpl = fetch,
+  signal,
+}) {
+  if (!apiKey) {
+    throw new AudioFallbackError("当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写");
+  }
+  const normalizedOil = normalizeOilSelection(oilTier, rinsed);
+  const safeSlot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "lunch";
+  const format = resolveAudioFormat(audioMime);
+  const memoryBlock = userMemory
+    ? `\n【用户个人饮食记忆（估算份量与偏好时必须参考）】\n${userMemory.slice(0, 300)}\n`
+    : "";
+
+  const prompt = `你是食衡内置营养助手。请先准确转写用户语音原文为 transcript（供用户在界面顶部修改确认），再将语音中描述的餐食拆解为可独立核验的基础食材。
+${memoryBlock}
+要求：
+1. transcript 必须为非空中文/原文听写文本。
+2. 每种食材必须给出准确的生熟状态 state，仅限：${FOOD_STATES.join(" | ")}。
+3. 给出重量基准 weightBasis（edible | as_purchased）与吸油孔隙 porosityClass（none | dense | medium | sponge）。
+4. 只返回一个 JSON 对象（无 Markdown 代码块）：
+{
+  "transcript": "中午吃了一碗米饭和150克水煮鸡胸肉",
+  "title": "简短菜名",
+  "confidence": "low"|"medium"|"high",
+  "summary": "一句人话总结（不超过60字）",
+  "ingredients": [
+    { "name": "基础食材名", "state": "cooked_boiled", "weightBasis": "edible", "grams": 150, "porosityClass": "dense", "kcal": 235, "proteinG": 46, "carbsG": 1, "fatG": 5 }
+  ]
+}`;
+
+  let text = "";
+  try {
+    text = await callChatCompletion({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            {
+              type: "input_audio",
+              input_audio: {
+                data: audioBuffer.toString("base64"),
+                format,
+              },
+            },
+          ],
+        },
+      ],
+      apiKey,
+      model,
+      baseURL,
+      timeoutMs,
+      maxTokens: 1800,
+      fetchImpl,
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError" || signal?.aborted) throw error;
+    throw new AudioFallbackError();
+  }
+
+  let parsed;
+  try {
+    parsed = parseJsonObject(text);
+  } catch {
+    throw new AudioFallbackError();
+  }
+
+  const transcript = String(parsed?.transcript || "").trim().slice(0, 1000);
+  const rawIngredients = Array.isArray(parsed?.ingredients) ? parsed.ingredients.slice(0, 20) : [];
+  if (!transcript || rawIngredients.length === 0) {
+    throw new AudioFallbackError("未能清晰识别这段语音内容，请改用手机输入法语音听写或文字输入");
+  }
+
+  const verifiedItems = [];
+  for (const raw of rawIngredients) {
+    if (!raw || typeof raw !== "object" || !String(raw.name || "").trim()) continue;
+    const state = FOOD_STATES.includes(raw.state) ? raw.state : "ready_to_eat";
+    const weightBasis = WEIGHT_BASES.includes(raw.weightBasis) ? raw.weightBasis : "edible";
+    const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : undefined;
+    const lookup = repository
+      ? await repository.findBestFoodMatch(userID, { name: raw.name, state })
+      : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
+
+    verifiedItems.push(
+      verifyMealItem({
+        rawItem: {
+          name: raw.name,
+          state,
+          weightBasis,
+          grams: Number(raw.grams) || 100,
+          porosityClass,
+          aiKcal: Number(raw.kcal) || 0,
+          aiProteinG: Number(raw.proteinG ?? raw.protein) || 0,
+          aiCarbsG: Number(raw.carbsG ?? raw.carbs) || 0,
+          aiFatG: Number(raw.fatG ?? raw.fat) || 0,
+        },
+        matchedFood: lookup.matchedFood,
+        rawFoodFallback: lookup.rawFoodFallback,
+        yieldFactor: lookup.yieldFactor,
+        oilTier: normalizedOil.oilTier,
+        rinsed: normalizedOil.rinsed,
+      }),
+    );
+  }
+
+  if (verifiedItems.length === 0) {
+    throw new AudioFallbackError("未能从语音中提取有效食材，请改用文字输入");
+  }
+
+  const totals = sumMealItems(verifiedItems);
+  const needsConfirmation = verifiedItems.some((item) => item.needsConfirmation);
+  const warnings = verifiedItems
+    .filter((item) => item.needsConfirmation)
+    .flatMap((item) => item.verificationNotes.map((n) => `${item.name}：${n}`));
+
+  const confidence = ["low", "medium", "high"].includes(parsed.confidence)
+    ? (needsConfirmation && parsed.confidence === "high" ? "medium" : parsed.confidence)
+    : "medium";
+
+  return {
+    transcript,
+    durationSec: durationSec != null ? round1(durationSec) : null,
+    preview: {
+      title: String(parsed.title || "").trim().slice(0, 100) || verifiedItems.map((i) => i.name).join(" + ").slice(0, 100),
+      mealSlot: safeSlot,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+      confidence,
+      needsConfirmation,
+      summary: String(parsed.summary || "").trim().slice(0, 140) || "已转写语音并完成食材核验，可编辑原文后确认入账。",
+      totals: {
+        grams: totals.totalGrams,
+        kcal: totals.kcal,
+        proteinG: totals.proteinG,
+        carbsG: totals.carbsG,
+        fatG: totals.fatG,
+        absorbedOilG: totals.absorbedOilG,
+      },
+      items: verifiedItems,
+      warnings,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 6. Phase 2: AI Weekly Recipe Plan + Deterministic Gross-Weight Grocery List
+// ---------------------------------------------------------------------------
+
+export async function generateWeeklyRecipesWithAI({
+  weekStartDate,
+  scheduleDays,
+  preferences,
+  profile,
+  userMemory = "",
+  apiKey,
+  model,
+  baseURL,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  fetchImpl = fetch,
+  signal,
+}) {
+  const daysCount = clamp(Math.round(Number(preferences?.daysCount) || 7), 1, 7);
+  const targetDays = scheduleDays.slice(0, daysCount);
+  const cookingMode = COOKING_MODES.includes(preferences?.cookingMode) ? preferences.cookingMode : "mixed";
+  const budgetCny = preferences?.budgetCny != null && Number(preferences.budgetCny) > 0
+    ? Math.round(Number(preferences.budgetCny))
+    : null;
+  const dislikes = Array.isArray(preferences?.dislikes)
+    ? preferences.dislikes.map((d) => String(d).trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const includeStaples = preferences?.includeStaples !== false;
+
+  const scheduleSummary = targetDays
+    .map(
+      (d) =>
+        `${d.planDate}（周${d.weekday}，${d.dayType === "training" ? "力训日" : "休息日"}，${d.eventType === "feast" ? `聚餐日/蓄水${d.cappedBufferKcal}kcal` : d.eventType === "travel" ? "出差日" : "常规日"}，目标 ${d.effectiveTargetKcal} kcal / 蛋白 ${d.targetProteinG}g / 碳水 ${d.targetCarbsG}g / 脂肪 ${d.targetFatG}g）`,
+    )
+    .join("\n");
+
+  const modeLabel = {
+    self_cook: "以居家快手自做为主，便于周末集中备餐",
+    mixed: "居家简餐与低油外食混合搭配",
+    takeout_friendly: "以轻食/快餐/便利店外食与极简备餐为主",
+  }[cookingMode];
+
+  const prompt = `你是食衡营养规划助手。请根据用户本周排班、每日宏量目标与偏好，生成简洁实用的 ${daysCount} 天食谱方案。
+【用户画像】目标：${profile.goal}，体重 ${profile.weightKg}kg。
+【饮食记忆】${userMemory ? userMemory.slice(0, 300) : "无特殊记忆"}
+【偏好】模式：${modeLabel}；周预算：${budgetCny ? `约 ${budgetCny} 元` : "适中"}；忌口：${dislikes.length ? dislikes.join("、") : "无"}；包含主食：${includeStaples ? "是" : "低碳水/少主食"}。
+【排班与每日目标】
+${scheduleSummary}
+
+要求：
+1. 聚餐日（feast）早午饭应高蛋白少油以配合蓄水，晚间给简明控制建议；出差日（travel）选方便购买的组合。
+2. 每道餐食列出主要基础原料 ingredients（每项给出可食部净重 edibleGrams 与分类 category: protein|vegetable|staple|dairy_soy|seasoning_nut），服务端将统一按废弃率折算毛重采买清单。
+3. 只返回一个 JSON 对象（无 Markdown 代码块）：
+{
+  "title": "本周高蛋白轻备餐方案",
+  "summary": "1-2句温和总结（<=90字）",
+  "days": [
+    {
+      "planDate": "${targetDays[0]?.planDate || weekStartDate}",
+      "meals": [
+        {
+          "mealSlot": "breakfast",
+          "title": "菜品名称",
+          "kcal": 420,
+          "proteinG": 32,
+          "carbsG": 48,
+          "fatG": 10,
+          "prepMinutes": 10,
+          "cookingNote": "少油快手做法",
+          "ingredients": [
+            { "name": "鸡蛋", "category": "protein", "edibleGrams": 100, "ediblePct": 88 },
+            { "name": "燕麦片", "category": "staple", "edibleGrams": 50, "ediblePct": 100 }
+          ]
+        }
+      ]
+    }
+  ]
+}`;
+
+  const text = await callChatCompletion({
+    messages: [{ role: "user", content: prompt }],
+    apiKey,
+    model,
+    baseURL,
+    timeoutMs,
+    maxTokens: 3200,
+    fetchImpl,
+    signal,
+  });
+
+  const parsed = parseJsonObject(text);
+  const rawDays = Array.isArray(parsed?.days) ? parsed.days : [];
+  if (rawDays.length === 0) {
+    throw new Error("AI 未返回有效食谱安排");
+  }
+
+  const normalizedDays = targetDays.map((sched, idx) => {
+    const matched = rawDays.find((d) => (d?.planDate || d?.date) === sched.planDate) || rawDays[idx] || {};
+    const rawMeals = Array.isArray(matched.meals) ? matched.meals.slice(0, 5) : [];
+    const meals = rawMeals.map((m) => {
+      const mealSlot = MEAL_SLOTS.includes(m?.mealSlot) ? m.mealSlot : "lunch";
+      const ingredients = (Array.isArray(m?.ingredients) ? m.ingredients : [])
+        .map((ing) => {
+          const name = String(ing?.name || "").trim().slice(0, 60);
+          const edibleGrams = round1(Math.max(0, Number(ing?.edibleGrams ?? ing?.grams) || 0));
+          if (!name || edibleGrams <= 0) return null;
+          return {
+            name,
+            category: inferGroceryCategory(name, ing?.category),
+            edibleGrams,
+            ediblePct: inferEdiblePct(name, ing?.ediblePct),
+          };
+        })
+        .filter(Boolean);
+      return {
+        mealSlot,
+        title: String(m?.title || "均衡餐").trim().slice(0, 80),
+        kcal: round1(Math.max(0, Number(m?.kcal) || 0)),
+        proteinG: round1(Math.max(0, Number(m?.proteinG ?? m?.protein) || 0)),
+        carbsG: round1(Math.max(0, Number(m?.carbsG ?? m?.carbs) || 0)),
+        fatG: round1(Math.max(0, Number(m?.fatG ?? m?.fat) || 0)),
+        prepMinutes: Number.isFinite(Number(m?.prepMinutes)) && Number(m.prepMinutes) >= 0
+          ? Math.round(Number(m.prepMinutes))
+          : null,
+        cookingNote: m?.cookingNote ? String(m.cookingNote).trim().slice(0, 120) : null,
+        ingredients,
+      };
+    });
+
+    const totalKcal = round1(meals.reduce((s, m) => s + m.kcal, 0));
+    const totalProteinG = round1(meals.reduce((s, m) => s + m.proteinG, 0));
+    const totalCarbsG = round1(meals.reduce((s, m) => s + m.carbsG, 0));
+    const totalFatG = round1(meals.reduce((s, m) => s + m.fatG, 0));
+
+    return {
+      planDate: sched.planDate,
+      weekday: getIsoWeekday(sched.planDate),
+      dayType: sched.dayType,
+      eventType: sched.eventType,
+      targetKcal: sched.effectiveTargetKcal,
+      totalKcal,
+      totalProteinG,
+      totalCarbsG,
+      totalFatG,
+      meals,
+    };
+  });
+
+  const groceryList = aggregateGroceryList(normalizedDays);
+
+  return {
+    weekStartDate,
+    title: String(parsed?.title || "本周高蛋白食谱方案").trim().slice(0, 80),
+    summary: String(parsed?.summary || "已结合本周训练与聚餐排班生成食谱，并自动按净重/废弃率折算毛重采买清单。").trim().slice(0, 180),
+    preferences: {
+      daysCount,
+      budgetCny,
+      cookingMode,
+      dislikes,
+      includeStaples,
+    },
+    days: normalizedDays,
+    groceryList,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. Phase 2: Natural-Language Weekly Plan Command Parser (Preview Only!)
+// ---------------------------------------------------------------------------
+
+export async function parsePlanCommandWithAI({
+  command,
+  weekStartDate,
+  existingDays,
+  apiKey,
+  model,
+  baseURL,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  fetchImpl = fetch,
+  signal,
+}) {
+  const existingMap = new Map(existingDays.map((d) => [d.planDate, d]));
+
+  if (!apiKey) {
+    const proposed = parsePlanCommandDeterministically({
+      command,
+      weekStartDate,
+      existingDaysMap: existingMap,
+    });
+    return {
+      summary: proposed.length > 0 ? "已按指令生成周排班预览，确认后点击应用。" : "未识别到具体排班调整，请说明星期几及训练/聚餐/出差安排。",
+      proposedDays: proposed,
+      usedAi: false,
+    };
+  }
+
+  const weekLines = existingDays
+    .map((d) => `${d.planDate}（周${d.weekday}）：dayType=${d.dayType}, eventType=${d.eventType}, bufferKcal=${d.bufferKcal}, note=${d.note || "无"}`)
+    .join("\n");
+
+  const prompt = `你是食衡周排班解析器。将用户自然语言排班指令转换为结构化变更列表（只生成预览，不写库）。
+【本周 7 天现状（周起始 ${weekStartDate}）】
+${weekLines}
+
+【用户指令】${command}
+
+只返回一个 JSON 对象（无 Markdown 代码块）：
+{
+  "summary": "一句人话改动总结（<=80字）",
+  "changes": [
+    { "planDate": "YYYY-MM-DD", "dayType": "training"|"rest", "eventType": "normal"|"feast"|"travel", "bufferKcal": 0, "note": "" }
+  ]
+}`;
+
+  try {
+    const text = await callChatCompletion({
+      messages: [{ role: "user", content: prompt }],
+      apiKey,
+      model,
+      baseURL,
+      timeoutMs,
+      maxTokens: 900,
+      fetchImpl,
+      signal,
+    });
+    const parsed = parseJsonObject(text);
+    const rawChanges = Array.isArray(parsed?.changes) ? parsed.changes : [];
+    const proposed = [];
+    for (const ch of rawChanges) {
+      const planDate = String(ch?.planDate || "").trim();
+      if (!existingMap.has(planDate)) continue;
+      const prev = existingMap.get(planDate);
+      const dayType = DAY_TYPES.includes(ch?.dayType) ? ch.dayType : prev.dayType;
+      const eventType = EVENT_TYPES.includes(ch?.eventType) ? ch.eventType : prev.eventType;
+      const bufferKcal = eventType === "feast"
+        ? Math.max(0, Math.round(Number(ch?.bufferKcal ?? prev.bufferKcal ?? 0)))
+        : 0;
+      const note = ch?.note !== undefined ? String(ch.note).trim().slice(0, 120) : prev.note;
+      proposed.push({ planDate, dayType, eventType, bufferKcal, note });
+    }
+    if (proposed.length > 0) {
+      return {
+        summary: String(parsed?.summary || "已解析排班调整，请确认后应用。").trim().slice(0, 140),
+        proposedDays: proposed,
+        usedAi: true,
+      };
+    }
+  } catch (error) {
+    if (error?.name === "AbortError" || signal?.aborted) throw error;
+    // Fall through to deterministic Chinese schedule parser
+  }
+
+  const fallbackProposed = parsePlanCommandDeterministically({
+    command,
+    weekStartDate,
+    existingDaysMap: existingMap,
+  });
+  return {
+    summary: fallbackProposed.length > 0
+      ? "已解析排班调整预览，请确认无误后应用。"
+      : "未识别到具体排班调整，请明确指出周几以及力训/出差/聚餐预留热量。",
+    proposedDays: fallbackProposed,
+    usedAi: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 8. Phase 2: AI Enrichment for Unvisited Nearby POIs (with safe fallback)
+// ---------------------------------------------------------------------------
+
+export async function enrichNearbyPlacesWithAI({
+  pois,
+  remainingBudget,
+  userMemory = "",
+  apiKey,
+  model,
+  baseURL,
+  timeoutMs = 20_000,
+  fetchImpl = fetch,
+  signal,
+}) {
+  if (!apiKey || !Array.isArray(pois) || pois.length === 0) {
+    return new Map();
+  }
+
+  const targetPois = pois.slice(0, 8);
+  const poiLines = targetPois
+    .map(
+      (p) =>
+        `- poiId=${p.poiId} | 店名=${p.name} | 品类=${p.category || "餐饮"} | 人均=${p.avgCostCny ?? "未知"} | 距离=${p.distanceM}m | 标签=${p.tag || "无"}`,
+    )
+    .join("\n");
+
+  const prompt = `你是食衡外食选店助手。根据用户今日剩余宏量预算与附近门店信息，为每家未去过的门店评估健身友好度（0-100），给出 2 个推测可点的高蛋白低脂菜品与 1-2 条避坑控油提示。
+今日剩余预算：热量 ${Math.round(remainingBudget.kcal)} kcal，蛋白 ${Math.round(remainingBudget.proteinG)}g，碳水 ${Math.round(remainingBudget.carbsG)}g，脂肪 ${Math.round(remainingBudget.fatG)}g。
+${userMemory ? `个人饮食记忆：${userMemory.slice(0, 200)}\n` : ""}
+候选门店：
+${poiLines}
+
+只返回一个 JSON 对象（无 Markdown 代码块）：
+{
+  "places": [
+    {
+      "poiId": "B00001",
+      "fitnessScore": 85,
+      "summary": "一句简洁选菜建议（<=50字）",
+      "recommendedDishes": ["菜品1", "菜品2"],
+      "avoidTips": ["避坑提示1"]
+    }
+  ]
+}`;
+
+  try {
+    const text = await callChatCompletion({
+      messages: [{ role: "user", content: prompt }],
+      apiKey,
+      model,
+      baseURL,
+      timeoutMs,
+      maxTokens: 1200,
+      fetchImpl,
+      signal,
+    });
+    const parsed = parseJsonObject(text);
+    const list = Array.isArray(parsed?.places) ? parsed.places : [];
+    const byPoiId = new Map();
+    for (const item of list) {
+      const poiId = String(item?.poiId || "").trim();
+      if (!poiId) continue;
+      byPoiId.set(poiId, {
+        fitnessScore: clamp(Math.round(Number(item?.fitnessScore) || 70), 10, 100),
+        aiSuggestion: {
+          summary: String(item?.summary || "建议优先清蒸、白灼等高蛋白低脂菜品并备注少油。").trim().slice(0, 120),
+          recommendedDishes: Array.isArray(item?.recommendedDishes)
+            ? item.recommendedDishes.map((d) => String(d).trim().slice(0, 60)).filter(Boolean).slice(0, 3)
+            : [],
+          avoidTips: Array.isArray(item?.avoidTips)
+            ? item.avoidTips.map((t) => String(t).trim().slice(0, 80)).filter(Boolean).slice(0, 2)
+            : [],
+          source: "ai",
+        },
+      });
+    }
+    return byPoiId;
+  } catch {
+    return new Map();
+  }
 }

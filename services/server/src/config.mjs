@@ -26,10 +26,81 @@ export const DEFAULT_AI_TIMEOUT_MS = 55_000;
 export const DEFAULT_AI_MAX_CONCURRENT = 4;
 export const DEFAULT_AI_MAX_QUEUE = 16;
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MiB binary multipart limit
+export const MAX_AUDIO_UPLOAD_BYTES = 512 * 1024; // 512 KiB voice memo upload limit
+export const MAX_AUDIO_DURATION_SEC = 30;
+// AMap personal developer quota guard: personal free tier hard limit is 3 QPS -> default 2 QPS
+export const DEFAULT_AMAP_MAX_QPS = 2;
+export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
+
+export function isTextOnlyModelName(modelName) {
+  const name = String(modelName || "").trim().toLowerCase();
+  if (!name) return false;
+  if (/(vl|vision|omni|multimodal)/i.test(name)) return false;
+  return /^deepseek($|[-_/])/i.test(name) || /deepseek-(chat|reasoner|v[23]|r1)/i.test(name);
+}
+
+/**
+ * Resolve primary vs vision AI upstream configuration.
+ * When `hasImage` is true and AI_VISION_* is configured, routes to vision model;
+ * otherwise falls back to primary AI_* config, guarding against text-only DeepSeek models.
+ */
+export function resolveAiEndpoint(config, { hasImage = false } = {}) {
+  if (!hasImage) {
+    return {
+      baseURL: config.aiBaseURL,
+      apiKey: config.aiKey,
+      model: config.aiModel,
+      isVision: false,
+      visionUnsupported: false,
+      errorMessage: null,
+    };
+  }
+
+  const hasVisionOverride = Boolean(
+    String(config.aiVisionBaseURL || "").trim() ||
+    String(config.aiVisionKey || "").trim() ||
+    String(config.aiVisionModel || "").trim(),
+  );
+  const baseURL = String(config.aiVisionBaseURL || "").trim() || config.aiBaseURL;
+  const apiKey = String(config.aiVisionKey || "").trim() || config.aiKey;
+  const model = String(config.aiVisionModel || "").trim() || config.aiModel;
+
+  if (!hasVisionOverride && isTextOnlyModelName(model)) {
+    return {
+      baseURL,
+      apiKey,
+      model,
+      isVision: false,
+      visionUnsupported: true,
+      errorMessage:
+        "当前主模型仅支持文本，暂无法识别图片。请在服务端配置 AI_VISION_MODEL / AI_VISION_API_KEY（视觉模型），或直接输入文字描述餐食。",
+    };
+  }
+
+  return {
+    baseURL,
+    apiKey,
+    model,
+    isVision: hasVisionOverride,
+    visionUnsupported: false,
+    errorMessage: null,
+  };
+}
 
 export function readConfig(env = process.env) {
   const appOrigin = String(env.APP_ORIGIN || "").trim().replace(/\/+$/, "");
   const corsOrigin = String(env.CORS_ORIGIN ?? (appOrigin || "")).trim();
+  const aiVisionBaseURL = String(env.AI_VISION_BASE_URL || "").trim();
+  const aiVisionKey = String(env.AI_VISION_API_KEY || "").trim();
+  const aiVisionModel = String(env.AI_VISION_MODEL || "").trim();
+  const amapApiKey = String(env.AMAP_API_KEY || "").trim();
+  const amapMaxQps = env.AMAP_MAX_QPS !== undefined && String(env.AMAP_MAX_QPS).trim() !== ""
+    ? Number(env.AMAP_MAX_QPS)
+    : DEFAULT_AMAP_MAX_QPS;
+  const amapCacheTtlHours = env.AMAP_CACHE_TTL_HOURS !== undefined && String(env.AMAP_CACHE_TTL_HOURS).trim() !== ""
+    ? Number(env.AMAP_CACHE_TTL_HOURS)
+    : DEFAULT_AMAP_CACHE_TTL_HOURS;
+
   const config = {
     nodeEnv: env.NODE_ENV || "development",
     port: Number(env.PORT || 8080),
@@ -40,10 +111,16 @@ export function readConfig(env = process.env) {
     aiBaseURL: env.AI_BASE_URL || env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     aiKey: env.AI_API_KEY || env.OPENAI_API_KEY || "",
     aiModel: env.AI_MODEL || env.OPENAI_MODEL || "gemini-3.7-flash-high",
+    aiVisionBaseURL,
+    aiVisionKey,
+    aiVisionModel,
     aiTimeoutMs: Number(env.AI_TIMEOUT_MS || DEFAULT_AI_TIMEOUT_MS),
     aiDailyLimit: Number(env.AI_DAILY_LIMIT || 100),
     aiMaxConcurrent: Number(env.AI_MAX_CONCURRENT || DEFAULT_AI_MAX_CONCURRENT),
     aiMaxQueue: Number(env.AI_MAX_QUEUE || DEFAULT_AI_MAX_QUEUE),
+    amapApiKey,
+    amapMaxQps,
+    amapCacheTtlHours,
     vapidPublicKey: String(env.VAPID_PUBLIC_KEY || "").trim(),
     vapidPrivateKey: String(env.VAPID_PRIVATE_KEY || "").trim(),
     vapidSubject: String(env.VAPID_SUBJECT || "mailto:admin@example.com").trim(),
@@ -66,9 +143,21 @@ export function readConfig(env = process.env) {
   if (!Number.isInteger(config.aiMaxQueue) || config.aiMaxQueue < 0 || config.aiMaxQueue > 200) {
     throw new Error("AI_MAX_QUEUE 无效");
   }
+  if (!Number.isFinite(config.amapMaxQps) || config.amapMaxQps <= 0 || config.amapMaxQps > 3) {
+    throw new Error("AMAP_MAX_QPS 需在 (0, 3] 之间（严格不超高德个人 3 QPS 上限）");
+  }
+  if (!Number.isFinite(config.amapCacheTtlHours) || config.amapCacheTtlHours < 1 || config.amapCacheTtlHours > 168) {
+    throw new Error("AMAP_CACHE_TTL_HOURS 需在 1-168 小时之间");
+  }
   const aiURL = new URL(config.aiBaseURL);
   if (!["http:", "https:"].includes(aiURL.protocol)) {
     throw new Error("AI_BASE_URL 仅支持 HTTP 或 HTTPS");
+  }
+  if (config.aiVisionBaseURL) {
+    const visionURL = new URL(config.aiVisionBaseURL);
+    if (!["http:", "https:"].includes(visionURL.protocol)) {
+      throw new Error("AI_VISION_BASE_URL 仅支持 HTTP 或 HTTPS");
+    }
   }
   return config;
 }
