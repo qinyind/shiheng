@@ -145,6 +145,7 @@ describe("hydrate", () => {
     expect(useMealStore.getState().entries.some((e) => e.foodName === "熟米饭")).toBe(true);
     // token 读取失败 → 不视为已配对
     expect(useMealStore.getState().syncState).toBe("local");
+    expect(useMealStore.getState().serverURL).toBe("");
   });
 
   test("无 STATE_KEY 有 WEB_STATE_KEY → web 迁移 applyState 并写回 canonical", async () => {

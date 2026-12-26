@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Modal, Pressable, Text, TextInput, View } from "react-native";
+import Svg, { Circle, Polyline } from "react-native-svg";
 import {
   formatWeightCopy,
   movingAverageKg,
@@ -12,7 +13,7 @@ import {
 import { formatDate } from "./DayToolbar";
 import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
-import { useThemedStyles } from "../theme/useThemedStyles";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
 type Props = {
   logs: WeightLog[];
@@ -22,7 +23,12 @@ type Props = {
   onRemove: (dateKey: string) => void;
 };
 
+const CHART_HEIGHT = 92;
+const CHART_PAD_X = 10;
+const CHART_PAD_Y = 12;
+
 export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove }: Props) {
+  const colors = useColors();
   const styles = useThemedStyles(weightHistoryStyles);
   const copy = formatWeightCopy();
   const [formOpen, setFormOpen] = useState(false);
@@ -30,14 +36,21 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
   const [formKg, setFormKg] = useState(String(initialKg));
   const [editing, setEditing] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [chartWidth, setChartWidth] = useState(280);
   const error = validateProfileNumber("weight", formKg);
   const trend = weightTrendLabel(movingAverageKg(logs, today));
   const rows = [...logs].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  const chartLogs = [...logs].sort((a, b) => a.dateKey.localeCompare(b.dateKey)).slice(-14);
 
   function openNew() {
+    if (formOpen && !editing) {
+      setFormOpen(false);
+      return;
+    }
     setEditing(null);
     setFormDate(today);
-    setFormKg(String(initialKg));
+    const existing = logs.find((item) => item.dateKey === today);
+    setFormKg(String(existing ? existing.kg : initialKg));
     setFormOpen(true);
   }
 
@@ -52,6 +65,8 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
     const next = shiftDate(formDate, days);
     if (next > today) return;
     setFormDate(next);
+    const existing = logs.find((item) => item.dateKey === next);
+    if (existing) setFormKg(String(existing.kg));
   }
 
   function save() {
@@ -60,6 +75,38 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
     setFormOpen(false);
     setEditing(null);
   }
+
+  const chartData = (() => {
+    if (chartLogs.length < 2) return null;
+    const values = chartLogs.map((item) => item.kg);
+    const maValues = chartLogs.map((item) => movingAverageKg(logs, item.dateKey));
+    const allValues = [...values, ...maValues.filter((v): v is number => v !== null)];
+    const minKg = Math.min(...allValues);
+    const maxKg = Math.max(...allValues);
+    const innerW = Math.max(40, chartWidth - CHART_PAD_X * 2);
+    const innerH = CHART_HEIGHT - CHART_PAD_Y * 2;
+    const span = maxKg - minKg;
+    const xFor = (index: number) =>
+      chartLogs.length <= 1 ? CHART_PAD_X + innerW / 2 : CHART_PAD_X + (index / (chartLogs.length - 1)) * innerW;
+    const yFor = (kg: number) =>
+      span === 0 ? CHART_PAD_Y + innerH / 2 : CHART_PAD_Y + ((maxKg - kg) / span) * innerH;
+    const points = chartLogs.map((item, index) => ({
+      dateKey: item.dateKey,
+      x: round(xFor(index), 1),
+      y: round(yFor(item.kg), 1),
+    }));
+    const linePoints = points.map((pt) => `${pt.x},${pt.y}`).join(" ");
+    const maPoints = maValues
+      .map((avg, index) => (avg === null ? null : `${round(xFor(index), 1)},${round(yFor(avg), 1)}`))
+      .filter((pt): pt is string => pt !== null);
+    return {
+      minKg: Math.min(...values),
+      maxKg: Math.max(...values),
+      points,
+      linePoints,
+      maPoints: maPoints.length >= 2 ? maPoints.join(" ") : null,
+    };
+  })();
 
   return (
     <View style={styles.section}>
@@ -92,6 +139,7 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
             <TextInput
               style={styles.numberInput}
               keyboardType="decimal-pad"
+              selectTextOnFocus
               value={formKg}
               onChangeText={setFormKg}
               accessibilityLabel={copy.kgA11y}
@@ -99,15 +147,77 @@ export function WeightHistorySection({ logs, today, initialKg, onSave, onRemove 
             <Text style={styles.unit}>kg</Text>
           </View>
           {error ? <Text style={styles.fieldError}>{error}</Text> : null}
-          <Pressable
-            style={[styles.save, error && styles.saveDisabled]}
-            disabled={!!error}
-            onPress={save}
-            accessibilityRole="button"
-            accessibilityLabel={copy.saveA11y}
+          <View style={styles.formActions}>
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => {
+                setFormOpen(false);
+                setEditing(null);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="收起称重表单"
+            >
+              <Text style={styles.cancelBtnText}>{copy.cancel}</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.save, error && styles.saveDisabled]}
+              disabled={!!error}
+              onPress={save}
+              accessibilityRole="button"
+              accessibilityLabel={copy.saveA11y}
+            >
+              <Text style={styles.saveText}>{copy.save}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {chartData ? (
+        <View style={styles.chartCard} pointerEvents="none" accessibilityLabel="体重趋势图">
+          <View style={styles.chartMeta}>
+            <Text style={styles.chartLabel}>最低 {round(chartData.minKg, 1)} kg</Text>
+            <Text style={styles.chartLabel}>最高 {round(chartData.maxKg, 1)} kg</Text>
+          </View>
+          <View
+            style={styles.chartCanvas}
+            onLayout={(event) => {
+              const next = Math.floor(event.nativeEvent.layout.width);
+              if (next > 0 && next !== chartWidth) setChartWidth(next);
+            }}
           >
-            <Text style={styles.saveText}>{copy.save}</Text>
-          </Pressable>
+            <Svg width={chartWidth} height={CHART_HEIGHT} viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}>
+              <Polyline
+                points={chartData.linePoints}
+                fill="none"
+                stroke={colors.green}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              {chartData.maPoints ? (
+                <Polyline
+                  points={chartData.maPoints}
+                  fill="none"
+                  stroke={colors.carb}
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ) : null}
+              {chartData.points.map((pt) => (
+                <Circle
+                  key={pt.dateKey}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={3.5}
+                  fill={colors.card}
+                  stroke={colors.green}
+                  strokeWidth={2}
+                />
+              ))}
+            </Svg>
+          </View>
         </View>
       ) : null}
 
@@ -165,6 +275,18 @@ function weightHistoryStyles(colors: Colors) {
     title: { fontSize: 16, fontWeight: "800", color: colors.ink },
     trend: { fontSize: 13, color: colors.muted },
     logEntry: { fontSize: 14, fontWeight: "800", color: colors.green },
+    chartCard: {
+      backgroundColor: colors.card,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.line,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      gap: 4,
+    },
+    chartMeta: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    chartLabel: { fontSize: 11, fontWeight: "700", color: colors.muted, fontVariant: ["tabular-nums"] },
+    chartCanvas: { width: "100%", height: CHART_HEIGHT, alignItems: "center" },
     form: {
       backgroundColor: colors.card,
       borderRadius: radius.md,
@@ -189,7 +311,10 @@ function weightHistoryStyles(colors: Colors) {
     numberInput: { flex: 1, fontSize: 16, color: colors.ink, paddingVertical: 10 },
     unit: { fontSize: 13, color: colors.muted, fontWeight: "700" },
     fieldError: { fontSize: 12, color: colors.red },
-    save: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
+    formActions: { flexDirection: "row", gap: spacing.sm },
+    cancelBtn: { flex: 1, backgroundColor: colors.field, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingVertical: 12, alignItems: "center" },
+    cancelBtnText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+    save: { flex: 2, backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },
     saveDisabled: { opacity: 0.45 },
     saveText: { color: colors.white, fontSize: 14, fontWeight: "800" },
     empty: { paddingVertical: spacing.md, gap: 4 },

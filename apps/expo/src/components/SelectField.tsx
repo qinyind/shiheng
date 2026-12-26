@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
 import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 
@@ -16,15 +17,8 @@ type Props = {
   enabled?: boolean;
 };
 
-// 跨端下拉选择字段（Web / iOS / Android 一套实现）。
-// 取代 @react-native-picker/picker：该库在 iOS 渲染内联 UIPickerView 滚轮，
-// 在 height:46 + overflow:hidden 容器里会被裁剪成空白条带（Web 的 <select> 无此问题）。
-export function SelectField({ value, options, onChange, enabled = true }: Props) {
-  const [open, setOpen] = useState(false);
-  const selected = options.find((option) => option.value === value);
-  const disabled = !enabled;
-  const colors = useColors();
-  const styles = useThemedStyles((c) => ({
+function selectFieldStyles(c: Colors) {
+  return {
     box: {
       flexDirection: "row" as const,
       alignItems: "center" as const,
@@ -58,7 +52,18 @@ export function SelectField({ value, options, onChange, enabled = true }: Props)
     optionActive: { backgroundColor: c.quick },
     optionText: { fontSize: font.body, color: c.ink, fontWeight: "600" as const },
     optionTextActive: { color: c.green, fontWeight: "800" as const },
-  }));
+  };
+}
+
+// 跨端下拉选择字段（Web / iOS / Android 一套实现）。
+// 取代 @react-native-picker/picker：该库在 iOS 渲染内联 UIPickerView 滚轮，
+// 在 height:46 + overflow:hidden 容器里会被裁剪成空白条带（Web 的 <select> 无此问题）。
+export function SelectField({ value, options, onChange, enabled = true }: Props) {
+  const [open, setOpen] = useState(false);
+  const selected = options.find((option) => option.value === value);
+  const disabled = !enabled;
+  const colors = useColors();
+  const styles = useThemedStyles(selectFieldStyles);
 
   function choose(optionValue: string) {
     setOpen(false);
@@ -81,7 +86,8 @@ export function SelectField({ value, options, onChange, enabled = true }: Props)
       </Pressable>
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)} accessibilityLabel="关闭选择">
+        <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} accessibilityLabel="关闭选择" />
           <View style={styles.sheet}>
             <ScrollView bounces={false}>
               {options.map((option) => {
@@ -101,7 +107,7 @@ export function SelectField({ value, options, onChange, enabled = true }: Props)
               })}
             </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </>
   );

@@ -16,10 +16,11 @@ type Props = {
   onEdit?: (entryID: string) => void;
   onCopy?: (mealID: string) => void;
   onTemplates?: (mealID: string) => void;
+  onQuickRecommend?: (mealID: string, foodId: string, grams: number) => void;
 };
 
 // 逐餐卡片：指南摘要 + 已记录食物 + 本餐目标余量 + 下一口建议（对应 Web 版 MealCard）。
-export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onEdit, onCopy, onTemplates }: Props) {
+export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRemove, onEdit, onCopy, onTemplates, onQuickRecommend }: Props) {
   const styles = useThemedStyles((colors) => ({
     card: {
       backgroundColor: colors.card,
@@ -31,10 +32,10 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
       gap: spacing.md,
     },
     head: { flexDirection: "row" as const, alignItems: "flex-start" as const, justifyContent: "space-between" as const, gap: spacing.md },
-    headText: { flex: 1, gap: 2 },
+    headText: { flex: 1, minWidth: 88, gap: 2 },
     mealName: { fontSize: font.body, fontWeight: "800" as const, color: colors.ink },
     mealNote: { fontSize: font.eyebrow, color: colors.muted },
-    headActions: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
+    headActions: { flexDirection: "row" as const, flexWrap: "wrap" as const, justifyContent: "flex-end" as const, alignItems: "center" as const, gap: 8, flexShrink: 1 },
     copyBtn: { backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, paddingVertical: 8 },
     copyBtnText: { color: colors.ink, fontSize: 13, fontWeight: "700" as const },
     addBtn: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
@@ -53,6 +54,9 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
     remainLabel: { fontSize: font.eyebrow, color: colors.muted, fontWeight: "600" as const },
     remainValue: { fontSize: font.eyebrow, color: colors.ink, fontWeight: "700" as const, fontVariant: ["tabular-nums"] as const },
     recommendation: { fontSize: 12, lineHeight: 18, color: colors.muted },
+    recommendBtn: { flexDirection: "row" as const, alignItems: "center" as const, justifyContent: "space-between" as const, gap: spacing.sm },
+    recommendBody: { flex: 1 },
+    recommendCue: { fontSize: 12, fontWeight: "700" as const, color: colors.green },
   }));
   const guide = guideForMeal(meal, goal, dayType);
   const total = sumSaved(entries);
@@ -127,7 +131,19 @@ export function MealCard({ meal, target, entries, goal, dayType, onAddFood, onRe
             C{round(target.carbs - total.carbs)} · P{round(target.protein - total.protein)} · F{round(target.fat - total.fat)}
           </Text>
         </View>
-        <Text style={styles.recommendation}>{recommendation.text}</Text>
+        {recommendation.foodId && recommendation.grams > 0 && onQuickRecommend ? (
+          <Pressable
+            style={styles.recommendBtn}
+            onPress={() => onQuickRecommend(meal.id, recommendation.foodId, recommendation.grams)}
+            accessibilityRole="button"
+            accessibilityLabel={`按建议在${meal.name}添加`}
+          >
+            <Text style={[styles.recommendation, styles.recommendBody]}>{recommendation.text}</Text>
+            <Text style={styles.recommendCue}>去添加 ↗</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.recommendation}>{recommendation.text}</Text>
+        )}
       </View>
     </View>
   );

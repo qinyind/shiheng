@@ -62,7 +62,7 @@ test('食材库改蛋白质，历史餐次快照不动', async ({ page }) => {
   await waitForHome(page)
 
   await page.getByRole('tab', { name: '食物' }).click()
-  await page.getByLabel('编辑燕麦碗').click()
+  await page.getByLabel('编辑燕麦碗').last().click()
   await expect(page.getByText('保存修改')).toBeVisible()
   await page.getByLabel('蛋白质/100g').fill('15')
   await page.getByText('保存修改').click()

@@ -62,7 +62,9 @@ import {
   type WeekSummary,
   resolveHapticEnabled,
   resolveThemeId,
+  resolveDeletedTemplateIDs,
   resolveDeletedWeightDates,
+  resolveMealTemplates,
   resolvePlanVersions,
   resolveWeightLogs,
   profileWeightAfterDelete,
@@ -296,15 +298,46 @@ export type MealStoreState = PersistedState & {
 // ---- 保存/同步状态机：模块级单例与纯函数 ----
 let lastServerURL: string | null = null;
 let persistSeq = 0;
+let serverURLSeq = 0;
 let persistChain: Promise<void> = Promise.resolve();
+let syncInFlight: Promise<void> | null = null;
+let syncEpoch = 0;
+let syncAbortController: AbortController | null = null;
 // F0-08 wipeAllData：清空本机数据时抑制 subscribe 的自动写盘/写 SERVER_URL_KEY，
 // 否则 set 回默认态的瞬间会把刚 remove 的 STATE_KEY/SERVER_URL_KEY 又写回去。
 let suppressPersist = false;
 
 // F0-06 撤销窗口：单条删除后 8s 内可撤销，超时自动清空。模块级单例 timer（复用 persistChain 先例）。
 const UNDO_WINDOW_MS = 8000;
+const MAX_SYNC_CONFLICT_RETRIES = 3;
 let undoTimeout: ReturnType<typeof setTimeout> | null = null;
 let feedbackTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function invalidateSync(): void {
+  syncEpoch += 1;
+  syncAbortController?.abort();
+  syncAbortController = null;
+  syncInFlight = null;
+}
+
+export function resetMealStoreForTests(): void {
+  if (undoTimeout) {
+    clearTimeout(undoTimeout);
+    undoTimeout = null;
+  }
+  if (feedbackTimeout) {
+    clearTimeout(feedbackTimeout);
+    feedbackTimeout = null;
+  }
+  invalidateSync();
+  persistSeq += 1;
+  serverURLSeq += 1;
+  persistChain = Promise.resolve();
+  lastServerURL = null;
+  suppressPersist = false;
+}
+
+(globalThis as { __resetMealStoreTimers?: () => void }).__resetMealStoreTimers = resetMealStoreForTests;
 
 // 本地编辑后的同步状态：未配对 → local；syncing/error 保留原信号（交给 syncNow 收尾或重试）；其余 → dirty。
 function nextSyncOnLocalEdit(prev: SyncState, serverURL: string): SyncState {
@@ -339,13 +372,19 @@ function withDefaultPortions(
 
 export const useMealStore = create<MealStoreState>((set, get, api) => {
   function applyState(state: SavedState) {
-    const tombstonedEntries = new Set(state.deletedEntryIDs);
-    const tombstonedFoods = new Set(state.deletedFoodIDs);
+    const tombstonedEntries = new Set(state.deletedEntryIDs ?? []);
+    const tombstonedFoods = new Set(state.deletedFoodIDs ?? []);
+    const deletedTemplateIDs = resolveDeletedTemplateIDs(state.deletedTemplateIDs);
+    const tombstonedTemplates = new Set(deletedTemplateIDs);
+    const deletedWeightDates = resolveDeletedWeightDates(state.deletedWeightDates);
+    const tombstonedWeights = new Set(deletedWeightDates);
     const entries = maybeMigrateEntries(
-      state.entries.filter((entry) => !tombstonedEntries.has(entry.id)),
+      (state.entries ?? []).filter((entry) => !tombstonedEntries.has(entry.id)),
       state.profile.timing,
     );
-    const customFoods = state.customFoods.filter((food) => !tombstonedFoods.has(food.id));
+    const customFoods = (state.customFoods ?? []).filter((food) => !tombstonedFoods.has(food.id));
+    const templates = resolveMealTemplates(state.templates).filter((template) => !tombstonedTemplates.has(template.id));
+    const weightLogs = resolveWeightLogs(state.weightLogs).filter((item) => !tombstonedWeights.has(item.dateKey));
     // 剪除孤儿快照：某天已无任何 entry（跨设备清空）时其快照不再有意义 → 自愈移除。
     // 本地一致态下是无操作（快照总是与 entry 同时创建/清除）。
     const validDates = new Set(entries.map((entry) => entry.dateKey));
@@ -356,22 +395,22 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       profile: state.profile,
       entries,
       customFoods,
-      dayTypes: state.dayTypes,
+      dayTypes: state.dayTypes ?? {},
       dayTargets,
-      deletedEntryIDs: state.deletedEntryIDs,
-      deletedFoodIDs: state.deletedFoodIDs,
+      deletedEntryIDs: [...tombstonedEntries],
+      deletedFoodIDs: [...tombstonedFoods],
       setupCompleted: resolveSetupCompleted(state),
       trainingDaysPerWeek: resolveTrainingDaysPerWeek(state),
       // 偏好比某天记录活得久，不要像 orphan dayTargets 那样按 entries 裁剪。
       favorites: state.favorites ?? {},
       defaultPortions: state.defaultPortions ?? {},
-      templates: state.templates ?? [],
-      deletedTemplateIDs: state.deletedTemplateIDs ?? [],
+      templates,
+      deletedTemplateIDs,
       reminderPrefs: resolveReminderPrefs(state.reminderPrefs),
       hapticEnabled: resolveHapticEnabled(state.hapticEnabled),
       themeId: resolveThemeId(state.themeId),
-      weightLogs: resolveWeightLogs(state.weightLogs),
-      deletedWeightDates: resolveDeletedWeightDates(state.deletedWeightDates),
+      weightLogs,
+      deletedWeightDates,
       planVersions: resolvePlanVersions(state.planVersions),
     });
   }
@@ -398,6 +437,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       feedbackTimeout = null;
     }
     feedbackTimeout = setTimeout(() => get().clearLogFeedback(), FEEDBACK_DISMISS_MS);
+    (feedbackTimeout as { unref?: () => void })?.unref?.();
   }
 
   function withLogFeedback(state: MealStoreState, update: Partial<MealStoreState>): Partial<MealStoreState> {
@@ -420,17 +460,34 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
 
   // 串行写盘链 + 递增 seq：只认最新一次；成功/失败由 seq 守卫决定是否 set 状态。
   // 写盘成功/失败后的 set 只改 persistState，subscribe 的 isSameState 早退保证不递归。
+  const enqueueServerURLPersist = (url: string): Promise<void> => {
+    const seq = ++serverURLSeq;
+    persistChain = persistChain
+      .catch(() => undefined)
+      .then(async () => {
+        if (seq !== serverURLSeq || suppressPersist) return;
+        try {
+          await jsonStore.write(SERVER_URL_KEY, url);
+        } catch {
+          // 写 SERVER_URL_KEY 失败不覆盖 STATE_KEY 状态
+        }
+      });
+    return persistChain;
+  };
+
   const enqueuePersist = (snapshot: SavedState): Promise<void> => {
     const seq = ++persistSeq;
     persistChain = persistChain
       .catch(() => undefined)
       .then(async () => {
-        if (seq !== persistSeq) return; // 已被更新写覆盖，跳过
+        if (seq !== persistSeq || suppressPersist) return; // 已被更新写覆盖或正在清空，跳过
         try {
           await jsonStore.write(STATE_KEY, JSON.stringify(snapshot));
-          if (seq === persistSeq) set({ persistState: "saved", persistMessage: null });
+          if (seq === persistSeq && !suppressPersist) set({ persistState: "saved", persistMessage: null });
         } catch (error) {
-          if (seq === persistSeq) set({ persistState: "error", persistMessage: persistErrorMessage(error), lastFeedback: null });
+          if (seq === persistSeq && !suppressPersist) {
+            set({ persistState: "error", persistMessage: persistErrorMessage(error), lastFeedback: null });
+          }
         }
       });
     return persistChain;
@@ -443,7 +500,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     if (suppressPersist) return; // F0-08 wipeAllData 过渡期：不重写已 remove 的 keys
     if (lastServerURL !== state.serverURL) {
       lastServerURL = state.serverURL;
-      jsonStore.write(SERVER_URL_KEY, state.serverURL).catch(() => undefined);
+      void enqueueServerURLPersist(state.serverURL);
     }
     const next = snapshotState(state);
     if (isSameState(snapshotState(prevState), next)) return; // 仅状态字段变化 → 不写盘
@@ -497,7 +554,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       if (urlRes.status === "fulfilled") storedURL = urlRes.value;
       if (stateRes.status === "fulfilled") storedStateRaw = stateRes.value;
       if (tokenRes.status === "fulfilled") token = tokenRes.value;
-      let serverURL = storedURL ?? "";
+      const serverURL = token ? (storedURL ?? "").trim().replace(/\/+$/, "") : "";
       if (storedStateRaw) {
         try {
           const parsed = normalizeStoredState(JSON.parse(storedStateRaw));
@@ -527,6 +584,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           }
         }
       }
+      lastServerURL = serverURL;
       set({
         serverURL,
         hydrated: true,
@@ -635,7 +693,9 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     // 跳过 = 关模态，不写盘、不改资料；已完成也不回退。
     skipSetup: () => undefined,
 
-    addFood: (food, grams, mealID) =>
+    addFood: (food, grams, mealID) => {
+      const cleanName = food.name.trim();
+      if (!Number.isFinite(grams) || grams <= 0 || !cleanName) return;
       commitLog((state) => {
         // F0-07：展示与写入一致——mealID 既要合法又在当前方案餐次集合里，否则强制为当前方案第一餐。
         // UI 层已用 effectiveMealId 净化，此为兜底护栏（任何调用方都不产出幽灵条目）。
@@ -643,14 +703,15 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const update = {
           entries: [
             ...state.entries,
-            { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: food.name, grams, per100: food.per100, source: "manual" as const },
+            { id: uuid(), dateKey: state.selectedDate, mealID: safeMealID, foodName: cleanName, grams, per100: food.per100, source: "manual" as const },
           ],
           // 首次记录餐食当天即冻结当日目标（之后改体重/方案不再回溯改写这一天）。
           dayTargets: freezeForDate(state, state.selectedDate),
-          defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: food.name, grams }]),
+          defaultPortions: withDefaultPortions(state.defaultPortions, [{ name: cleanName, grams }]),
         };
-        return grams > 0 ? withLogFeedback(state, update) : update;
-      }),
+        return withLogFeedback(state, update);
+      });
+    },
 
     toggleFavorite: (name) =>
       commit((state) => {
@@ -694,7 +755,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         if (!state.templates.some((template) => template.id === id)) return {};
         return {
           templates: state.templates.filter((template) => template.id !== id),
-          deletedTemplateIDs: [...state.deletedTemplateIDs, id],
+          deletedTemplateIDs: [...new Set([...state.deletedTemplateIDs, id])],
         };
       }),
 
@@ -769,6 +830,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         undoTimeout = null;
       }
       undoTimeout = setTimeout(() => get().clearUndo(), UNDO_WINDOW_MS);
+      (undoTimeout as { unref?: () => void })?.unref?.();
       commit((state) => {
         const entries = state.entries.filter((entry) => entry.id !== id);
         // 删除当天最后一条时同步移除当天快照（与 clearDay 对齐）：
@@ -778,7 +840,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           ? Object.fromEntries(Object.entries(state.dayTargets).filter(([key]) => key !== removed.dateKey))
           : state.dayTargets;
         return {
-          deletedEntryIDs: [...state.deletedEntryIDs, id],
+          deletedEntryIDs: [...new Set([...state.deletedEntryIDs, id])],
           entries,
           dayTargets,
           // 捕获删除瞬间该天快照：撤销时仅当天仍空才恢复，避免旧冻结覆盖窗口内补记的新冻结。
@@ -823,7 +885,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         const today = state.selectedDate;
         const removedIds = state.entries.filter((entry) => entry.dateKey === today).map((entry) => entry.id);
         return {
-          deletedEntryIDs: [...state.deletedEntryIDs, ...removedIds],
+          deletedEntryIDs: [...new Set([...state.deletedEntryIDs, ...removedIds])],
           entries: state.entries.filter((entry) => entry.dateKey !== today),
           dayTypes: Object.fromEntries(Object.entries(state.dayTypes).filter(([key]) => key !== today)),
           // 清空当天同时移除当天快照（快照与 entry 同生同灭）。
@@ -835,9 +897,19 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     },
 
     addCustomFood: (name, category, per100) =>
-      commit((state) => ({
-        customFoods: [...state.customFoods, { id: `custom-${uuid()}`, name, category, per100: fillKcal(per100) }],
-      })),
+      commit((state) => {
+        const trimmed = name.trim();
+        if (!trimmed) return {};
+        const key = foodNameKey(trimmed);
+        const replaced = key ? state.customFoods.filter((food) => foodNameKey(food.name) === key) : [];
+        const kept = key ? state.customFoods.filter((food) => foodNameKey(food.name) !== key) : state.customFoods;
+        return {
+          customFoods: [...kept, { id: `custom-${uuid()}`, name: trimmed, category, per100: fillKcal(per100) }],
+          ...(replaced.length > 0
+            ? { deletedFoodIDs: [...new Set([...state.deletedFoodIDs, ...replaced.map((food) => food.id)])] }
+            : {}),
+        };
+      }),
 
     // 同 id 覆盖目录项。不改 entries（历史快照）。同名其他自定义写 tombstone。
     updateCustomFood: (id, name, per100) =>
@@ -854,9 +926,12 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
           nextPer100.kcal === current.per100.kcal;
         if (nextName === current.name && sameMacro) return {};
         const nextKey = foodNameKey(nextName);
-        const replaced = state.customFoods.filter((food) => food.id !== id && foodNameKey(food.name) === nextKey);
-        const customFoods = state.customFoods
-          .filter((food) => food.id === id || foodNameKey(food.name) !== nextKey)
+        const replaced = nextKey
+          ? state.customFoods.filter((food) => food.id !== id && foodNameKey(food.name) === nextKey)
+          : [];
+        const customFoods = (
+          nextKey ? state.customFoods.filter((food) => food.id === id || foodNameKey(food.name) !== nextKey) : state.customFoods
+        )
           .map((food) => (food.id === id ? { ...current, name: nextName, per100: { ...nextPer100 } } : food));
         const oldKey = foodNameKey(current.name);
         let favorites = state.favorites;
@@ -871,17 +946,22 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         }
         return {
           customFoods,
-          ...(replaced.length > 0 ? { deletedFoodIDs: [...state.deletedFoodIDs, ...replaced.map((food) => food.id)] } : {}),
+          ...(replaced.length > 0
+            ? { deletedFoodIDs: [...new Set([...state.deletedFoodIDs, ...replaced.map((food) => food.id)])] }
+            : {}),
           favorites,
           defaultPortions,
         };
       }),
 
     removeCustomFood: (id) =>
-      commit((state) => ({
-        deletedFoodIDs: [...state.deletedFoodIDs, id],
-        customFoods: state.customFoods.filter((food) => food.id !== id),
-      })),
+      commit((state) => {
+        if (!state.customFoods.some((food) => food.id === id)) return {};
+        return {
+          deletedFoodIDs: [...new Set([...state.deletedFoodIDs, id])],
+          customFoods: state.customFoods.filter((food) => food.id !== id),
+        };
+      }),
 
     addEstimate: (estimate, mealID, saveFlags, original) =>
       commitLog((state) => {
@@ -892,24 +972,28 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
         let deletedFoodIDs = state.deletedFoodIDs;
         const additions: SavedEntry[] = [];
         estimate.ingredients.forEach((ingredient, index) => {
-          if (ingredient.grams <= 0 || !ingredient.name.trim()) return;
+          const cleanName = ingredient.name.trim();
+          if (ingredient.grams <= 0 || !cleanName) return;
           const per100 = per100For(ingredient.grams, ingredient);
           const originalSnap = entryOriginalFromIngredient(original?.ingredients[index]);
           additions.push({
             id: uuid(),
             dateKey: state.selectedDate,
             mealID: safeMealID,
-            foodName: ingredient.name,
+            foodName: cleanName,
             grams: ingredient.grams,
             per100,
             source: "ai",
             ...(originalSnap ? { original: originalSnap } : {}),
           });
           if (saveFlags[index]) {
-            const replaced = customFoods.filter((food) => foodNameKey(food.name) === foodNameKey(ingredient.name));
-            deletedFoodIDs = [...deletedFoodIDs, ...replaced.map((food) => food.id)];
-            customFoods = customFoods.filter((food) => foodNameKey(food.name) !== foodNameKey(ingredient.name));
-            customFoods = [...customFoods, { id: `custom-${uuid()}`, name: ingredient.name, category: "我的食材", per100 }];
+            const ingKey = foodNameKey(cleanName);
+            const replaced = ingKey ? customFoods.filter((food) => foodNameKey(food.name) === ingKey) : [];
+            deletedFoodIDs = [...new Set([...deletedFoodIDs, ...replaced.map((food) => food.id)])];
+            if (ingKey) {
+              customFoods = customFoods.filter((food) => foodNameKey(food.name) !== ingKey);
+            }
+            customFoods = [...customFoods, { id: `custom-${uuid()}`, name: cleanName, category: "我的食材", per100: fillKcal(per100) }];
           }
         });
         const update = {
@@ -935,57 +1019,93 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       set({ syncState: "syncing", syncMessage: null });
       try {
         await ServerAPI.pair(serverURL, pairingCode);
-        const trimmed = serverURL.trim().replace(/\/+$/, "");
-        set({ serverURL: trimmed });
-        await get().syncNow();
-        return null;
       } catch (error) {
         const message = error instanceof Error ? error.message : "配对失败，请检查配对码与网络。";
         const code: ServerErrorCode = error instanceof ServerAPI.ServerAPIError ? error.code : "server";
         set({ syncState: "error", syncMessage: message });
         return code;
       }
+      const trimmed = serverURL.trim().replace(/\/+$/, "");
+      set({ serverURL: trimmed });
+      try {
+        await get().syncNow();
+      } catch {
+        // 配对已成功落盘 token/serverURL；首次同步失败已由 syncNow 写入 syncState/syncMessage，保留已配对态。
+      }
+      return null;
     },
 
     disconnectServer: async () => {
+      invalidateSync();
       await ServerAPI.disconnect();
+      invalidateSync();
       // 同时清除 serverURL：配对完全解除，之后编辑按「未配对」处理（local），
       // 否则 nextSyncOnLocalEdit 只看 serverURL 会把断开后的编辑误判为 dirty（syncNow 又会因无 token 抛 notPaired）。
       set({ serverURL: "", syncState: "local", syncMessage: null });
     },
 
     syncNow: async () => {
-      const token = await tokenStore.read();
-      const serverURL = get().serverURL;
-      if (!token || !serverURL) throw ServerAPI.ServerAPIError.notPaired();
-      set({ syncState: "syncing", syncMessage: null });
-      try {
-        let remote = await ServerAPI.fetchState(serverURL);
-        // 关键：用「当前最新」本地状态合并，而非同步开始时的旧快照。
-        // fetch 在途时用户可能已加餐/删除/改资料，旧快照整体覆盖会把它们丢掉。
-        let merged = remote.state ? merge(snapshotState(get()), remote.state) : snapshotState(get());
+      if (syncInFlight) return syncInFlight;
+      const epoch = syncEpoch;
+      const controller = new AbortController();
+      syncAbortController = controller;
+      const run = (async () => {
+        const isStale = () => epoch !== syncEpoch || controller.signal.aborted || !get().serverURL;
+        const token = await tokenStore.read();
+        if (isStale()) return;
+        const serverURL = get().serverURL;
+        if (!token || !serverURL) throw ServerAPI.ServerAPIError.notPaired();
+        set({ syncState: "syncing", syncMessage: null });
         try {
-          remote = await ServerAPI.pushState(serverURL, merged, remote.version);
-        } catch (error) {
-          if (error instanceof ServerAPI.ServerAPIError && error.code === "conflict" && error.envelope) {
-            if (error.envelope.state) merged = merge(merged, error.envelope.state);
-            remote = await ServerAPI.pushState(serverURL, merged, error.envelope.version);
-          } else {
-            throw error;
+          let remote = await ServerAPI.fetchState(serverURL, controller.signal);
+          if (isStale()) return;
+          // 关键：用「当前最新」本地状态合并，而非同步开始时的旧快照。
+          // 服务端新库 / wipe 后 state 为 `{}`（非 null），用 normalizeImport 识别有效 SavedState，空对象视为无远端状态。
+          const remoteState = normalizeImport(remote.state);
+          let merged = remoteState ? merge(snapshotState(get()), remoteState) : snapshotState(get());
+          let pushVersion = remote.version;
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              remote = await ServerAPI.pushState(serverURL, merged, pushVersion, controller.signal);
+              break;
+            } catch (error) {
+              if (isStale()) return;
+              if (
+                attempt < MAX_SYNC_CONFLICT_RETRIES &&
+                error instanceof ServerAPI.ServerAPIError &&
+                error.code === "conflict" &&
+                error.envelope
+              ) {
+                const conflictState = normalizeImport(error.envelope.state);
+                const latestLocal = snapshotState(get());
+                merged = conflictState ? merge(merge(latestLocal, merged), conflictState) : merge(latestLocal, merged);
+                pushVersion = error.envelope.version;
+                continue;
+              }
+              throw error;
+            }
           }
+          if (isStale()) return;
+          // apply 前用最新本地状态合并（含 push 在途的新操作），避免同步结果覆盖丢失。
+          // merge 的 tombstone 语义保证同步期间删除的条目也不会被复活。
+          const pushed = normalizeImport(remote.state) ?? merged; // 服务端现持有的状态
+          const applied = merge(snapshotState(get()), pushed);
+          const stillDirty = !isSameState(applied, pushed); // 同步在途有本地改动 → 保持 dirty，不谎报已同步
+          applyState(applied);
+          set({ syncState: stillDirty ? "dirty" : "synced" });
+        } catch (error) {
+          if (isStale()) return;
+          const message = error instanceof Error ? error.message : "同步失败，请检查网络。";
+          set({ syncState: "error", syncMessage: message });
+          throw error;
         }
-        // apply 前用最新本地状态合并（含 push 在途的新操作），避免同步结果覆盖丢失。
-        // merge 的 tombstone 语义保证同步期间删除的条目也不会被复活。
-        const pushed = remote.state ?? merged; // 服务端现持有的状态
-        const applied = merge(snapshotState(get()), pushed);
-        const stillDirty = !isSameState(applied, pushed); // 同步在途有本地改动 → 保持 dirty，不谎报已同步
-        applyState(applied);
-        set({ syncState: stillDirty ? "dirty" : "synced" });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "同步失败，请检查网络。";
-        set({ syncState: "error", syncMessage: message });
-        throw error;
-      }
+      })();
+      const tracked = run.finally(() => {
+        if (syncInFlight === tracked) syncInFlight = null;
+        if (syncAbortController === controller) syncAbortController = null;
+      });
+      syncInFlight = tracked;
+      return tracked;
     },
 
     // F0-08 数据权利：导出 / 导入 / 删除本机+服务端
@@ -1000,6 +1120,7 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
       }
       const state = normalizeImport(parsed);
       if (!state) return { ok: false, error: "无法识别的备份文件。" };
+      invalidateSync();
       applyState(state);
       set((current) => ({ syncState: current.serverURL ? "dirty" : "local", syncMessage: null }));
       enqueuePersist(snapshotState(get()));
@@ -1007,18 +1128,34 @@ export const useMealStore = create<MealStoreState>((set, get, api) => {
     },
 
     wipeAllData: async () => {
+      invalidateSync();
       const serverURL = get().serverURL;
       if (serverURL) {
-        // 服务端删除也会撤销请求方 token；失败则抛给 UI 显示错误，不继续清本地。
-        await ServerAPI.deleteServerData(serverURL);
+        // 服务端删除也会撤销请求方 token；若其它设备已先行删除/撤销导致本机 token 失效，放行继续清本地，其余错误抛给 UI。
+        try {
+          await ServerAPI.deleteServerData(serverURL);
+        } catch (error) {
+          const alreadyRevoked =
+            error instanceof ServerAPI.ServerAPIError &&
+            (error.code === "notPaired" || error.message === "设备令牌无效或已撤销");
+          if (!alreadyRevoked) throw error;
+        }
       }
-      // 抑制 subscribe：否则 set 回默认态的瞬间会把 STATE_KEY/SERVER_URL_KEY 重新写回。
+      // 抑制 subscribe 并等待排队写盘结束后再删盘：否则未完成的写入或 set 默认态会把 STATE_KEY/SERVER_URL_KEY 写回。
       suppressPersist = true;
+      persistSeq += 1;
+      serverURLSeq += 1;
       try {
+        invalidateSync();
+        await persistChain.catch(() => undefined);
         await tokenStore.delete();
         await jsonStore.remove(STATE_KEY);
         await jsonStore.remove(SERVER_URL_KEY);
         lastServerURL = null;
+        if (undoTimeout) {
+          clearTimeout(undoTimeout);
+          undoTimeout = null;
+        }
         if (feedbackTimeout) {
           clearTimeout(feedbackTimeout);
           feedbackTimeout = null;
@@ -1092,7 +1229,8 @@ export function dailyTarget(state: MealStoreState): Macro {
 }
 
 export function mealsForDate(state: MealStoreState, dateKey: string): MealPreset[] {
-  return mealsForPlan(state.profile.timing, dayTypeForDate(state, dateKey));
+  const timing = state.dayTargets[dateKey]?.timing ?? state.profile.timing;
+  return mealsForPlan(timing, dayTypeForDate(state, dateKey));
 }
 
 export function mealsFor(state: MealStoreState): MealPreset[] {
@@ -1223,7 +1361,7 @@ export function buildHistoryRows(
         pending: situation === "pending",
         target,
         planLabel: snap?.planLabel ?? null,
-        recomputed: !snap,
+        recomputed: !snap && situation !== "pending",
         completion: target.kcal ? Math.round((total.kcal / target.kcal) * 100) : 0,
       };
     });

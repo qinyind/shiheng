@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { round, scaleMacro, type CopySource, type DayType, type Macro } from "@diet/domain";
 import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
@@ -30,7 +30,7 @@ function toDrafts(source: CopySource | undefined): Draft[] {
 }
 
 function parsedGrams(value: string): number {
-  const grams = Number(value);
+  const grams = Number(value.trim().replace(",", "."));
   return Number.isFinite(grams) && grams > 0 ? grams : 0;
 }
 
@@ -49,6 +49,7 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
     .map((draft) => ({ foodName: draft.foodName, grams: parsedGrams(draft.grams), per100: draft.per100 }))
     .filter((draft) => draft.grams > 0 && draft.foodName.trim());
   const count = ready.length;
+  const keyboardBehavior = Platform.OS === "ios" ? "padding" : Platform.OS === "android" ? "height" : undefined;
 
   function selectSource(kind: CopySource["kind"]) {
     const next = sources.find((source) => source.kind === kind);
@@ -67,7 +68,7 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior={keyboardBehavior}>
         <View style={styles.card}>
           <Text style={styles.title}>复制到{mealName}</Text>
           <Text style={styles.banner}>将添加到 {formatDate(selectedDate)}</Text>
@@ -102,6 +103,7 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
           <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
             {drafts.map((draft) => {
               const grams = parsedGrams(draft.grams);
+              const invalidChecked = draft.selected && grams <= 0;
               const macro = scaleMacro(draft.per100, grams || 0);
               return (
                 <View style={styles.row} key={draft.key}>
@@ -119,13 +121,15 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
                     <Text style={styles.macro}>
                       {round(macro.kcal)} kcal · C{round(macro.carbs)} P{round(macro.protein)} F{round(macro.fat)}
                     </Text>
+                    {invalidChecked ? <Text style={styles.invalidHint}>克数需大于 0，当前将跳过</Text> : null}
                   </View>
                   <View style={styles.gramsWrap}>
                     <TextInput
-                      style={styles.grams}
+                      style={[styles.grams, invalidChecked && styles.gramsInvalid]}
                       value={draft.grams}
                       onChangeText={(value) => setGrams(draft.key, value)}
                       keyboardType="decimal-pad"
+                      selectTextOnFocus
                       accessibilityLabel={`${draft.foodName}克数`}
                     />
                     <Text style={styles.gramsUnit}>克</Text>
@@ -150,7 +154,7 @@ export function CopyMealModal({ visible, mealName, selectedDate, dayType, source
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -175,8 +179,10 @@ function copyMealStyles(colors: Colors) {
     rowBody: { flex: 1, gap: 2 },
     foodName: { fontSize: 14, fontWeight: "600", color: colors.ink },
     macro: { fontSize: 11, color: colors.muted, fontVariant: ["tabular-nums"] },
+    invalidHint: { fontSize: 11, color: colors.red, fontWeight: "600" },
     gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
     grams: { width: 56, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 14, color: colors.ink, backgroundColor: colors.field, textAlign: "right" },
+    gramsInvalid: { borderColor: colors.red, backgroundColor: colors.dangerBg },
     gramsUnit: { fontSize: 12, color: colors.muted },
     actions: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
     btn: { flex: 1, borderRadius: radius.md, paddingVertical: 12, alignItems: "center" },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Platform, ScrollView, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -14,9 +14,9 @@ import {
   type MealID,
   type ReminderPrefs,
 } from "@diet/domain";
-import { getReminderPermission, requestReminderPermission, type ReminderPermission } from "../api/notifications";
+import { getReminderPermission, requestReminderPermission, syncScheduledReminders, type ReminderPermission } from "../api/notifications";
 import { SelectField } from "../components/SelectField";
-import { useMealStore } from "../store/mealStore";
+import { upcomingFiresFromStore, useMealStore } from "../store/mealStore";
 import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
 import { useColors, useThemedStyles } from "../theme/useThemedStyles";
@@ -29,6 +29,7 @@ const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, minute) => ({
   label: String(minute).padStart(2, "0"),
   value: String(minute),
 }));
+const QUICK_MINUTES = [0, 15, 30, 45] as const;
 type ClockMealID = "breakfast" | "lunch" | "dinner" | "snack";
 const CLOCK_MEALS: readonly ClockMealID[] = ["breakfast", "lunch", "dinner", "snack"];
 
@@ -36,10 +37,20 @@ function isClockMeal(id: MealID): id is ClockMealID {
   return (CLOCK_MEALS as readonly string[]).includes(id);
 }
 
-function TimeField({ label, value, onChange }: { label: string; value: ClockHM; onChange: (clock: ClockHM) => void }) {
+function TimeField({
+  label,
+  value,
+  enabled = true,
+  onChange,
+}: {
+  label: string;
+  value: ClockHM;
+  enabled?: boolean;
+  onChange: (clock: ClockHM) => void;
+}) {
   const styles = useThemedStyles(remindersStyles);
   return (
-    <View style={styles.timeRow}>
+    <View style={[styles.timeRow, !enabled && styles.timeRowDimmed]}>
       <Text style={styles.timeLabel}>{reminderTimeLabel(label)}</Text>
       <View style={styles.timeFields}>
         <View style={styles.timeField}>
@@ -48,6 +59,24 @@ function TimeField({ label, value, onChange }: { label: string; value: ClockHM; 
         <View style={styles.timeField}>
           <SelectField value={String(value.minute)} options={MINUTE_OPTIONS} onChange={(next) => onChange({ ...value, minute: Number(next) })} />
         </View>
+      </View>
+      <View style={styles.minuteChips}>
+        {QUICK_MINUTES.map((minute) => {
+          const padded = String(minute).padStart(2, "0");
+          const active = value.minute === minute;
+          return (
+            <Pressable
+              key={minute}
+              style={[styles.minuteChip, active && styles.minuteChipActive]}
+              onPress={() => onChange({ ...value, minute })}
+              accessibilityRole="button"
+              accessibilityLabel={`设${label}分钟为${padded}`}
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[styles.minuteChipText, active && styles.minuteChipTextActive]}>:{padded}</Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
@@ -76,18 +105,22 @@ export default function RemindersScreen() {
     }, [refreshPermission]),
   );
 
-  function commit(next: ReminderPrefs) {
-    setReminderPrefs(next);
+  function updatePrefs(updater: (current: ReminderPrefs) => ReminderPrefs) {
+    setReminderPrefs(updater(useMealStore.getState().reminderPrefs));
   }
 
   async function toggleMeal(id: MealID, enabled: boolean) {
-    commit({
-      ...prefs,
-      mealEnabled: { ...prefs.mealEnabled, [id]: enabled },
-    });
+    updatePrefs((current) => ({
+      ...current,
+      mealEnabled: { ...current.mealEnabled, [id]: enabled },
+    }));
     if (!enabled) return;
     try {
-      setPermission(await requestReminderPermission());
+      const nextPermission = await requestReminderPermission();
+      setPermission(nextPermission);
+      if (nextPermission === "granted" && typeof syncScheduledReminders === "function") {
+        void syncScheduledReminders(upcomingFiresFromStore(useMealStore.getState(), Date.now())).catch(() => undefined);
+      }
     } catch {
       setPermission("denied");
     }
@@ -132,10 +165,11 @@ export default function RemindersScreen() {
               <TimeField
                 label={label}
                 value={prefs.clocks[id]}
-                onChange={(clock) => commit({ ...prefs, clocks: { ...prefs.clocks, [id]: clock } })}
+                enabled={enabled}
+                onChange={(clock) => updatePrefs((current) => ({ ...current, clocks: { ...current.clocks, [id]: clock } }))}
               />
             ) : (
-              <Text style={styles.derived}>{derived}</Text>
+              <Text style={[styles.derived, !enabled && styles.timeRowDimmed]}>{derived}</Text>
             )}
           </View>
         );
@@ -146,7 +180,7 @@ export default function RemindersScreen() {
         <TimeField
           label={copy.trainingStartLabel}
           value={prefs.clocks.trainingStart}
-          onChange={(clock) => commit({ ...prefs, clocks: { ...prefs.clocks, trainingStart: clock } })}
+          onChange={(clock) => updatePrefs((current) => ({ ...current, clocks: { ...current.clocks, trainingStart: clock } }))}
         />
         <Text style={styles.hint}>{copy.preOffsetHint}</Text>
         <Text style={styles.hint}>{copy.postOffsetHint}</Text>
@@ -158,7 +192,7 @@ export default function RemindersScreen() {
           <Text style={styles.mealName}>{copy.quietSection}</Text>
           <Switch
             value={prefs.quietHours.enabled}
-            onValueChange={(enabled) => commit({ ...prefs, quietHours: { ...prefs.quietHours, enabled } })}
+            onValueChange={(enabled) => updatePrefs((current) => ({ ...current, quietHours: { ...current.quietHours, enabled } }))}
             trackColor={{ true: colors.green, false: colors.line }}
             thumbColor={colors.white}
             accessibilityRole="switch"
@@ -169,12 +203,14 @@ export default function RemindersScreen() {
         <TimeField
           label={copy.quietStartLabel}
           value={prefs.quietHours.start}
-          onChange={(clock) => commit({ ...prefs, quietHours: { ...prefs.quietHours, start: clock } })}
+          enabled={prefs.quietHours.enabled}
+          onChange={(clock) => updatePrefs((current) => ({ ...current, quietHours: { ...current.quietHours, start: clock } }))}
         />
         <TimeField
           label={copy.quietEndLabel}
           value={prefs.quietHours.end}
-          onChange={(clock) => commit({ ...prefs, quietHours: { ...prefs.quietHours, end: clock } })}
+          enabled={prefs.quietHours.enabled}
+          onChange={(clock) => updatePrefs((current) => ({ ...current, quietHours: { ...current.quietHours, end: clock } }))}
         />
         <Text style={styles.hint}>{copy.quietHint}</Text>
       </View>
@@ -201,8 +237,23 @@ function remindersStyles(colors: Colors) {
   derived: { fontSize: font.small, color: colors.muted, fontVariant: ["tabular-nums"] },
   hint: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   timeRow: { gap: spacing.sm },
+  timeRowDimmed: { opacity: 0.5 },
   timeLabel: { fontSize: font.eyebrow, fontWeight: "700", color: colors.muted },
   timeFields: { flexDirection: "row", gap: spacing.sm },
   timeField: { flex: 1 },
+  minuteChips: { flexDirection: "row", gap: spacing.sm },
+  minuteChip: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.pill,
+    paddingVertical: 6,
+  },
+  minuteChipActive: { backgroundColor: colors.green, borderColor: colors.green },
+  minuteChipText: { fontSize: 12, fontWeight: "700", color: colors.ink, fontVariant: ["tabular-nums"] },
+  minuteChipTextActive: { color: colors.white },
   };
 }

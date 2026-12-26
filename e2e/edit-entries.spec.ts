@@ -14,7 +14,6 @@ const DEFAULT_PROFILE = {
 
 const STATE_KEY = 'meal-meter-native-state-v1'
 const RICE = { carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 }
-const CHICKEN = { carbs: 0, protein: 25, fat: 4, kcal: 136 }
 
 function todayKey(): string {
   const d = new Date()

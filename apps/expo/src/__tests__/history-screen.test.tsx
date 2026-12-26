@@ -106,6 +106,70 @@ describe("F3-01 历史页体重区", () => {
     });
     expect(useMealStore.getState().weightLogs).toEqual([]);
   });
+
+  test("2条及以上称重展示趋势图（pointerEvents=none）与最小/最大标签；单条不显示；输入框全选", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      weightLogs: [{ dateKey: "2026-08-16", kg: 74, source: "manual" }],
+    });
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HistoryScreen />
+      </SafeAreaProvider>,
+    );
+    expect(screen.queryByLabelText("体重趋势图")).toBeNull();
+
+    await act(async () => {
+      useMealStore.setState({
+        weightLogs: [
+          { dateKey: "2026-08-10", kg: 72, source: "manual" },
+          { dateKey: "2026-08-12", kg: 73, source: "manual" },
+          { dateKey: "2026-08-16", kg: 74.5, source: "manual" },
+        ],
+      });
+    });
+    const chart = screen.getByLabelText("体重趋势图");
+    expect(chart.props.pointerEvents).toBe("none");
+    expect(screen.getByText("最低 72 kg")).toBeTruthy();
+    expect(screen.getByText("最高 74.5 kg")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("记体重"));
+    expect(screen.getByLabelText("本次体重").props.selectTextOnFocus).toBe(true);
+  });
+
+  test("历史行按热量完成率分三色并展示蛋白达标徽标", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      dayTypes: {
+        "2026-08-14": "training",
+        "2026-08-15": "training",
+        "2026-08-16": "training",
+      },
+      dayTargets: {
+        "2026-08-14": { dayType: "training", target: { carbs: 100, protein: 100, fat: 50, kcal: 1000 }, planLabel: "减脂", weight: 73 },
+        "2026-08-15": { dayType: "training", target: { carbs: 100, protein: 100, fat: 50, kcal: 1000 }, planLabel: "减脂", weight: 73 },
+        "2026-08-16": { dayType: "training", target: { carbs: 100, protein: 100, fat: 50, kcal: 1000 }, planLabel: "减脂", weight: 73 },
+      },
+      entries: [
+        { id: "e1", dateKey: "2026-08-14", mealID: "lunch", foodName: "偏低", grams: 100, per100: { carbs: 50, protein: 50, fat: 10, kcal: 500 } },
+        { id: "e2", dateKey: "2026-08-15", mealID: "lunch", foodName: "适中", grams: 100, per100: { carbs: 100, protein: 100, fat: 20, kcal: 950 } },
+        { id: "e3", dateKey: "2026-08-16", mealID: "lunch", foodName: "偏高", grams: 100, per100: { carbs: 150, protein: 90, fat: 40, kcal: 1200 } },
+      ],
+    });
+    await render(
+      <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+        <HistoryScreen />
+      </SafeAreaProvider>,
+    );
+    const lowPct = screen.getByText("50%");
+    const okPct = screen.getByText("95%");
+    const highPct = screen.getByText("120%");
+    expect(lowPct.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ color: "#e09a5a" })]));
+    expect(okPct.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ color: "#1b5e4a" })]));
+    expect(highPct.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ color: "#d6453d" })]));
+    expect(screen.getAllByText("蛋白达标")).toHaveLength(1);
+  });
 });
 
 describe("F3-02 历史页周报", () => {

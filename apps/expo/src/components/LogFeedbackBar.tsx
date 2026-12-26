@@ -15,7 +15,7 @@ export function LogFeedbackBar({ label }: Props) {
       paddingVertical: 10,
       alignItems: "center" as const,
     },
-    label: { fontSize: font.small, fontWeight: "800" as const, color: colors.heroText },
+    label: { fontSize: font.small, fontWeight: "800" as const, color: colors.white },
   }));
   return (
     <View style={styles.bar} pointerEvents="none" accessibilityLiveRegion="polite">

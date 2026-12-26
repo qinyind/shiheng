@@ -1,9 +1,9 @@
-import { useState } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useMemo, useState } from "react";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { round, scaleMacro, type Food, type Macro, type MealPreset, type SavedEntry } from "@diet/domain";
 import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
-import { useThemedStyles } from "../theme/useThemedStyles";
+import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 import { formatDate } from "./DayToolbar";
 
 type Props = {
@@ -13,40 +13,63 @@ type Props = {
   meals: MealPreset[];
   foods: Food[];
   onCancel: () => void;
-  onSave: (patch: { foodName: string; grams: number; mealID: string; per100: Macro }) => void;
+  onSave: (patch: { foodName: string; grams: number; mealID?: string; per100: Macro }) => void;
 };
 
+const GRAM_STEPS = [-50, -10, 10, 50] as const;
+
 function parsedGrams(value: string): number {
-  const grams = Number(value);
+  const grams = Number(value.trim().replace(",", "."));
   return Number.isFinite(grams) && grams > 0 ? grams : 0;
 }
 
 export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onCancel, onSave }: Props) {
+  const colors = useColors();
   const styles = useThemedStyles(editEntryStyles);
   const [foodName, setFoodName] = useState(entry.foodName);
   const [per100, setPer100] = useState(entry.per100);
   const [grams, setGrams] = useState(String(entry.grams));
   const [mealID, setMealID] = useState(entry.mealID);
   const [picking, setPicking] = useState(false);
+  const [foodQuery, setFoodQuery] = useState("");
+
+  const filteredFoods = useMemo(() => {
+    const q = foodQuery.trim().toLowerCase();
+    if (!q) return foods;
+    return foods.filter((food) => food.name.toLowerCase().includes(q) || food.category.toLowerCase().includes(q));
+  }, [foods, foodQuery]);
 
   const gramsValue = parsedGrams(grams);
   const preview = scaleMacro(per100, gramsValue);
   const canSave = gramsValue > 0 && foodName.trim().length > 0;
+  const keyboardBehavior = Platform.OS === "ios" ? "padding" : Platform.OS === "android" ? "height" : undefined;
+
+  function stepGrams(delta: number) {
+    const next = Math.max(1, Math.round((gramsValue + delta) * 10) / 10);
+    setGrams(String(next));
+  }
 
   function pickFood(food: Food) {
     setFoodName(food.name);
     setPer100({ carbs: food.carbs, protein: food.protein, fat: food.fat, kcal: food.kcal });
     setPicking(false);
+    setFoodQuery("");
   }
 
   function save() {
     if (!canSave) return;
-    onSave({ foodName: foodName.trim(), grams: gramsValue, mealID, per100 });
+    const hasValidMeal = meals.some((meal) => meal.id === mealID);
+    onSave({
+      foodName: foodName.trim(),
+      grams: gramsValue,
+      ...(hasValidMeal ? { mealID } : {}),
+      per100,
+    });
   }
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior={keyboardBehavior}>
         <View style={styles.card}>
           <Text style={styles.title}>编辑条目</Text>
           <Text style={styles.banner}>将改到 {formatDate(selectedDate)}</Text>
@@ -54,7 +77,12 @@ export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onC
           <Text style={styles.foodName}>{foodName}</Text>
           <Pressable
             style={styles.swapBtn}
-            onPress={() => setPicking((open) => !open)}
+            onPress={() =>
+              setPicking((open) => {
+                if (open) setFoodQuery("");
+                return !open;
+              })
+            }
             accessibilityRole="button"
             accessibilityLabel="更换食物"
           >
@@ -62,25 +90,39 @@ export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onC
           </Pressable>
 
           {picking ? (
-            <ScrollView style={styles.foodList} keyboardShouldPersistTaps="handled">
-              <View style={styles.chipWrap}>
-                {foods.map((food) => {
-                  const selected = food.name === foodName;
-                  return (
-                    <Pressable
-                      key={food.id}
-                      style={[styles.chip, selected && styles.chipOn]}
-                      onPress={() => pickFood(food)}
-                      accessibilityRole="button"
-                      accessibilityLabel={food.name}
-                      accessibilityState={{ selected }}
-                    >
-                      <Text style={[styles.chipText, selected && styles.chipTextOn]}>{food.name}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </ScrollView>
+            <View style={styles.pickerWrap}>
+              <TextInput
+                style={styles.searchInput}
+                value={foodQuery}
+                onChangeText={setFoodQuery}
+                placeholder="搜索食物名称…"
+                placeholderTextColor={colors.muted}
+                accessibilityLabel="搜索食物"
+              />
+              <ScrollView style={styles.foodList} keyboardShouldPersistTaps="handled">
+                {filteredFoods.length === 0 ? (
+                  <Text style={styles.emptySearch}>没有匹配的食物</Text>
+                ) : (
+                  <View style={styles.chipWrap}>
+                    {filteredFoods.map((food) => {
+                      const selected = food.name === foodName;
+                      return (
+                        <Pressable
+                          key={food.id}
+                          style={[styles.chip, selected && styles.chipOn]}
+                          onPress={() => pickFood(food)}
+                          accessibilityRole="button"
+                          accessibilityLabel={food.name}
+                          accessibilityState={{ selected }}
+                        >
+                          <Text style={[styles.chipText, selected && styles.chipTextOn]}>{food.name}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </ScrollView>
+            </View>
           ) : null}
 
           <View style={styles.gramRow}>
@@ -91,10 +133,28 @@ export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onC
                 value={grams}
                 onChangeText={setGrams}
                 keyboardType="decimal-pad"
+                selectTextOnFocus
                 accessibilityLabel="克数"
               />
               <Text style={styles.gramsUnit}>克</Text>
             </View>
+          </View>
+
+          <View style={styles.stepRow}>
+            {GRAM_STEPS.map((delta) => {
+              const label = `${delta > 0 ? `+${delta}` : delta}g`;
+              return (
+                <Pressable
+                  key={delta}
+                  style={styles.stepBtn}
+                  onPress={() => stepGrams(delta)}
+                  accessibilityRole="button"
+                  accessibilityLabel={delta > 0 ? `增加${delta}克` : `减少${Math.abs(delta)}克`}
+                >
+                  <Text style={styles.stepBtnText}>{label}</Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <Text style={styles.label}>餐次</Text>
@@ -137,7 +197,7 @@ export function EditEntryModal({ visible, entry, selectedDate, meals, foods, onC
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -151,12 +211,18 @@ function editEntryStyles(colors: Colors) {
     foodName: { fontSize: 16, fontWeight: "700", color: colors.ink },
     swapBtn: { alignSelf: "flex-start", backgroundColor: colors.field, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 6 },
     swapText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+    pickerWrap: { gap: spacing.sm },
+    searchInput: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 7, fontSize: 14, color: colors.ink, backgroundColor: colors.field },
+    emptySearch: { fontSize: font.small, color: colors.muted, paddingVertical: 8 },
     foodList: { maxHeight: 160 },
     label: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.muted, textTransform: "uppercase" },
     gramRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
     gramsWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
     grams: { width: 76, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 6, fontSize: 16, fontWeight: "700", color: colors.ink, backgroundColor: colors.field, textAlign: "center" },
     gramsUnit: { fontSize: 12, color: colors.muted },
+    stepRow: { flexDirection: "row", gap: 8 },
+    stepBtn: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: radius.pill, backgroundColor: colors.field, paddingVertical: 6, alignItems: "center" },
+    stepBtnText: { fontSize: 12, fontWeight: "700", color: colors.ink, fontVariant: ["tabular-nums"] },
     chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.field, paddingHorizontal: 12, paddingVertical: 8 },
     chipOn: { backgroundColor: colors.successBg, borderColor: colors.green },

@@ -27,17 +27,17 @@ export function SummaryCard({ dayType, goal, consumed, target, footer, example =
       borderColor: c.sumBorder,
       marginHorizontal: spacing.lg,
       padding: spacing.md,
-      gap: spacing.md,
+      gap: spacing.sm,
     },
     head: { flexDirection: "row" as const, justifyContent: "space-between" as const, alignItems: "baseline" as const },
     title: { color: c.green, fontSize: font.body, fontWeight: "800" as const },
     subtitle: { color: c.muted, fontSize: font.eyebrow },
-    body: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.lg },
+    body: { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing.md },
     progressList: { flex: 1, gap: spacing.sm },
     footer: {
       borderTopWidth: 1,
       borderTopColor: c.line,
-      paddingTop: spacing.md,
+      paddingTop: spacing.sm,
     },
   }));
   const progress = target.kcal > 0 ? consumed.kcal / target.kcal : 0;

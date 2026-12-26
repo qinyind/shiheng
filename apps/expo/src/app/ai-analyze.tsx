@@ -1,7 +1,9 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { aiQuotaHint, applyIngredientEdit, asWholeEstimate, effectiveMealIdFor, estimateFromWholeIngredient, formatAiQuotaCopy, formatAiResultModeCopy, matchingFood, parseDecimalInput, round, wholeIngredientFromEstimate, type AiEstimate, type AiIngredient, type AiIngredientKey, type AiResultMode } from "@diet/domain";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { aiQuotaHint, applyIngredientEdit, asWholeEstimate, effectiveMealIdFor, estimateFromWholeIngredient, fillKcal, formatAiQuotaCopy, formatAiResultModeCopy, matchingFood, parseDecimalInput, round, todayString, wholeIngredientFromEstimate, type AiEstimate, type AiIngredient, type AiIngredientKey, type AiResultMode } from "@diet/domain";
+import { formatDate } from "../components/DayToolbar";
 import { pickPhoto, type PickedImage } from "../api/image";
 import { AI_CONSENT_KEY, jsonStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
@@ -13,9 +15,52 @@ import { useColors, useThemedStyles } from "../theme/useThemedStyles";
 const INGREDIENT_KEYS = ["carbs", "protein", "fat", "kcal"] as const;
 type NumericKey = "grams" | (typeof INGREDIENT_KEYS)[number];
 type ConsentStatus = "loading" | "needed" | "dismissed" | "granted";
+type MacroBasis = { carbs: number; protein: number; fat: number; kcal: number };
+type AnalysisState = {
+  estimate: AiEstimate;
+  basisPer100: MacroBasis[];
+  wholeBasisPer100: MacroBasis;
+};
 
 function cloneEstimate(estimate: AiEstimate): AiEstimate {
   return { ...estimate, ingredients: estimate.ingredients.map((ingredient) => ({ ...ingredient })) };
+}
+
+function macroBasisFrom(item: { grams: number; carbs: number; protein: number; fat: number; kcal: number }): MacroBasis {
+  if (!(item.grams > 0)) return { carbs: 0, protein: 0, fat: 0, kcal: 0 };
+  const scale = 100 / item.grams;
+  return {
+    carbs: item.carbs * scale,
+    protein: item.protein * scale,
+    fat: item.fat * scale,
+    kcal: item.kcal * scale,
+  };
+}
+
+function scaleIngredientFromBasis(
+  ingredient: AiIngredient,
+  basis: MacroBasis | undefined,
+  gramsValue: number,
+): AiIngredient {
+  const grams = Math.max(0, gramsValue);
+  if (!basis) return applyIngredientEdit(ingredient, "grams", grams);
+  const scale = grams / 100;
+  const scaled: AiIngredient = {
+    ...ingredient,
+    grams,
+    carbs: round(basis.carbs * scale, 2),
+    protein: round(basis.protein * scale, 2),
+    fat: round(basis.fat * scale, 2),
+    kcal: round(basis.kcal * scale, 1),
+  };
+  return { ...scaled, kcal: fillKcal(scaled).kcal };
+}
+
+function smartDefaultMealId(mealParam: string, mealIds: readonly string[]): string {
+  if (mealParam !== "") return effectiveMealIdFor(mealParam, mealIds);
+  const hour = new Date().getHours();
+  const preferred = hour < 10 ? "breakfast" : hour <= 14 ? "lunch" : hour <= 20 ? "dinner" : "snack";
+  return effectiveMealIdFor(preferred, mealIds);
 }
 
 function numericDraftKey(index: number, key: NumericKey): string {
@@ -26,6 +71,7 @@ export default function AiAnalyzeScreen() {
   const colors = useColors();
   const styles = useThemedStyles(aiAnalyzeStyles);
   const router = useRouter();
+  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const { mealID } = useLocalSearchParams<{ mealID: string }>();
   const mealParam = typeof mealID === "string" ? mealID : "";
 
@@ -35,14 +81,17 @@ export default function AiAnalyzeScreen() {
   const store = useMealStore();
   const foods = availableFoods(store);
   const meals = mealsFor(store);
+  const isToday = store.selectedDate === todayString();
 
   // F0-07：mealID 既要合法又在当前方案餐次集合里，否则净化到当前方案第一餐（展示=写入一致）。
-  const effectiveMealId = effectiveMealIdFor(mealParam, meals.map((meal) => meal.id));
-  const [selectedMealId, setSelectedMealId] = useState(effectiveMealId);
+  const mealIds = meals.map((meal) => meal.id);
+  const [selectedMealId, setSelectedMealId] = useState(() => smartDefaultMealId(mealParam, mealIds));
+  const activeMealId = effectiveMealIdFor(selectedMealId, mealIds);
 
   const [description, setDescription] = useState("");
   const [image, setImage] = useState<PickedImage | null>(null);
-  const [estimate, setEstimate] = useState<AiEstimate | null>(null);
+  const [analysis, setAnalysis] = useState<AnalysisState | null>(null);
+  const estimate = analysis?.estimate ?? null;
   const [original, setOriginal] = useState<AiEstimate | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -55,17 +104,31 @@ export default function AiAnalyzeScreen() {
   const [configured, setConfigured] = useState(true);
   const analyzeGen = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const shouldScrollToResultRef = useRef(false);
   const [consentStatus, setConsentStatus] = useState<ConsentStatus>("loading");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const consented = consentStatus === "granted";
   const consentOpen = consentStatus === "needed";
 
   useEffect(() => {
+    return () => {
+      analyzeGen.current++;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     (async () => {
-      const stored = await jsonStore.read(AI_CONSENT_KEY);
-      if (!active) return;
-      setConsentStatus(stored === "1" ? "granted" : "needed");
+      try {
+        const stored = await jsonStore.read(AI_CONSENT_KEY);
+        if (!active) return;
+        setConsentStatus(stored === "1" ? "granted" : "needed");
+      } catch {
+        if (!active) return;
+        setConsentStatus("needed");
+      }
     })();
     return () => {
       active = false;
@@ -94,7 +157,7 @@ export default function AiAnalyzeScreen() {
 
   function acceptConsent() {
     setConsentStatus("granted");
-    jsonStore.write(AI_CONSENT_KEY, "1");
+    void Promise.resolve(jsonStore.write(AI_CONSENT_KEY, "1")).catch(() => undefined);
   }
 
   function clearError() {
@@ -113,15 +176,26 @@ export default function AiAnalyzeScreen() {
   }
 
   function updateIngredient(index: number, key: keyof AiIngredient, value: string | number) {
-    setEstimate((current) => {
+    setAnalysis((current) => {
       if (!current) return current;
-      const ingredients = current.ingredients.map((ingredient, itemIndex) =>
-        itemIndex === index ? applyIngredientEdit(ingredient, key, value) : ingredient,
-      );
+      const nextBasis = [...current.basisPer100];
+      const ingredients = current.estimate.ingredients.map((ingredient, itemIndex) => {
+        if (itemIndex !== index) return ingredient;
+        if (key === "grams") {
+          const gramsValue = Math.max(0, Number(value) || 0);
+          return scaleIngredientFromBasis(ingredient, current.basisPer100[itemIndex], gramsValue);
+        }
+        const updated = applyIngredientEdit(ingredient, key, value);
+        if (key !== "name") {
+          nextBasis[itemIndex] = macroBasisFrom(updated);
+        }
+        return updated;
+      });
+      const validIngredients = ingredients.filter((ingredient) => ingredient.grams > 0 && ingredient.name.trim().length > 0);
       const sum = (macro: keyof AiIngredient | "grams") =>
-        ingredients.reduce((total, ingredient) => total + Number(ingredient[macro] || 0), 0);
-      return {
-        ...current,
+        validIngredients.reduce((total, ingredient) => total + Number(ingredient[macro] || 0), 0);
+      const nextEstimate: AiEstimate = {
+        ...current.estimate,
         ingredients,
         grams: sum("grams"),
         carbs: sum("carbs"),
@@ -129,8 +203,44 @@ export default function AiAnalyzeScreen() {
         fat: sum("fat"),
         kcal: sum("kcal"),
       };
+      return {
+        estimate: nextEstimate,
+        basisPer100: nextBasis,
+        wholeBasisPer100: key !== "name" && nextEstimate.grams > 0 ? macroBasisFrom(nextEstimate) : current.wholeBasisPer100,
+      };
     });
     setSaveFlags((flags) => flags.map((flag, flagIndex) => (flagIndex === index ? true : flag)));
+    setSaved(false);
+  }
+
+  function removeIngredient(index: number) {
+    setAnalysis((current) => {
+      if (!current) return current;
+      const ingredients = current.estimate.ingredients.filter((_, itemIndex) => itemIndex !== index);
+      const basisPer100 = current.basisPer100.filter((_, itemIndex) => itemIndex !== index);
+      const validIngredients = ingredients.filter((ingredient) => ingredient.grams > 0 && ingredient.name.trim().length > 0);
+      const sum = (macro: keyof AiIngredient | "grams") =>
+        validIngredients.reduce((total, ingredient) => total + Number(ingredient[macro] || 0), 0);
+      const nextEstimate: AiEstimate = {
+        ...current.estimate,
+        ingredients,
+        grams: sum("grams"),
+        carbs: sum("carbs"),
+        protein: sum("protein"),
+        fat: sum("fat"),
+        kcal: sum("kcal"),
+      };
+      return {
+        estimate: nextEstimate,
+        basisPer100,
+        wholeBasisPer100: nextEstimate.grams > 0 ? macroBasisFrom(nextEstimate) : current.wholeBasisPer100,
+      };
+    });
+    setOriginal((current) =>
+      current ? { ...current, ingredients: current.ingredients.filter((_, itemIndex) => itemIndex !== index) } : current,
+    );
+    setSaveFlags((flags) => flags.filter((_, flagIndex) => flagIndex !== index));
+    setDrafts({});
     setSaved(false);
   }
 
@@ -142,8 +252,20 @@ export default function AiAnalyzeScreen() {
 
   function changeNumericField(index: number, key: NumericKey, text: string) {
     const normalized = text.replace(",", ".");
-    setDrafts((current) => ({ ...current, [numericDraftKey(index, key)]: normalized }));
     const parsed = parseDecimalInput(normalized);
+    setDrafts((current) => {
+      const next = { ...current, [numericDraftKey(index, key)]: normalized };
+      if (parsed != null) {
+        if (key === "grams") {
+          for (const macroKey of INGREDIENT_KEYS) {
+            delete next[numericDraftKey(index, macroKey)];
+          }
+        } else if (key !== "kcal") {
+          delete next[numericDraftKey(index, "kcal")];
+        }
+      }
+      return next;
+    });
     if (parsed == null) return;
     updateIngredient(index, key, parsed);
   }
@@ -167,17 +289,46 @@ export default function AiAnalyzeScreen() {
   }
 
   function updateWhole(key: AiIngredientKey, value: string | number) {
-    setEstimate((current) => {
+    setAnalysis((current) => {
       if (!current) return current;
-      return estimateFromWholeIngredient(current, applyIngredientEdit(wholeIngredientFromEstimate(current), key, value));
+      if (key === "grams") {
+        const gramsValue = Math.max(0, Number(value) || 0);
+        const scaledWhole = scaleIngredientFromBasis(
+          wholeIngredientFromEstimate(current.estimate),
+          current.wholeBasisPer100,
+          gramsValue,
+        );
+        return {
+          ...current,
+          estimate: estimateFromWholeIngredient(current.estimate, scaledWhole),
+        };
+      }
+      const updatedWhole = applyIngredientEdit(wholeIngredientFromEstimate(current.estimate), key, value);
+      return {
+        ...current,
+        estimate: estimateFromWholeIngredient(current.estimate, updatedWhole),
+        wholeBasisPer100: key === "name" ? current.wholeBasisPer100 : macroBasisFrom(updatedWhole),
+      };
     });
     setSaved(false);
   }
 
   function changeWholeField(key: NumericKey, text: string) {
     const normalized = text.replace(",", ".");
-    setDrafts((current) => ({ ...current, [wholeDraftKey(key)]: normalized }));
     const parsed = parseDecimalInput(normalized);
+    setDrafts((current) => {
+      const next = { ...current, [wholeDraftKey(key)]: normalized };
+      if (parsed != null) {
+        if (key === "grams") {
+          for (const macroKey of INGREDIENT_KEYS) {
+            delete next[wholeDraftKey(macroKey)];
+          }
+        } else if (key !== "kcal") {
+          delete next[wholeDraftKey("kcal")];
+        }
+      }
+      return next;
+    });
     if (parsed == null) return;
     updateWhole(key, parsed);
   }
@@ -223,13 +374,18 @@ export default function AiAnalyzeScreen() {
     setLoading(true);
     setError("");
     setSaved(false);
-    setEstimate(null);
+    setAnalysis(null);
     setOriginal(null);
     setDrafts({});
     try {
       const result = await ServerAPI.analyze(serverURL, description.trim(), image?.dataURL, controller.signal);
       if (gen !== analyzeGen.current) return;
-      setEstimate(cloneEstimate(result.estimate));
+      shouldScrollToResultRef.current = true;
+      setAnalysis({
+        estimate: cloneEstimate(result.estimate),
+        basisPer100: result.estimate.ingredients.map(macroBasisFrom),
+        wholeBasisPer100: macroBasisFrom(result.estimate),
+      });
       setOriginal(cloneEstimate(result.estimate));
       if (result.remaining != null) setRemaining(result.remaining);
       setSaveFlags(result.estimate.ingredients.map((ingredient) => !matchingFood(ingredient.name, foods)));
@@ -239,7 +395,7 @@ export default function AiAnalyzeScreen() {
       if (gen !== analyzeGen.current) return;
       if (reason instanceof ServerAPI.ServerAPIError && reason.code === "aborted") {
         setError("");
-        setEstimate(null);
+        setAnalysis(null);
         setOriginal(null);
         setDrafts({});
         return;
@@ -253,9 +409,11 @@ export default function AiAnalyzeScreen() {
   function addToMeal() {
     if (!estimate) return;
     if (resultMode === "whole") {
-      addEstimate(asWholeEstimate(estimate), selectedMealId, [saveWhole], original ? asWholeEstimate(original) : original);
+      if (estimate.grams <= 0 || !estimate.name.trim()) return;
+      addEstimate(asWholeEstimate(estimate), activeMealId, [saveWhole], original ? asWholeEstimate(original) : original);
     } else {
-      addEstimate(estimate, selectedMealId, saveFlags, original);
+      if (!estimate.ingredients.some((ingredient) => ingredient.grams > 0 && ingredient.name.trim())) return;
+      addEstimate(estimate, activeMealId, saveFlags, original);
     }
     setSaved(true);
     router.back();
@@ -263,6 +421,23 @@ export default function AiAnalyzeScreen() {
 
   const confidenceLabel = estimate?.confidence === "high" ? "较高" : estimate?.confidence === "medium" ? "中等" : "较低";
   const modeCopy = formatAiResultModeCopy();
+  const validParts = estimate ? estimate.ingredients.filter((ingredient) => ingredient.grams > 0 && ingredient.name.trim().length > 0) : [];
+  const displayedTotal =
+    estimate && resultMode === "parts"
+      ? {
+          grams: validParts.reduce((sum, item) => sum + item.grams, 0),
+          carbs: validParts.reduce((sum, item) => sum + item.carbs, 0),
+          protein: validParts.reduce((sum, item) => sum + item.protein, 0),
+          fat: validParts.reduce((sum, item) => sum + item.fat, 0),
+          kcal: validParts.reduce((sum, item) => sum + item.kcal, 0),
+        }
+      : estimate;
+  const canSaveEstimate = Boolean(
+    estimate &&
+      (resultMode === "whole"
+        ? estimate.grams > 0 && estimate.name.trim().length > 0
+        : validParts.length > 0),
+  );
   const saveCount =
     estimate?.ingredients.filter((ingredient, index) => saveFlags[index] && ingredient.grams > 0 && ingredient.name.trim()).length || 0;
   const wholeMatched = estimate ? matchingFood(estimate.name, foods) : undefined;
@@ -277,8 +452,11 @@ export default function AiAnalyzeScreen() {
         : "加入记录";
 
   return (
-    <View style={styles.screen}>
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={[styles.dateBanner, !isToday && styles.dateBannerHistory]}>
+        <Text style={[styles.dateBannerText, !isToday && styles.dateBannerTextHistory]}>记录到 {formatDate(store.selectedDate)}</Text>
+      </View>
       <View style={styles.copy}>
         <Text style={styles.eyebrow}>04 · AI 智能识餐</Text>
         <Text style={styles.title}>说出来，或拍下来</Text>
@@ -294,7 +472,7 @@ export default function AiAnalyzeScreen() {
         <Text style={styles.mealPickerLabel}>加入餐次</Text>
         <View style={styles.mealPicker}>
           {meals.map((meal) => {
-            const selected = selectedMealId === meal.id;
+            const selected = activeMealId === meal.id;
             return (
               <Pressable key={meal.id} style={[styles.mealChip, selected && styles.mealChipSelected]} onPress={() => setSelectedMealId(meal.id)}>
                 <Text style={[styles.mealChipText, selected && styles.mealChipTextSelected]}>{meal.name}</Text>
@@ -351,6 +529,12 @@ export default function AiAnalyzeScreen() {
       >
         <Text style={styles.analyzeBtnText}>{loading ? "取消分析" : "开始 AI 计算"} ✦</Text>
       </Pressable>
+      {loading ? (
+        <View style={styles.loadingHintRow}>
+          <ActivityIndicator size="small" color={colors.green} />
+          <Text style={styles.loadingHintText}>正在识别食材并估算热量，通常需要 5–15 秒…</Text>
+        </View>
+      ) : null}
       {error ? (
         <Text style={styles.error} role="alert">
           {error}
@@ -358,7 +542,15 @@ export default function AiAnalyzeScreen() {
       ) : null}
 
       {estimate && (
-        <View style={styles.result}>
+        <View
+          style={styles.result}
+          onLayout={(event) => {
+            if (shouldScrollToResultRef.current) {
+              shouldScrollToResultRef.current = false;
+              scrollRef.current?.scrollTo?.({ y: Math.max(0, event.nativeEvent.layout.y - spacing.sm), animated: true });
+            }
+          }}
+        >
           <View style={styles.resultHead}>
             <Text style={styles.resultName}>
               {resultMode === "whole" ? estimate.name : `${estimate.name} · ${estimate.ingredients.length} 种基础食材`}
@@ -435,17 +627,27 @@ export default function AiAnalyzeScreen() {
             const matched = matchingFood(ingredient.name, foods);
             return (
               <View style={styles.ingredientCard} key={index}>
-                <Pressable
-                  style={styles.saveToggle}
-                  onPress={() => setSaveFlags((flags) => flags.map((flag, flagIndex) => (flagIndex === index ? !flag : flag)))}
-                >
-                  <View style={[styles.checkbox, saveFlags[index] && styles.checkboxOn]}>
-                    {saveFlags[index] ? <Text style={styles.checkboxMark}>✓</Text> : null}
-                  </View>
-                  <Text style={styles.saveToggleText}>
-                    {matched ? `已匹配：${matched.name}；勾选可保存更正` : "未收录，保存到食材库"}
-                  </Text>
-                </Pressable>
+                <View style={styles.ingredientHead}>
+                  <Pressable
+                    style={styles.saveToggle}
+                    onPress={() => setSaveFlags((flags) => flags.map((flag, flagIndex) => (flagIndex === index ? !flag : flag)))}
+                  >
+                    <View style={[styles.checkbox, saveFlags[index] && styles.checkboxOn]}>
+                      {saveFlags[index] ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                    </View>
+                    <Text style={styles.saveToggleText}>
+                      {matched ? `已匹配：${matched.name}；勾选可保存更正` : "未收录，保存到食材库"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => removeIngredient(index)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`移除${ingredient.name || "食材"}`}
+                  >
+                    <Text style={styles.removeIngredient}>移除</Text>
+                  </Pressable>
+                </View>
                 <View style={styles.fields}>
                   <TextInput
                     style={styles.input}
@@ -485,22 +687,26 @@ export default function AiAnalyzeScreen() {
               </View>
             );
           })}
-          <View style={styles.total}>
-            <Text style={styles.totalLabel}>
-              {resultMode === "whole" ? "整项合计" : `按 ${estimate.ingredients.length} 种食材之和计算`}
-            </Text>
-            <Text style={styles.totalValue}>
-              {round(estimate.grams, 1)}g · 碳水 {round(estimate.carbs, 1)}g · 蛋白质 {round(estimate.protein, 1)}g · 脂肪 {round(estimate.fat, 1)}g · {round(estimate.kcal)} kcal
-            </Text>
-          </View>
-          <Pressable style={styles.saveBtn} onPress={addToMeal} disabled={saved}>
-            <Text style={styles.saveBtnText}>{saveBtnLabel}</Text>
-          </Pressable>
           <Text style={styles.saveHint}>保存时按每 100g 换算；同名食材将以你的更正值为准。0 克或未命名食材不会加入记录。</Text>
         </View>
       )}
 
     </ScrollView>
+      {estimate && (
+        <View style={[styles.stickyFooter, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}>
+          <View style={styles.total}>
+            <Text style={styles.totalLabel}>
+              {resultMode === "whole" ? "整项合计" : `按 ${estimate.ingredients.length} 种食材之和计算`}
+            </Text>
+            <Text style={styles.totalValue}>
+              {round(displayedTotal?.grams ?? 0, 1)}g · 碳水 {round(displayedTotal?.carbs ?? 0, 1)}g · 蛋白质 {round(displayedTotal?.protein ?? 0, 1)}g · 脂肪 {round(displayedTotal?.fat ?? 0, 1)}g · {round(displayedTotal?.kcal ?? 0)} kcal
+            </Text>
+          </View>
+          <Pressable style={[styles.saveBtn, (saved || !canSaveEstimate) && styles.saveBtnOff]} onPress={addToMeal} disabled={saved || !canSaveEstimate}>
+            <Text style={styles.saveBtnText}>{saveBtnLabel}</Text>
+          </Pressable>
+        </View>
+      )}
       {consentOpen ? (
         <Modal visible transparent animationType="fade" onRequestClose={() => setConsentStatus("dismissed")}>
           <View style={styles.backdrop}>
@@ -525,7 +731,7 @@ export default function AiAnalyzeScreen() {
           </View>
         </Modal>
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -534,6 +740,10 @@ function aiAnalyzeStyles(colors: Colors) {
   screen: { flex: 1, backgroundColor: colors.paper },
   scroll: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: 40, gap: spacing.md },
+  dateBanner: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  dateBannerHistory: { backgroundColor: colors.dangerBg, borderColor: colors.red },
+  dateBannerText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+  dateBannerTextHistory: { color: colors.red },
   copy: { gap: 6 },
   eyebrow: { fontSize: font.eyebrow, fontWeight: "800", letterSpacing: 1, color: colors.green, textTransform: "uppercase" },
   title: { fontSize: font.h2, fontWeight: "800", color: colors.ink, letterSpacing: -0.3 },
@@ -556,6 +766,8 @@ function aiAnalyzeStyles(colors: Colors) {
   mealChipTextSelected: { color: colors.white },
   analyzeBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
   analyzeBtnText: { color: colors.white, fontSize: 16, fontWeight: "800" },
+  loadingHintRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
+  loadingHintText: { flex: 1, fontSize: 12, color: colors.muted },
   error: { color: colors.red, fontSize: 13, lineHeight: 19 },
   result: { gap: spacing.md },
   resultHead: { gap: 4 },
@@ -569,7 +781,9 @@ function aiAnalyzeStyles(colors: Colors) {
   resultNote: { fontSize: 13, lineHeight: 19, color: colors.ink },
   editTip: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   ingredientCard: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: spacing.md, gap: 10 },
-  saveToggle: { flexDirection: "row", alignItems: "center", gap: 8 },
+  ingredientHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  saveToggle: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  removeIngredient: { fontSize: 12, fontWeight: "700", color: colors.red, paddingHorizontal: 4, paddingVertical: 2 },
   checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
   checkboxOn: { backgroundColor: colors.green, borderColor: colors.green },
   checkboxMark: { color: colors.white, fontSize: 13, fontWeight: "800" },
@@ -580,10 +794,12 @@ function aiAnalyzeStyles(colors: Colors) {
   fieldLabel: { fontSize: 12, color: colors.muted, width: 48 },
   inputSmall: { flex: 1, backgroundColor: colors.field, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 7, fontSize: 14, color: colors.ink },
   unit: { fontSize: 12, color: colors.muted, width: 32 },
+  stickyFooter: { backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.sm },
   total: { backgroundColor: colors.field, borderRadius: radius.md, padding: 12, gap: 4 },
   totalLabel: { fontSize: 11, color: colors.muted },
   totalValue: { fontSize: 13, fontWeight: "700", color: colors.ink },
   saveBtn: { backgroundColor: colors.ink, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
+  saveBtnOff: { opacity: 0.45 },
   saveBtnText: { color: colors.white, fontSize: 15, fontWeight: "800" },
   saveHint: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },

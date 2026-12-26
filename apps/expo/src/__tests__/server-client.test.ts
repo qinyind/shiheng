@@ -1,7 +1,6 @@
 /// <reference types="jest" />
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
-import { ZodError } from "zod";
 import { TOKEN_KEY } from "../api/persist";
 import {
   ServerAPIError,
@@ -189,6 +188,16 @@ describe("冲突与错误映射", () => {
     const error = await fetchState("https://example.com").catch((e: unknown) => e);
     expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
+
+  test("fetch 网络异常（含原生 Promise.swift 堆栈）映射为友好 ServerAPIError", async () => {
+    mockFetch.mockRejectedValue(
+      new Error("fetch failed: UnexpectedException: The Internet connection appears to be offline. (at ExpoModulesCore/Promise.swift:56)"),
+    );
+    const error = await fetchState("https://example.com").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ServerAPIError);
+    expect((error as ServerAPIError).code).toBe("server");
+    expect((error as ServerAPIError).message).toBe("无法连接服务器，请检查网络或服务器地址。");
+  });
 });
 
 describe("fetchState / pushState", () => {
@@ -202,6 +211,19 @@ describe("fetchState / pushState", () => {
     expect(init.method).toBe("GET");
     expect(init.headers).toEqual({ Accept: "application/json", Authorization: "Bearer test-token" });
     expect(init.body).toBeUndefined();
+  });
+
+  test("fetchState：服务端新库空态 { version: 0, state: {}, updatedAt: null } 放行", async () => {
+    const envelope = { version: 0, state: {}, updatedAt: null };
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify(envelope)));
+    await expect(fetchState("https://example.com")).resolves.toEqual(envelope);
+  });
+
+  test("fetchState：2xx 响应结构无效 → invalidResponse", async () => {
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ version: "bad", state: null, updatedAt: null })));
+    const error = await fetchState("https://example.com").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ServerAPIError);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
 
   test("pushState：PUT /v1/sync，body 为 { baseVersion, state }，带 Content-Type", async () => {
@@ -221,6 +243,14 @@ describe("fetchState / pushState", () => {
     expect(init.method).toBe("PUT");
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
     expect(JSON.parse(init.body as string)).toEqual({ baseVersion: 1, state });
+  });
+
+  test("pushState：2xx 响应缺 version → invalidResponse", async () => {
+    const state = { profile: {}, entries: [] } as unknown as import("@diet/domain").SavedState;
+    mockFetch.mockResolvedValue(mockResponse(JSON.stringify({ state: null })));
+    const error = await pushState("https://example.com", state, 1).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ServerAPIError);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
 });
 
@@ -296,7 +326,7 @@ describe("analyze", () => {
     expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
 
-  test("estimate 不合法（confidence 越界）→ ZodError", async () => {
+  test("estimate 不合法（confidence 越界）→ invalidResponse", async () => {
     mockFetch.mockResolvedValue(
       mockResponse(
         JSON.stringify({
@@ -315,7 +345,8 @@ describe("analyze", () => {
       ),
     );
     const error = await analyze("https://example.com", "x").catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ZodError);
+    expect(error).toBeInstanceOf(ServerAPIError);
+    expect((error as ServerAPIError).code).toBe("invalidResponse");
   });
 
   test("解析 quota.remaining", async () => {

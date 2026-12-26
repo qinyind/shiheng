@@ -87,7 +87,8 @@ describe("F1-06 配对字段级错误", () => {
     await fireEvent.changeText(view.getByPlaceholderText("https://example.com"), "https://server.test");
     await fireEvent.changeText(view.getByPlaceholderText("至少 12 位配对码"), "000000");
     await fireEvent.press(view.getByText("配对并同步"));
-    expect(view.getAllByText("配对码错误").length).toBeGreaterThan(0);
+    expect(view.getAllByText("配对码错误")).toHaveLength(1);
+    expect(view.getByText("同步失败")).toBeTruthy();
     expect(pair).toHaveBeenCalledWith("https://server.test", "000000");
   });
 });

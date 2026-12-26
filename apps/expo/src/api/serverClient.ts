@@ -45,7 +45,7 @@ export class ServerAPIError extends Error {
 // 服务端信封：version 乐观锁、state 可为空。轻校验 + passthrough，与 Swift try? decode 的宽容行为一致。
 const envelopeSchema = z
   .object({
-    version: z.number(),
+    version: z.number().int().nonnegative(),
     state: z.unknown().nullable(),
     updatedAt: z.string().nullable(),
   })
@@ -120,6 +120,7 @@ async function send<T>(
     timedOut = true;
     controller.abort();
   }, 45_000);
+  (timer as { unref?: () => void })?.unref?.();
   const onExternalAbort = () => controller.abort();
   if (externalSignal) externalSignal.addEventListener("abort", onExternalAbort);
   try {
@@ -157,16 +158,24 @@ async function send<T>(
       if (externalSignal?.aborted) throw ServerAPIError.aborted();
       throw ServerAPIError.server("请求超时，请稍后重试。");
     }
-    throw error;
+    throw ServerAPIError.server("无法连接服务器，请检查网络或服务器地址。");
   } finally {
     clearTimeout(timer);
     if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
   }
 }
 
+function parseEnvelopeValue(raw: unknown): RemoteStateEnvelope {
+  try {
+    return envelopeSchema.parse(raw) as RemoteStateEnvelope;
+  } catch {
+    throw ServerAPIError.invalidResponse();
+  }
+}
+
 function parseEnvelope(text: string): RemoteStateEnvelope {
   try {
-    return envelopeSchema.parse(JSON.parse(text)) as RemoteStateEnvelope;
+    return parseEnvelopeValue(JSON.parse(text));
   } catch {
     throw ServerAPIError.invalidResponse();
   }
@@ -188,12 +197,19 @@ export async function pair(serverURL: string, pairingCode: string): Promise<void
   await tokenStore.save(response.token);
 }
 
-export async function fetchState(serverURL: string): Promise<RemoteStateEnvelope> {
-  return send<RemoteStateEnvelope>(serverURL, "/v1/sync", "GET");
+export async function fetchState(serverURL: string, signal?: AbortSignal): Promise<RemoteStateEnvelope> {
+  const response = await send<unknown>(serverURL, "/v1/sync", "GET", undefined, true, signal);
+  return parseEnvelopeValue(response);
 }
 
-export async function pushState(serverURL: string, state: SavedState, baseVersion: number): Promise<RemoteStateEnvelope> {
-  return send<RemoteStateEnvelope>(serverURL, "/v1/sync", "PUT", { baseVersion, state });
+export async function pushState(
+  serverURL: string,
+  state: SavedState,
+  baseVersion: number,
+  signal?: AbortSignal,
+): Promise<RemoteStateEnvelope> {
+  const response = await send<unknown>(serverURL, "/v1/sync", "PUT", { baseVersion, state }, true, signal);
+  return parseEnvelopeValue(response);
 }
 
 const aiStatusSchema = z
@@ -231,7 +247,11 @@ export async function analyze(
   );
   if (!response.estimate) throw ServerAPIError.invalidResponse();
   const remaining = typeof response.quota?.remaining === "number" ? response.quota.remaining : null;
-  return { estimate: estimateSchema.parse(response.estimate) as AiEstimate, remaining };
+  try {
+    return { estimate: estimateSchema.parse(response.estimate) as AiEstimate, remaining };
+  } catch {
+    throw ServerAPIError.invalidResponse();
+  }
 }
 
 export async function disconnect(): Promise<void> {

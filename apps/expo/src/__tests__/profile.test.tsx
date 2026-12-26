@@ -278,6 +278,43 @@ describe("ProfileScreen 草稿表单", () => {
     expect(useMealStore.getState().profile.weight).toBe(75);
     expect(useMealStore.getState().planVersions).toEqual([]);
   });
+
+  test("日均有氧为 0 时清空输入框仍视为脏草稿并显示未保存", async () => {
+    useMealStore.setState({ profile: { ...DEFAULT_PROFILE, cardioDaily: 0 } });
+    await renderProfile();
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("日均有氧消耗"), "");
+    expect(screen.getByLabelText("未保存")).toBeTruthy();
+    expect(screen.getByText("该项不能为空")).toBeTruthy();
+    expect(screen.getByLabelText("保存修改")).toBeDisabled();
+  });
+
+  test("点 0 天联动到无力训者，再点 4 天恢复有训练方案", async () => {
+    await renderProfile();
+    await fireEvent.press(screen.getByLabelText("0 天"));
+    expect(screen.getByText("8 减脂 · 无力训者")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("4 天"));
+    expect(screen.getByText("5 减脂 · 晚饭前练")).toBeTruthy();
+  });
+
+  test("脏草稿出现粘性底栏（唯一保存按钮 + 重置草稿），数字输入全选", async () => {
+    await renderProfile();
+    expect(screen.getByLabelText("体重").props.selectTextOnFocus).toBe(true);
+    expect(screen.queryByText("未保存更改")).toBeNull();
+    expect(screen.getAllByLabelText("保存修改")).toHaveLength(1);
+    expect(screen.getAllByText("保存")).toHaveLength(1);
+
+    await fireEvent.changeText(screen.getByLabelText("体重"), "76");
+    expect(screen.getByText("未保存更改")).toBeTruthy();
+    expect(screen.getAllByLabelText("保存修改")).toHaveLength(1);
+    expect(screen.getAllByText("保存")).toHaveLength(1);
+
+    await fireEvent.press(screen.getByLabelText("重置草稿"));
+    expect(screen.queryByText("未保存更改")).toBeNull();
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+    expect(screen.getByLabelText("体重").props.value).toBe("73");
+    expect(useMealStore.getState().profile.weight).toBe(73);
+  });
 });
 
 

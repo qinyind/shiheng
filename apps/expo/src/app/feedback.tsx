@@ -19,7 +19,7 @@ export default function FeedbackScreen() {
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.lg }]}
     >
       <Text style={styles.title}>{copy.screenTitle}</Text>
       <Text style={styles.subtitle}>{copy.intro}</Text>

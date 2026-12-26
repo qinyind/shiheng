@@ -40,6 +40,7 @@ describe("EditEntryModal", () => {
     );
     expect(screen.getByText("编辑条目")).toBeTruthy();
     expect(screen.getByText("将改到 8月16日 周日")).toBeTruthy();
+    expect(screen.getByLabelText("克数").props.selectTextOnFocus).toBe(true);
     await fireEvent.changeText(screen.getByLabelText("克数"), "150");
     await fireEvent.press(screen.getByLabelText("保存熟米饭"));
     expect(onSave).toHaveBeenCalledWith({ foodName: "熟米饭", grams: 150, mealID: "lunch", per100: RICE });
@@ -50,12 +51,33 @@ describe("EditEntryModal", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  test("更换食物成对带 per100", async () => {
+  test("快捷克数步进按钮增减克数且不低于 1g", async () => {
+    const onSave = jest.fn();
+    await render(
+      <EditEntryModal visible entry={ENTRY} selectedDate="2026-08-16" meals={MEALS} foods={FOODS} onCancel={jest.fn()} onSave={onSave} />,
+    );
+    await fireEvent.press(screen.getByLabelText("增加50克"));
+    expect(screen.getByLabelText("克数").props.value).toBe("150");
+    await fireEvent.press(screen.getByLabelText("减少10克"));
+    expect(screen.getByLabelText("克数").props.value).toBe("140");
+    await fireEvent.changeText(screen.getByLabelText("克数"), "20");
+    await fireEvent.press(screen.getByLabelText("减少50克"));
+    expect(screen.getByLabelText("克数").props.value).toBe("1");
+    await fireEvent.press(screen.getByLabelText("保存熟米饭"));
+    expect(onSave).toHaveBeenCalledWith({ foodName: "熟米饭", grams: 1, mealID: "lunch", per100: RICE });
+  });
+
+  test("更换食物支持搜索过滤并成对带 per100", async () => {
     const onSave = jest.fn();
     await render(
       <EditEntryModal visible entry={ENTRY} selectedDate="2026-08-16" meals={MEALS} foods={FOODS} onCancel={jest.fn()} onSave={onSave} />,
     );
     await fireEvent.press(screen.getByLabelText("更换食物"));
+    await fireEvent.changeText(screen.getByLabelText("搜索食物"), "不存在");
+    expect(screen.getByText("没有匹配的食物")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByLabelText("搜索食物"), "鸡胸");
+    expect(screen.queryByLabelText("熟米饭")).toBeNull();
     await fireEvent.press(screen.getByLabelText("熟鸡胸肉"));
     await fireEvent.press(screen.getByLabelText("保存熟鸡胸肉"));
     expect(onSave).toHaveBeenCalledWith({ foodName: "熟鸡胸肉", grams: 100, mealID: "lunch", per100: CHICKEN });
@@ -79,5 +101,21 @@ describe("EditEntryModal", () => {
     await fireEvent.changeText(screen.getByLabelText("克数"), "0");
     await fireEvent.press(screen.getByLabelText("保存熟米饭"));
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  test("未匹配餐次条目仅改克数时不强制篡改 mealID，主动点餐次才迁移", async () => {
+    const onSave = jest.fn();
+    const unmatched: SavedEntry = { ...ENTRY, mealID: "pre" };
+    await render(
+      <EditEntryModal visible entry={unmatched} selectedDate="2026-08-16" meals={MEALS} foods={FOODS} onCancel={jest.fn()} onSave={onSave} />,
+    );
+    await fireEvent.changeText(screen.getByLabelText("克数"), "120");
+    await fireEvent.press(screen.getByLabelText("保存熟米饭"));
+    expect(onSave).toHaveBeenCalledWith({ foodName: "熟米饭", grams: 120, per100: RICE });
+
+    onSave.mockClear();
+    await fireEvent.press(screen.getByLabelText("早饭"));
+    await fireEvent.press(screen.getByLabelText("保存熟米饭"));
+    expect(onSave).toHaveBeenCalledWith({ foodName: "熟米饭", grams: 120, mealID: "breakfast", per100: RICE });
   });
 });

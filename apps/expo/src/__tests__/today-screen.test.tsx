@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import TodayScreen from "../app/(tabs)/index";
 import { useMealStore } from "../store/mealStore";
-import { DEFAULT_PROFILE, freezeDayTarget } from "@diet/domain";
+import { DEFAULT_PROFILE, freezeDayTarget, targetsFor } from "@diet/domain";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
@@ -69,7 +69,11 @@ describe("F0-06 今日页日期上下文与破坏性操作保护", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -129,7 +133,11 @@ describe("F0-07 方案切换后不可见条目可见可删", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -178,7 +186,11 @@ describe("F1-01 今日页示例标记", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -214,7 +226,11 @@ describe("F2-01 每日训练情境确认", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -267,7 +283,11 @@ describe("F2-02 日终总结", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -313,7 +333,11 @@ describe("F1-02 复制餐次", () => {
     useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -377,7 +401,11 @@ describe("F1-04 整餐模板", () => {
     useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -440,7 +468,11 @@ describe("F1-05 今日页编辑条目", () => {
     useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -495,7 +527,11 @@ describe("F1-06 首页 AI 可用性", () => {
     useMealStore.setState({ dayTypes: { [today]: "training" } });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -538,8 +574,10 @@ describe("F2-05 记录后的轻量反馈", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
-    useMealStore.getState().clearLogFeedback();
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+    });
     jest.useRealTimers();
   });
 
@@ -574,6 +612,7 @@ describe("F2-05 记录后的轻量反馈", () => {
     });
     expect(screen.queryByText("已记下")).toBeNull();
     expect(screen.getByText("保存失败，点按重试")).toBeTruthy();
+    expect(screen.getByText("disk full")).toBeTruthy();
   });
 
   test("撤销条优先于成功句", async () => {
@@ -610,7 +649,11 @@ describe("F3-01 每周称重询问", () => {
     mockPush.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
     jest.useRealTimers();
   });
 
@@ -669,6 +712,159 @@ describe("F3-01 每周称重询问", () => {
       });
     });
     expect(screen.queryByText("记一下体重")).toBeNull();
+  });
+});
+
+describe("Round 2 今日页升级与历史冻结", () => {
+  const today = "2026-08-16";
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-08-16T10:00:00"));
+    resetStore();
+    mockPush.mockClear();
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
+    jest.useRealTimers();
+  });
+
+  test("无条目时隐藏清空当天，添加后显示、清空后再次隐藏", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+    await renderTodayScreen();
+    expect(screen.queryByText("清空当天")).toBeNull();
+
+    await act(async () => {
+      useMealStore.getState().addFood(RICE, 100, "lunch");
+    });
+    expect(screen.getByText("清空当天")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("清空当天"));
+    await fireEvent.press(screen.getByText("清空", { exact: true }));
+    expect(screen.queryByText("清空当天")).toBeNull();
+  });
+
+  test("Hero 3 格动态展示还可吃/已超热量与蛋白质差值", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: false,
+      selectedDate: today,
+      baselineToday: today,
+    });
+    await renderTodayScreen();
+    expect(screen.getByText("还可吃 kcal")).toBeTruthy();
+    expect(screen.getByText("今日目标 kcal · 示例")).toBeTruthy();
+    expect(screen.getByText("蛋白质 g · 示例")).toBeTruthy();
+    expect(screen.getAllByText("1738")).toHaveLength(2);
+    expect(screen.getByText("108")).toBeTruthy();
+
+    await act(async () => {
+      useMealStore.setState({ setupCompleted: true, dayTypes: { [today]: "training" } });
+      useMealStore.getState().addFood(RICE, 100, "lunch");
+    });
+    expect(screen.getByText("1605")).toBeTruthy();
+    expect(screen.getByText("今日目标 kcal")).toBeTruthy();
+    expect(screen.getByText("还差 105g 蛋白")).toBeTruthy();
+
+    await act(async () => {
+      useMealStore.getState().addFood(
+        { id: "whey", name: "乳清蛋白", category: "蛋白", per100: { carbs: 5, protein: 80, fat: 2, kcal: 358 } },
+        500,
+        "dinner",
+      );
+    });
+    expect(screen.getByText("已超 kcal")).toBeTruthy();
+    expect(screen.getByText("蛋白已达标")).toBeTruthy();
+  });
+
+  test("冻结日按快照推导减脂/增肌配额及体重/BMI，不受当前 profile 变更回溯影响", async () => {
+    const frozenDate = "2026-08-10";
+    const cutProfile = { ...DEFAULT_PROFILE, goal: "cut" as const, weight: 73, timing: "beforeDinner" as const };
+    const snap = {
+      dayType: "training" as const,
+      target: targetsFor(cutProfile, "training"),
+      planLabel: "5 减脂 · 晚饭前训练",
+      weight: 73,
+      timing: "beforeDinner" as const,
+    };
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: frozenDate,
+      baselineToday: today,
+      profile: { ...DEFAULT_PROFILE, goal: "gain", weight: 90, timing: "afterDinner" },
+      dayTypes: { [frozenDate]: "training" },
+      dayTargets: { [frozenDate]: snap },
+      entries: [{ id: "e-frozen", dateKey: frozenDate, mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+    });
+    await renderTodayScreen();
+
+    expect(screen.getByText("力训日 · 减脂配额")).toBeTruthy();
+    expect(screen.queryByText("力训日 · 增肌配额")).toBeNull();
+    expect(screen.getByText("73kg")).toBeTruthy();
+    expect(screen.getByText("22.5")).toBeTruthy();
+    expect(screen.getByText(/体重在健康区间/)).toBeTruthy();
+    expect(screen.queryByText("90kg")).toBeNull();
+  });
+
+  test("点按 MealCard 快捷推荐带 prefill 参数跳转 add-food，且首页不渲染本餐推荐前缀", async () => {
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      dayTypes: { [today]: "training" },
+    });
+    await renderTodayScreen();
+    expect(screen.queryByText(/本餐推荐：/)).toBeNull();
+
+    await fireEvent.press(screen.getByLabelText("按建议在午饭添加"));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/add-food",
+      params: { mealID: "lunch", prefillFoodId: "chicken", prefillGrams: "129" },
+    });
+  });
+
+  test("重新聚焦刷新 AI 状态时不把已有配额闪回 loading 文案", async () => {
+    const { aiStatus } = require("../api/serverClient") as { aiStatus: jest.Mock };
+    aiStatus.mockResolvedValueOnce({ configured: true, remaining: 7, dailyLimit: 8 });
+    useMealStore.setState({
+      hydrated: true,
+      setupCompleted: true,
+      selectedDate: today,
+      baselineToday: today,
+      serverURL: "https://server.test",
+    });
+    const view = await renderTodayScreen();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText("AI 识餐 ✦ · 剩 7/8 次")).toBeTruthy();
+
+    let resolveNext: (val: unknown) => void = () => undefined;
+    aiStatus.mockReturnValueOnce(new Promise((resolve) => { resolveNext = resolve; }));
+    await act(async () => {
+      view.rerender(
+        <SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}>
+          <TodayScreen />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(screen.getByText("AI 识餐 ✦ · 剩 7/8 次")).toBeTruthy();
+    await act(async () => {
+      resolveNext({ configured: true, remaining: 6, dailyLimit: 8 });
+      await Promise.resolve();
+    });
   });
 });
 

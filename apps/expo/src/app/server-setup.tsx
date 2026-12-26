@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { isPaired } from "../api/serverClient";
 import { useMealStore } from "../store/mealStore";
 import type { Colors } from "../theme/palettes";
@@ -58,6 +58,7 @@ export default function ServerSetupScreen() {
     } else if (errorCode) {
       setCodeError(useMealStore.getState().syncMessage || "配对失败，请检查配对码与网络。");
     } else {
+      setCodeInput("");
       setPaired(await isPaired());
     }
   }
@@ -88,10 +89,11 @@ export default function ServerSetupScreen() {
           : syncState === "dirty"
             ? "有更改待同步"
             : syncState === "error"
-              ? syncMessage || "同步失败"
+              ? "同步失败"
               : "仅保存在本机";
 
   return (
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>服务器配对</Text>
       <Text style={styles.body}>
@@ -149,7 +151,11 @@ export default function ServerSetupScreen() {
         <View style={[styles.dot, persistState === "error" ? styles.dotRed : syncState === "synced" ? styles.dotGreen : syncState === "error" ? styles.dotRed : styles.dotMuted]} />
         <Text style={styles.statusText}>{statusTitle}</Text>
       </Pressable>
-      {syncMessage && !urlError && !codeError ? <Text style={styles.error}>{syncMessage}</Text> : null}
+      {syncState === "error" && syncMessage && !urlError && !codeError ? (
+        <Text style={styles.error} role="alert">
+          {syncMessage}
+        </Text>
+      ) : null}
 
       {!paired ? (
         <Pressable style={styles.primaryBtn} onPress={submitPair} disabled={busy}>
@@ -166,6 +172,7 @@ export default function ServerSetupScreen() {
         </>
       )}
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

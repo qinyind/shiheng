@@ -88,8 +88,8 @@ describe("useLogFeedback", () => {
   }
 
   test("lastFeedback + enabled + not reduce-motion → play", async () => {
-    renderHook(() => useLogFeedback());
-    act(() => {
+    await renderHook(() => useLogFeedback());
+    await act(async () => {
       useMealStore.setState({ lastFeedback: { kind: "logged", atMs: 1 }, hapticEnabled: true });
     });
     await flushHaptic();
@@ -97,8 +97,8 @@ describe("useLogFeedback", () => {
   });
 
   test("hapticEnabled false → no play", async () => {
-    renderHook(() => useLogFeedback());
-    act(() => {
+    await renderHook(() => useLogFeedback());
+    await act(async () => {
       useMealStore.setState({ lastFeedback: { kind: "logged", atMs: 1 }, hapticEnabled: false });
     });
     await flushHaptic();
@@ -107,8 +107,8 @@ describe("useLogFeedback", () => {
 
   test("reduce-motion → no play", async () => {
     jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
-    renderHook(() => useLogFeedback());
-    act(() => {
+    await renderHook(() => useLogFeedback());
+    await act(async () => {
       useMealStore.setState({ lastFeedback: { kind: "logged", atMs: 1 }, hapticEnabled: true });
     });
     await flushHaptic();

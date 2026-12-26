@@ -17,12 +17,13 @@ type Props = {
   dayType: DayType;
   pending?: boolean;
   timingNone: boolean;
+  canClear?: boolean;
   onDateChange: (date: string) => void;
   onDayTypeChange: (type: DayType) => void;
   onClear: () => void;
 };
 
-export function DayToolbar({ date, today, dayType, pending = false, timingNone, onDateChange, onDayTypeChange, onClear }: Props) {
+export function DayToolbar({ date, today, dayType, pending = false, timingNone, canClear = true, onDateChange, onDayTypeChange, onClear }: Props) {
   const styles = useThemedStyles((colors) => ({
     wrap: {
       backgroundColor: colors.card,
@@ -74,29 +75,33 @@ export function DayToolbar({ date, today, dayType, pending = false, timingNone, 
           </Pressable>
         )}
       </View>
-      <View style={styles.controls}>
-        {!timingNone && (
-          <View style={styles.seg}>
-            {(["training", "rest"] as DayType[]).map((type) => {
-              const selected = !pending && dayType === type;
-              return (
-                <Pressable
-                  key={type}
-                  style={[styles.segBtn, selected && styles.segBtnActive]}
-                  onPress={() => onDayTypeChange(type)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                >
-                  <Text style={[styles.segText, selected && styles.segTextActive]}>{type === "training" ? "力训日" : "休息日"}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-        <Pressable style={styles.clear} onPress={onClear}>
-          <Text style={styles.clearText}>清空当天</Text>
-        </Pressable>
-      </View>
+      {(!timingNone || canClear) && (
+        <View style={styles.controls}>
+          {!timingNone && (
+            <View style={styles.seg}>
+              {(["training", "rest"] as DayType[]).map((type) => {
+                const selected = !pending && dayType === type;
+                return (
+                  <Pressable
+                    key={type}
+                    style={[styles.segBtn, selected && styles.segBtnActive]}
+                    onPress={() => onDayTypeChange(type)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text style={[styles.segText, selected && styles.segTextActive]}>{type === "training" ? "力训日" : "休息日"}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+          {canClear && (
+            <Pressable style={styles.clear} onPress={onClear}>
+              <Text style={styles.clearText}>清空当天</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 }

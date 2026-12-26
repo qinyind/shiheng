@@ -1,16 +1,31 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { Platform } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "../../theme/useThemedStyles";
 
 export default function TabsLayout() {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(insets.bottom, Platform.OS === "web" ? 8 : 6);
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.green,
         tabBarInactiveTintColor: colors.muted,
         headerShown: false,
-        tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.line },
+        tabBarStyle: {
+          backgroundColor: colors.card,
+          borderTopColor: colors.line,
+          height: 54 + bottomPad,
+          paddingTop: 6,
+          paddingBottom: bottomPad,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: "600",
+          marginBottom: Platform.OS === "web" ? 2 : 0,
+        },
       }}
     >
       <Tabs.Screen

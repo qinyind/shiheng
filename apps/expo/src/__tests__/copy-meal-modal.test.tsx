@@ -96,6 +96,28 @@ describe("CopyMealModal", () => {
     expect(onConfirm).toHaveBeenCalledWith([{ foodName: "熟米饭", grams: 150, per100: PER100 }]);
   });
 
+  test("已选行清空克数或输入 0 时提示将跳过，克数框支持全选", async () => {
+    await render(
+      <CopyMealModal
+        visible
+        mealName="午饭"
+        selectedDate="2026-08-16"
+        dayType="training"
+        sources={[yesterday]}
+        onCancel={jest.fn()}
+        onConfirm={jest.fn()}
+      />,
+    );
+    const gramsInput = screen.getByLabelText("熟米饭克数");
+    expect(gramsInput.props.selectTextOnFocus).toBe(true);
+    await fireEvent.changeText(gramsInput, "");
+    expect(screen.getByText("克数需大于 0，当前将跳过")).toBeTruthy();
+    expect(screen.getByText("复制 1 项")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("选择熟米饭"));
+    expect(screen.queryByText("克数需大于 0，当前将跳过")).toBeNull();
+  });
+
   test("全取消后确认禁用", async () => {
     const onConfirm = jest.fn();
     await render(

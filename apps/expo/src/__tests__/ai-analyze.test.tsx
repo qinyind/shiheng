@@ -21,9 +21,10 @@ jest.mock("expo-secure-store", () => ({
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
+let mockMealIDParam: string | undefined = "lunch";
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush, back: mockBack, replace: jest.fn() }),
-  useLocalSearchParams: () => ({ mealID: "lunch" }),
+  useLocalSearchParams: () => (mockMealIDParam === undefined ? {} : { mealID: mockMealIDParam }),
 }));
 
 jest.mock("../api/image", () => ({
@@ -99,6 +100,7 @@ async function flush() {
 describe("AI 知情同意", () => {
   beforeEach(() => {
     // store 的 setState 触发 subscribe 写盘，需在 resetStore 前让 jsonStore.write 可 resolve。
+    mockMealIDParam = "lunch";
     mockJsonStore.read.mockResolvedValue(null);
     mockJsonStore.write.mockResolvedValue(undefined);
     mockTokenStore.read.mockResolvedValue(null);
@@ -385,5 +387,185 @@ describe("整项加入", () => {
     await fireEvent.press(screen.getByLabelText("按食材拆开加入"));
     expect(screen.getByDisplayValue("熟米饭")).toBeTruthy();
     expect(screen.getByDisplayValue("鸡胸肉")).toBeTruthy();
+  });
+
+  test("整项改重量后切回按食材，底部合计恢复为食材真实总和", async () => {
+    await analyzeDish();
+    await fireEvent.press(screen.getByLabelText("作为一整项加入"));
+    await fireEvent.changeText(screen.getByLabelText("整项重量"), "175");
+    expect(screen.getByText(/175g ·/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("按食材拆开加入"));
+    expect(screen.getByText(/350g ·/)).toBeTruthy();
+  });
+
+  test("按食材模式支持一键移除单个识别食材并更新合计", async () => {
+    await analyzeDish();
+    await fireEvent.press(screen.getByLabelText("移除鸡胸肉"));
+    expect(screen.queryByDisplayValue("鸡胸肉")).toBeNull();
+    expect(screen.getByText(/200g ·/)).toBeTruthy();
+  });
+});
+
+describe("Round 2 AI 识餐快速修复与交互体验", () => {
+  const oilEstimate = {
+    name: "烹调油",
+    grams: 5,
+    carbs: 0,
+    protein: 0,
+    fat: 5,
+    kcal: 45,
+    confidence: "high" as const,
+    note: "",
+    ingredients: [{ name: "植物油", grams: 5, carbs: 0, protein: 0, fat: 5, kcal: 45 }],
+  };
+
+  beforeEach(() => {
+    mockMealIDParam = "lunch";
+    mockJsonStore.read.mockResolvedValue("1");
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue("token");
+    resetStore();
+    jest.clearAllMocks();
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    analyze.mockResolvedValue({ estimate: oilEstimate, remaining: 6 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await act(async () => {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+    });
+    await flush();
+  });
+
+  test("按食材改重量 5 -> 0 -> 0.5 不永久归零营养素", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "植物油 5g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+
+    // DOM 中只渲染唯一一个提交按钮
+    expect(screen.getAllByText("保存 1 种食材并加入记录")).toHaveLength(1);
+
+    const gramsInput = screen.getByLabelText("重量");
+    await fireEvent.changeText(gramsInput, "0");
+    await fireEvent.changeText(gramsInput, "0.");
+    await fireEvent.changeText(gramsInput, "0.5");
+
+    expect(screen.getByLabelText("脂肪").props.value).toBe("0.5");
+    expect(screen.getByLabelText("热量").props.value).toBe("4.5");
+
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    const entry = useMealStore.getState().entries[0];
+    expect(entry?.grams).toBe(0.5);
+    expect(entry?.per100.fat).toBe(100);
+    expect(entry?.per100.kcal).toBe(900);
+  });
+
+  test("直接修改营养素会更新 basisPer100 并反映到后续克数缩放", async () => {
+    analyze.mockResolvedValue({
+      estimate: {
+        name: "熟米饭",
+        grams: 100,
+        carbs: 30,
+        protein: 2.6,
+        fat: 0.3,
+        kcal: 133,
+        confidence: "high",
+        note: "",
+        ingredients: [{ name: "熟米饭", grams: 100, carbs: 30, protein: 2.6, fat: 0.3, kcal: 133 }],
+      },
+      remaining: 6,
+    });
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "熟米饭 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+
+    await fireEvent.changeText(screen.getByLabelText("碳水"), "40");
+    const gramsInput = screen.getByLabelText("重量");
+    await fireEvent.changeText(gramsInput, "0");
+    await fireEvent.changeText(gramsInput, "50");
+
+    expect(screen.getByLabelText("碳水").props.value).toBe("20");
+  });
+
+  test("整项模式改重量 5 -> 0 -> 0.5 同样保留每 100g 营养基数", async () => {
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "植物油 5g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+
+    await fireEvent.press(screen.getByLabelText("作为一整项加入"));
+    const wholeGrams = screen.getByLabelText("整项重量");
+    await fireEvent.changeText(wholeGrams, "0");
+    await fireEvent.changeText(wholeGrams, "0.5");
+
+    expect(screen.getByLabelText("整项脂肪").props.value).toBe("0.5");
+    expect(screen.getByLabelText("整项热量").props.value).toBe("4.5");
+  });
+
+  test.each([
+    [8, "breakfast"],
+    [12, "lunch"],
+    [18, "dinner"],
+    [22, "snack"],
+  ] as const)("无 mealID 参数时 %i 点默认选中 %s", async (hour, expectedMealId) => {
+    mockMealIDParam = undefined;
+    jest.spyOn(Date.prototype, "getHours").mockReturnValue(hour);
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "植物油 5g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    expect(useMealStore.getState().entries[0]?.mealID).toBe(expectedMealId);
+  });
+
+  test("有 mealID 参数时保留指定餐次而不受本地时间覆盖", async () => {
+    mockMealIDParam = "dinner";
+    jest.spyOn(Date.prototype, "getHours").mockReturnValue(8);
+    await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "植物油 5g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+    await flush();
+    await fireEvent.press(screen.getByText("保存 1 种食材并加入记录"));
+    await flush();
+    expect(useMealStore.getState().entries[0]?.mealID).toBe("dinner");
+  });
+
+  test("分析中展示进度提示，卸载时自动 abort 在途请求", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    analyze.mockImplementation((_url: string, _desc: string, _img: string | undefined, signal: AbortSignal) => {
+      capturedSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const view = await renderAi();
+    await flush();
+    await fireEvent.changeText(screen.getByPlaceholderText(/例如：熟米饭/), "鸡蛋 100g");
+    await fireEvent.press(screen.getByText(/开始 AI 计算/));
+
+    expect(screen.getByText(/正在识别食材并估算热量/)).toBeTruthy();
+    expect(capturedSignal?.aborted).toBe(false);
+    await view.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  test("同意持久化写盘失败时不抛出未捕获异常", async () => {
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockRejectedValueOnce(new Error("write failed"));
+    await renderAi();
+    await flush();
+    expect(screen.getByText("使用 AI 识餐前，请确认")).toBeTruthy();
+    await fireEvent.press(screen.getByText("同意并继续"));
+    await flush();
+    expect(screen.queryByText("使用 AI 识餐前，请确认")).toBeNull();
   });
 });

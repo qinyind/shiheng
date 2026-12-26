@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   PLAN_OPTIONS,
   REST_MEALS,
@@ -40,7 +40,8 @@ export default function SetupScreen() {
   const [days, setDays] = useState(store.trainingDaysPerWeek ?? 4);
   const [timing, setTiming] = useState<Timing>(store.profile.timing === "none" ? "beforeDinner" : store.profile.timing);
 
-  const effectiveTiming: Timing = days === 0 ? "none" : timing;
+  const effectiveDays = goal === "gain" && days === 0 ? 4 : days;
+  const effectiveTiming: Timing = effectiveDays === 0 ? "none" : timing;
   const draftValues: Record<ProfileNumberKey, string> = { age, height, weight, cardioDaily: String(store.profile.cardioDaily) };
   const errors = Object.fromEntries(BODY_FIELDS.map(({ key }) => [key, validateProfileNumber(key, draftValues[key])])) as Record<(typeof BODY_FIELDS)[number]["key"], string | null>;
   const canComplete = BODY_FIELDS.every(({ key }) => errors[key] === null);
@@ -48,9 +49,9 @@ export default function SetupScreen() {
   const preview: Profile = {
     ...store.profile,
     sex,
-    age: Number(age),
-    height: Number(height),
-    weight: Number(weight),
+    age: Number(age.trim().replace(",", ".")),
+    height: Number(height.trim().replace(",", ".")),
+    weight: Number(weight.trim().replace(",", ".")),
     goal,
     timing: effectiveTiming,
   };
@@ -74,13 +75,14 @@ export default function SetupScreen() {
 
   function handleComplete() {
     if (!canComplete) return;
-    store.completeSetup({ profile: preview, trainingDaysPerWeek: days });
+    store.completeSetup({ profile: preview, trainingDaysPerWeek: effectiveDays });
     const meals = effectiveTiming === "none" ? REST_MEALS : trainingMeals(effectiveTiming);
     const mealID = effectiveMealIdFor(meals[0]?.id ?? "breakfast", meals.map((meal) => meal.id));
     router.replace({ pathname: "/add-food", params: { mealID } });
   }
 
   return (
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.kicker}>大约 60 秒</Text>
       <Text style={styles.title}>用真实资料计算目标</Text>
@@ -89,7 +91,14 @@ export default function SetupScreen() {
       <Text style={styles.label}>目标</Text>
       <View style={styles.row}>
         <Chip label="减脂" selected={goal === "cut"} onPress={() => setGoal("cut")} />
-        <Chip label="增肌" selected={goal === "gain"} onPress={() => setGoal("gain")} />
+        <Chip
+          label="增肌"
+          selected={goal === "gain"}
+          onPress={() => {
+            setGoal("gain");
+            if (days === 0) setDays(4);
+          }}
+        />
       </View>
 
       <Text style={styles.label}>性别</Text>
@@ -119,13 +128,13 @@ export default function SetupScreen() {
 
       <Text style={styles.label}>每周训练几天</Text>
       <View style={styles.row}>
-        {TRAINING_DAYS_OPTIONS.map((freq) => (
-          <Chip key={freq} label={freq === 0 ? "0 天" : `${freq} 天`} selected={days === freq} onPress={() => setDays(freq)} />
+        {TRAINING_DAYS_OPTIONS.filter((freq) => goal !== "gain" || freq > 0).map((freq) => (
+          <Chip key={freq} label={freq === 0 ? "0 天" : `${freq} 天`} selected={effectiveDays === freq} onPress={() => setDays(freq)} />
         ))}
       </View>
 
       <Text style={styles.label}>通常训练时间</Text>
-      {days === 0 ? (
+      {effectiveDays === 0 ? (
         <Text style={styles.locked}>无力训 → 按休息日分配三餐</Text>
       ) : (
         <SelectField value={effectiveTiming} options={planOptions} onChange={(value) => setTiming(value as Timing)} />
@@ -155,6 +164,7 @@ export default function SetupScreen() {
         <Text style={styles.secondaryText}>先看看示例方案</Text>
       </Pressable>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -39,6 +39,7 @@ jest.mock("expo-notifications", () => ({
 jest.mock("../api/notifications", () => ({
   getReminderPermission: jest.fn(() => Promise.resolve("unsupported")),
   requestReminderPermission: jest.fn(() => Promise.resolve("denied")),
+  syncScheduledReminders: jest.fn(() => Promise.resolve()),
 }));
 
 const SAFE_AREA_METRICS = {
@@ -113,5 +114,31 @@ describe("RemindersScreen", () => {
       fireEvent(screen.getByLabelText("开启早饭提醒"), "valueChange", true);
     });
     expect(useMealStore.getState().reminderPrefs.mealEnabled.breakfast).toBe(true);
+  });
+
+  test("首次授权通过后立即重排系统提醒", async () => {
+    (Notify.getReminderPermission as jest.Mock).mockResolvedValue("undetermined");
+    (Notify.requestReminderPermission as jest.Mock).mockResolvedValue("granted");
+    (Notify.syncScheduledReminders as jest.Mock).mockClear();
+    await renderReminders();
+    await act(async () => {
+      fireEvent(screen.getByLabelText("开启早饭提醒"), "valueChange", true);
+    });
+    expect(Notify.syncScheduledReminders).toHaveBeenCalled();
+  });
+
+  test("快捷分钟芯片可直接设置分钟且不与 SelectField 冲突，禁用时保持挂载并置淡", async () => {
+    await renderReminders();
+    expect(screen.getByLabelText("12")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("设午饭分钟为15"));
+    });
+    expect(useMealStore.getState().reminderPrefs.clocks.lunch.minute).toBe(15);
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("设开始分钟为30"));
+    });
+    expect(useMealStore.getState().reminderPrefs.quietHours.start.minute).toBe(30);
   });
 });

@@ -1,13 +1,28 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "expo-router";
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ServerAPI from "../api/serverClient";
 import { ConfirmModal } from "../components/ConfirmModal";
-import { useMealStore } from "../store/mealStore";
+import { useMealStore, type SyncState } from "../store/mealStore";
 import type { Colors } from "../theme/palettes";
 import { font, radius, spacing } from "../theme/tokens";
 import { useColors, useThemedStyles } from "../theme/useThemedStyles";
+
+function syncStateLabel(syncState: SyncState): string {
+  switch (syncState) {
+    case "synced":
+      return "已与服务器同步";
+    case "syncing":
+      return "正在同步…";
+    case "dirty":
+      return "有更改待同步";
+    case "error":
+      return "同步失败";
+    default:
+      return "仅保存在本机";
+  }
+}
 
 // F0-08 数据权利：导出 JSON / 导入恢复 / 已配对设备 / 删除本机与服务端数据 /
 // 清除 AI 缓存 / AI 用途与保留期披露。三种破坏性操作（断开/撤销/删除）各有独立确认。
@@ -28,23 +43,46 @@ export default function DataRightsScreen() {
   // 设备列表
   const [devices, setDevices] = useState<ServerAPI.ServerDevice[]>([]);
   const [deviceError, setDeviceError] = useState<string | null>(null);
-  // 破坏性确认
+  // 破坏性确认与并发锁
   const [importConfirm, setImportConfirm] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [cacheConfirm, setCacheConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const paired = Boolean(serverURL);
 
-  async function refreshDevices() {
+  const refreshDevices = useCallback(async () => {
+    if (!serverURL) return;
     setDeviceError(null);
     try {
       setDevices(await ServerAPI.listDevices(serverURL));
     } catch (error) {
       setDeviceError(error instanceof Error ? error.message : "无法获取设备列表");
     }
-  }
+  }, [serverURL]);
 
-  function handleExport() {
+  useEffect(() => {
+    if (!paired) {
+      setDevices([]);
+      setDeviceError(null);
+      return;
+    }
+    let active = true;
+    setDeviceError(null);
+    ServerAPI.listDevices(serverURL)
+      .then((next) => {
+        if (active) setDevices(next);
+      })
+      .catch((error) => {
+        if (active) setDeviceError(error instanceof Error ? error.message : "无法获取设备列表");
+      });
+    return () => {
+      active = false;
+    };
+  }, [paired, serverURL]);
+
+  async function handleExport() {
     const json = store.exportJSON();
     if (Platform.OS === "web") {
       const blob = new Blob([json], { type: "application/json" });
@@ -53,51 +91,82 @@ export default function DataRightsScreen() {
       anchor.href = url;
       anchor.download = "meal-meter-backup.json";
       anchor.click();
-      URL.revokeObjectURL(url);
+      const timer = setTimeout(() => URL.revokeObjectURL(url), 1000);
+      (timer as unknown as { unref?: () => void })?.unref?.();
+      setFeedback("已导出备份 (JSON)");
+      return;
     }
-    setFeedback("已导出备份 (JSON)");
+    try {
+      const result = await Share.share({ message: json, title: "meal-meter-backup.json" });
+      if (result.action !== Share.dismissedAction) {
+        setFeedback("已导出备份 (JSON)");
+      }
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "导出失败");
+    }
   }
 
   function handleImport() {
+    if (busyRef.current) return;
     const result = store.importState(importText);
     setFeedback(result.ok ? "导入成功" : result.error ?? "导入失败");
   }
 
   async function handleDeleteAll() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await store.wipeAllData();
       setFeedback("已删除全部数据");
       router.back();
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "删除失败");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
   async function handleClearCache() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       const result = await ServerAPI.clearAiCache(serverURL);
       setFeedback(`已清除 ${result.analysesCleared} 条识别缓存`);
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "清除缓存失败");
+    } finally {
+      setCacheConfirm(false);
+      busyRef.current = false;
+      setBusy(false);
     }
-    setCacheConfirm(false);
   }
 
   async function handleRevoke(id: string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await ServerAPI.revokeDevice(serverURL, id);
       setFeedback("已撤销设备");
       await refreshDevices();
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
   return (
     <>
+      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView
         style={styles.screen}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.lg }]}
+        keyboardShouldPersistTaps="handled"
       >
         <Text style={styles.title}>数据与隐私</Text>
         <Text style={styles.subtitle}>你可以导出、恢复、查看或删除自己的数据。</Text>
@@ -112,7 +181,7 @@ export default function DataRightsScreen() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>导出备份</Text>
           <Text style={styles.cardBody}>导出全部记录为 JSON 文件，可在任意设备重新导入。</Text>
-          <Pressable style={styles.btn} onPress={handleExport} accessibilityRole="button" accessibilityLabel="导出备份">
+          <Pressable style={styles.btn} onPress={() => { void handleExport(); }} accessibilityRole="button" accessibilityLabel="导出备份">
             <Text style={styles.btnText}>导出 JSON</Text>
           </Pressable>
         </View>
@@ -131,12 +200,12 @@ export default function DataRightsScreen() {
             accessibilityLabel="导入内容"
           />
           <Pressable
-            style={[styles.btn, !importText && styles.btnDisabled]}
-            disabled={!importText}
+            style={[styles.btn, (!importText || busy) && styles.btnDisabled]}
+            disabled={!importText || busy}
             onPress={() => setImportConfirm(true)}
             accessibilityRole="button"
             accessibilityLabel="导入恢复"
-            accessibilityState={{ disabled: !importText }}
+            accessibilityState={{ disabled: !importText || busy }}
           >
             <Text style={styles.btnText}>导入</Text>
           </Pressable>
@@ -147,7 +216,7 @@ export default function DataRightsScreen() {
           <View style={styles.cardRow}>
             <Text style={styles.cardTitle}>已配对设备</Text>
             {paired && (
-              <Pressable onPress={refreshDevices} accessibilityRole="button" accessibilityLabel="刷新设备列表">
+              <Pressable onPress={() => { void refreshDevices(); }} disabled={busy} accessibilityRole="button" accessibilityLabel="刷新设备列表">
                 <Text style={styles.cardLink}>刷新</Text>
               </Pressable>
             )}
@@ -174,12 +243,12 @@ export default function DataRightsScreen() {
                       </Text>
                     </View>
                     <Pressable
-                      style={[styles.btnSmall, device.current && styles.btnDisabled]}
-                      disabled={device.current}
-                      onPress={() => handleRevoke(device.id)}
+                      style={[styles.btnSmall, (device.current || busy) && styles.btnDisabled]}
+                      disabled={device.current || busy}
+                      onPress={() => { void handleRevoke(device.id); }}
                       accessibilityRole="button"
                       accessibilityLabel={`撤销设备 ${device.deviceName}`}
-                      accessibilityState={{ disabled: device.current }}
+                      accessibilityState={{ disabled: device.current || busy }}
                     >
                       <Text style={styles.btnSmallText}>撤销</Text>
                     </Pressable>
@@ -193,8 +262,15 @@ export default function DataRightsScreen() {
         {/* 删除本机与服务端数据 */}
         <View style={[styles.card, styles.cardDanger]}>
           <Text style={styles.cardTitleDanger}>删除本机与服务器数据</Text>
-          <Text style={styles.cardBody}>删除本机全部记录、服务端存档并撤销所有设备令牌（含本机）。此操作不可恢复。{"\n"}同步状态：{syncState}</Text>
-          <Pressable style={[styles.btn, styles.btnDanger]} onPress={() => setDeleteConfirm(true)} accessibilityRole="button" accessibilityLabel="打开删除确认">
+          <Text style={styles.cardBody}>删除本机全部记录、服务端存档并撤销所有设备令牌（含本机）。此操作不可恢复。{"\n"}同步状态：{syncStateLabel(syncState)}</Text>
+          <Pressable
+            style={[styles.btn, styles.btnDanger, busy && styles.btnDisabled]}
+            disabled={busy}
+            onPress={() => setDeleteConfirm(true)}
+            accessibilityRole="button"
+            accessibilityLabel="打开删除确认"
+            accessibilityState={{ disabled: busy }}
+          >
             <Text style={styles.btnDangerText}>删除全部数据</Text>
           </Pressable>
         </View>
@@ -204,12 +280,12 @@ export default function DataRightsScreen() {
           <Text style={styles.cardTitle}>清除 AI 识别缓存</Text>
           <Text style={styles.cardBody}>删除服务器保存的去标识化营养估算缓存。</Text>
           <Pressable
-            style={[styles.btn, !paired && styles.btnDisabled]}
-            disabled={!paired}
+            style={[styles.btn, (!paired || busy) && styles.btnDisabled]}
+            disabled={!paired || busy}
             onPress={() => setCacheConfirm(true)}
             accessibilityRole="button"
             accessibilityLabel="打开清除缓存确认"
-            accessibilityState={{ disabled: !paired }}
+            accessibilityState={{ disabled: !paired || busy }}
           >
             <Text style={styles.btnText}>清除缓存</Text>
           </Pressable>
@@ -223,6 +299,7 @@ export default function DataRightsScreen() {
           </Text>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* 导入确认 */}
       <ConfirmModal

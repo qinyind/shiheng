@@ -6,17 +6,19 @@ import { useThemedStyles } from "../theme/useThemedStyles";
 type Props = {
   visible: boolean;
   suggestion: DayType | null;
+  isToday?: boolean;
   onConfirm: (type: DayType) => void;
   onLater: () => void;
 };
 
-function suggestionBody(suggestion: DayType | null): string {
+function suggestionBody(suggestion: DayType | null, isToday: boolean): string {
+  if (!isToday) return "先确认这一天的训练情境";
   if (suggestion === "training") return "按本周计划，今天是力训日";
   if (suggestion === "rest") return "按本周计划，今天是休息日";
   return "先确认今天的训练情境";
 }
 
-export function DayTypeConfirmModal({ visible, suggestion, onConfirm, onLater }: Props) {
+export function DayTypeConfirmModal({ visible, suggestion, isToday = true, onConfirm, onLater }: Props) {
   const styles = useThemedStyles((colors) => ({
     backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center" as const, alignItems: "center" as const, padding: spacing.xl },
     card: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
@@ -32,8 +34,8 @@ export function DayTypeConfirmModal({ visible, suggestion, onConfirm, onLater }:
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onLater}>
       <View style={styles.backdrop}>
         <View style={styles.card}>
-          <Text style={styles.title}>今天训练还是休息？</Text>
-          <Text style={styles.body}>{suggestionBody(suggestion)}</Text>
+          <Text style={styles.title}>{isToday ? "今天训练还是休息？" : "这一天训练还是休息？"}</Text>
+          <Text style={styles.body}>{suggestionBody(suggestion, isToday)}</Text>
           <View style={styles.actions}>
             <Pressable
               style={[styles.btn, styles.confirm]}

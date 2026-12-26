@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, usePathname, useRouter, type Href } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
-import { Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PLAN_OPTIONS,
@@ -65,10 +65,16 @@ function profileToDraft(profile: Profile, trainingDays: number | null): ProfileD
     weight: String(profile.weight),
     cardioDaily: String(profile.cardioDaily),
     goal: profile.goal,
-    timing: profile.timing,
+    timing: profile.goal === "gain" && profile.timing === "none" ? "beforeDinner" : profile.timing,
     level: profile.level,
-    trainingDays,
+    trainingDays: profile.goal === "gain" && trainingDays === 0 ? 4 : trainingDays,
   };
+}
+
+function draftNumberEquals(raw: string, committed: number): boolean {
+  const trimmed = raw.trim().replace(",", ".");
+  if (trimmed === "" || !/^\d*\.?\d*$/.test(trimmed)) return false;
+  return Number(trimmed) === committed;
 }
 
 // 草稿与已提交 profile / 每周训练天数是否一致（数值按 Number 语义比较：String(180) 与 180 相等）。
@@ -79,10 +85,10 @@ function draftEqualsProfile(draft: ProfileDraft, profile: Profile, trainingDays:
     draft.timing === profile.timing &&
     draft.level === profile.level &&
     draft.trainingDays === trainingDays &&
-    Number(draft.age) === profile.age &&
-    Number(draft.height) === profile.height &&
-    Number(draft.weight) === profile.weight &&
-    Number(draft.cardioDaily) === profile.cardioDaily
+    draftNumberEquals(draft.age, profile.age) &&
+    draftNumberEquals(draft.height, profile.height) &&
+    draftNumberEquals(draft.weight, profile.weight) &&
+    draftNumberEquals(draft.cardioDaily, profile.cardioDaily)
   );
 }
 
@@ -152,10 +158,10 @@ export default function ProfileScreen() {
   function draftToProfile(): Profile {
     return {
       sex: draft.sex,
-      age: Number(draft.age),
-      height: Number(draft.height),
-      weight: Number(draft.weight),
-      cardioDaily: Number(draft.cardioDaily),
+      age: Number(draft.age.trim().replace(",", ".")),
+      height: Number(draft.height.trim().replace(",", ".")),
+      weight: Number(draft.weight.trim().replace(",", ".")),
+      cardioDaily: Number(draft.cardioDaily.trim().replace(",", ".")),
       goal: draft.goal,
       timing: draft.timing,
       level: draft.level,
@@ -163,8 +169,10 @@ export default function ProfileScreen() {
   }
 
   function commitSave(next: Profile) {
+    if (draft.trainingDays !== trainingDaysPerWeek) {
+      setTrainingDaysPerWeek(draft.trainingDays);
+    }
     setProfile(next);
-    setTrainingDaysPerWeek(draft.trainingDays);
     setPendingPlan(null);
   }
 
@@ -176,6 +184,11 @@ export default function ProfileScreen() {
       return;
     }
     commitSave(next);
+  }
+
+  function handleResetDraft() {
+    setPendingPlan(null);
+    setDraft(profileToDraft(profile, trainingDaysPerWeek));
   }
 
   function handleDiscardLeave() {
@@ -208,6 +221,7 @@ export default function ProfileScreen() {
 
   return (
     <>
+      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView
         style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + 49 + spacing.lg }]}
@@ -248,20 +262,31 @@ export default function ProfileScreen() {
           options={planOptions}
           onChange={(value) => {
             const [goal, timing] = value.split(":") as [Goal, Timing];
-            setDraft((prev) => ({ ...prev, goal, timing }));
+            setDraft((prev) => ({
+              ...prev,
+              goal,
+              timing,
+              trainingDays: goal === "gain" && prev.trainingDays === 0 ? 4 : prev.trainingDays,
+            }));
           }}
         />
 
         <Text style={styles.label}>每周训练几天</Text>
         <View style={styles.chipRow}>
-          {TRAINING_DAYS_OPTIONS.map((freq) => {
+          {TRAINING_DAYS_OPTIONS.filter((freq) => draft.goal !== "gain" || freq > 0).map((freq) => {
             const label = freq === 0 ? "0 天" : `${freq} 天`;
             const selected = draft.trainingDays === freq;
             return (
               <Pressable
                 key={freq}
                 style={[styles.chip, selected && styles.chipOn]}
-                onPress={() => setDraft((prev) => ({ ...prev, trainingDays: freq }))}
+                onPress={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    trainingDays: freq,
+                    timing: freq === 0 ? "none" : prev.timing === "none" ? "beforeDinner" : prev.timing,
+                  }))
+                }
                 accessibilityRole="button"
                 accessibilityLabel={label}
                 accessibilityState={{ selected }}
@@ -292,6 +317,7 @@ export default function ProfileScreen() {
                 <TextInput
                   style={styles.numberInput}
                   keyboardType="decimal-pad"
+                  selectTextOnFocus
                   value={draft[key]}
                   onChangeText={(value) => updateNumber(key, value)}
                   accessibilityLabel={label}
@@ -304,16 +330,18 @@ export default function ProfileScreen() {
         })}
       </View>
 
-      <Pressable
-        style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
-        onPress={handleSave}
-        disabled={!canSave}
-        accessibilityRole="button"
-        accessibilityLabel="保存修改"
-        accessibilityState={{ disabled: !canSave }}
-      >
-        <Text style={styles.saveBtnText}>保存</Text>
-      </Pressable>
+      {!dirty ? (
+        <Pressable
+          style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+          onPress={handleSave}
+          disabled={!canSave}
+          accessibilityRole="button"
+          accessibilityLabel="保存修改"
+          accessibilityState={{ disabled: !canSave }}
+        >
+          <Text style={styles.saveBtnText}>保存</Text>
+        </Pressable>
+      ) : null}
 
       <PlanVersionsSection versions={planVersions} />
 
@@ -329,7 +357,15 @@ export default function ProfileScreen() {
           <Text style={styles.serverBody}>
             {serverURL ? serverURL : "未配对，数据仅保存在当前设备"}
             {"\n"}
-            {syncState === "synced" ? "已与服务器同步" : syncState === "syncing" ? "正在同步…" : syncState === "dirty" ? "有更改待同步" : "仅保存在本机"}
+            {syncState === "synced"
+              ? "已与服务器同步"
+              : syncState === "syncing"
+                ? "正在同步…"
+                : syncState === "dirty"
+                  ? "有更改待同步"
+                  : syncState === "error"
+                    ? "同步失败"
+                    : "仅保存在本机"}
           </Text>
         </View>
         <Pressable style={styles.serverBtn} onPress={() => router.push("/server-setup")}>
@@ -342,7 +378,7 @@ export default function ProfileScreen() {
           <Text style={styles.serverTitle}>{formatReminderCopy().profileTitle}</Text>
           <Text style={styles.serverBody}>{formatReminderCopy().profileBody}</Text>
         </View>
-        <Text style={styles.serverBtnText}>{formatReminderCopy().profileEnter}</Text>
+        <Text style={styles.cardLinkText}>{formatReminderCopy().profileEnter}</Text>
       </Pressable>
 
       <ThemePicker />
@@ -371,7 +407,7 @@ export default function ProfileScreen() {
           <Text style={styles.serverTitle}>数据与隐私</Text>
           <Text style={styles.serverBody}>导出、导入、查看设备、删除数据</Text>
         </View>
-        <Text style={styles.serverBtnText}>进入</Text>
+        <Text style={styles.cardLinkText}>进入</Text>
       </Pressable>
 
       <Pressable style={styles.serverCard} onPress={() => router.push("/feedback" as Href)} accessibilityRole="button" accessibilityLabel={feedbackCopy.profileTitle}>
@@ -379,9 +415,35 @@ export default function ProfileScreen() {
           <Text style={styles.serverTitle}>{feedbackCopy.profileTitle}</Text>
           <Text style={styles.serverBody}>{feedbackCopy.profileBody}</Text>
         </View>
-        <Text style={styles.serverBtnText}>{feedbackCopy.profileEnter}</Text>
+        <Text style={styles.cardLinkText}>{feedbackCopy.profileEnter}</Text>
       </Pressable>
       </ScrollView>
+      {dirty && pendingLeave === null ? (
+        <View style={styles.stickyBar}>
+          <Text style={styles.stickyText}>未保存更改</Text>
+          <View style={styles.stickyActions}>
+            <Pressable
+              style={styles.resetBtn}
+              onPress={handleResetDraft}
+              accessibilityRole="button"
+              accessibilityLabel="重置草稿"
+            >
+              <Text style={styles.resetBtnText}>放弃修改</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.stickySaveBtn, !canSave && styles.saveBtnDisabled]}
+              onPress={handleSave}
+              disabled={!canSave}
+              accessibilityRole="button"
+              accessibilityLabel="保存修改"
+              accessibilityState={{ disabled: !canSave }}
+            >
+              <Text style={styles.saveBtnText}>保存</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      </KeyboardAvoidingView>
 
       {planPreviewCopy && pendingPlan && (
         <ConfirmModal
@@ -455,6 +517,35 @@ function profileStyles(colors: Colors) {
   saveBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
   saveBtnDisabled: { opacity: 0.4 },
   saveBtnText: { color: colors.white, fontSize: 15, fontWeight: "800" },
+  stickyBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    backgroundColor: colors.card,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  stickyText: { fontSize: 13, fontWeight: "800", color: colors.red },
+  stickyActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  resetBtn: {
+    backgroundColor: colors.field,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  resetBtnText: { fontSize: 13, fontWeight: "700", color: colors.ink },
+  stickySaveBtn: {
+    backgroundColor: colors.green,
+    borderRadius: radius.md,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.xl },
   modalCard: { backgroundColor: colors.card, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.line, padding: spacing.xl, maxWidth: 360, width: "100%", gap: spacing.md },
   modalTitle: { fontSize: font.body, fontWeight: "800", color: colors.ink },
@@ -472,5 +563,6 @@ function profileStyles(colors: Colors) {
   serverBody: { fontSize: 12, color: colors.muted, lineHeight: 18 },
   serverBtn: { backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 10 },
   serverBtnText: { color: colors.white, fontSize: 13, fontWeight: "800" },
+  cardLinkText: { color: colors.green, fontSize: 13, fontWeight: "800" },
   };
 }

@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { todayString } from "@diet/domain";
 import FoodsScreen from "../app/(tabs)/foods";
 import { useMealStore } from "../store/mealStore";
 
@@ -121,6 +122,60 @@ describe("FoodsScreen F1-03", () => {
       per100: { carbs: 60, protein: 15, fat: 7, kcal: 379 },
     });
     expect(screen.queryByText("保存修改")).toBeNull();
+  });
+
+  test("搜索食材与切换浏览内置食材，清空后恢复只看我的食材", async () => {
+    await renderFoods();
+    expect(screen.queryByText("烹调油（实际摄入）")).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("搜索食材"), "烹调油");
+    expect(screen.getByText("烹调油（实际摄入）")).toBeTruthy();
+    expect(screen.getByText("脂肪")).toBeTruthy();
+    expect(screen.getByLabelText("记录烹调油（实际摄入）")).toBeTruthy();
+    expect(screen.getByLabelText("收藏烹调油（实际摄入）")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("清空搜索"));
+    expect(screen.queryByText("烹调油（实际摄入）")).toBeNull();
+    expect(screen.getByText("还没有自定义食材")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("浏览内置食材"));
+    expect(screen.getByText("混合坚果")).toBeTruthy();
+    expect(screen.getByLabelText("只看我的食材")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("只看我的食材"));
+    expect(screen.queryByText("混合坚果")).toBeNull();
+    expect(screen.getByText("我的食材")).toBeTruthy();
+  });
+
+  test("新增食材默认空宏量+placeholder='0'，留空提交记为 0", async () => {
+    await renderFoods();
+    await fireEvent.press(screen.getByText("＋ 新增"));
+    const carbsInput = screen.getByLabelText("碳水/100g");
+    const proteinInput = screen.getByLabelText("蛋白质/100g");
+    const fatInput = screen.getByLabelText("脂肪/100g");
+    expect(carbsInput.props.value).toBe("");
+    expect(carbsInput.props.placeholder).toBe("0");
+    expect(carbsInput.props.selectTextOnFocus).toBe(true);
+    expect(proteinInput.props.value).toBe("");
+    expect(fatInput.props.value).toBe("");
+
+    await fireEvent.changeText(screen.getByLabelText("食物名称"), "纯蛋白水");
+    await fireEvent.changeText(proteinInput, "20");
+    await fireEvent.press(screen.getByText("保存食材"));
+    expect(useMealStore.getState().customFoods[0].per100).toEqual({
+      carbs: 0,
+      protein: 20,
+      fat: 0,
+      kcal: 80,
+    });
+  });
+
+  test("非今天日期在日期条内展示回到今天按钮并可切回今天", async () => {
+    await renderFoods();
+    expect(screen.getByLabelText("回到今天")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("回到今天"));
+    expect(useMealStore.getState().selectedDate).toBe(todayString());
+    expect(screen.queryByLabelText("回到今天")).toBeNull();
   });
 });
 

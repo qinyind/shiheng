@@ -79,4 +79,15 @@ describe("SetupScreen", () => {
     expect(useMealStore.getState().setupCompleted).toBe(false);
     expect(mockBack).toHaveBeenCalled();
   });
+
+  test("选 0 天后再切增肌自动升为有训练天数，不产出非法无力训增肌方案", async () => {
+    await renderSetup();
+    await fireEvent.press(screen.getByLabelText("0 天"));
+    await fireEvent.press(screen.getByLabelText("增肌"));
+    expect(screen.queryByLabelText("0 天")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("开始记录"));
+    expect(useMealStore.getState().profile.goal).toBe("gain");
+    expect(useMealStore.getState().profile.timing).not.toBe("none");
+    expect(useMealStore.getState().trainingDaysPerWeek).toBe(4);
+  });
 });

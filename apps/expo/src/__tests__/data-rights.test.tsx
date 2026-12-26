@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import DataRightsScreen from "../app/data-rights";
 import { useMealStore } from "../store/mealStore";
@@ -183,5 +184,74 @@ describe("数据与隐私", () => {
     await flush();
     expect(mockClearAiCache).toHaveBeenCalledWith(SERVER);
     expect(screen.getByText("已清除 3 条识别缓存")).toBeTruthy();
+  });
+
+  test("已配对时挂载自动拉取设备列表", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    mockListDevices.mockResolvedValue([
+      { id: "d1", deviceName: "Mac Web", createdAt: "2026-08-01", lastUsedAt: "2026-08-12", current: true },
+    ]);
+    await renderDataRights();
+    await flush();
+    expect(mockListDevices).toHaveBeenCalledWith(SERVER);
+    expect(screen.getByText("Mac Web · 当前设备")).toBeTruthy();
+  });
+
+  test("破坏性操作进行中置为 busy 防止重复触发", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    let resolveClear!: (value: { analysesCleared: number }) => void;
+    mockClearAiCache.mockReturnValue(
+      new Promise((resolve) => {
+        resolveClear = resolve;
+      }),
+    );
+    await renderDataRights();
+    await fireEvent.press(screen.getByLabelText("打开清除缓存确认"));
+    await fireEvent.press(screen.getByLabelText("清除缓存"));
+
+    expect(screen.getByLabelText("打开删除确认")).toBeDisabled();
+    expect(screen.getByLabelText("打开清除缓存确认")).toBeDisabled();
+
+    await act(async () => {
+      resolveClear({ analysesCleared: 1 });
+    });
+    await flush();
+    expect(screen.getByLabelText("打开删除确认")).toBeEnabled();
+    expect(screen.getByText("已清除 1 条识别缓存")).toBeTruthy();
+  });
+
+  test("Web 导出延迟 1000ms 调用 URL.revokeObjectURL", async () => {
+    jest.useFakeTimers();
+    const originalOS = Platform.OS;
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const click = jest.fn();
+    const revokeSpy = jest.fn();
+    Platform.OS = "web";
+    (globalThis as { document?: unknown }).document = {
+      createElement: jest.fn(() => ({ href: "", download: "", click })),
+    };
+    URL.createObjectURL = jest.fn(() => "blob:backup");
+    URL.revokeObjectURL = revokeSpy;
+    try {
+      await renderDataRights();
+      await act(async () => {
+        await fireEvent.press(screen.getByLabelText("导出备份"));
+      });
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(revokeSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(revokeSpy).toHaveBeenCalledWith("blob:backup");
+    } finally {
+      Platform.OS = originalOS;
+      (globalThis as { document?: unknown }).document = originalDocument;
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      jest.useRealTimers();
+    }
   });
 });

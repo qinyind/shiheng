@@ -20,7 +20,7 @@ export function UndoBar({ label, onUndo }: Props) {
       alignItems: "center" as const,
       gap: spacing.sm,
     },
-    label: { flex: 1, fontSize: font.small, color: colors.heroText },
+    label: { flex: 1, fontSize: font.small, color: colors.white },
     undoBtn: { backgroundColor: colors.green, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
     undoText: { color: colors.white, fontSize: font.small, fontWeight: "800" as const },
   }));

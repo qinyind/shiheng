@@ -1,11 +1,11 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import * as ServerAPI from "../../api/serverClient";
 import { ServerAPIError } from "../../api/serverClient";
 import { setStatusBarStyle } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { aiQuotaRemainingA11y, aiQuotaRemainingLabel, examplePlanLabel, formatAiQuotaCopy, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString } from "@diet/domain";
+import { aiQuotaRemainingA11y, aiQuotaRemainingLabel, examplePlanLabel, formatAiQuotaCopy, logFeedbackLabel, round, shouldAskWeighIn, suggestedDayType, targetForMeal, todayString, type Goal, type Profile } from "@diet/domain";
 import { CopyMealModal } from "../../components/CopyMealModal";
 import { DayTypeConfirmModal } from "../../components/DayTypeConfirmModal";
 import { EditEntryModal } from "../../components/EditEntryModal";
@@ -22,7 +22,6 @@ import { UnmatchedEntries } from "../../components/UnmatchedEntries";
 import {
   activePlanLabel,
   availableFoods,
-  calcFor,
   copySourcesFor,
   dailyTarget,
   daySummaryFor,
@@ -92,8 +91,8 @@ function syncStatus(
 }
 
 export default function TodayScreen() {
-  const styles = useThemedStyles(todayStyles);
   const theme = useThemeInfo();
+  const styles = useThemedStyles((colors) => todayStyles(colors, theme.lightHeader));
   const router = useRouter();
   const store = useMealStore();
   const insets = useSafeAreaInsets();
@@ -105,6 +104,7 @@ export default function TodayScreen() {
     store.serverURL ? { kind: "loading" } : { kind: "unpaired" },
   );
   const [todayFocused, setTodayFocused] = useState(false);
+  const [manualAskOpen, setManualAskOpen] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -121,7 +121,7 @@ export default function TodayScreen() {
         setAiAvail({ kind: "unpaired" });
         return;
       }
-      setAiAvail({ kind: "loading" });
+      setAiAvail((prev) => (prev.kind === "unpaired" ? { kind: "loading" } : prev));
       ServerAPI.aiStatus(store.serverURL)
         .then((status) => {
           if (!active) return;
@@ -155,10 +155,37 @@ export default function TodayScreen() {
   const mealIDSet = new Set(meals.map((meal) => meal.id));
   const unmatched = store.entries.filter((entry) => entry.dateKey === store.selectedDate && !mealIDSet.has(entry.mealID));
   const editEntry = store.entries.find((entry) => entry.id === editEntryID);
-  const calc = calcFor(store);
+  const mealIDs = meals.map((meal) => meal.id);
+  const mealIDKey = mealIDs.join(",");
+  const copySourcesByMeal = useMemo(() => {
+    const map: Record<string, ReturnType<typeof copySourcesFor>> = {};
+    for (const id of mealIDKey ? mealIDKey.split(",") : []) {
+      map[id] = copySourcesFor(store, id);
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- copySourcesFor 仅读取选中日期、条目、快照、日型、时段与设置字段
+  }, [
+    mealIDKey,
+    store.selectedDate,
+    store.entries,
+    store.dayTargets,
+    store.dayTypes,
+    store.profile.timing,
+    store.setupCompleted,
+    store.trainingDaysPerWeek,
+  ]);
+
+  const snap = store.dayTargets[store.selectedDate];
+  const effectiveGoal: Goal =
+    (snap as { goal?: "cut" | "gain" } | undefined)?.goal ??
+    (snap ? (snap.planLabel.includes("增肌") ? "gain" : "cut") : store.profile.goal);
+  const effectiveProfile: Profile = snap
+    ? { ...store.profile, goal: effectiveGoal, weight: snap.weight, timing: snap.timing ?? store.profile.timing }
+    : store.profile;
+
   // F0-05：今日标题用冻结天的方案 label（activePlanLabel），未冻结天回退当前方案。
   const label = store.setupCompleted ? activePlanLabel(store) : examplePlanLabel(activePlanLabel(store));
-  const bmi = store.profile.weight / (store.profile.height / 100) ** 2;
+  const bmi = effectiveProfile.weight / (effectiveProfile.height / 100) ** 2;
   const consumed = sumSaved(store.entries.filter((entry) => entry.dateKey === store.selectedDate));
   const status = syncStatus(store, styles as { syncDotRed: object; syncDotMuted: object; syncDotGreen: object; syncDotAmber: object });
   // F0-06：真实今天与历史态（UI 每次渲染自算，即便 AppState 事件漏触发也能如实呈现历史/今天）。
@@ -172,12 +199,13 @@ export default function TodayScreen() {
     trainingDaysPerWeek: store.trainingDaysPerWeek,
   });
   const showAsk =
-    todayFocused &&
-    isToday &&
-    pending &&
-    store.setupCompleted &&
-    store.profile.timing !== "none" &&
-    store.dismissedDayTypeAskDate !== today;
+    (manualAskOpen && pending) ||
+    (todayFocused &&
+      isToday &&
+      pending &&
+      store.setupCompleted &&
+      store.profile.timing !== "none" &&
+      store.dismissedDayTypeAskDate !== today);
   const showWeighAsk =
     !showAsk &&
     shouldAskWeighIn({
@@ -190,14 +218,27 @@ export default function TodayScreen() {
   const clearCount = store.entries.filter((entry) => entry.dateKey === store.selectedDate).length;
   const summary = daySummaryFor(store);
 
-  function openAddFood(mealID: string) {
-    router.push({ pathname: "/add-food", params: { mealID } });
-  }
+  const openAddFood = useCallback(
+    (mealID: string) => {
+      router.push({ pathname: "/add-food", params: { mealID } });
+    },
+    [router],
+  );
+
+  const quickRecommend = useCallback(
+    (mealID: string, foodId: string, grams: number) => {
+      router.push({
+        pathname: "/add-food",
+        params: { mealID, prefillFoodId: foodId, prefillGrams: String(grams) },
+      });
+    },
+    [router],
+  );
 
   return (
     <>
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 49 + spacing.lg }]} keyboardShouldPersistTaps="handled">
-        <View style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
+        <View style={[styles.hero, { paddingTop: insets.top + spacing.sm }]}>
           <View style={styles.topbar}>
             <View style={styles.brand}>
               <View style={styles.brandMark} />
@@ -215,27 +256,54 @@ export default function TodayScreen() {
           </View>
           <View style={styles.quick}>
             <View style={styles.quickCell}>
+              <Text style={styles.quickValue}>{round(Math.abs(target.kcal - consumed.kcal))}</Text>
+              <Text style={styles.quickLabel}>{target.kcal >= consumed.kcal ? "还可吃 kcal" : "已超 kcal"}</Text>
+            </View>
+            <View style={styles.quickCell}>
               <Text style={styles.quickValue}>{round(target.kcal)}</Text>
               <Text style={styles.quickLabel}>{store.setupCompleted ? "今日目标 kcal" : "今日目标 kcal · 示例"}</Text>
             </View>
             <View style={styles.quickCell}>
               <Text style={styles.quickValue}>{round(target.protein)}</Text>
-              <Text style={styles.quickLabel}>{store.setupCompleted ? "蛋白质 g" : "蛋白质 g · 示例"}</Text>
+              <Text style={styles.quickLabel}>
+                {consumed.protein > 0
+                  ? target.protein > consumed.protein
+                    ? `还差 ${round(target.protein - consumed.protein)}g 蛋白`
+                    : "蛋白已达标"
+                  : store.setupCompleted
+                    ? "蛋白质 g"
+                    : "蛋白质 g · 示例"}
+              </Text>
             </View>
           </View>
         </View>
 
+        {store.persistState === "error" && store.persistMessage ? (
+          <View style={[styles.banner, styles.errorBanner]} accessibilityRole="alert">
+            <Text style={styles.errorBannerText}>{store.persistMessage}</Text>
+          </View>
+        ) : null}
+
         {/* F0-06：历史日期明确提示，添加会记录到这一天 */}
         {!isToday && (
           <View style={styles.banner}>
-            <Text style={styles.bannerText}>正在查看 {formatDate(store.selectedDate).split(" ")[0]} 的历史 · 添加会记录到这一天</Text>
+            <Text style={styles.bannerText}>
+              {store.selectedDate < today
+                ? `正在查看 ${formatDate(store.selectedDate).split(" ")[0]} 的历史 · 添加会记录到这一天`
+                : `正在查看 ${formatDate(store.selectedDate).split(" ")[0]}（未来日期）· 添加会记录到这一天`}
+            </Text>
           </View>
         )}
 
         {pending && (
-          <View style={styles.banner}>
-            <Text style={styles.bannerText}>待确认今天是力训还是休息</Text>
-          </View>
+          <Pressable
+            style={styles.banner}
+            onPress={() => setManualAskOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={isToday ? "待确认今天是力训还是休息" : "待确认这一天是力训还是休息"}
+          >
+            <Text style={styles.bannerText}>{isToday ? "待确认今天是力训还是休息" : "待确认这一天是力训还是休息"}</Text>
+          </Pressable>
         )}
 
         {!store.setupCompleted && (
@@ -263,6 +331,7 @@ export default function TodayScreen() {
           dayType={dayType}
           pending={pending}
           timingNone={store.profile.timing === "none"}
+          canClear={clearCount > 0}
           onDateChange={store.setDate}
           onDayTypeChange={store.setDayType}
           onClear={() => setConfirmClearOpen(true)}
@@ -270,7 +339,7 @@ export default function TodayScreen() {
 
         <SummaryCard
           dayType={dayType}
-          goal={store.profile.goal}
+          goal={effectiveGoal}
           consumed={consumed}
           target={target}
           example={!store.setupCompleted}
@@ -289,7 +358,7 @@ export default function TodayScreen() {
 
         {meals.map((meal) => {
           const entries = store.entries.filter((entry) => entry.dateKey === store.selectedDate && entry.mealID === meal.id);
-          const canCopy = copySourcesFor(store, meal.id).length > 0;
+          const canCopy = (copySourcesByMeal[meal.id]?.length ?? 0) > 0;
           const canTemplates = entries.length > 0 || store.templates.length > 0;
           return (
             <MealCard
@@ -297,13 +366,14 @@ export default function TodayScreen() {
               meal={meal}
               target={targetForMeal(target, meal)}
               entries={entries}
-              goal={store.profile.goal}
+              goal={effectiveGoal}
               dayType={dayType}
               onAddFood={openAddFood}
               onRemove={store.removeEntry}
               onEdit={setEditEntryID}
               onCopy={canCopy ? setCopyMealID : undefined}
               onTemplates={canTemplates ? setTemplateMealID : undefined}
+              onQuickRecommend={quickRecommend}
             />
           );
         })}
@@ -313,7 +383,7 @@ export default function TodayScreen() {
 
         {summary ? <DaySummaryCard summary={summary} /> : null}
 
-        <PlanGuidance profile={store.profile} dayType={dayType} bmi={bmi} planLabel={label} pending={pending} />
+        <PlanGuidance profile={effectiveProfile} dayType={dayType} bmi={bmi} planLabel={label} pending={pending} />
 
         <Text style={styles.footerNote}>配额会根据当前目标、训练安排和身体数据计算。智能秤体脂与软件计算均仅作趋势参考。</Text>
       </ScrollView>
@@ -377,7 +447,7 @@ export default function TodayScreen() {
           mealName={meals.find((meal) => meal.id === copyMealID)?.name ?? copyMealID}
           selectedDate={store.selectedDate}
           dayType={dayType}
-          sources={copySourcesFor(store, copyMealID)}
+          sources={copySourcesByMeal[copyMealID] ?? copySourcesFor(store, copyMealID)}
           onCancel={() => setCopyMealID(null)}
           onConfirm={(drafts) => {
             store.copyMealEntries(copyMealID, drafts, "copy");
@@ -389,8 +459,15 @@ export default function TodayScreen() {
       <DayTypeConfirmModal
         visible={showAsk}
         suggestion={suggestion}
-        onConfirm={store.setDayType}
-        onLater={store.dismissDayTypeAsk}
+        isToday={isToday}
+        onConfirm={(type) => {
+          setManualAskOpen(false);
+          store.setDayType(type);
+        }}
+        onLater={() => {
+          setManualAskOpen(false);
+          if (isToday) store.dismissDayTypeAsk();
+        }}
       />
 
       {/* F0-06：清空全天二次确认（清空不可撤销，只靠确认保护） */}
@@ -426,16 +503,18 @@ export default function TodayScreen() {
   );
 }
 
-function todayStyles(colors: Colors) {
+function todayStyles(colors: Colors, lightHeader: boolean) {
   return {
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { gap: spacing.md },
   hero: {
-    backgroundColor: colors.green,
+    backgroundColor: lightHeader ? colors.card : colors.green,
+    borderBottomWidth: lightHeader ? 1 : 0,
+    borderBottomColor: colors.line,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.lg,
-    gap: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
   },
   topbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   brand: { flexDirection: "row", alignItems: "center", gap: 10 },
@@ -446,12 +525,12 @@ function todayStyles(colors: Colors) {
   syncDotGreen: { backgroundColor: colors.lime },
   syncDotRed: { backgroundColor: colors.red },
   syncDotAmber: { backgroundColor: colors.orange },
-  syncDotMuted: { backgroundColor: "rgba(255,255,255,.5)" },
+  syncDotMuted: { backgroundColor: lightHeader ? colors.muted : "rgba(255,255,255,.5)" },
   syncText: { fontSize: 12, color: colors.heroTextSoft },
-  quick: { flexDirection: "row", justifyContent: "center", gap: spacing.lg },
-  quickCell: { flex: 1, maxWidth: 150, backgroundColor: "rgba(255,255,255,.1)", borderRadius: radius.md, paddingVertical: 8, alignItems: "center" },
-  quickValue: { color: colors.heroText, fontSize: 16, fontWeight: "800", letterSpacing: -0.3 },
-  quickLabel: { color: colors.heroTextSoft, fontSize: 11, marginTop: 1 },
+  quick: { flexDirection: "row", gap: spacing.sm },
+  quickCell: { flex: 1, backgroundColor: lightHeader ? colors.quick : "rgba(255,255,255,.1)", borderRadius: radius.md, paddingVertical: 6, paddingHorizontal: 4, alignItems: "center" },
+  quickValue: { color: colors.heroText, fontSize: 16, fontWeight: "800", letterSpacing: -0.3, fontVariant: ["tabular-nums"] },
+  quickLabel: { color: colors.heroTextSoft, fontSize: 11, marginTop: 1, textAlign: "center" },
   aiBtn: { backgroundColor: colors.green, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingVertical: 12 },
   aiBtnText: { fontSize: 13, fontWeight: "800", color: colors.white },
   footerNote: { fontSize: 11, color: colors.muted, lineHeight: 17, paddingHorizontal: spacing.lg },
@@ -466,6 +545,11 @@ function todayStyles(colors: Colors) {
     paddingVertical: 10,
   },
   bannerText: { fontSize: 12, color: colors.muted, lineHeight: 17 },
+  errorBanner: {
+    backgroundColor: colors.dangerBg,
+    borderColor: colors.red,
+  },
+  errorBannerText: { fontSize: 12, color: colors.red, lineHeight: 17, fontWeight: "600" },
   // F0-06：撤销条宿主（UndoBar 自身不含定位）
   undoHost: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center" },
   // F0-06：清空确认 Modal（结构照抄 profile.tsx 先例）

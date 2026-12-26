@@ -81,6 +81,7 @@ test("已完成设置、缺 dayTypes → 待确认，dayType 为 rest 不是 tra
   });
   expect(rows[0].pending).toBe(true);
   expect(rows[0].dayType).toBe("rest");
+  expect(rows[0].recomputed).toBe(false);
 });
 
 test("按日期降序、无 entries 的日期不产生行", () => {

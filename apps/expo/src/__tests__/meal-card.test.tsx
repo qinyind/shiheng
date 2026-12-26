@@ -203,3 +203,41 @@ describe("MealCard F2-03", () => {
   });
 });
 
+describe("MealCard 快捷推荐", () => {
+  test("未传 onQuickRecommend 时不显示去添加按钮", async () => {
+    await render(
+      <MealCard
+        meal={MEAL}
+        target={TARGET}
+        entries={[]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "按建议在午饭添加" })).toBeNull();
+    expect(screen.queryByText("去添加 ↗")).toBeNull();
+  });
+
+  test("传入 onQuickRecommend 时推荐区可点击并回传推荐食物与克数，且不显示本餐推荐前缀", async () => {
+    const onQuickRecommend = jest.fn();
+    await render(
+      <MealCard
+        meal={MEAL}
+        target={TARGET}
+        entries={[]}
+        goal="cut"
+        dayType="training"
+        onAddFood={jest.fn()}
+        onRemove={jest.fn()}
+        onQuickRecommend={onQuickRecommend}
+      />,
+    );
+    expect(screen.queryByText(/本餐推荐：/)).toBeNull();
+    expect(screen.getByText("去添加 ↗")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "按建议在午饭添加" }));
+    expect(onQuickRecommend).toHaveBeenCalledWith("lunch", "chicken", 160);
+  });
+});
+

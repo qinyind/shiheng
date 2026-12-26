@@ -3,7 +3,7 @@ import { act } from "@testing-library/react-native";
 import { DEFAULT_PROFILE, DEFAULT_REMINDER_PREFS, freezeDayTarget, planLabelFor, targetsFor } from "@diet/domain";
 import { SERVER_URL_KEY, STATE_KEY, jsonStore, tokenStore } from "../api/persist";
 import * as ServerAPI from "../api/serverClient";
-import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, mealsForDate, templatesFor, upcomingFiresFromStore, useMealStore, weekSummaryFor } from "../store/mealStore";
+import { activePlanLabel, copySourcesFor, dailyTarget, daySummaryFor, effectiveDayType, effectiveSituation, mealsForDate, resetMealStoreForTests, templatesFor, upcomingFiresFromStore, useMealStore, weekSummaryFor } from "../store/mealStore";
 
 // ---- mock 持久化层（工厂内联 jest.fn，避免模块级 mock* 常量 TDZ）----
 jest.mock("../api/persist", () => ({
@@ -37,6 +37,9 @@ jest.mock("../api/serverClient", () => {
     }
     static conflict(envelope: unknown) {
       return new ServerAPIError("同步版本冲突", "conflict", envelope);
+    }
+    static aborted() {
+      return new ServerAPIError("已取消", "aborted");
     }
   }
   return {
@@ -215,6 +218,168 @@ describe("保存/同步状态机", () => {
     useMealStore.getState().addFood(RICE, 100, "lunch");
     // 无 token 也无 serverURL → 不得显示「有更改待同步」
     expect(useMealStore.getState().syncState).toBe("local");
+  });
+
+  test("syncNow 409 冲突重试最多 3 次：第 3 次重试成功合并并置 synced", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    mockTokenStore.read.mockResolvedValue("token");
+    mockFetchState.mockResolvedValue({ version: 1, state: null, updatedAt: null });
+    const conflictState = (id: string) => ({
+      profile: DEFAULT_PROFILE,
+      entries: [{ id, dateKey: "2026-08-16", mealID: "lunch", foodName: "熟米饭", grams: 100, per100: RICE.per100 }],
+      customFoods: [],
+      dayTypes: {},
+      dayTargets: {},
+      deletedEntryIDs: [],
+      deletedFoodIDs: [],
+    });
+    mockPushState
+      .mockRejectedValueOnce((ServerAPI.ServerAPIError as unknown as { conflict: (e: unknown) => Error }).conflict({ version: 2, state: conflictState("c-1"), updatedAt: null }))
+      .mockRejectedValueOnce((ServerAPI.ServerAPIError as unknown as { conflict: (e: unknown) => Error }).conflict({ version: 3, state: conflictState("c-2"), updatedAt: null }))
+      .mockRejectedValueOnce((ServerAPI.ServerAPIError as unknown as { conflict: (e: unknown) => Error }).conflict({ version: 4, state: conflictState("c-3"), updatedAt: null }))
+      .mockResolvedValueOnce({ version: 5, state: null, updatedAt: null });
+
+    await useMealStore.getState().syncNow();
+    expect(mockPushState).toHaveBeenCalledTimes(4);
+    expect(useMealStore.getState().syncState).toBe("synced");
+    expect(useMealStore.getState().entries.map((e) => e.id).sort()).toEqual(["c-1", "c-2", "c-3"]);
+  });
+
+  test("syncNow 连续 4 次 409 超出重试上限 → syncState error 并 rethrow", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    mockTokenStore.read.mockResolvedValue("token");
+    mockFetchState.mockResolvedValue({ version: 1, state: null, updatedAt: null });
+    const conflictErr = (version: number) =>
+      (ServerAPI.ServerAPIError as unknown as { conflict: (e: unknown) => Error }).conflict({ version, state: null, updatedAt: null });
+    mockPushState
+      .mockRejectedValueOnce(conflictErr(2))
+      .mockRejectedValueOnce(conflictErr(3))
+      .mockRejectedValueOnce(conflictErr(4))
+      .mockRejectedValueOnce(conflictErr(5));
+
+    await expect(useMealStore.getState().syncNow()).rejects.toThrow("同步版本冲突");
+    expect(mockPushState).toHaveBeenCalledTimes(4);
+    expect(useMealStore.getState().syncState).toBe("error");
+  });
+
+  test("syncNow 在途被 disconnectServer / wipeAllData / importState 使 epoch 失效后不复活数据也不置 error", async () => {
+    const remotePayload = {
+      version: 2,
+      state: {
+        profile: DEFAULT_PROFILE,
+        entries: [{ id: "ghost-1", dateKey: "2026-08-16", mealID: "lunch", foodName: "幽灵餐", grams: 100, per100: RICE.per100 }],
+        customFoods: [],
+        dayTypes: {},
+        dayTargets: {},
+        deletedEntryIDs: [],
+        deletedFoodIDs: [],
+      },
+      updatedAt: null,
+    };
+
+    // 1. disconnectServer
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    mockTokenStore.read.mockResolvedValue("token");
+    let resolveFetch!: (v: unknown) => void;
+    mockFetchState.mockImplementationOnce(() => new Promise((r) => { resolveFetch = r; }));
+    const sync1 = useMealStore.getState().syncNow();
+    await Promise.resolve();
+    await useMealStore.getState().disconnectServer();
+    resolveFetch(remotePayload);
+    await expect(sync1).resolves.toBeUndefined();
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(useMealStore.getState().syncState).toBe("local");
+
+    // 2. importState (serverURL 仍在)
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "synced" });
+    let resolveFetch2!: (v: unknown) => void;
+    mockFetchState.mockImplementationOnce(() => new Promise((r) => { resolveFetch2 = r; }));
+    const sync2 = useMealStore.getState().syncNow();
+    await Promise.resolve();
+    const backup = JSON.stringify({
+      profile: DEFAULT_PROFILE,
+      entries: [{ id: "imp-1", dateKey: "2026-08-16", mealID: "breakfast", foodName: "导入餐", grams: 100, per100: RICE.per100 }],
+    });
+    expect(useMealStore.getState().importState(backup)).toEqual({ ok: true });
+    resolveFetch2(remotePayload);
+    await expect(sync2).resolves.toBeUndefined();
+    expect(useMealStore.getState().entries.map((e) => e.id)).toEqual(["imp-1"]);
+    expect(useMealStore.getState().syncState).toBe("dirty");
+
+    // 3. wipeAllData
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    (ServerAPI.deleteServerData as jest.Mock).mockResolvedValue({ states: 1, analyses: 0, usage: 0, devicesRevoked: 1 });
+    let resolveFetch3!: (v: unknown) => void;
+    mockFetchState.mockImplementationOnce(() => new Promise((r) => { resolveFetch3 = r; }));
+    const sync3 = useMealStore.getState().syncNow();
+    await Promise.resolve();
+    await useMealStore.getState().wipeAllData();
+    resolveFetch3(remotePayload);
+    await expect(sync3).resolves.toBeUndefined();
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(useMealStore.getState().syncState).toBe("local");
+  });
+
+  test("wipeAllData 排空在途写盘链后再 remove STATE_KEY，防止旧写回填磁盘", async () => {
+    useMealStore.setState({ hydrated: true, selectedDate: "2026-08-16" });
+    let finishWrite!: () => void;
+    const writeStarted = new Promise<void>((resolveStarted) => {
+      mockJsonStore.write.mockImplementation((key: string) => {
+        if (key === STATE_KEY) {
+          resolveStarted();
+          return new Promise<void>((resolveWrite) => { finishWrite = resolveWrite; });
+        }
+        return Promise.resolve();
+      });
+    });
+
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    await writeStarted;
+    const wipePromise = useMealStore.getState().wipeAllData();
+    await Promise.resolve();
+    expect(mockJsonStore.remove).not.toHaveBeenCalledWith(STATE_KEY);
+
+    finishWrite();
+    await wipePromise;
+    expect(mockJsonStore.remove).toHaveBeenCalledWith(STATE_KEY);
+    const stateWrites = mockJsonStore.write.mock.calls.filter(([key]) => key === STATE_KEY);
+    expect(stateWrites).toHaveLength(1);
+    const lastWriteOrder = mockJsonStore.write.mock.invocationCallOrder.at(-1) ?? 0;
+    const removeStateIndex = mockJsonStore.remove.mock.calls.findIndex(([key]) => key === STATE_KEY);
+    const removeOrder = mockJsonStore.remove.mock.invocationCallOrder[removeStateIndex] ?? 0;
+    expect(removeOrder).toBeGreaterThan(lastWriteOrder);
+  });
+
+  test("addFood 拦截 grams <= 0、NaN 与空白食物名", () => {
+    useMealStore.setState({ hydrated: true, selectedDate: "2026-08-16", persistState: "saved" });
+    useMealStore.getState().addFood(RICE, 0, "lunch");
+    useMealStore.getState().addFood(RICE, -50, "lunch");
+    useMealStore.getState().addFood(RICE, Number.NaN, "lunch");
+    useMealStore.getState().addFood({ ...RICE, name: "   " }, 100, "lunch");
+    expect(useMealStore.getState().entries).toHaveLength(0);
+    expect(useMealStore.getState().dayTargets["2026-08-16"]).toBeUndefined();
+    expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("resetMealStoreForTests 清理残留定时器，避免跨测试触发", () => {
+    jest.useFakeTimers();
+    try {
+      useMealStore.setState({ hydrated: true, selectedDate: "2026-08-16" });
+      useMealStore.getState().addFood(RICE, 100, "lunch");
+      const id = useMealStore.getState().entries[0].id;
+      useMealStore.getState().removeEntry(id);
+      expect(useMealStore.getState().lastFeedback).not.toBeNull();
+      expect(useMealStore.getState().lastRemoved).not.toBeNull();
+
+      resetMealStoreForTests();
+      jest.advanceTimersByTime(10_000);
+      expect(useMealStore.getState().lastFeedback).not.toBeNull();
+      expect(useMealStore.getState().lastRemoved).not.toBeNull();
+    } finally {
+      useMealStore.getState().clearLogFeedback();
+      useMealStore.getState().clearUndo();
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -1545,6 +1710,21 @@ describe("F2-04 reminderPrefs", () => {
     expect(mealsForDate(useMealStore.getState(), today).some((meal) => meal.id === "pre")).toBe(false);
   });
 
+  test("mealsForDate 冻结天使用 snapshot.timing，未冻结天随当前 profile.timing 切换", () => {
+    const frozenBeforeDinner = freezeDayTarget({ ...DEFAULT_PROFILE, timing: "beforeDinner" }, "training");
+    useMealStore.setState({
+      hydrated: true,
+      selectedDate: today,
+      setupCompleted: true,
+      profile: { ...DEFAULT_PROFILE, timing: "afterDinner" },
+      dayTypes: { "2026-08-15": "training" },
+      dayTargets: { [today]: frozenBeforeDinner },
+    });
+    expect(mealsForDate(useMealStore.getState(), today).some((meal) => meal.id === "pre")).toBe(true);
+    expect(mealsForDate(useMealStore.getState(), "2026-08-15").some((meal) => meal.id === "post")).toBe(true);
+    expect(mealsForDate(useMealStore.getState(), "2026-08-15").some((meal) => meal.id === "pre")).toBe(false);
+  });
+
   test("mealsForDate breakfastEarly rest uses early rest breakfast share", () => {
     useMealStore.setState({
       hydrated: true,
@@ -1713,17 +1893,17 @@ describe("F2-05 lastFeedback + hapticEnabled", () => {
     expect(useMealStore.getState().lastFeedback).toBeNull();
   });
 
-  test("FEEDBACK_DISMISS_MS 后清空", () => {
+  test("FEEDBACK_DISMISS_MS 后清空", async () => {
     jest.useFakeTimers();
     try {
       useMealStore.setState({ hydrated: true, selectedDate: today, dayTypes: { [today]: "training" } });
       useMealStore.getState().addFood(RICE, 100, "lunch");
       expect(useMealStore.getState().lastFeedback).not.toBeNull();
-      act(() => {
+      await act(async () => {
         jest.advanceTimersByTime(2499);
       });
       expect(useMealStore.getState().lastFeedback).not.toBeNull();
-      act(() => {
+      await act(async () => {
         jest.advanceTimersByTime(1);
       });
       expect(useMealStore.getState().lastFeedback).toBeNull();
@@ -1999,6 +2179,93 @@ describe("F3-02 weekSummaryFor", () => {
     const parsed = JSON.parse(useMealStore.getState().exportJSON());
     expect(parsed.weekSummary).toBeUndefined();
     expect(useMealStore.getState().persistState).toBe("saved");
+  });
+
+  test("addCustomFood 去重同名食材并写 tombstone", () => {
+    const oat = { carbs: 60, protein: 13, fat: 7, kcal: 379 };
+    const oatFixed = { carbs: 60, protein: 15, fat: 7, kcal: 379 };
+    useMealStore.setState({
+      hydrated: true,
+      customFoods: [{ id: "c1", name: "燕麦碗", category: "我的食材", per100: oat }],
+    });
+    useMealStore.getState().addCustomFood("  燕麦碗  ", "我的食材", oatFixed);
+    const { customFoods, deletedFoodIDs } = useMealStore.getState();
+    expect(customFoods).toHaveLength(1);
+    expect(customFoods[0].name).toBe("燕麦碗");
+    expect(customFoods[0].per100).toEqual(oatFixed);
+    expect(deletedFoodIDs).toContain("c1");
+  });
+});
+
+describe("回归：服务端空对象与并发/部分配对护栏", () => {
+  beforeEach(() => {
+    resetStore();
+    jest.clearAllMocks();
+    mockJsonStore.read.mockResolvedValue(null);
+    mockJsonStore.write.mockResolvedValue(undefined);
+    mockJsonStore.remove.mockResolvedValue(undefined);
+    mockTokenStore.read.mockResolvedValue("token");
+    mockTokenStore.delete.mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    await flush();
+  });
+
+  test("syncNow 兼容真实服务端新库返回的空对象 state: {}", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    useMealStore.getState().addFood(RICE, 100, "lunch");
+    mockFetchState.mockResolvedValue({ version: 0, state: {}, updatedAt: "2026-08-26T00:00:00Z" });
+    mockPushState.mockResolvedValue({ version: 1, state: {}, updatedAt: "2026-08-26T00:00:01Z" });
+    await expect(useMealStore.getState().syncNow()).resolves.toBeUndefined();
+    expect(useMealStore.getState().syncState).toBe("synced");
+    expect(useMealStore.getState().entries).toHaveLength(1);
+  });
+
+  test("并发调用 syncNow 共享单飞 Promise，不双发 PUT", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: SERVER, syncState: "dirty" });
+    let resolveFetch!: (val: unknown) => void;
+    mockFetchState.mockReturnValue(new Promise((resolve) => { resolveFetch = resolve; }));
+    mockPushState.mockResolvedValue({ version: 1, state: null, updatedAt: null });
+    const first = useMealStore.getState().syncNow();
+    const second = useMealStore.getState().syncNow();
+    await Promise.resolve();
+    resolveFetch({ version: 0, state: null, updatedAt: null });
+    await Promise.all([first, second]);
+    expect(mockFetchState).toHaveBeenCalledTimes(1);
+    expect(mockPushState).toHaveBeenCalledTimes(1);
+  });
+
+  test("pair 鉴权成功但首次同步失败时保留已配对态并返回 null", async () => {
+    useMealStore.setState({ hydrated: true, serverURL: "" });
+    (ServerAPI.pair as jest.Mock).mockResolvedValue(undefined);
+    mockFetchState.mockRejectedValue(new Error("网络抖动"));
+    const code = await useMealStore.getState().pair(`${SERVER}/`, "123456789012");
+    expect(code).toBeNull();
+    expect(useMealStore.getState().serverURL).toBe(SERVER);
+    expect(useMealStore.getState().syncState).toBe("error");
+    expect(useMealStore.getState().syncMessage).toBe("网络抖动");
+  });
+
+  test("importState 过滤已被 tombstone 标记的模板与称重日期", () => {
+    useMealStore.setState({ hydrated: true });
+    const backup = JSON.stringify({
+      profile: DEFAULT_PROFILE,
+      entries: [],
+      templates: [
+        { id: "t-keep", name: "保留", dayType: "training", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] },
+        { id: "t-del", name: "已删", dayType: "rest", items: [{ foodName: "熟米饭", grams: 100, per100: RICE.per100 }] },
+      ],
+      deletedTemplateIDs: ["t-del"],
+      weightLogs: [
+        { dateKey: "2026-08-15", kg: 72, source: "manual" },
+        { dateKey: "2026-08-16", kg: 71.5, source: "manual" },
+      ],
+      deletedWeightDates: ["2026-08-15"],
+    });
+    expect(useMealStore.getState().importState(backup)).toEqual({ ok: true });
+    expect(useMealStore.getState().templates.map((t) => t.id)).toEqual(["t-keep"]);
+    expect(useMealStore.getState().weightLogs.map((w) => w.dateKey)).toEqual(["2026-08-16"]);
   });
 });
 

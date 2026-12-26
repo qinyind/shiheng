@@ -11,10 +11,18 @@ appId: com.shiheng.app
 - launchApp:
     stopApp: true
 
-# F1-01：全新安装会弹出首次设置。冒烟验主路径，先跳过示例。
-- tapOn:
-    text: "先看看示例方案"
-    optional: true
+# F1-01：全新安装会弹出首次设置。冒烟验主路径，先跳过示例（在部分屏幕上按钮位于折叠线以下）。
+- runFlow:
+    when:
+      visible: "开始使用"
+    commands:
+      - scrollUntilVisible:
+          element:
+            text: "先看看示例方案"
+          direction: DOWN
+      - tapOn: "先看看示例方案"
+      - waitForAnimationToEnd:
+          timeout: 2000
 
 # 首页渲染（顶部区域，首屏可见）
 - assertVisible: "食衡"
@@ -40,27 +48,39 @@ appId: com.shiheng.app
 # 添加按钮在折叠线以下 → 滚动定位点击（用默认克数，避开键盘）
 - scrollUntilVisible:
     element:
-      text: "添加"
+      text: "添加1项到午饭"
     direction: DOWN
-- tapOn: "添加"
+- tapOn: "添加1项到午饭"
+- waitForAnimationToEnd:
+    timeout: 2000
 
-# 回到首页：加餐条目出现（滚动位置保留在餐次卡区域）
-- assertVisible: "熟米饭.*"
+# 回到首页：加餐条目出现（滚动位置保留在餐次卡区域；iOS 暴露编辑熟米饭，Web/旧版暴露熟米饭.*）
+- assertVisible: ".*熟米饭.*"
 
-# 弹窗开合：只打开再取消，不提交、不碰克数框。全新安装没有可复制来源 → 「复制 0 项」。
-- scrollUntilVisible:
-    element:
-      text: "复制到午饭"
-    direction: DOWN
-- tapOn: "复制到午饭"
-- assertVisible: "复制 0 项"
-- tapOn: "取消"
+# 弹窗开合：只打开再取消，不提交、不碰克数框（先开当天的模板与编辑，再切后一天验证复制昨天）。
 - tapOn: "打开午饭模板"
 - assertVisible: "午饭模板"
 - tapOn: "取消"
 - tapOn: "编辑熟米饭"
 - assertVisible: "编辑条目"
 - tapOn: "取消"
+- scrollUntilVisible:
+    element:
+      text: "后一天"
+    direction: UP
+- tapOn: "后一天"
+- scrollUntilVisible:
+    element:
+      text: "复制到午饭"
+    direction: DOWN
+- tapOn: "复制到午饭"
+- assertVisible: "复制.*1.*项.*"
+- tapOn: "取消"
+- scrollUntilVisible:
+    element:
+      text: "回到今天"
+    direction: UP
+- tapOn: "回到今天"
 
 # 训练日切换：滚动回顶部区域 → 力训日 → 休息日 → 回力训日
 - scrollUntilVisible:
@@ -74,14 +94,14 @@ appId: com.shiheng.app
 
 # 历史页渲染（底部 tab 常驻；iOS tab 的 accessibilityText 带 ", tab, N of 4" 后缀）
 - tapOn: "历史.*"
-- assertVisible: "每天的变化，都留得住"
+- assertVisible: "体重"
 
 # 食物页：空库文案（记录弹窗见文件头注，不在此造食材）
 - tapOn: "食物.*"
 - assertVisible: "还没有自定义食材"
 
-# 我的页：外观选择器可点。点「玫瑰」只证明按键能点；色值不对 Maestro 测不了。
-- tapOn: "我的.*"
+# 我的页：外观选择器可点。点「玫瑰」只证明按键能点；色值不对 Maestro 测不了（避开食物页「我的食材」标题）。
+- tapOn: "我的(, tab.*)?"
 - scrollUntilVisible:
     element:
       text: "外观"

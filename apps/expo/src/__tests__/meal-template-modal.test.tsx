@@ -47,6 +47,62 @@ describe("MealTemplateModal", () => {
     expect(onSave).toHaveBeenCalledWith("训练午饭", "training");
   });
 
+  test("已有模板时默认折叠保存表单，展开后可保存", async () => {
+    const onSave = jest.fn();
+    await render(
+      <MealTemplateModal
+        visible
+        mealName="午饭"
+        selectedDate="2026-08-16"
+        dayType="training"
+        mealEntries={MEAL_ENTRIES}
+        templates={[TEMPLATE]}
+        {...noop}
+        onSave={onSave}
+      />,
+    );
+    expect(screen.queryByText("保存这餐")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("保存当前这餐为模板"));
+    expect(screen.getByText("保存这餐")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("模板名称"), "新午饭");
+    await fireEvent.press(screen.getByLabelText("保存午饭模板"));
+    expect(onSave).toHaveBeenCalledWith("新午饭", "training");
+  });
+
+  test("1-tap 直接加立即调用 onApply；匹配日型与餐名的模板排在最前", async () => {
+    const onApply = jest.fn();
+    const restDinner: SavedMealTemplate = {
+      id: "t-rest",
+      name: "休息晚饭",
+      dayType: "rest",
+      items: [{ foodName: "熟米饭", grams: 80, per100: RICE }],
+    };
+    const trainOther: SavedMealTemplate = {
+      id: "t-other",
+      name: "训练早饭",
+      dayType: "training",
+      items: [{ foodName: "熟米饭", grams: 90, per100: RICE }],
+    };
+    await render(
+      <MealTemplateModal
+        visible
+        mealName="午饭"
+        selectedDate="2026-08-16"
+        dayType="training"
+        mealEntries={[]}
+        templates={[restDinner, trainOther, TEMPLATE]}
+        {...noop}
+        onApply={onApply}
+      />,
+    );
+    const applyButtons = screen.getAllByText("直接加");
+    expect(applyButtons).toHaveLength(3);
+    const names = screen.getAllByText(/训练午饭|训练早饭|休息晚饭/).map((node) => node.props.children);
+    expect(names[0]).toBe("训练午饭");
+    await fireEvent.press(screen.getByLabelText("直接添加训练午饭"));
+    expect(onApply).toHaveBeenCalledWith(MEAL_ENTRIES);
+  });
+
   test("预览可去掉鸡胸、改米饭克数后加入", async () => {
     const onApply = jest.fn();
     await render(
@@ -68,6 +124,27 @@ describe("MealTemplateModal", () => {
     await fireEvent.changeText(screen.getByLabelText("熟米饭克数"), "150");
     await fireEvent.press(screen.getByLabelText("加入1项到午饭"));
     expect(onApply).toHaveBeenCalledWith([{ foodName: "熟米饭", grams: 150, per100: RICE }]);
+  });
+
+  test("预览中勾选行克数为 0 时提示将跳过，取消勾选后消失", async () => {
+    await render(
+      <MealTemplateModal
+        visible
+        mealName="午饭"
+        selectedDate="2026-08-16"
+        dayType="training"
+        mealEntries={[]}
+        templates={[TEMPLATE]}
+        {...noop}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText("加入训练午饭"));
+    expect(screen.getByLabelText("熟米饭克数").props.selectTextOnFocus).toBe(true);
+    await fireEvent.changeText(screen.getByLabelText("熟米饭克数"), "0");
+    expect(screen.getByText("克数需大于 0，当前将跳过")).toBeTruthy();
+    expect(screen.getByText("加入 1 项")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("选择熟米饭"));
+    expect(screen.queryByText("克数需大于 0，当前将跳过")).toBeNull();
   });
 
   test("编辑只改名和日型", async () => {
