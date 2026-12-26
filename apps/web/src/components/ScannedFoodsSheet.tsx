@@ -1,0 +1,237 @@
+import { useState } from "react";
+import { Drawer } from "vaul";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Camera, Plus, ScanBarcode, Search, X } from "lucide-react";
+import { useApp } from "../state/AppContext";
+
+export function ScannedFoodsSheet() {
+  const { scannedFoodsOpen, setScannedFoodsOpen, openAssistant, api, showToast } = useApp();
+  const queryClient = useQueryClient();
+
+  const [barcodeInput, setBarcodeInput] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [brand, setBrand] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [kcal, setKcal] = useState("120");
+  const [proteinG, setProteinG] = useState("22");
+  const [carbsG, setCarbsG] = useState("2");
+  const [fatG, setFatG] = useState("2.5");
+
+  const { data: foods = [] } = useQuery({
+    queryKey: ["team-foods-list"],
+    queryFn: async () => {
+      const list = await api.searchFoods("", "all");
+      return list.filter((f) => f.tier === 0 || Boolean(f.barcode));
+    },
+    enabled: scannedFoodsOpen,
+  });
+
+  const lookupMutation = useMutation({
+    mutationFn: (code: string) => api.getFoodByBarcode(code),
+    onSuccess: (found) => {
+      if (found) {
+        showToast(`找到「${found.name}」· ${found.kcalPer100g} kcal/100g`, "success");
+      } else {
+        setBarcode(barcodeInput.trim());
+        setAdding(true);
+        showToast("库中暂无此条码，可直接建档或拍包装营养表");
+      }
+    },
+  });
+
+  const createMutation = useMutation({
+    mutationFn: () =>
+      api.addTeamFood({
+        name: name.trim(),
+        brand: brand.trim() || undefined,
+        barcode: barcode.trim() || undefined,
+        state: "ready_to_eat",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "none",
+        kcalPer100g: Number(kcal) || 0,
+        proteinPer100g: Number(proteinG) || 0,
+        carbsPer100g: Number(carbsG) || 0,
+        fatPer100g: Number(fatG) || 0,
+      }),
+    onSuccess: (item) => {
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      setAdding(false);
+      setName("");
+      setBrand("");
+      setBarcode("");
+      showToast(`已收录「${item.name}」`, "success");
+    },
+  });
+
+  return (
+    <Drawer.Root open={scannedFoodsOpen} onOpenChange={setScannedFoodsOpen}>
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 z-50 bg-[#111214]/25 backdrop-blur-[3px]" />
+        <Drawer.Content
+          aria-describedby={undefined}
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] h-[84dvh] rounded-t-[32px] bg-[#F3F4F6] px-5 pt-3 pb-6 safe-pb sheet-shadow flex flex-col gap-4 outline-none"
+        >
+          <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto shrink-0" />
+
+          <div className="flex items-center justify-between shrink-0">
+            <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
+              扫码食物库
+            </Drawer.Title>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setScannedFoodsOpen(false);
+                  openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
+                }}
+                className="rounded-full bg-[#111214] px-3 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>拍营养表</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScannedFoodsOpen(false)}
+                aria-label="关闭扫码食物库"
+                className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Barcode Lookup Row */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (barcodeInput.trim()) lookupMutation.mutate(barcodeInput.trim());
+            }}
+            className="rounded-full bg-white pl-4 pr-1.5 h-11 diffuse-shadow flex items-center gap-2 shrink-0"
+          >
+            <ScanBarcode className="w-4 h-4 text-[#525B69] shrink-0" />
+            <input
+              type="text"
+              value={barcodeInput}
+              onChange={(e) => setBarcodeInput(e.target.value)}
+              placeholder="输入 13 位包装条码查询…"
+              className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+            />
+            <button
+              type="submit"
+              className="h-8 px-3 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center gap-1"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>查询</span>
+            </button>
+          </form>
+
+          {adding ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (name.trim()) createMutation.mutate();
+              }}
+              className="rounded-[24px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[15px] font-bold text-[#111214]">新增常用包装食品</span>
+                <button
+                  type="button"
+                  onClick={() => setAdding(false)}
+                  className="text-[12px] font-semibold text-[#525B69]"
+                >
+                  取消
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="食品名称，例如：黑椒低温鸡胸肉"
+                className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={brand}
+                  onChange={(e) => setBrand(e.target.value)}
+                  placeholder="品牌（选填）"
+                  className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
+                />
+                <input
+                  type="text"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="条码（选填）"
+                  className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
+                />
+              </div>
+              <div className="grid grid-cols-4 gap-2 tabular-nums">
+                {[
+                  { label: "热量", val: kcal, set: setKcal },
+                  { label: "蛋白g", val: proteinG, set: setProteinG },
+                  { label: "碳水g", val: carbsG, set: setCarbsG },
+                  { label: "脂肪g", val: fatG, set: setFatG },
+                ].map((f) => (
+                  <label key={f.label} className="rounded-2xl bg-[#F3F4F6] px-2.5 py-2">
+                    <div className="text-[10px] text-[#525B69]">{f.label}</div>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={f.val}
+                      onChange={(e) => f.set(e.target.value)}
+                      className="w-full bg-transparent text-[14px] font-bold text-[#111214] outline-none"
+                    />
+                  </label>
+                ))}
+              </div>
+              <button
+                type="submit"
+                disabled={createMutation.isPending}
+                className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+              >
+                {createMutation.isPending ? "保存中…" : "收录至我的食物库"}
+              </button>
+            </form>
+          ) : (
+            <div className="flex-1 overflow-y-auto flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAdding(true)}
+                className="w-full rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
+              >
+                <Plus className="w-4 h-4" />
+                <span>手动添加常买包装食品</span>
+              </button>
+              {foods.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-[22px] bg-white p-4 diffuse-shadow flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-bold text-[#111214] truncate">{item.name}</div>
+                    <div className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5">
+                      {item.brand ? `${item.brand} · ` : ""}
+                      每 100g 蛋白 {item.proteinPer100g}g · 碳水 {item.carbsPer100g}g · 脂肪 {item.fatPer100g}g
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 tabular-nums">
+                    <div className="text-[16px] font-extrabold text-[#111214]">
+                      {Math.round(item.kcalPer100g)}
+                    </div>
+                    <div className="text-[11px] text-[#525B69]">kcal</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
+  );
+}

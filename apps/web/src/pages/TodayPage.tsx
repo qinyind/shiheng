@@ -1,0 +1,300 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
+import { useApp } from "../state/AppContext";
+import { FloatingNav } from "../components/FloatingNav";
+import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
+import { MealDetailSheet } from "../components/MealDetailSheet";
+import { formatChineseMonthDay, formatNumber, formatTimeHm } from "../lib/format";
+import type { MealRecord } from "../api/types";
+
+export function TodayPage() {
+  const { api, selectedDate, navigate, openAssistant, setQuickLogOpen, user, showToast } = useApp();
+  const queryClient = useQueryClient();
+  const [selectedMeal, setSelectedMeal] = useState<MealRecord | null>(null);
+
+  const { data: today, isLoading } = useQuery({
+    queryKey: ["today", selectedDate],
+    queryFn: () => api.getToday(selectedDate),
+  });
+
+  const { data: profile } = useQuery({
+    queryKey: ["profile"],
+    queryFn: () => api.getProfile(),
+  });
+
+  const toggleDayTypeMutation = useMutation({
+    mutationFn: () => {
+      const next = today?.dayType === "training" ? "rest" : "training";
+      return api.updateDayStatus(selectedDate, { dayType: next });
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["today", selectedDate], updated);
+      showToast(
+        updated.dayType === "training"
+          ? "已切换为力训日，已提高碳水配额"
+          : "已切换为休息日，已调整今日预算"
+      );
+    },
+  });
+
+  const avatarChar = (profile?.profile.displayName || user?.displayName || "陈").slice(0, 1);
+  const isTraining = (today?.dayType ?? "training") === "training";
+  const remainingKcal = today?.remaining.kcal ?? 640;
+  const overBudget = remainingKcal < 0;
+
+  return (
+    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
+      {/* 1. Ultra-clean minimal top bar */}
+      <header className="flex items-center justify-between pt-1 pb-1">
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="text-[28px] font-extrabold tracking-tight text-[#111214] leading-none">
+            今天
+          </h1>
+          <span className="text-[13px] font-medium text-[#525B69] tabular-nums">
+            {formatChineseMonthDay(selectedDate)}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={toggleDayTypeMutation.isPending}
+            onClick={() => toggleDayTypeMutation.mutate()}
+            aria-label="切换力训日或休息日"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+          >
+            {isTraining ? (
+              <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-[#525B69]" strokeWidth={2.1} />
+            )}
+            <span>{isTraining ? "力训日" : "休息日"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("profile")}
+            aria-label="个人主页"
+            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214] active:scale-95 transition-transform"
+          >
+            {avatarChar}
+          </button>
+        </div>
+      </header>
+
+      {/* 2. Hero Energy + 3-Column Macro Bento */}
+      <section className="flex flex-col gap-3">
+        <div className="rounded-[28px] bg-white p-6 diffuse-shadow flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <span className="text-[12px] font-medium text-[#525B69] tracking-wide">
+              {overBudget ? "今日超出预算" : "今日剩余热量"}
+            </span>
+            <div className="flex items-baseline gap-1.5">
+              <span
+                className={`text-[54px] font-extrabold tracking-[-0.04em] leading-none tabular-nums ${
+                  overBudget ? "text-[#B45309]" : "text-[#111214]"
+                }`}
+              >
+                {isLoading ? "—" : formatNumber(Math.abs(remainingKcal))}
+              </span>
+              <span className="text-[14px] font-semibold text-[#525B69]">kcal</span>
+            </div>
+            <span className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5">
+              目标 {formatNumber(today?.targets.kcal ?? 2240)} · 已摄入{" "}
+              {formatNumber(today?.consumed.kcal ?? 0)}
+            </span>
+            {today?.activeRemediation && (
+              <button
+                type="button"
+                onClick={() => navigate("recovery")}
+                className="mt-1 self-start inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E] tabular-nums"
+              >
+                {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
+              </button>
+            )}
+          </div>
+
+          <HeroCalorieRing
+            percent={today?.progress.kcalPct ?? 0}
+            overBudget={overBudget}
+          />
+        </div>
+
+        {/* 3-Column Macro Bento Mini-Cards */}
+        <div className="grid grid-cols-3 gap-3">
+          {/* Protein */}
+          <div className="rounded-[22px] bg-white p-3.5 diffuse-shadow flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-[#525B69]">蛋白质</span>
+              <MiniMacroRing
+                percent={today?.progress.proteinPct ?? 0}
+                trackColor="#E5F7F0"
+                strokeColor="#10B981"
+              />
+            </div>
+            <div className="flex items-baseline gap-0.5">
+              <span className="text-[11px] font-medium text-[#525B69] mr-1">
+                {(today?.remaining.proteinG ?? 0) < 0 ? "超" : "剩"}
+              </span>
+              <span className="text-[22px] font-extrabold text-[#111214] tabular-nums leading-none tracking-tight">
+                {Math.abs(today?.remaining.proteinG ?? 0)}
+              </span>
+              <span className="text-[12px] font-semibold text-[#525B69]">g</span>
+            </div>
+          </div>
+
+          {/* Carbs */}
+          <div className="rounded-[22px] bg-white p-3.5 diffuse-shadow flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-[#525B69]">碳水</span>
+              <MiniMacroRing
+                percent={today?.progress.carbsPct ?? 0}
+                trackColor="#FEF3C7"
+                strokeColor="#F59E0B"
+              />
+            </div>
+            <div className="flex items-baseline gap-0.5">
+              <span className="text-[11px] font-medium text-[#525B69] mr-1">
+                {(today?.remaining.carbsG ?? 0) < 0 ? "超" : "剩"}
+              </span>
+              <span className="text-[22px] font-extrabold text-[#111214] tabular-nums leading-none tracking-tight">
+                {Math.abs(today?.remaining.carbsG ?? 0)}
+              </span>
+              <span className="text-[12px] font-semibold text-[#525B69]">g</span>
+            </div>
+          </div>
+
+          {/* Fat */}
+          <div className="rounded-[22px] bg-white p-3.5 diffuse-shadow flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-[#525B69]">脂肪</span>
+              <MiniMacroRing
+                percent={today?.progress.fatPct ?? 0}
+                trackColor="#E0E7FF"
+                strokeColor="#6366F1"
+              />
+            </div>
+            <div className="flex items-baseline gap-0.5">
+              <span className="text-[11px] font-medium text-[#525B69] mr-1">
+                {(today?.remaining.fatG ?? 0) < 0 ? "超" : "剩"}
+              </span>
+              <span className="text-[22px] font-extrabold text-[#111214] tabular-nums leading-none tracking-tight">
+                {Math.abs(today?.remaining.fatG ?? 0)}
+              </span>
+              <span className="text-[12px] font-semibold text-[#525B69]">g</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Single-Line AI Whisper Card + Meal List */}
+      <section className="flex flex-col gap-3 mt-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (overBudget) {
+              navigate("recovery");
+            } else {
+              openAssistant({
+                tab: "decide",
+                decideMode: today?.suggestion?.targetMode ?? "fridge",
+              });
+            }
+          }}
+          className="w-full rounded-[20px] bg-white/85 px-4 py-3.5 diffuse-shadow flex items-center justify-between text-left active:scale-[0.99] transition-transform"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                overBudget ? "bg-[#FEF7EC]" : "bg-[#ECFDF5]"
+              }`}
+            >
+              <Sparkles
+                className={`w-3.5 h-3.5 ${overBudget ? "text-[#D97706]" : "text-[#10B981]"}`}
+                strokeWidth={2.2}
+              />
+            </span>
+            <span className="text-[13px] font-medium text-[#374151] truncate">
+              {today?.suggestion?.text ?? "晚饭补 54g 蛋白 · 按冰箱食材凑一顿"}
+            </span>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#525B69] shrink-0 ml-2" />
+        </button>
+
+        {/* Section Label */}
+        <div className="flex items-center justify-between px-1 pt-1">
+          <span className="text-[13px] font-semibold text-[#525B69]">今日已记</span>
+          <span className="text-[12px] font-medium text-[#525B69] tabular-nums">
+            {today?.meals.length ?? 0} 餐
+          </span>
+        </div>
+
+        {/* Meal Photo Rows */}
+        {!isLoading && (today?.meals.length ?? 0) === 0 ? (
+          <button
+            type="button"
+            onClick={() => setQuickLogOpen(true)}
+            className="rounded-[24px] bg-white p-6 diffuse-shadow flex flex-col items-center gap-2 text-center active:scale-[0.99] transition-transform"
+          >
+            <span className="w-11 h-11 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]">
+              <Utensils className="w-5 h-5" />
+            </span>
+            <span className="text-[15px] font-bold text-[#111214]">还没有记录今天的餐食</span>
+            <span className="text-[12px] font-medium text-[#525B69]">
+              点右下角 + 拍照、说一句或复用昨天的午饭
+            </span>
+          </button>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {(today?.meals ?? []).map((meal) => (
+              <button
+                key={meal.id}
+                type="button"
+                onClick={() => setSelectedMeal(meal)}
+                className="w-full rounded-[24px] bg-white p-3.5 diffuse-shadow flex items-center gap-3.5 text-left active:scale-[0.99] transition-transform"
+              >
+                {meal.photoUrl ? (
+                  <img
+                    src={meal.photoUrl}
+                    alt={meal.title}
+                    className="w-16 h-16 rounded-[18px] object-cover shrink-0 bg-[#E5E7EB]"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-[18px] bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0">
+                    <Utensils className="w-6 h-6" strokeWidth={1.8} />
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-[15px] font-bold text-[#111214] truncate">{meal.title}</h2>
+                    <span className="text-[12px] font-medium text-[#525B69] tabular-nums shrink-0">
+                      {formatTimeHm(meal.loggedAt)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[13px] text-[#6B7280] tabular-nums">
+                    <span className="font-semibold text-[#111214]">
+                      {formatNumber(meal.kcal)} kcal
+                    </span>
+                    <span className="text-[#D1D5DB]">·</span>
+                    <span>蛋白 {Math.round(meal.proteinG)}g</span>
+                    {meal.oilTier === "heavy" && !meal.rinsed && (
+                      <span className="inline-flex items-center rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
+                        偏油
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <FloatingNav activeTab="today" />
+      <MealDetailSheet meal={selectedMeal} onClose={() => setSelectedMeal(null)} />
+    </div>
+  );
+}
