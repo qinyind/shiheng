@@ -422,6 +422,10 @@ export function isInMainlandChina(lat, lng) {
   if (la >= 22.13 && la <= 22.48 && lo >= 113.82 && lo <= 114.45) return false;
   // Exclude Macau SAR
   if (la >= 22.10 && la <= 22.22 && lo >= 113.52 && lo <= 113.60) return false;
+  // Exclude Korean Peninsula, Jeju, Okinawa & Kyushu/Japan
+  if (la < 39.8 && lo > 123.5) return false;
+  // Exclude northern Indochina (Vietnam/Laos/Myanmar) while preserving Hainan (lng >= 108.6)
+  if (la < 21.2 && lo < 108.5) return false;
   return true;
 }
 
@@ -726,7 +730,7 @@ export function detectHiddenPatterns({
   const dailyLowConfByDate = new Map();
 
   for (const meal of mealsLast28d) {
-    if (!isValidIsoDate(meal.logDate)) continue;
+    if (!isValidIsoDate(meal.logDate) || meal.logDate > todayDate) continue;
     if (!mealsByDate.has(meal.logDate)) mealsByDate.set(meal.logDate, []);
     mealsByDate.get(meal.logDate).push(meal);
     dailyCaloriesByDate.set(meal.logDate, (dailyCaloriesByDate.get(meal.logDate) || 0) + (Number(meal.kcal) || 0));
@@ -735,9 +739,12 @@ export function detectHiddenPatterns({
     }
   }
 
+  const eligibleWeightLogs = weightLogs.filter(
+    (w) => isValidIsoDate(w.logDate) && w.logDate <= todayDate,
+  );
   const allTrackedDates = new Set([
     ...mealsByDate.keys(),
-    ...weightLogs.map((w) => w.logDate).filter(isValidIsoDate),
+    ...eligibleWeightLogs.map((w) => w.logDate),
   ]);
   const sortedDates = [...allTrackedDates].sort();
   const spanDays = sortedDates.length > 0 ? Math.max(sortedDates.length, diffDays(sortedDates[0], todayDate) + 1) : 0;
@@ -877,10 +884,10 @@ export function detectHiddenPatterns({
   }
 
   // --- Pattern 4: Weight loss rate too fast (>1.0% BW/week) or 14-day plateau ---
-  if (weightLogs.length >= 6) {
+  if (eligibleWeightLogs.length >= 6) {
     const trend = calculateTrendAndCalibration({
       profile,
-      weightLogs,
+      weightLogs: eligibleWeightLogs,
       dailyCaloriesByDate,
       dailyLowConfCaloriesByDate: dailyLowConfByDate,
       dayStatusesByDate,

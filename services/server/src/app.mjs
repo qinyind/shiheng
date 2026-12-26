@@ -2366,154 +2366,190 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const requestedDate = body.date && isValidIsoDate(String(body.date)) ? String(body.date) : undefined;
 
     const userID = request.identity.userID;
-    const [today, memory, savedRecords] = await Promise.all([
+    const [profile, today, memory, savedRecords] = await Promise.all([
+      repository.getProfile(userID),
       buildTodayResponse(userID, requestedDate),
       repository.getMemory(userID),
       repository.listSavedPlaces(userID),
     ]);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
 
-    let amapResult = {
-      amapConfigured: amap.configured,
-      cacheHit: false,
-      coordSystem: "wgs84",
-      searchLat: lat,
-      searchLng: lng,
-      pois: [],
+    const controller = new AbortController();
+    const onDisconnect = () => {
+      if (!reply.raw.writableFinished && !reply.sent) controller.abort();
     };
-    let notice = null;
+    reply.raw.on("close", onDisconnect);
+    request.raw.on("aborted", onDisconnect);
 
-    if (!amap.configured) {
-      notice = "服务端尚未配置高德检索 Key，已为你展示附近已沉淀的好店白名单。";
-    } else {
-      try {
-        amapResult = await amap.searchNearby({ lat, lng, radiusM, types });
-      } catch (error) {
-        request.log.error(error);
-        notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
+    try {
+      let amapResult = {
+        amapConfigured: amap.configured,
+        cacheHit: false,
+        coordSystem: "wgs84",
+        searchLat: lat,
+        searchLng: lng,
+        pois: [],
+      };
+      let notice = null;
+
+      if (!amap.configured) {
+        notice = "服务端尚未配置高德检索 Key，已为你展示附近已沉淀的好店白名单。";
+      } else {
+        try {
+          amapResult = await amap.searchNearby({
+            lat,
+            lng,
+            radiusM,
+            types,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            request.log.error(error);
+          }
+          notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
+        }
       }
-    }
 
-    const amapPoiById = new Map(amapResult.pois.map((p) => [p.poiId, p]));
-    const savedByPoiId = new Map(savedRecords.map((p) => [p.poiId, p]));
+      const amapPoiById = new Map(amapResult.pois.map((p) => [p.poiId, p]));
+      const savedByPoiId = new Map(savedRecords.map((p) => [p.poiId, p]));
+      const maxSavedRadiusM = Math.max(radiusM, 3000);
 
-    const savedPlaces = savedRecords
-      .map((saved) => {
-        const livePoi = amapPoiById.get(saved.poiId);
-        const distanceM = livePoi
-          ? livePoi.distanceM
-          : haversineDistanceM(amapResult.searchLat, amapResult.searchLng, saved.lat, saved.lng);
-        const chainMatches = matchChainItems(saved.name, saved.category);
-        const dishFitScores = saved.dishes.map((d) =>
-          computeMacroFitScore({
-            kcal: d.kcal,
-            proteinG: d.proteinG,
-            fatG: d.fatG,
+      const savedPlaces = savedRecords
+        .map((saved) => {
+          const livePoi = amapPoiById.get(saved.poiId);
+          const distanceM = livePoi
+            ? livePoi.distanceM
+            : haversineDistanceM(amapResult.searchLat, amapResult.searchLng, saved.lat, saved.lng);
+          const chainMatches = matchChainItems(saved.name, saved.category);
+          const dishFitScores = saved.dishes.map((d) =>
+            computeMacroFitScore({
+              kcal: d.kcal,
+              proteinG: d.proteinG,
+              fatG: d.fatG,
+              remainingBudget: today.remaining,
+            }),
+          );
+          const bestFit = dishFitScores.length > 0
+            ? Math.max(...dishFitScores)
+            : chainMatches.length > 0
+              ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
+              : saved.fitnessScore;
+
+          return {
+            poiId: saved.poiId,
+            placeId: saved.id,
+            name: saved.name,
+            category: saved.category,
+            address: saved.address,
+            lat: saved.lat,
+            lng: saved.lng,
+            distanceM,
+            avgCostCny: saved.avgCostCny ?? null,
+            businessHours: saved.businessHours || null,
+            visited: true,
+            visitCount: saved.visitCount,
+            lastVisitedAt: saved.lastVisitedAt ?? null,
+            fitnessScore: saved.fitnessScore,
+            fitScore: clamp(Math.round(bestFit), 15, 100),
+            oilRating: saved.oilRating,
+            note: saved.note || null,
+            dishes: saved.dishes,
+            chainMatches,
+            aiSuggestion: null,
+          };
+        })
+        .filter((place) => place.distanceM <= maxSavedRadiusM)
+        .sort((a, b) => a.distanceM - b.distanceM || b.fitScore - a.fitScore);
+
+      const rawDiscovered = amapResult.pois
+        .filter((poi) => !savedByPoiId.has(poi.poiId))
+        .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25);
+
+      let aiAdviceMap = new Map();
+      if (config.aiKey && rawDiscovered.length > 0 && !controller.signal.aborted) {
+        const nonChainPois = rawDiscovered.filter((p) => matchChainItems(p.name, p.category).length === 0);
+        if (nonChainPois.length > 0) {
+          let releaseSlot = null;
+          try {
+            releaseSlot = await aiQueue.acquire(controller.signal);
+            const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+            if (quota.allowed) {
+              aiAdviceMap = await enrichNearbyPlacesWithAI({
+                pois: nonChainPois,
+                remainingBudget: today.remaining,
+                userMemory: memory.summaryText,
+                apiKey: config.aiKey,
+                model: config.aiModel,
+                baseURL: config.aiBaseURL,
+                timeoutMs: Math.min(aiTimeoutMs, 20_000),
+                fetchImpl,
+                signal: controller.signal,
+              });
+            }
+          } catch {
+            // Queue full, client abort, or AI error -> silently fall back to rule-based advice
+          } finally {
+            releaseSlot?.();
+          }
+        }
+      }
+
+      const discoveredPlaces = rawDiscovered
+        .map((poi) => {
+          const chainMatches = matchChainItems(poi.name, poi.category);
+          const aiAdvice = aiAdviceMap.get(poi.poiId) || null;
+          const fallbackAdvice = buildRuleFallbackPlaceAdvice({
+            poiName: poi.name,
+            category: poi.category,
+            avgCostCny: poi.avgCostCny,
+            chainMatches,
             remainingBudget: today.remaining,
-          }),
-        );
-        const bestFit = dishFitScores.length > 0
-          ? Math.max(...dishFitScores)
-          : chainMatches.length > 0
+          });
+          const chosen = aiAdvice || fallbackAdvice;
+          const fitScore = chainMatches.length > 0
             ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
-            : saved.fitnessScore;
+            : chosen.fitnessScore;
 
-        return {
-          poiId: saved.poiId,
-          placeId: saved.id,
-          name: saved.name,
-          category: saved.category,
-          address: saved.address,
-          lat: saved.lat,
-          lng: saved.lng,
-          distanceM,
-          avgCostCny: saved.avgCostCny ?? null,
-          businessHours: saved.businessHours || null,
-          visited: true,
-          visitCount: saved.visitCount,
-          lastVisitedAt: saved.lastVisitedAt ?? null,
-          fitnessScore: saved.fitnessScore,
-          fitScore: clamp(Math.round(bestFit), 15, 100),
-          oilRating: saved.oilRating,
-          note: saved.note || null,
-          dishes: saved.dishes,
-          chainMatches,
-          aiSuggestion: null,
-        };
-      })
-      .sort((a, b) => a.distanceM - b.distanceM || b.fitScore - a.fitScore);
+          return {
+            poiId: poi.poiId,
+            placeId: null,
+            name: poi.name,
+            category: poi.category,
+            address: poi.address,
+            lat: poi.lat,
+            lng: poi.lng,
+            distanceM: poi.distanceM,
+            avgCostCny: poi.avgCostCny ?? null,
+            businessHours: poi.businessHours || null,
+            visited: false,
+            visitCount: 0,
+            lastVisitedAt: null,
+            fitnessScore: chosen.fitnessScore,
+            fitScore: clamp(Math.round(fitScore), 15, 100),
+            oilRating: null,
+            note: null,
+            dishes: [],
+            chainMatches,
+            aiSuggestion: chosen.aiSuggestion || null,
+          };
+        })
+        .sort((a, b) => b.fitScore - a.fitScore || a.distanceM - b.distanceM);
 
-    const rawDiscovered = amapResult.pois
-      .filter((poi) => !savedByPoiId.has(poi.poiId))
-      .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25);
-
-    let aiAdviceMap = new Map();
-    if (config.aiKey && rawDiscovered.length > 0) {
-      const nonChainPois = rawDiscovered.filter((p) => matchChainItems(p.name, p.category).length === 0);
-      if (nonChainPois.length > 0) {
-        aiAdviceMap = await enrichNearbyPlacesWithAI({
-          pois: nonChainPois,
-          remainingBudget: today.remaining,
-          userMemory: memory.summaryText,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
-          timeoutMs: Math.min(aiTimeoutMs, 20_000),
-          fetchImpl,
-        });
-      }
+      return {
+        amapConfigured: amapResult.amapConfigured,
+        cacheHit: amapResult.cacheHit,
+        coordSystem: amapResult.coordSystem,
+        remainingBudget: today.remaining,
+        savedPlaces,
+        discoveredPlaces,
+        places: [...savedPlaces, ...discoveredPlaces],
+        notice,
+      };
+    } finally {
+      reply.raw.off("close", onDisconnect);
+      request.raw.off("aborted", onDisconnect);
     }
-
-    const discoveredPlaces = rawDiscovered
-      .map((poi) => {
-        const chainMatches = matchChainItems(poi.name, poi.category);
-        const aiAdvice = aiAdviceMap.get(poi.poiId) || null;
-        const fallbackAdvice = buildRuleFallbackPlaceAdvice({
-          poiName: poi.name,
-          category: poi.category,
-          avgCostCny: poi.avgCostCny,
-          chainMatches,
-          remainingBudget: today.remaining,
-        });
-        const chosen = aiAdvice || fallbackAdvice;
-        const fitScore = chainMatches.length > 0
-          ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
-          : chosen.fitnessScore;
-
-        return {
-          poiId: poi.poiId,
-          placeId: null,
-          name: poi.name,
-          category: poi.category,
-          address: poi.address,
-          lat: poi.lat,
-          lng: poi.lng,
-          distanceM: poi.distanceM,
-          avgCostCny: poi.avgCostCny ?? null,
-          businessHours: poi.businessHours || null,
-          visited: false,
-          visitCount: 0,
-          lastVisitedAt: null,
-          fitnessScore: chosen.fitnessScore,
-          fitScore: clamp(Math.round(fitScore), 15, 100),
-          oilRating: null,
-          note: null,
-          dishes: [],
-          chainMatches,
-          aiSuggestion: chosen.aiSuggestion || null,
-        };
-      })
-      .sort((a, b) => b.fitScore - a.fitScore || a.distanceM - b.distanceM);
-
-    return {
-      amapConfigured: amapResult.amapConfigured,
-      cacheHit: amapResult.cacheHit,
-      coordSystem: amapResult.coordSystem,
-      remainingBudget: today.remaining,
-      savedPlaces,
-      discoveredPlaces,
-      places: [...savedPlaces, ...discoveredPlaces],
-      notice,
-    };
   });
 
   app.get("/api/v1/places/saved", async (request) => {

@@ -581,12 +581,18 @@ test("AI 周食谱生成预览（不写库）+ ediblePct 毛重采买清单确�
 });
 
 test("高德坐标边界判断、geohash6 24h 缓存命中、2 QPS 令牌桶限流与海外坐标不转 GCJ-02", async () => {
-  // Mainland vs Hong Kong / Taiwan / Overseas checks
+  // Mainland vs Hong Kong / Taiwan / South Korea / Japan / Vietnam / Overseas checks
   assert.equal(isInMainlandChina(31.2304, 121.4737), true); // Shanghai
   assert.equal(isInMainlandChina(39.9042, 116.4074), true); // Beijing
   assert.equal(isInMainlandChina(22.5431, 114.0579), true); // Shenzhen
+  assert.equal(isInMainlandChina(18.2528, 109.5119), true); // Sanya (Hainan)
+  assert.equal(isInMainlandChina(45.75, 126.63), true); // Harbin
   assert.equal(isInMainlandChina(22.3193, 114.1694), false); // Hong Kong
   assert.equal(isInMainlandChina(25.033, 121.5654), false); // Taipei
+  assert.equal(isInMainlandChina(37.5665, 126.978), false); // Seoul
+  assert.equal(isInMainlandChina(26.2124, 127.6809), false); // Okinawa
+  assert.equal(isInMainlandChina(33.5902, 130.4017), false); // Fukuoka
+  assert.equal(isInMainlandChina(21.0285, 105.8542), false); // Hanoi
   assert.equal(isInMainlandChina(35.6762, 139.6503), false); // Tokyo
 
   assert.equal(encodeGeohash(31.2304, 121.4737, 6).length, 6);
@@ -700,6 +706,22 @@ test("高德 poi_id 外食飞轮：无 Key 纯 GPS 降级、连锁匹配、AI �
     },
   });
 
+  // Also add a distant Beijing saved place (>1000km away) — MUST be filtered out by 3km radius!
+  await appNoKey.inject({
+    method: "POST",
+    url: "/api/v1/places/saved",
+    headers: alice0.headers,
+    payload: {
+      poiId: "B00_BEIJING_FAR",
+      name: "北京远方轻食店",
+      category: "轻食",
+      address: "朝阳区1号",
+      lat: 39.9042,
+      lng: 116.4074,
+      oilRating: "light",
+    },
+  });
+
   const nearbyNoKey = await appNoKey.inject({
     method: "POST",
     url: "/api/v1/places/nearby",
@@ -709,6 +731,7 @@ test("高德 poi_id 外食飞轮：无 Key 纯 GPS 降级、连锁匹配、AI �
   assert.equal(nearbyNoKey.statusCode, 200);
   assert.equal(nearbyNoKey.json().amapConfigured, false);
   assert.equal(nearbyNoKey.json().savedPlaces.length, 1);
+  assert.equal(nearbyNoKey.json().savedPlaces[0].poiId, "B00_SAVED_1");
   assert.equal(nearbyNoKey.json().savedPlaces[0].visited, true);
   assert.ok(nearbyNoKey.json().savedPlaces[0].distanceM < 300);
   assert.equal(nearbyNoKey.json().discoveredPlaces.length, 0);
@@ -805,6 +828,30 @@ test("高德 poi_id 外食飞轮：无 Key 纯 GPS 降级、连锁匹配、AI �
   assert.equal(bistro.businessHours, null);
   assert.equal(bistro.aiSuggestion.source, "ai");
   assert.equal(bistro.fitnessScore, 88);
+  // AI enrichment in /places/nearby MUST go through daily quota guard!
+  const aiStatusAfterNearby = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  assert.equal(aiStatusAfterNearby.json().usedToday, 1);
+
+  // When daily AI quota is exhausted, /places/nearby silently falls back to rule_fallback and still returns 200!
+  const repoQuota = new MemoryRepository();
+  const appQuota = await buildApp({
+    config: { ...baseConfig, amapApiKey: secretKey, aiDailyLimit: 1 },
+    repository: repoQuota,
+    fetchImpl,
+    logger: false,
+  });
+  const bobQuota = await createAuthedUser(appQuota, repoQuota, { username: "bobq" });
+  await repoQuota.consumeAIQuota(bobQuota.user.id, 1, "Asia/Shanghai"); // Exhaust daily AI quota
+  const nearbyRuleFallback = await appQuota.inject({
+    method: "POST",
+    url: "/api/v1/places/nearby",
+    headers: bobQuota.headers,
+    payload: { lat: 31.2304, lng: 121.4737, radiusM: 1500 },
+  });
+  assert.equal(nearbyRuleFallback.statusCode, 200);
+  const bistroFallback = nearbyRuleFallback.json().discoveredPlaces.find((p) => p.poiId === "B002BISTRO");
+  assert.equal(bistroFallback.aiSuggestion.source, "rule_fallback");
+  await appQuota.close();
 
   // Writeback verified dish to B002BISTRO (auto-upserts saved_places via `place` payload!)
   const addDishRes = await app.inject({
@@ -1033,6 +1080,18 @@ test("跨周隐形漏洞归因（0 餐空态、<14 天门控、>=14 天 4 类检
   });
   assert.equal(withFutureFeast.json().adherence.days.find((d) => d.date === "2026-12-27").status, "upcoming");
   assert.equal(withFutureFeast.json().adherence.feastDays, full.adherence.feastDays);
+
+  // Historical query (?date=2026-12-21, Monday when only 11 days 12-11..12-21 exist <= refDate) MUST NOT leak future 12-22..12-26 logs into patternAnalysis!
+  const histRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/insights/weekly?date=2026-12-21",
+    headers: alice.headers,
+  });
+  assert.equal(histRes.statusCode, 200);
+  assert.equal(histRes.json().patternAnalysis.status, "insufficient_data");
+  assert.equal(histRes.json().patternAnalysis.daysTracked, 11);
+  assert.equal(histRes.json().patternAnalysis.daysRemaining, 3);
+  assert.deepEqual(histRes.json().patternAnalysis.patterns, []);
 
   const codes = new Set(full.patternAnalysis.patterns.map((p) => p.code));
   assert.ok(codes.has("weekend_spillover"), `预期检出 weekend_spillover，实际: ${[...codes]}`);
