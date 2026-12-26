@@ -1,0 +1,407 @@
+import type { FoodState, OilTier, PorosityClass } from "../lib/nutritionCalc";
+
+export type DayType = "training" | "rest";
+export type DayStatus = "complete" | "rough" | "skipped" | "feast";
+export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
+export type WeightBasis = "edible" | "as_purchased";
+export type DecideMode = "fridge" | "menu" | "compare";
+export type RemediationOptionCode = "A" | "B" | "C";
+export type RemediationOptionKey = "flip_page" | "gentle_spread" | "eat_move_combo";
+export type GoalType = "cut" | "maintain" | "gain";
+export type BmrFormula = "mifflin_st_jeor" | "tinsley_bw" | "katch_mcardle";
+
+export interface MacroTotals {
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG?: number;
+  sodiumMg?: number;
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  webhookToken: string;
+  onboardingCompleted: boolean;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: AuthUser;
+}
+
+export interface MealItemRecord {
+  id: string;
+  name: string;
+  foodId?: string | null;
+  foodTier?: 0 | 1 | 2;
+  grams: number;
+  state: FoodState;
+  weightBasis: WeightBasis;
+  ediblePct: number;
+  yieldFactor?: number;
+  porosityClass?: PorosityClass;
+  oilTier?: OilTier;
+  rinsed?: boolean;
+  rawEquivGrams?: number;
+  absorbedOilG?: number;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  basePer100g?: MacroTotals;
+  source?: string;
+  needsConfirmation?: boolean;
+  verificationNotes?: string[];
+}
+
+export interface MealRecord {
+  id: string;
+  logDate: string;
+  mealSlot: MealSlot;
+  title: string;
+  loggedAt: string;
+  source?: string;
+  confidence?: "high" | "medium" | "low";
+  oilTier: OilTier;
+  rinsed: boolean;
+  totalGrams?: number;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  note?: string | null;
+  photoUrl?: string | null;
+  items: MealItemRecord[];
+}
+
+export interface WeekBudgetSummary {
+  startDate: string;
+  endDate: string;
+  targetKcal: number;
+  consumedKcal: number;
+  remainingKcal: number;
+  excessKcal: number;
+  weeklyImpactPct: number;
+  daysLogged: number;
+  avgDailyKcal: number;
+}
+
+export interface ActiveRemediation {
+  id: string;
+  triggerDate: string;
+  optionCode: RemediationOptionCode;
+  optionKey: RemediationOptionKey;
+  title: string;
+  summary?: string;
+  dailyDeltaKcal: number;
+  remainingDays: number;
+  writtenOffKcal?: number;
+}
+
+export interface TodaySuggestion {
+  headline: string;
+  text: string;
+  actionLabel?: string;
+  targetMode: DecideMode;
+}
+
+export interface TodayResponse {
+  date: string;
+  dayType: DayType;
+  dayStatus: DayStatus;
+  targets: MacroTotals & {
+    baseKcal?: number;
+    remediationDeltaKcal?: number;
+    source?: string;
+  };
+  consumed: MacroTotals;
+  remaining: MacroTotals;
+  progress: {
+    kcalPct: number;
+    proteinPct: number;
+    carbsPct: number;
+    fatPct: number;
+  };
+  weekBudget: WeekBudgetSummary;
+  meals: MealRecord[];
+  yesterdayLunch?: {
+    title: string;
+    kcal: number;
+    proteinG: number;
+    photoUrl?: string | null;
+  } | null;
+  suggestion: TodaySuggestion | null;
+  activeRemediation: ActiveRemediation | null;
+}
+
+export interface FoodSearchItem {
+  id: string;
+  name: string;
+  aliases?: string[];
+  brand?: string | null;
+  barcode?: string | null;
+  category?: string;
+  tier: 0 | 1 | 2;
+  source: string;
+  state: FoodState;
+  weightBasis?: WeightBasis;
+  ediblePct: number;
+  porosityClass: PorosityClass;
+  servingSizeG?: number;
+  yieldCategory?: string;
+  yieldFactor: number;
+  kcalPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatPer100g: number;
+  fiberPer100g?: number;
+  sodiumMgPer100g?: number;
+}
+
+export interface MealTemplate {
+  id: string;
+  name: string;
+  mealSlot: MealSlot;
+  oilTier: OilTier;
+  rinsed: boolean;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  items: MealItemRecord[];
+}
+
+export interface TrendPoint {
+  date: string;
+  rawWeightKg: number | null;
+  emaWeightKg: number | null;
+  winsorized?: boolean;
+  interpolated?: boolean;
+  bodyFatPct?: number | null;
+  source?: string | null;
+}
+
+export interface TrendResponse {
+  days: number;
+  series: TrendPoint[];
+  latestWeightKg: number | null;
+  latestEmaKg: number | null;
+  weeklyDeltaKg: number | null;
+  syncedToday: boolean;
+  fluctuation: {
+    date: string;
+    deltaKg: number;
+    emaDeltaKg?: number;
+    status?: string;
+    likelyWaterRetention?: boolean;
+    label: string;
+    explanation: string;
+  } | null;
+  calibration: {
+    status: "active" | "cold_start" | "insufficient_data" | "damped";
+    statusNote: string;
+    nextAdjustLabel: string;
+    daysTracked?: number;
+    minColdStartDays?: number;
+    weighInsLast7d?: number;
+    minWeighIns7d?: number;
+    completeMealDaysLast7d?: number;
+    minCompleteDays7d?: number;
+    excludedDaysLast14d?: number;
+    lowConfidenceKcalShare?: number;
+    dampingLambda?: number;
+    estimatedTdeeKcal: number | null;
+    previousTdeeKcal?: number | null;
+    observedTdeeKcal?: number | null;
+    recommendedTdeeKcal?: number | null;
+    weeklyDeltaKcal?: number | null;
+    clamped?: boolean;
+    skipReason?: string | null;
+  };
+}
+
+export interface UserMemory {
+  summaryText: string;
+  updatedAt: string;
+  maxLength?: number;
+}
+
+export interface SafetyFloors {
+  bmrKcal?: number;
+  ffmKg?: number;
+  minKcal: number;
+  minProteinG: number;
+  minFatRegularG: number;
+  minFatEmergencyG?: number;
+  maxDailyDeductionKcal?: number;
+}
+
+export interface UserProfileFields {
+  userId?: string;
+  displayName: string;
+  sex: "male" | "female";
+  age: number;
+  heightCm: number;
+  weightKg: number;
+  bodyFatPct: number | null;
+  activityLevel: "sedentary" | "light" | "moderate" | "active";
+  goal: GoalType;
+  goalRatePct: number;
+  bmrFormula: BmrFormula;
+  trainingDayCarbSplit: boolean;
+  proteinGPerKg: number;
+  fatGPerKg: number;
+  currentTdeeKcal?: number;
+  timezone?: string;
+  onboardingCompleted?: boolean;
+}
+
+export interface ProfileResponse {
+  profile: UserProfileFields;
+  safetyFloors: SafetyFloors;
+  webhookToken: string;
+  webhookUrl?: string;
+  webhookConnected: boolean;
+}
+
+export interface ReminderRule {
+  enabled: boolean;
+  maxPerDay: number;
+  lunchTime: string;
+  dinnerTime: string;
+  quietStart?: string;
+  quietEnd?: string;
+  skipIfLogged: boolean;
+  timezone?: string;
+  sentCountToday?: number;
+  sentSlotsToday?: string[];
+}
+
+export interface RemindersResponse {
+  rule: ReminderRule;
+  vapidPublicKey: string;
+  pushSubscribed: boolean;
+  subscriptionCount?: number;
+}
+
+export interface AiQuota {
+  dailyLimit: number;
+  usedToday?: number;
+  remaining: number;
+}
+
+export interface AiStatusResponse {
+  configured: boolean;
+  dailyLimit: number;
+  usedToday?: number;
+  remaining: number;
+  activeRequests?: number;
+  queuedRequests?: number;
+  maxConcurrent?: number;
+}
+
+export interface RemediationOption {
+  code: RemediationOptionCode;
+  key: RemediationOptionKey;
+  title: string;
+  recommended?: boolean;
+  description: string;
+  dailyDeltaKcal: number;
+  spreadDays: number;
+  totalDeductedKcal?: number;
+  exerciseNetKcal?: number;
+  exerciseSuggestion?: string | null;
+  writtenOffKcal?: number;
+}
+
+export interface RemediationPreviewResponse {
+  triggerDate: string;
+  excessKcal: number;
+  weeklyImpactPct: number;
+  safetyFloors: SafetyFloors;
+  proteinRescue: {
+    triggered: boolean;
+    proteinDeficitG: number;
+    suggestion: string;
+  } | null;
+  options: RemediationOption[];
+}
+
+export interface ParseMealResponse {
+  preview: {
+    title: string;
+    mealSlot: MealSlot;
+    oilTier: OilTier;
+    rinsed: boolean;
+    confidence: "high" | "medium" | "low";
+    needsConfirmation: boolean;
+    summary: string;
+    provenanceNote?: string;
+    totals: MacroTotals & { absorbedOilG?: number; oilKcal?: number };
+    items: MealItemRecord[];
+    warnings: string[];
+  };
+  cached: boolean;
+  quota: AiQuota;
+}
+
+export interface OcrLabelResponse {
+  preview: {
+    name: string;
+    brand?: string;
+    barcode?: string;
+    basis: "per_100g" | "per_serving";
+    servingSizeG: number;
+    originalUnit: "kJ" | "kcal";
+    convertedFromKj: boolean;
+    per100g: MacroTotals;
+    perServing?: MacroTotals;
+    atwaterCheck: {
+      declaredKcal: number;
+      calculatedKcal: number;
+      deviationPct: number;
+      passed: boolean;
+    };
+    blocked: boolean;
+    blockReason?: string | null;
+    warnings: string[];
+  };
+  cached: boolean;
+  quota: AiQuota;
+}
+
+export interface DecideRecommendationItem {
+  name: string;
+  amountLabel: string;
+  grams?: number;
+  highlight?: boolean;
+}
+
+export interface DecideRecommendation {
+  id: string;
+  title: string;
+  subtitle?: string;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  tags?: string[];
+  items: DecideRecommendationItem[];
+  reason: string;
+}
+
+export interface DecideResponse {
+  mode: DecideMode;
+  reply: string;
+  remainingBudget: MacroTotals;
+  recommendations: DecideRecommendation[];
+  quota: AiQuota;
+}
+
+export interface AssistantChatCardEvent {
+  type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";
+  payload: Record<string, unknown>;
+}

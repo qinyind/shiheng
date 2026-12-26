@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+@theme {
+  /* Option A · 极净苹果白瓷 Design Tokens (DESIGN.md) */
+  --color-mist: #F3F4F6;
+  --color-ceramic: #FFFFFF;
+  --color-pill-fill: #ECEEF2;
+  --color-pill-muted: #E8EAEE;
+  --color-obsidian: #111214;
+  --color-obsidian-hover: #27292E;
+  --color-slate-ink: #525B69;
+  --color-silver-ink: #8E96A3;
+
+  --color-emerald-protein: #10B981;
+  --color-emerald-tint: #ECFDF5;
+  --color-emerald-deep: #047857;
+  --color-apricot-carb: #F59E0B;
+  --color-apricot-tint: #FEF3C7;
+  --color-apricot-soft: #FEF7EC;
+  --color-apricot-deep: #B45309;
+  --color-indigo-fat: #6366F1;
+  --color-indigo-tint: #E0E7FF;
+  --color-crimson-danger: #DC2626;
+
+  --font-sans: "Plus Jakarta Sans", "Inter", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #F3F4F6;
+    color: #111214;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.diffuse-shadow {
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04);
+}
+
+.sheet-shadow {
+  box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.10);
+}
+
+.glass-nav {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow:
+    0 12px 36px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.glass-composer {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow:
+    0 12px 36px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+
+.fab-shadow {
+  box-shadow: 0 12px 28px rgba(17, 18, 20, 0.28);
+}
+
+.safe-pb {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,1181 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUp,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  Minus,
+  Plus,
+  ScanBarcode,
+  Sparkles,
+  Utensils,
+} from "lucide-react";
+import { useApp } from "../state/AppContext";
+import {
+  calculateDraftNutrition,
+  formatFoodStateLabel,
+  formatOilNote,
+  mapDomainOilToChoice,
+  mapOilChoiceToDomain,
+  type EditableDraftItem,
+  type OilUiChoice,
+} from "../lib/nutritionCalc";
+import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
+import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
+import type { DecideMode, DecideResponse, MealSlot, OcrLabelResponse } from "../api/types";
+
+const OIL_SEGMENTS: Array<{ id: OilUiChoice; label: string }> = [
+  { id: "light", label: "少油" },
+  { id: "normal", label: "常规" },
+  { id: "heavy", label: "重油" },
+  { id: "rinsed", label: "过水" },
+];
+
+const DECIDE_MODES: Array<{ id: DecideMode; label: string }> = [
+  { id: "fridge", label: "冰箱凑一顿" },
+  { id: "menu", label: "拍菜单" },
+  { id: "compare", label: "货架对比" },
+];
+
+const INITIAL_DRAFT_ITEMS: EditableDraftItem[] = [
+  {
+    id: "draft-1",
+    name: "熟米饭",
+    grams: 140,
+    state: "cooked_steamed",
+    weightBasis: "edible",
+    ediblePct: 100,
+    yieldFactor: 2.35,
+    porosityClass: "none",
+    basePer100g: { kcal: 116, proteinG: 2.6, carbsG: 25.9, fatG: 0.3 },
+    sourceLabel: "CFCT 第6版 · 蒸煮得率 2.35",
+  },
+  {
+    id: "draft-2",
+    name: "猪瘦肉丝",
+    grams: 95,
+    state: "cooked_stirfried",
+    weightBasis: "edible",
+    ediblePct: 100,
+    yieldFactor: 0.7,
+    porosityClass: "dense",
+    basePer100g: { kcal: 245, proteinG: 32.4, carbsG: 1.6, fatG: 7.4 },
+    sourceLabel: "CFCT 第6版 · 炒制得率 0.70",
+  },
+  {
+    id: "draft-3",
+    name: "青椒丝",
+    grams: 60,
+    state: "cooked_stirfried",
+    weightBasis: "edible",
+    ediblePct: 100,
+    yieldFactor: 0.85,
+    porosityClass: "medium",
+    basePer100g: { kcal: 158, proteinG: 2.7, carbsG: 43.7, fatG: 0.5 },
+    sourceLabel: "CFCT 第6版 · 蔬菜得率 0.85",
+  },
+];
+
+export function AssistantPage() {
+  const { api, mode, navigate, selectedDate, assistantIntent, showToast } = useApp();
+  const queryClient = useQueryClient();
+  const isDemo = mode === "demo";
+
+  const [flow, setFlow] = useState<"log" | "decide">(assistantIntent.tab);
+  const [decideMode, setDecideMode] = useState<DecideMode>(assistantIntent.decideMode ?? "fridge");
+  const [inputText, setInputText] = useState("");
+  const [dictationBanner, setDictationBanner] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode>("dish");
+  const [compressing, setCompressing] = useState(false);
+
+  // Log flow state（仅 demo 模式预填演示草稿，live 模式默认干净空引导态避免误写入真库）
+  const [userPrompt, setUserPrompt] = useState(
+    isDemo ? "食堂青椒肉丝盖饭，米饭剩了三分之一，菜偏油" : ""
+  );
+  const [userPhoto, setUserPhoto] = useState<string | null>(
+    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
+  );
+  const [aiReply, setAiReply] = useState(
+    isDemo ? "已按你的常用碗量估算好午饭，确认烹调油后即可入账。" : ""
+  );
+  const [draftTitle, setDraftTitle] = useState(isDemo ? "青椒肉丝饭" : "");
+  const [mealSlot, setMealSlot] = useState<MealSlot>(isDemo ? "lunch" : inferCurrentMealSlot());
+  const [draftItems, setDraftItems] = useState<EditableDraftItem[]>(
+    isDemo ? INITIAL_DRAFT_ITEMS : []
+  );
+  const [oilChoice, setOilChoice] = useState<OilUiChoice>(isDemo ? "heavy" : "normal");
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [showProvenance, setShowProvenance] = useState(false);
+  const [provenanceNote, setProvenanceNote] = useState(
+    isDemo
+      ? "米饭按熟重 140g（生米约 60g，蒸煮得率 2.35）折算；瘦肉丝按炒制后净重 95g（生肉约 136g，得率 0.70）计入；烹调油按食堂重油档位与食材吸油率动态估算。"
+      : ""
+  );
+  const [ocrResult, setOcrResult] = useState<OcrLabelResponse["preview"] | null>(null);
+  const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
+  const [streamingChat, setStreamingChat] = useState(false);
+
+  // Decide flow state
+  const [decidePromptBubble, setDecidePromptBubble] = useState(
+    isDemo ? "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶" : ""
+  );
+  const [decidePhoto, setDecidePhoto] = useState<string | null>(
+    isDemo ? "/demo/fridge_ingredients.jpg" : null
+  );
+  const [decideResult, setDecideResult] = useState<DecideResponse | null>(null);
+  const [activeRecIndex, setActiveRecIndex] = useState(0);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const { data: today } = useQuery({
+    queryKey: ["today", selectedDate],
+    queryFn: () => api.getToday(selectedDate),
+  });
+
+  // React to launch intents from Today / QuickLogSheet
+  useEffect(() => {
+    setFlow(assistantIntent.tab);
+    if (assistantIntent.decideMode) {
+      setDecideMode(assistantIntent.decideMode);
+    }
+    if (assistantIntent.focusInput) {
+      setDictationBanner(Boolean(assistantIntent.dictationHint));
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+    if (assistantIntent.autoPickPhotoMode) {
+      setPendingUploadMode(assistantIntent.autoPickPhotoMode);
+      setPhotoMenuOpen(true);
+    }
+  }, [assistantIntent]);
+
+  // Fetch initial Decide recommendation when entering decide flow or switching mode
+  const decideMutation = useMutation({
+    mutationFn: (payload: { mode: DecideMode; prompt?: string; image?: File | null }) =>
+      api.decide({ ...payload, date: selectedDate }),
+    onSuccess: (res) => {
+      setDecideResult(res);
+      setActiveRecIndex(0);
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "获取建议失败", "amber");
+    },
+  });
+
+  useEffect(() => {
+    if (flow === "decide") {
+      if (isDemo) {
+        if (decideMode === "fridge") {
+          setDecidePromptBubble("家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶");
+          setDecidePhoto("/demo/fridge_ingredients.jpg");
+        } else if (decideMode === "menu") {
+          setDecidePromptBubble("帮我从这份粤菜外卖菜单里挑一顿高蛋白少油晚饭");
+          setDecidePhoto(null);
+        } else {
+          setDecidePromptBubble("帮我对比货架上这两款酸奶的蛋白密度与含糖量");
+          setDecidePhoto(null);
+        }
+        decideMutation.mutate({ mode: decideMode });
+      } else {
+        setDecideResult(null);
+        setDecidePromptBubble("");
+        setDecidePhoto(null);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flow, decideMode, isDemo]);
+
+  const computed = useMemo(
+    () => calculateDraftNutrition(draftItems, oilChoice),
+    [draftItems, oilChoice]
+  );
+
+  const parseMealMutation = useMutation({
+    mutationFn: (payload: { image?: File | null; description?: string }) => {
+      const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+      return api.parseMeal({
+        image: payload.image,
+        description: payload.description,
+        mealSlot,
+        oilTier,
+        rinsed,
+      });
+    },
+    onSuccess: (res) => {
+      setOcrResult(null);
+      setDraftTitle(res.preview.title);
+      setMealSlot(res.preview.mealSlot);
+      setOilChoice(mapDomainOilToChoice(res.preview.oilTier, res.preview.rinsed));
+      setAiReply(res.preview.summary);
+      if (res.preview.provenanceNote) {
+        setProvenanceNote(res.preview.provenanceNote);
+      } else {
+        const notes = res.preview.items
+          .flatMap((it) => it.verificationNotes ?? [])
+          .filter(Boolean);
+        setProvenanceNote(
+          notes.length > 0
+            ? notes.join("；")
+            : res.preview.items
+                .map(
+                  (it) =>
+                    `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
+                      it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
+                    }）`
+                )
+                .join("；")
+        );
+      }
+      setDraftItems(
+        res.preview.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          grams: item.grams,
+          state: item.state,
+          weightBasis: item.weightBasis,
+          ediblePct: item.ediblePct,
+          yieldFactor: item.yieldFactor ?? 1,
+          porosityClass: item.porosityClass ?? "none",
+          basePer100g: item.basePer100g ?? {
+            kcal: item.grams > 0 ? Math.round((item.kcal / item.grams) * 100) : 0,
+            proteinG: item.grams > 0 ? Number(((item.proteinG / item.grams) * 100).toFixed(1)) : 0,
+            carbsG: item.grams > 0 ? Number(((item.carbsG / item.grams) * 100).toFixed(1)) : 0,
+            fatG: item.grams > 0 ? Number(((item.fatG / item.grams) * 100).toFixed(1)) : 0,
+          },
+          sourceLabel: item.source,
+        }))
+      );
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "识餐失败，请重试", "amber");
+    },
+  });
+
+  const ocrMutation = useMutation({
+    mutationFn: (payload: { image?: File | null; productName?: string }) => api.ocrLabel(payload),
+    onSuccess: (res) => {
+      setOcrResult(res.preview);
+      setAiReply(
+        res.preview.convertedFromKj
+          ? "已识别营养成分表并自动将千焦换算为千卡，核对无误即可收录。"
+          : "已识别包装营养成分表，核对无误即可收录至食物库。"
+      );
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "营养表识别失败", "amber");
+    },
+  });
+
+  const confirmMealMutation = useMutation({
+    mutationFn: () => {
+      const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+      return api.createMeal({
+        date: selectedDate,
+        mealSlot,
+        title: draftTitle,
+        oilTier,
+        rinsed,
+        photoUrl: userPhoto,
+        items: computed.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          grams: item.grams,
+          state: item.state,
+          weightBasis: item.weightBasis,
+          ediblePct: item.ediblePct,
+          yieldFactor: item.yieldFactor,
+          porosityClass: item.porosityClass,
+          rawEquivGrams: item.rawEquivG,
+          absorbedOilG: item.absorbedOilG,
+          kcal: item.kcal,
+          proteinG: item.proteinG,
+          carbsG: item.carbsG,
+          fatG: item.fatG,
+          source: item.sourceLabel,
+        })),
+      });
+    },
+    onSuccess: (meal) => {
+      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      showToast(`已记入「${meal.title}」`, "success");
+      navigate("today");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "入账失败，请重试", "amber");
+    },
+  });
+
+  const saveOcrFoodMutation = useMutation({
+    mutationFn: () => {
+      if (!ocrResult) throw new Error("没有可保存的标签识别结果");
+      return api.addTeamFood({
+        name: ocrResult.name,
+        brand: ocrResult.brand,
+        barcode: ocrResult.barcode,
+        state: "ready_to_eat",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "none",
+        kcalPer100g: ocrResult.per100g.kcal,
+        proteinPer100g: ocrResult.per100g.proteinG,
+        carbsPer100g: ocrResult.per100g.carbsG,
+        fatPer100g: ocrResult.per100g.fatG,
+      });
+    },
+    onSuccess: (food) => {
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      showToast(`已收录「${food.name}」至扫码食物库`, "success");
+      setOcrResult(null);
+    },
+  });
+
+  const scheduleDecisionMutation = useMutation({
+    mutationFn: () => {
+      const rec = decideResult?.recommendations[activeRecIndex];
+      if (!rec) throw new Error("没有可排入的推荐方案");
+      return api.createMeal({
+        date: selectedDate,
+        mealSlot: inferCurrentMealSlot() === "breakfast" ? "lunch" : "dinner",
+        title: rec.title,
+        oilTier: "light",
+        rinsed: false,
+        items: [
+          {
+            id: `decide-${Date.now()}`,
+            name: rec.title,
+            grams: 450,
+            state: "cooked_boiled",
+            weightBasis: "edible",
+            ediblePct: 100,
+            kcal: rec.kcal,
+            proteinG: rec.proteinG,
+            carbsG: rec.carbsG,
+            fatG: rec.fatG,
+            source: "助手配餐",
+          },
+        ],
+      });
+    },
+    onSuccess: (meal) => {
+      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      showToast(`已排入「${meal.title}」`, "success");
+      navigate("today");
+    },
+  });
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    e.target.value = "";
+    if (!rawFile) return;
+
+    setPhotoMenuOpen(false);
+    setCompressing(true);
+    try {
+      const compressed = await compressImageFile(rawFile, pendingUploadMode);
+      if (flow === "decide") {
+        setDecidePhoto(compressed.previewUrl);
+        setDecidePromptBubble(
+          decideMode === "menu"
+            ? "已上传菜单照片，帮我挑高蛋白控油菜"
+            : decideMode === "compare"
+              ? "已上传货架对比照，哪款更适合今晚"
+              : "已拍冰箱食材，按今晚剩额凑一顿"
+        );
+        decideMutation.mutate({ mode: decideMode, image: compressed.file });
+      } else if (pendingUploadMode === "label_ocr") {
+        setUserPhoto(compressed.previewUrl);
+        setUserPrompt("识别这张包装营养成分表并换算成每 100g 热量");
+        ocrMutation.mutate({ image: compressed.file });
+      } else {
+        setUserPhoto(compressed.previewUrl);
+        setUserPrompt(inputText.trim() || "帮我识别这顿饭的食材克重与烹调油");
+        parseMealMutation.mutate({ image: compressed.file, description: inputText.trim() || undefined });
+        setInputText("");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "图片处理失败", "amber");
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  const handleComposerSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = inputText.trim();
+    if (!text) return;
+    setInputText("");
+    setDictationBanner(false);
+
+    if (flow === "decide") {
+      setDecidePromptBubble(text);
+      decideMutation.mutate({ mode: decideMode, prompt: text });
+      return;
+    }
+
+    // 口语修改现有确认卡（SSE 流式） vs 拆解新一餐
+    const isEditIntent =
+      text.includes("改") ||
+      text.includes("少吃") ||
+      text.includes("一半") ||
+      text.includes("记住") ||
+      text.includes("克");
+
+    setUserPrompt(text);
+    if (isEditIntent) {
+      setStreamingChat(true);
+      setAiReply("");
+      try {
+        await api.streamAssistantChat(
+          { message: text, date: selectedDate },
+          {
+            onDelta: (chunk) => setAiReply((prev) => prev + chunk),
+            onCard: (card) => {
+              if (card.type === "meal_edit_preview") {
+                const payload = card.payload;
+                if (typeof payload.oilTier === "string" || typeof payload.rinsed === "boolean") {
+                  const nextTier =
+                    payload.oilTier === "light" || payload.oilTier === "normal" || payload.oilTier === "heavy"
+                      ? payload.oilTier
+                      : mapOilChoiceToDomain(oilChoice).oilTier;
+                  const nextRinsed =
+                    typeof payload.rinsed === "boolean"
+                      ? payload.rinsed
+                      : mapOilChoiceToDomain(oilChoice).rinsed;
+                  setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
+                }
+                if (Array.isArray(payload.items) && payload.items.length > 0) {
+                  setDraftItems(
+                    (payload.items as Array<Record<string, unknown>>).map((it, idx) => {
+                      const g = Number(it.grams ?? 100);
+                      const kcal = Number(it.kcal ?? 0);
+                      const p = Number(it.proteinG ?? 0);
+                      const c = Number(it.carbsG ?? 0);
+                      const f = Number(it.fatG ?? 0);
+                      const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
+                        kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
+                        proteinG: g > 0 ? Number(((p / g) * 100).toFixed(1)) : 0,
+                        carbsG: g > 0 ? Number(((c / g) * 100).toFixed(1)) : 0,
+                        fatG: g > 0 ? Number(((f / g) * 100).toFixed(1)) : 0,
+                      };
+                      return {
+                        id: String(it.id || `sse-item-${idx}`),
+                        name: String(it.name || "食材"),
+                        grams: g,
+                        state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
+                        weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
+                        ediblePct: Number(it.ediblePct ?? 100),
+                        yieldFactor: Number(it.yieldFactor ?? 1),
+                        porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
+                        basePer100g: base,
+                        sourceLabel: typeof it.source === "string" ? it.source : undefined,
+                      };
+                    })
+                  );
+                } else {
+                  const targetName = String(payload.patchItemName || "");
+                  const nextGrams = Number(payload.grams || 0);
+                  if (targetName && nextGrams > 0) {
+                    setDraftItems((prev) =>
+                      prev.map((it) =>
+                        it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
+                      )
+                    );
+                  }
+                }
+              } else if (card.type === "memory_suggestion") {
+                const pref = String(
+                  card.payload.proposedSummaryText ||
+                    card.payload.summaryText ||
+                    card.payload.preferences ||
+                    ""
+                );
+                if (pref) setMemorySuggestion(pref);
+              }
+            },
+            onDone: () => setStreamingChat(false),
+          }
+        );
+      } catch (err) {
+        setStreamingChat(false);
+        showToast(err instanceof Error ? err.message : "口语修改失败", "amber");
+      }
+    } else {
+      parseMealMutation.mutate({ description: text });
+    }
+  };
+
+  const updateItemGrams = (id: string, nextGrams: number) => {
+    setDraftItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, grams: Math.max(5, Math.min(2000, Math.round(nextGrams))) } : item
+      )
+    );
+  };
+
+  const currentRec = decideResult?.recommendations[activeRecIndex];
+  const remainingBudget = decideResult?.remainingBudget ?? {
+    kcal: Math.max(0, today?.remaining.kcal ?? 580),
+    proteinG: Math.max(0, today?.remaining.proteinG ?? 52),
+    carbsG: Math.max(0, today?.remaining.carbsG ?? 60),
+    fatG: Math.max(0, today?.remaining.fatG ?? 12),
+  };
+
+  return (
+    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
+      {/* Hidden native camera/gallery file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleFileSelected(e)}
+      />
+
+      {/* 1. Minimal Header */}
+      <header className="flex flex-col gap-3 pt-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate("today")}
+              aria-label="返回今日"
+              className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+            >
+              <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
+            </button>
+            <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">
+              {flow === "decide" ? "此刻吃什么" : "助手"}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Compact dual-flow switch pill */}
+            <div className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center">
+              <button
+                type="button"
+                onClick={() => setFlow("log")}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  flow === "log" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
+                }`}
+              >
+                记账
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlow("decide")}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  flow === "decide" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
+                }`}
+              >
+                吃什么
+              </button>
+            </div>
+
+            {flow === "log" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                <span>已载入记忆</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* 3-Mode Soft Pill Tabs in Decide Flow */}
+        {flow === "decide" && (
+          <div
+            className="grid grid-cols-3 gap-1.5 rounded-full bg-[#E8EAEE] p-1"
+            role="tablist"
+            aria-label="决策模式"
+          >
+            {DECIDE_MODES.map((m) => {
+              const selected = decideMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setDecideMode(m.id)}
+                  className={`rounded-full py-2 text-[12px] transition-colors ${
+                    selected
+                      ? "bg-[#111214] font-semibold text-white"
+                      : "font-medium text-[#525B69]"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </header>
+
+      {/* Photo Mode Quick Picker Popover */}
+      {photoMenuOpen && (
+        <div className="rounded-[22px] bg-white p-3 diffuse-shadow grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPendingUploadMode("dish");
+              fileInputRef.current?.click();
+            }}
+            className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
+          >
+            <Utensils className="w-4 h-4 text-[#111214] shrink-0" />
+            <div>
+              <div className="text-[13px] font-bold text-[#111214]">拍饭菜</div>
+              <div className="text-[11px] text-[#525B69]">自动估克重与油量</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPendingUploadMode("label_ocr");
+              fileInputRef.current?.click();
+            }}
+            className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
+          >
+            <ScanBarcode className="w-4 h-4 text-[#10B981] shrink-0" />
+            <div>
+              <div className="text-[13px] font-bold text-[#111214]">拍营养表</div>
+              <div className="text-[11px] text-[#525B69]">高清换算并建档</div>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {dictationBanner && (
+        <div className="rounded-2xl bg-white px-4 py-2.5 diffuse-shadow text-[12px] font-medium text-[#525B69] flex items-center justify-between">
+          <span>轻点下方输入框，直接用手机输入法语音听写即可拆解</span>
+          <button
+            type="button"
+            onClick={() => setDictationBanner(false)}
+            className="text-[11px] font-semibold text-[#111214] ml-2 shrink-0"
+          >
+            知道了
+          </button>
+        </div>
+      )}
+
+      {flow === "log" ? (
+        <>
+          {/* Right-aligned User Message with Photo Thumbnail */}
+          {(userPrompt || userPhoto) && (
+            <div className="flex justify-end">
+              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                {userPhoto && (
+                  <img
+                    src={userPhoto}
+                    alt="已上传餐食照片"
+                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                  />
+                )}
+                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                  {userPrompt}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Left-aligned Concise 2-Line AI Reply */}
+          {(compressing || parseMealMutation.isPending || ocrMutation.isPending || aiReply) && (
+            <div className="px-1">
+              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+                {compressing
+                  ? "正在压缩图片并上传识别…"
+                  : parseMealMutation.isPending || ocrMutation.isPending
+                    ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                    : aiReply}
+                {streamingChat && (
+                  <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
+                )}
+              </p>
+            </div>
+          )}
+
+          {/* Optional Memory Update Suggestion */}
+          {memorySuggestion && (
+            <div className="rounded-[22px] bg-white p-4 diffuse-shadow flex items-center justify-between gap-3">
+              <div className="text-[12px] text-[#525B69] leading-relaxed">
+                <strong className="text-[#111214]">更新饮食记忆：</strong>
+                {memorySuggestion}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.updateMemory({ summaryText: memorySuggestion });
+                  void queryClient.invalidateQueries({ queryKey: ["memory"] });
+                  setMemorySuggestion(null);
+                  showToast("已同步至饮食记忆", "success");
+                }}
+                className="rounded-full bg-[#111214] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+              >
+                记住
+              </button>
+            </div>
+          )}
+
+          {/* Label OCR Card OR Meal Confirmation Action Card */}
+          {ocrResult ? (
+            <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-[18px] font-bold text-[#111214]">{ocrResult.name}</h2>
+                  <p className="text-[12px] font-medium text-[#525B69] mt-0.5">
+                    {ocrResult.brand ? `${ocrResult.brand} · ` : ""}每 100g 营养成分
+                  </p>
+                </div>
+                {ocrResult.convertedFromKj && (
+                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857] shrink-0">
+                    千焦已转千卡
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-4 gap-2 rounded-2xl bg-[#F3F4F6] p-3 text-center tabular-nums">
+                <div>
+                  <div className="text-[11px] text-[#525B69]">热量</div>
+                  <div className="text-[17px] font-extrabold text-[#111214]">
+                    {Math.round(ocrResult.per100g.kcal)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">蛋白</div>
+                  <div className="text-[17px] font-extrabold text-[#10B981]">
+                    {ocrResult.per100g.proteinG}g
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">碳水</div>
+                  <div className="text-[17px] font-extrabold text-[#F59E0B]">
+                    {ocrResult.per100g.carbsG}g
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">脂肪</div>
+                  <div className="text-[17px] font-extrabold text-[#6366F1]">
+                    {ocrResult.per100g.fatG}g
+                  </div>
+                </div>
+              </div>
+
+              {ocrResult.warnings.length > 0 && (
+                <p className="text-[12px] leading-relaxed text-[#525B69] bg-[#F7F8FA] rounded-2xl px-3.5 py-2.5">
+                  {ocrResult.warnings[0]}
+                </p>
+              )}
+
+              {ocrResult.blocked ? (
+                <div className="rounded-2xl bg-[#FEF7EC] p-3.5 text-[12px] font-medium text-[#92400E]">
+                  {ocrResult.blockReason || "营养成分表数值偏差较大，建议重新对焦拍摄后核对。"}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saveOcrFoodMutation.isPending}
+                  onClick={() => saveOcrFoodMutation.mutate()}
+                  className="w-full h-[50px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold flex items-center justify-center gap-2"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saveOcrFoodMutation.isPending ? "保存中…" : "收录至扫码食物库"}</span>
+                </button>
+              )}
+            </section>
+          ) : draftItems.length === 0 ? (
+            <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[18px] font-bold text-[#111214]">拍一拍或说一句记这顿</h2>
+                <p className="text-[13px] leading-relaxed text-[#525B69]">
+                  拍照拆解饭菜克重与烹调油，或拍摄包装营养成分表自动换算，核对确认后再记入今日。
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingUploadMode("dish");
+                    fileInputRef.current?.click();
+                  }}
+                  className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>拍照识餐</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingUploadMode("label_ocr");
+                    fileInputRef.current?.click();
+                  }}
+                  className="h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <ScanBarcode className="w-4 h-4" />
+                  <span>拍营养表</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
+              {/* Top Summary */}
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    data-testid="draft-total-kcal"
+                    className="text-[28px] font-extrabold tracking-tight text-[#111214] tabular-nums leading-none"
+                  >
+                    {formatNumber(computed.totalKcal)}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#525B69]">kcal</span>
+                </div>
+
+                <div className="flex items-center gap-2.5 text-[12px] font-medium text-[#525B69] tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                    蛋白 {computed.proteinG}g
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                    碳水 {computed.carbsG}g
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                    <span>
+                      脂肪 <span data-testid="draft-fat-grams">{computed.fatG}</span>g
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Clean Spacious Ingredient Rows with Editable Gram Pills */}
+              <div className="flex flex-col gap-2 pt-0.5">
+                {computed.items.map((item) => {
+                  const isEditing = editingItemId === item.id;
+                  return (
+                    <div key={item.id} className="flex items-center justify-between py-1 gap-2">
+                      <span className="text-[14px] font-medium text-[#111214] truncate">
+                        {item.name}
+                      </span>
+
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`减少${item.name}`}
+                            onClick={() => updateItemGrams(item.id, item.grams - 10)}
+                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            min={5}
+                            max={2000}
+                            value={item.grams}
+                            onChange={(e) => updateItemGrams(item.id, Number(e.target.value) || 0)}
+                            aria-label={`${item.name}克重`}
+                            className="w-14 rounded-full bg-[#F3F4F6] py-1 text-center text-[13px] font-bold text-[#111214] tabular-nums outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`增加${item.name}`}
+                            onClick={() => updateItemGrams(item.id, item.grams + 10)}
+                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingItemId(null)}
+                            className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            好
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setEditingItemId(item.id)}
+                          aria-label={`调整${item.name}克重`}
+                          className="rounded-full bg-[#F3F4F6] px-3 py-1 text-[13px] font-semibold text-[#111214] tabular-nums active:scale-95 transition-transform"
+                        >
+                          {item.grams}g
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Interactive 4-Segment Pill Oil Selector */}
+              <div className="flex flex-col gap-2 pt-1">
+                <div
+                  className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1"
+                  role="group"
+                  aria-label="烹调油用量"
+                >
+                  {OIL_SEGMENTS.map((seg) => {
+                    const active = oilChoice === seg.id;
+                    return (
+                      <button
+                        key={seg.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setOilChoice(seg.id)}
+                        className={`rounded-xl py-2 text-[12px] transition-colors ${
+                          active
+                            ? seg.id === "heavy"
+                              ? "bg-[#FEF3C7] text-[#B45309] font-bold"
+                              : "bg-white text-[#111214] font-bold shadow-xs"
+                            : "text-[#525B69] font-semibold"
+                        }`}
+                      >
+                        {seg.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span
+                  data-testid="oil-note"
+                  className="text-[12px] font-medium text-[#525B69] tabular-nums px-1"
+                >
+                  {formatOilNote(oilChoice, computed.absorbedOilG, computed.oilKcal)}
+                </span>
+              </div>
+
+              {/* Progressive Disclosure (Jargon strictly tucked inside!) */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowProvenance((v) => !v)}
+                  className="w-full text-left text-[12px] font-medium text-[#525B69] py-1 flex items-center justify-between"
+                >
+                  <span>
+                    {showProvenance
+                      ? "收起生熟折算与成分依据"
+                      : "查看生熟折算与成分依据"}
+                  </span>
+                  {showProvenance ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {showProvenance && (
+                  <div className="mt-2 rounded-2xl bg-[#F3F4F6] p-3 text-[12px] leading-relaxed text-[#525B69] tabular-nums flex flex-col gap-1.5">
+                    <p>{provenanceNote}</p>
+                    <div className="pt-1 flex flex-col gap-1 text-[11px] text-[#8E96A3]">
+                      {computed.items.map((item) => (
+                        <div key={item.id}>
+                          {item.name}：{formatFoodStateLabel(item.state)} {item.grams}g（生重折算{" "}
+                          {item.rawEquivG}g · 吸油 {item.absorbedOilG}g）· {item.sourceLabel || "权威库"}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Card Footer CTAs */}
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={confirmMealMutation.isPending}
+                  onClick={() => confirmMealMutation.mutate()}
+                  className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  {confirmMealMutation.isPending
+                    ? "正在记入…"
+                    : `确认记入${formatMealSlotLabel(mealSlot)}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInputText("米饭改少一点，只吃了 100 克");
+                    inputRef.current?.focus();
+                  }}
+                  className="w-full h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
+                >
+                  口语修改
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      ) : (
+        /* Flow 2: 此刻吃什么 (Decide) */
+        <>
+          {/* Compact Borderless White Pill Strip: Remaining Budget */}
+          <div className="rounded-full bg-white px-4 py-2.5 diffuse-shadow flex items-center justify-center">
+            <span className="text-[12px] font-semibold text-[#525B69] tabular-nums">
+              此刻剩余{" "}
+              <span className="text-[#111214] font-bold">
+                {formatNumber(remainingBudget.kcal)} kcal
+              </span>{" "}
+              · 蛋白 {remainingBudget.proteinG}g · 碳水 {remainingBudget.carbsG}g · 脂肪{" "}
+              {remainingBudget.fatG}g
+            </span>
+          </div>
+
+          {/* User Bubble with Rounded Fridge Photo */}
+          {(decidePromptBubble || decidePhoto) && (
+            <div className="flex justify-end">
+              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                {decidePhoto && (
+                  <img
+                    src={decidePhoto}
+                    alt="冰箱食材照片"
+                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                  />
+                )}
+                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                  {decidePromptBubble}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Concise 2-Line AI Reply */}
+          {(decideMutation.isPending || decideResult?.reply) && (
+            <div className="px-1">
+              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+                {decideMutation.isPending
+                  ? "正在按今晚剩余热量与蛋白缺口组合最优方案…"
+                  : decideResult?.reply}
+              </p>
+            </div>
+          )}
+
+          {/* Borderless Pure-White 26px Squircle Recipe Decision Card or Live Empty Guide */}
+          {!currentRec && !decideMutation.isPending && (
+            <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[18px] font-bold text-[#111214]">
+                  {decideMode === "fridge"
+                    ? "按冰箱现有食材凑一顿"
+                    : decideMode === "menu"
+                      ? "拍外卖或堂食菜单帮你挑"
+                      : "拍两款商品标签对比"}
+                </h2>
+                <p className="text-[13px] leading-relaxed text-[#525B69]">
+                  结合今日剩余热量与蛋白缺口，给出不超预算的高蛋白搭配建议。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => decideMutation.mutate({ mode: decideMode })}
+                className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+              >
+                按当前剩额直接推荐
+              </button>
+            </section>
+          )}
+
+          {currentRec && (
+            <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[18px] font-bold text-[#111214] tracking-tight">
+                  {currentRec.title}
+                </h2>
+                <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[12px] font-semibold text-[#047857] tabular-nums shrink-0">
+                  {formatNumber(currentRec.kcal)} kcal · 蛋白 {Math.round(currentRec.proteinG)}g
+                </span>
+              </div>
+
+              <ul className="flex flex-col gap-2 text-[14px] text-[#111214] tabular-nums">
+                {currentRec.items.map((item, idx) => (
+                  <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-3">
+                    <span className="font-medium">{item.name}</span>
+                    <span
+                      className={`font-semibold ${
+                        item.highlight ? "text-[#047857]" : "text-[#525B69]"
+                      }`}
+                    >
+                      {item.amountLabel}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Soft Subtle Tip Row */}
+              <div className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-start gap-2">
+                <Sparkles className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" strokeWidth={2.1} />
+                <p className="text-[12px] leading-relaxed font-medium text-[#525B69] text-pretty">
+                  {currentRec.reason}
+                </p>
+              </div>
+
+              {/* Card Footer Buttons */}
+              <div className="grid grid-cols-5 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={scheduleDecisionMutation.isPending}
+                  onClick={() => scheduleDecisionMutation.mutate()}
+                  className="col-span-3 h-[48px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  {scheduleDecisionMutation.isPending ? "排入中…" : "排入今晚"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const list = decideResult?.recommendations ?? [];
+                    if (list.length > 1) {
+                      setActiveRecIndex((i) => (i + 1) % list.length);
+                    } else {
+                      decideMutation.mutate({ mode: decideMode, prompt: "换一个方案" });
+                    }
+                  }}
+                  className="col-span-2 h-[48px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
+                >
+                  换一个
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Single Floating Frosted-White Chat Composer Capsule (ZERO double bottom bar!) */}
+      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 z-40">
+        <form
+          onSubmit={(e) => void handleComposerSend(e)}
+          className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center gap-2.5"
+        >
+          <button
+            type="button"
+            onClick={() => setPhotoMenuOpen((v) => !v)}
+            aria-label="拍照或识图"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
+          >
+            <Camera className="w-5 h-5" strokeWidth={1.9} />
+          </button>
+
+          <input
+            ref={inputRef}
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder={
+              flow === "decide"
+                ? "换食材或口味要求，例如不想吃面…"
+                : "说说吃了什么，或直接改克重…"
+            }
+            className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
+          />
+
+          <button
+            type="submit"
+            aria-label="发送"
+            className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+          >
+            <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

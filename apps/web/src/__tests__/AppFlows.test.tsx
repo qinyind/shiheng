@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App } from "../App";
+
+function renderApp() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  );
+}
+
+describe("Meal Meter v2 Web PWA Core Flows", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.location.hash = "";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders Login without server URL input, enters Demo mode, and toggles 力训日/休息日", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    expect(screen.getByText("食衡")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/服务器|URL/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
+    });
+
+    // Strict 3-tab bottom nav naming (NEVER "副驾驶")
+    expect(screen.getByRole("button", { name: "今日" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "助手" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "趋势" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("副驾驶");
+
+    // Toggle day type: 力训日 -> 休息日
+    const dayToggle = screen.getByRole("button", { name: "切换力训日或休息日" });
+    expect(dayToggle).toHaveTextContent("力训日");
+    await user.click(dayToggle);
+    await waitFor(() => {
+      expect(dayToggle).toHaveTextContent("休息日");
+    });
+  });
+
+  it("supports Assistant oil recalculation, provenance disclosure, and dual-flow Decide mode", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+
+    // Verify zero double bottom bar (no main nav tabs on assistant view)
+    expect(screen.queryByRole("navigation", { name: "主导航" })).not.toBeInTheDocument();
+
+    // Oil toggle recalculates live kcal & fat
+    const heavyKcal = Number(screen.getByTestId("draft-total-kcal").textContent?.replace(/,/g, ""));
+    await user.click(screen.getByRole("button", { name: "过水" }));
+    const rinsedKcal = Number(screen.getByTestId("draft-total-kcal").textContent?.replace(/,/g, ""));
+    expect(rinsedKcal).toBeLessThan(heavyKcal);
+    expect(screen.getByTestId("oil-note")).toHaveTextContent("已过水去油");
+
+    // Provenance disclosure hidden by default, expands on click
+    expect(screen.queryByText(/蒸煮得率 2.35/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /查看生熟折算与成分依据/ }));
+    expect(screen.getAllByText(/蒸煮得率 2.35/).length).toBeGreaterThanOrEqual(1);
+
+    // Switch to 此刻吃什么 mode
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "此刻吃什么" })).toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "冰箱凑一顿" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "拍菜单" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: /白灼基围虾/ })).toBeInTheDocument();
+    });
+  });
+
+  it("supports Recovery A/B/C radio selection and safety floor disclosure", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    // Open QuickLogSheet -> 聚餐恢复
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("聚餐吃超了？去恢复")).toBeInTheDocument());
+    await user.click(screen.getByText("聚餐吃超了？去恢复"));
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "聚餐恢复" })).toBeInTheDocument());
+    expect(screen.getByText(/全周预算仅多出/)).toBeInTheDocument();
+
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+
+    await user.click(radios[1]);
+    expect(radios[1]).toHaveAttribute("aria-checked", "true");
+
+    await user.click(screen.getByRole("button", { name: /查看安全底线与折算说明/ }));
+    expect(screen.getByText(/单日扣减封顶/)).toBeInTheDocument();
+  });
+
+  it("supports Trend memory editing and Profile settings without any 邀请码管理", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    // Trend page
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "趋势" })).toBeInTheDocument());
+    expect(screen.getByRole("img", { name: "20日平滑趋势体重曲线" })).toBeInTheDocument();
+    expect(screen.getByText("饮食记忆")).toBeInTheDocument();
+
+    // Edit memory
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await user.click(screen.getByRole("button", { name: "保存记忆" }));
+    await waitFor(() => expect(screen.getByText(/饮食记忆已更新/)).toBeInTheDocument());
+
+    // Profile page
+    await user.click(screen.getByRole("button", { name: "个人主页" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument());
+    expect(screen.getByText("安全与数据")).toBeInTheDocument();
+    expect(screen.getByText("恢复安全底线")).toBeInTheDocument();
+    expect(screen.getByText("今日 AI 额度")).toBeInTheDocument();
+    expect(screen.getByText("导出与隐私")).toBeInTheDocument();
+
+    // Strictly zero 邀请码 or 副驾驶
+    expect(document.body.textContent).not.toContain("邀请码");
+    expect(document.body.textContent).not.toContain("副驾驶");
+
+    // Open iOS Shortcuts Webhook modal
+    await user.click(screen.getByText("体重自动同步"));
+    await waitFor(() => {
+      expect(screen.getByText("iOS 快捷指令 3 步配置")).toBeInTheDocument();
+      expect(screen.getByText(/\/api\/v1\/webhooks\/weight\//)).toBeInTheDocument();
+    });
+  });
+
+  it("handles live-mode new-user empty states safely without fake demo fallbacks", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_new_user");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-26",
+            dayType: "training",
+            dayStatus: "complete",
+            targets: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+            remaining: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+            weekBudget: {
+              startDate: "2026-12-20",
+              endDate: "2026-12-26",
+              targetKcal: 14700,
+              consumedKcal: 0,
+              remainingKcal: 14700,
+              excessKcal: 0,
+              weeklyImpactPct: 0,
+              daysLogged: 0,
+              avgDailyKcal: 0,
+            },
+            meals: [],
+            yesterdayLunch: null,
+            suggestion: null,
+            activeRemediation: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/trend")) {
+        return new Response(
+          JSON.stringify({
+            days: 20,
+            series: [
+              { date: "2026-12-25", rawWeightKg: null, emaWeightKg: null },
+              { date: "2026-12-26", rawWeightKg: null, emaWeightKg: null },
+            ],
+            latestWeightKg: null,
+            latestEmaKg: null,
+            weeklyDeltaKg: null,
+            syncedToday: false,
+            fluctuation: null,
+            calibration: {
+              status: "cold_start",
+              statusNote: "冷启动第 1/14 天，暂不调整消耗",
+              nextAdjustLabel: "冷启动锁定",
+              estimatedTdeeKcal: 2350,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/memory")) {
+        return new Response(
+          JSON.stringify({ summaryText: "", updatedAt: "2026-12-26T00:00:00Z", maxLength: 300 }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/templates")) {
+        return new Response(JSON.stringify({ templates: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/foods/search")) {
+        return new Response(JSON.stringify({ foods: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/remediation/preview")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        expect(body.excessKcal).toBeUndefined();
+        return new Response(
+          JSON.stringify({
+            triggerDate: "2026-12-26",
+            excessKcal: 0,
+            weeklyImpactPct: 0,
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45, maxDailyDeductionKcal: 300 },
+            proteinRescue: null,
+            options: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    // 1. Live QuickLogSheet hides yesterdayLunch & shows real 0 templates
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("0 套")).toBeInTheDocument());
+    expect(screen.queryByText("复用昨天午饭")).not.toBeInTheDocument();
+
+    // 2. Live RecoveryPage does NOT send hardcoded excessKcal=560 and handles excessKcal=0
+    await user.click(screen.getByText("聚餐吃超了？去恢复"));
+    await waitFor(() => expect(screen.getByText("今日热量仍在预算内")).toBeInTheDocument());
+
+    // 3. Live AssistantPage starts with clean empty guide (NO fake cafeteria draft)
+    await user.click(screen.getAllByRole("button", { name: "返回今日" })[0]);
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByText("拍一拍或说一句记这顿")).toBeInTheDocument());
+    expect(screen.queryByText("确认记入午饭")).not.toBeInTheDocument();
+
+    // 4. Live TrendPage handles null emaWeightKg without crashing & shows real 0 counts
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() =>
+      expect(screen.getByText("记录满 2 天晨起体重后自动生成平滑曲线")).toBeInTheDocument()
+    );
+    expect(screen.getByText("0 项已存")).toBeInTheDocument();
+    expect(screen.getByText("0 套快记")).toBeInTheDocument();
+    expect(screen.queryByText("72.4")).not.toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalled();
+  });
+});
