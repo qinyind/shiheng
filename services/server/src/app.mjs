@@ -2002,7 +2002,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return buildWeeklyPlanResponse(request.identity.userID, rawStart);
   });
 
-  app.put("/api/v1/plan/week/day", async (request, reply) => {
+  app.put("/api/v1/plan/week/day", async (request) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const profile = await repository.getProfile(request.identity.userID);
     const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, body);

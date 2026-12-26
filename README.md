@@ -1,15 +1,15 @@
 # 食衡 Meal Meter v2
 
-面向手机端优先的个人/小圈子高精度中式饮食与自适应营养记录应用。采用同域 **PWA（React 19 + Vite 6 + Tailwind v4）+ 纯 TypeScript 科学营养领域层 + Fastify 5 / PostgreSQL 17 后端**架构，支持离线缓存、高精度中式算餐、20 日 EMA 趋势体重、动态 TDEE 校准与聚餐恢复计划。
+面向手机端优先的个人/小圈子高精度中式饮食与自适应营养记录应用。采用同域 **PWA（React 19 + Vite 6 + Tailwind v4）+ 纯 TypeScript 科学营养领域层 + Fastify 5 / PostgreSQL 17 后端**架构，支持离线缓存、高精度中式算餐、周排班与聚餐蓄水、AI 食谱与毛重采买清单、高德 `poi_id` 附近找店与常去好店沉淀、20 日 EMA 趋势体重、动态 TDEE 校准及跨周隐形漏洞复盘。
 
 ## 核心能力
 
 - **高精度中式算餐与生熟隔离**：内置 8 种食物物理状态强制隔离、Bognár/USDA 48 条生熟得率表、4 档二维吸油矩阵（含「过水去油 × 0.65」）、三道物理自检门与 GB 28050 营养标签 kJ/kcal 自动换算拦截。
-- **今日 / 助手 / 趋势三栏架构**：
-  - **今日**：热量与三大营养素进度环、力训日/休息日切换、单行情境建议、悬浮 `+` 快捷记录（语音/拍照、快记模板、食物库搜索、聚餐恢复）。
-  - **助手**：拍照/一句话算餐、四档油量与过水实时重算、折叠成分折算依据抽屉，以及「此刻吃什么」（冰箱凑一顿 / 拍菜单点菜）双流推荐；所有写库均需用户显式确认。
-  - **趋势与恢复**：20 日 EMA 平滑趋势体重、14 天动态 TDEE 熔断护栏、饮食记忆编辑，以及基于安全底线的确定性聚餐恢复方案。
-- **免登 iOS 快捷指令同步与低打扰提醒**：每账号独立 Webhook 令牌接收 Apple Health 体重（自动兼容 kg / lb）；支持 Web Push 低打扰餐次提醒。
+- **今日 / 助手 / 趋势三栏架构**（底栏严格三栏 + 独立悬浮 `+` 按钮）：
+  - **今日与周计划（`/plan`）**：热量与三大营养素进度环、力训日/休息日切换、单行情境建议、悬浮 `+` 快捷记录；顶部「周计划」入口支持 7 天排班、一句话改排班（先预览后确认写库）、符合 IOC 2023 安全底线的聚餐提前蓄水（单日上限 `≤ min(18%, 350 kcal)`，与今日预算实时联动），以及 AI 周食谱生成与按可食部 `ediblePct` 折算的毛重采买清单。
+  - **助手**：拍照 / 一句话 / 按住说话语音（`≤ 512KB / ≤ 30s`，返回可编辑听写原文，上游不支持时优雅降级为输入法听写）算餐、四档油量与过水实时重算、折叠成分折算依据抽屉；「此刻吃什么」提供冰箱凑一顿 / 拍菜单点菜 / 快捷外食 / **附近找店**四流推荐（高德 `poi_id` 周边探索 + 常去好店白名单与实测菜一键复点记账）。所有写库均需用户显式确认。
+  - **趋势、复盘与恢复**：20 日 EMA 平滑趋势体重、14 天动态 TDEE 熔断护栏、低压力「本周节奏与发现」（默认 `5/7` 天弹性达标与满 14 天解锁的 4 类确定性跨周模式发现）、好店白名单管理、饮食记忆编辑，以及确定性聚餐恢复方案。
+- **视觉模型分流与免登同步**：配置 `AI_VISION_*` 时含图请求自动分流至视觉模型；每账号独立 Webhook 令牌接收 Apple Health 体重（自动兼容 kg / lb）；支持 Web Push 低打扰餐次提醒。
 - **私有账号体系**：仅通过后端 CLI 创建账号（`node:crypto` 内置 `scrypt` 加盐哈希），不开放公开自助注册，全部业务表强制按 `user_id` 隔离。
 
 ## 技术栈
@@ -43,7 +43,11 @@ npm --prefix services/server install
 
 ### 2. 启动后端并创建账号
 
-参考 `services/server/README.md` 配置 `services/server/.env`，启动 PostgreSQL 与 API 服务，然后使用 CLI 创建个人账号：
+参考 `services/server/README.md` 与 `services/server/.env.example` 配置 `services/server/.env`，启动 PostgreSQL 与 API 服务，然后使用 CLI 创建个人账号：
+
+- **可选环境变量（Phase 2）**：
+  - `AI_VISION_BASE_URL` / `AI_VISION_API_KEY` / `AI_VISION_MODEL`：可选视觉模型分流配置，未配置时复用主 `AI_*` 模型（纯文本主模型收到图片时返回明确指引）。语音解析 `POST /api/v1/assistant/parse-audio` 复用主多模态 `AI_*` 模型，不支持 `input_audio` 时优雅返回 `422 { fallback: "dictation" }` 引导改用输入法听写。
+  - `AMAP_API_KEY`（及 `AMAP_MAX_QPS=2`、`AMAP_CACHE_TTL_HOURS=24`）：可选高德 Web 服务密钥，**仅后端持有、绝不下发前端**；未配置时「附近找店」仍可按 GPS 距离展示已存好店白名单。
 
 ```bash
 npm --prefix services/server run user:create -- --username alice --password "your-strong-password" --name "Alice"

@@ -1,6 +1,6 @@
 # 食衡 Meal Meter v2 后端服务
 
-基于 **Fastify 5 + Drizzle ORM + PostgreSQL 17** 的个人/小圈子饮食营养记录后端，采用同域 `/api/v1` REST + SSE + Webhook 架构，所有业务表强制按 `user_id` 隔离，无公开注册、无邀请码系统。
+基于 **Fastify 5 + Drizzle ORM + PostgreSQL 17** 的个人/小圈子饮食营养记录后端，采用同域 `/api/v1` REST + SSE + Webhook 架构，所有业务表强制按 `user_id` 隔离，仅通过后端 CLI 创建账号，不开放公开自助注册。
 
 ## 快速启动与账号创建
 

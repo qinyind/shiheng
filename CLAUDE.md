@@ -16,5 +16,7 @@
 
 - 仅根目录 `/data/` 与 `*.xlsx` 被 git 忽略，`packages/domain/data/` 为受跟踪的种子食物库目录。
 - 视觉规范见 `DESIGN.md`（方案 A 极净白瓷，底部三栏导航：今日 / 助手 / 趋势）。
-- 账号仅由后端 CLI 创建，全部数据按 `user_id` 严格隔离；所有 AI 助手餐食记录均须用户显式确认后写库。
+- Phase 2 场景闭环覆盖 `/plan` 周计划与 IOC 安全聚餐蓄水、AI 食谱与按可食部折算的毛重采买清单、高德 `poi_id` 附近找店与常去好店沉淀飞轮、趋势页弹性周复盘与 14 天门控跨周模式发现、按住说话语音解析（不支持时优雅降级听写）及视觉模型分流。
+- 可选服务端环境变量见 `services/server/.env.example`：`AMAP_API_KEY`（及 `AMAP_MAX_QPS`、`AMAP_CACHE_TTL_HOURS`，严格仅后端持有绝不暴露给前端）、`AI_VISION_BASE_URL` / `AI_VISION_API_KEY` / `AI_VISION_MODEL`（语音解析复用主多模态 `AI_*` 配置，不支持时返回 `422 { fallback: "dictation" }`）。
+- 账号仅由后端 CLI 创建，全部数据按 `user_id` 严格隔离；所有 AI 助手餐食记录与排班调整均须用户显式确认后写库。
 - `.claude/` 与 `.codegraph/` 均被 git 忽略，仅本机生效。

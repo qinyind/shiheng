@@ -58,4 +58,83 @@ test.describe("Meal Meter v2 Web PWA Smoke", () => {
     expect(overflow).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
   });
+
+  test("navigates Phase 2 weekly plan, nearby places, and weekly insights in demo mode cleanly", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+    });
+
+    const assertNoOverflowOrForbiddenCopy = async () => {
+      const check = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        text: document.body.textContent ?? "",
+      }));
+      expect(check.overflow).toBeLessThanOrEqual(0);
+      expect(check.text).not.toContain("副驾驶");
+      expect(check.text).not.toContain("邀请码");
+    };
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "演示数据快速预览" }).click();
+    await expect(page.getByRole("heading", { name: "今天" })).toBeVisible();
+
+    // 1. /plan weekly schedule + pre-feast IOC cap + AI recipe & grocery checklist
+    await page.getByRole("button", { name: "周计划" }).click();
+    await expect(page.getByRole("heading", { name: "周计划" })).toBeVisible();
+    const dayOptions = page.getByRole("option");
+    await expect(dayOptions).toHaveCount(7);
+    await dayOptions.nth(4).click();
+    await expect(page.getByText(/实际预留 350 kcal/)).toBeVisible();
+    await assertNoOverflowOrForbiddenCopy();
+
+    await page.getByRole("tab", { name: "食谱与采买" }).click();
+    await page.getByRole("button", { name: "生成本周食谱" }).click();
+    await expect(page.getByRole("heading", { name: "采买清单" })).toBeVisible();
+    await page.getByRole("button", { name: "保存本周食谱与清单" }).click();
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+    const firstGrocery = page.getByRole("checkbox").first();
+    await expect(firstGrocery).toHaveAttribute("aria-checked", "false");
+    await firstGrocery.click();
+    await expect(firstGrocery).toHaveAttribute("aria-checked", "true");
+    await assertNoOverflowOrForbiddenCopy();
+
+    // 2. Assistant -> 此刻吃什么 -> 附近找店 + poi_id 实测菜品抽屉
+    await page.getByRole("button", { name: "返回今日" }).click();
+    await expect(page.getByRole("heading", { name: "今天" })).toBeVisible();
+    await page.getByRole("button", { name: "助手" }).click();
+    await expect(page.getByRole("heading", { name: "助手" })).toBeVisible();
+    await page.getByRole("button", { name: "吃什么" }).click();
+    await expect(page.getByRole("tab")).toHaveCount(4);
+    await page.getByRole("tab", { name: "附近找店" }).click();
+    await expect(page.getByRole("heading", { name: "去过的好店" })).toBeVisible();
+    await expect(page.getByText(/潮味鲜牛肉火锅/).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "附近发现" })).toBeVisible();
+    await expect(page.getByText(/麦当劳/).first()).toBeVisible();
+    await assertNoOverflowOrForbiddenCopy();
+
+    await page.getByRole("button", { name: /去过了 · 记录实测菜/ }).first().click();
+    await expect(page.getByText("记录实测菜品", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "绑定至该门店白名单" }).click();
+    await expect(page.getByText("记录实测菜品", { exact: true })).toHaveCount(0);
+
+    // 3. Trend -> 本周节奏与发现 + 好店白名单抽屉
+    await page.getByRole("button", { name: "返回今日" }).click();
+    await page.getByRole("button", { name: "趋势" }).click();
+    await expect(page.getByRole("heading", { name: "趋势" })).toBeVisible();
+    await expect(page.getByTestId("weekly-insights-card")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "本周节奏与发现" })).toBeVisible();
+    await expect(page.getByText(/本周达标 5\/7 天/)).toBeVisible();
+    await assertNoOverflowOrForbiddenCopy();
+
+    await page.getByRole("button", { name: /好店白名单/ }).click();
+    await expect(page.getByRole("heading", { name: "好店白名单" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "一键记今日" }).first()).toBeVisible();
+    await assertNoOverflowOrForbiddenCopy();
+
+    expect(errors).toEqual([]);
+  });
 });
