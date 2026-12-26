@@ -5,7 +5,7 @@ import type { AuthUser, DecideMode } from "../api/types";
 import { demoStore } from "../api/mockServer";
 import { getTodayIsoDate } from "../lib/format";
 
-export type AppRoute = "today" | "assistant" | "trend" | "recovery" | "profile";
+export type AppRoute = "today" | "assistant" | "trend" | "recovery" | "profile" | "plan";
 
 export interface AssistantLaunchIntent {
   tab: "log" | "decide";
@@ -42,6 +42,8 @@ interface AppContextValue {
   setTemplatesOpen: (open: boolean) => void;
   scannedFoodsOpen: boolean;
   setScannedFoodsOpen: (open: boolean) => void;
+  savedPlacesOpen: boolean;
+  setSavedPlacesOpen: (open: boolean) => void;
   weightSheetOpen: boolean;
   setWeightSheetOpen: (open: boolean) => void;
   assistantIntent: AssistantLaunchIntent;
@@ -55,7 +57,13 @@ const AppContext = createContext<AppContextValue | null>(null);
 function resolveInitialRoute(): AppRoute {
   if (typeof window === "undefined") return "today";
   const hash = window.location.hash.replace(/^#\/?/, "");
-  if (hash === "assistant" || hash === "trend" || hash === "recovery" || hash === "profile") {
+  if (
+    hash === "assistant" ||
+    hash === "trend" ||
+    hash === "recovery" ||
+    hash === "profile" ||
+    hash === "plan"
+  ) {
     return hash;
   }
   return "today";
@@ -76,6 +84,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [foodSearchOpen, setFoodSearchOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [scannedFoodsOpen, setScannedFoodsOpen] = useState(false);
+  const [savedPlacesOpen, setSavedPlacesOpen] = useState(false);
   const [weightSheetOpen, setWeightSheetOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [assistantIntent, setAssistantIntent] = useState<AssistantLaunchIntent>({
@@ -179,6 +188,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setTemplatesOpen,
       scannedFoodsOpen,
       setScannedFoodsOpen,
+      savedPlacesOpen,
+      setSavedPlacesOpen,
       weightSheetOpen,
       setWeightSheetOpen,
       assistantIntent,
@@ -201,6 +212,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       foodSearchOpen,
       templatesOpen,
       scannedFoodsOpen,
+      savedPlacesOpen,
       weightSheetOpen,
       assistantIntent,
       openAssistant,

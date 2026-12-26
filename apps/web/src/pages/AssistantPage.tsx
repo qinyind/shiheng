@@ -7,13 +7,25 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronUp,
+  Mic,
   Minus,
   Plus,
+  RotateCcw,
   ScanBarcode,
   Sparkles,
+  Square,
   Utensils,
+  X,
 } from "lucide-react";
 import { useApp } from "../state/AppContext";
+import { ApiError } from "../api/client";
+import { NearbyPlacesPanel } from "../components/NearbyPlacesPanel";
+import {
+  detectSupportedAudioMimeType,
+  formatRecordingClock,
+  isAudioRecordingSupported,
+  MAX_AUDIO_DURATION_SEC,
+} from "../lib/audioRecorder";
 import {
   calculateDraftNutrition,
   formatFoodStateLabel,
@@ -36,6 +48,7 @@ const OIL_SEGMENTS: Array<{ id: OilUiChoice; label: string }> = [
 
 const DECIDE_MODES: Array<{ id: DecideMode; label: string }> = [
   { id: "fridge", label: "冰箱凑一顿" },
+  { id: "nearby", label: "附近找店" },
   { id: "menu", label: "拍菜单" },
   { id: "compare", label: "货架对比" },
 ];
@@ -119,6 +132,23 @@ export function AssistantPage() {
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
   const [streamingChat, setStreamingChat] = useState(false);
 
+  // Hold-to-talk audio recording state
+  const [recording, setRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [audioTranscript, setAudioTranscript] = useState<string | null>(null);
+  const [dictationNoticeText, setDictationNoticeText] = useState(
+    "轻点下方输入框，直接用手机输入法语音听写即可拆解"
+  );
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingStartMsRef = useRef<number>(0);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingCancelledRef = useRef<boolean>(false);
+  const recordingDurationRef = useRef<number>(1);
+  const pointerDownAtRef = useRef<number>(0);
+  const pointerStartedRecordingRef = useRef<boolean>(false);
+
   // Decide flow state
   const [decidePromptBubble, setDecidePromptBubble] = useState(
     isDemo ? "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶" : ""
@@ -168,6 +198,9 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (flow === "decide") {
+      if (decideMode === "nearby") {
+        return;
+      }
       if (isDemo) {
         if (decideMode === "fridge") {
           setDecidePromptBubble("家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶");
@@ -193,6 +226,81 @@ export function AssistantPage() {
     [draftItems, oilChoice]
   );
 
+  const applyParsedPreview = (preview: {
+    title: string;
+    mealSlot: MealSlot;
+    oilTier: "light" | "normal" | "heavy";
+    rinsed: boolean;
+    summary: string;
+    provenanceNote?: string;
+    items: Array<{
+      id: string;
+      name: string;
+      grams: number;
+      state: EditableDraftItem["state"];
+      weightBasis: EditableDraftItem["weightBasis"];
+      ediblePct: number;
+      yieldFactor?: number;
+      porosityClass?: EditableDraftItem["porosityClass"];
+      rawEquivGrams?: number;
+      kcal: number;
+      proteinG: number;
+      carbsG: number;
+      fatG: number;
+      basePer100g?: EditableDraftItem["basePer100g"];
+      source?: string;
+      verificationNotes?: string[];
+    }>;
+  }) => {
+    setOcrResult(null);
+    setDraftTitle(preview.title);
+    setMealSlot(preview.mealSlot);
+    setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
+    setAiReply(preview.summary);
+    if (preview.provenanceNote) {
+      setProvenanceNote(preview.provenanceNote);
+    } else {
+      const notes = preview.items.flatMap((it) => it.verificationNotes ?? []).filter(Boolean);
+      setProvenanceNote(
+        notes.length > 0
+          ? notes.join("；")
+          : preview.items
+              .map(
+                (it) =>
+                  `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
+                    it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
+                  }）`
+              )
+              .join("；")
+      );
+    }
+    setDraftItems(
+      preview.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        grams: item.grams,
+        state: item.state,
+        weightBasis: item.weightBasis,
+        ediblePct: item.ediblePct,
+        yieldFactor: item.yieldFactor ?? 1,
+        porosityClass: item.porosityClass ?? "none",
+        basePer100g: item.basePer100g ?? {
+          kcal: item.grams > 0 ? Math.round((item.kcal / item.grams) * 100) : 0,
+          proteinG: item.grams > 0 ? Number(((item.proteinG / item.grams) * 100).toFixed(1)) : 0,
+          carbsG: item.grams > 0 ? Number(((item.carbsG / item.grams) * 100).toFixed(1)) : 0,
+          fatG: item.grams > 0 ? Number(((item.fatG / item.grams) * 100).toFixed(1)) : 0,
+        },
+        sourceLabel: item.source,
+      }))
+    );
+  };
+
+  const triggerDictationFallback = (msg = "已切换文字输入，可直接用键盘语音听写") => {
+    setDictationNoticeText(msg);
+    setDictationBanner(true);
+    setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
   const parseMealMutation = useMutation({
     mutationFn: (payload: { image?: File | null; description?: string }) => {
       const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
@@ -205,54 +313,145 @@ export function AssistantPage() {
       });
     },
     onSuccess: (res) => {
-      setOcrResult(null);
-      setDraftTitle(res.preview.title);
-      setMealSlot(res.preview.mealSlot);
-      setOilChoice(mapDomainOilToChoice(res.preview.oilTier, res.preview.rinsed));
-      setAiReply(res.preview.summary);
-      if (res.preview.provenanceNote) {
-        setProvenanceNote(res.preview.provenanceNote);
-      } else {
-        const notes = res.preview.items
-          .flatMap((it) => it.verificationNotes ?? [])
-          .filter(Boolean);
-        setProvenanceNote(
-          notes.length > 0
-            ? notes.join("；")
-            : res.preview.items
-                .map(
-                  (it) =>
-                    `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
-                      it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
-                    }）`
-                )
-                .join("；")
-        );
-      }
-      setDraftItems(
-        res.preview.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          grams: item.grams,
-          state: item.state,
-          weightBasis: item.weightBasis,
-          ediblePct: item.ediblePct,
-          yieldFactor: item.yieldFactor ?? 1,
-          porosityClass: item.porosityClass ?? "none",
-          basePer100g: item.basePer100g ?? {
-            kcal: item.grams > 0 ? Math.round((item.kcal / item.grams) * 100) : 0,
-            proteinG: item.grams > 0 ? Number(((item.proteinG / item.grams) * 100).toFixed(1)) : 0,
-            carbsG: item.grams > 0 ? Number(((item.carbsG / item.grams) * 100).toFixed(1)) : 0,
-            fatG: item.grams > 0 ? Number(((item.fatG / item.grams) * 100).toFixed(1)) : 0,
-          },
-          sourceLabel: item.source,
-        }))
-      );
+      applyParsedPreview(res.preview);
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "识餐失败，请重试", "amber");
     },
   });
+
+  const parseAudioMutation = useMutation({
+    mutationFn: (payload: { blob: Blob; mimeType?: string; durationSec: number }) => {
+      const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+      return api.parseAudio({
+        blob: payload.blob,
+        mimeType: payload.mimeType,
+        durationSec: payload.durationSec,
+        mealSlot,
+        oilTier,
+        rinsed,
+      });
+    },
+    onSuccess: (res) => {
+      setUserPhoto(null);
+      setUserPrompt(res.transcript);
+      setAudioTranscript(res.transcript);
+      applyParsedPreview(res.preview);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && (err.fallback === "dictation" || err.status === 422)) {
+        triggerDictationFallback("已切换文字输入，可直接用键盘语音听写");
+        return;
+      }
+      showToast(err instanceof Error ? err.message : "语音识别失败，请重试", "amber");
+    },
+  });
+
+  const cleanupRecordingHandles = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const handleWindowPointerUp = () => {
+      if (!pointerStartedRecordingRef.current) return;
+      pointerStartedRecordingRef.current = false;
+      const heldMs = Date.now() - pointerDownAtRef.current;
+      if (heldMs >= 450) {
+        stopRecording(false);
+      }
+    };
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    return () => window.removeEventListener("pointerup", handleWindowPointerUp);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => cleanupRecordingHandles();
+  }, []);
+
+  const stopRecording = (cancel = false) => {
+    recordingCancelledRef.current = cancel;
+    const elapsed = Math.max(
+      1,
+      Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+    );
+    recordingDurationRef.current = elapsed;
+    setRecording(false);
+    setRecordingSec(0);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      cleanupRecordingHandles();
+    }
+  };
+
+  const startRecording = async () => {
+    if (recording || parseAudioMutation.isPending) return;
+    if (!isAudioRecordingSupported()) {
+      triggerDictationFallback("已切换文字输入，可直接用键盘语音听写");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = detectSupportedAudioMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recordingCancelledRef.current = false;
+      recordingStartMsRef.current = Date.now();
+      setRecordingSec(0);
+      setRecording(true);
+      setDictationBanner(false);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const cancelled = recordingCancelledRef.current;
+        const mime = recorder.mimeType || preferredMime || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        const durationSec = recordingDurationRef.current;
+        cleanupRecordingHandles();
+        if (!cancelled && blob.size > 0) {
+          parseAudioMutation.mutate({ blob, mimeType: mime, durationSec });
+        }
+      };
+
+      recorder.start();
+      recordingTimerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - recordingStartMsRef.current) / 1000);
+        if (secs >= MAX_AUDIO_DURATION_SEC) {
+          stopRecording(false);
+        } else {
+          setRecordingSec(secs);
+        }
+      }, 250);
+    } catch {
+      cleanupRecordingHandles();
+      setRecording(false);
+      triggerDictationFallback("已切换文字输入，可直接用键盘语音听写");
+    }
+  };
 
   const ocrMutation = useMutation({
     mutationFn: (payload: { image?: File | null; productName?: string }) => api.ocrLabel(payload),
@@ -584,10 +783,10 @@ export function AssistantPage() {
           </div>
         </div>
 
-        {/* 3-Mode Soft Pill Tabs in Decide Flow */}
+        {/* 4-Mode Soft Pill Tabs in Decide Flow (compact non-wrapping at 390px) */}
         {flow === "decide" && (
           <div
-            className="grid grid-cols-3 gap-1.5 rounded-full bg-[#E8EAEE] p-1"
+            className="grid grid-cols-4 gap-1 rounded-full bg-[#E8EAEE] p-1"
             role="tablist"
             aria-label="决策模式"
           >
@@ -600,7 +799,7 @@ export function AssistantPage() {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setDecideMode(m.id)}
-                  className={`rounded-full py-2 text-[12px] transition-colors ${
+                  className={`rounded-full py-2 px-1 text-[11px] whitespace-nowrap transition-colors ${
                     selected
                       ? "bg-[#111214] font-semibold text-white"
                       : "font-medium text-[#525B69]"
@@ -649,8 +848,11 @@ export function AssistantPage() {
       )}
 
       {dictationBanner && (
-        <div className="rounded-2xl bg-white px-4 py-2.5 diffuse-shadow text-[12px] font-medium text-[#525B69] flex items-center justify-between">
-          <span>轻点下方输入框，直接用手机输入法语音听写即可拆解</span>
+        <div
+          data-testid="dictation-fallback-banner"
+          className="rounded-2xl bg-white px-4 py-2.5 diffuse-shadow text-[12px] font-medium text-[#525B69] flex items-center justify-between"
+        >
+          <span>{dictationNoticeText}</span>
           <button
             type="button"
             onClick={() => setDictationBanner(false)}
@@ -682,14 +884,20 @@ export function AssistantPage() {
           )}
 
           {/* Left-aligned Concise 2-Line AI Reply */}
-          {(compressing || parseMealMutation.isPending || ocrMutation.isPending || aiReply) && (
+          {(compressing ||
+            parseMealMutation.isPending ||
+            parseAudioMutation.isPending ||
+            ocrMutation.isPending ||
+            aiReply) && (
             <div className="px-1">
               <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
                 {compressing
                   ? "正在压缩图片并上传识别…"
-                  : parseMealMutation.isPending || ocrMutation.isPending
-                    ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                    : aiReply}
+                  : parseAudioMutation.isPending
+                    ? "正在听写语音并拆解食材与油量…"
+                    : parseMealMutation.isPending || ocrMutation.isPending
+                      ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                      : aiReply}
                 {streamingChat && (
                   <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
                 )}
@@ -820,6 +1028,40 @@ export function AssistantPage() {
             </section>
           ) : (
             <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
+              {/* Editable Voice Transcript Strip (when meal came from voice parse-audio) */}
+              {audioTranscript !== null && (
+                <div
+                  data-testid="audio-transcript-box"
+                  className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#525B69] flex items-center gap-1">
+                      <Mic className="w-3 h-3 text-[#10B981]" />
+                      语音听写原文（可改字重算）
+                    </span>
+                    <button
+                      type="button"
+                      disabled={parseMealMutation.isPending || !audioTranscript.trim()}
+                      onClick={() => {
+                        setUserPrompt(audioTranscript.trim());
+                        parseMealMutation.mutate({ description: audioTranscript.trim() });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>改字重算</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    aria-label="语音听写原文"
+                    value={audioTranscript}
+                    onChange={(e) => setAudioTranscript(e.target.value)}
+                    className="w-full bg-transparent text-[13px] leading-[1.45] font-semibold text-[#111214] outline-none resize-none"
+                  />
+                </div>
+              )}
+
               {/* Top Summary */}
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex items-baseline gap-1.5">
@@ -1020,161 +1262,235 @@ export function AssistantPage() {
             </span>
           </div>
 
-          {/* User Bubble with Rounded Fridge Photo */}
-          {(decidePromptBubble || decidePhoto) && (
-            <div className="flex justify-end">
-              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
-                {decidePhoto && (
-                  <img
-                    src={decidePhoto}
-                    alt="冰箱食材照片"
-                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
-                  />
-                )}
-                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
-                  {decidePromptBubble}
-                </p>
-              </div>
-            </div>
-          )}
+          {/* Nearby Places Mode OR Standard Decide Modes */}
+          {decideMode === "nearby" ? (
+            <NearbyPlacesPanel />
+          ) : (
+            <>
+              {/* User Bubble with Rounded Fridge Photo */}
+              {(decidePromptBubble || decidePhoto) && (
+                <div className="flex justify-end">
+                  <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                    {decidePhoto && (
+                      <img
+                        src={decidePhoto}
+                        alt="冰箱食材照片"
+                        className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                      />
+                    )}
+                    <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                      {decidePromptBubble}
+                    </p>
+                  </div>
+                </div>
+              )}
 
-          {/* Concise 2-Line AI Reply */}
-          {(decideMutation.isPending || decideResult?.reply) && (
-            <div className="px-1">
-              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
-                {decideMutation.isPending
-                  ? "正在按今晚剩余热量与蛋白缺口组合最优方案…"
-                  : decideResult?.reply}
-              </p>
-            </div>
-          )}
+              {/* Concise 2-Line AI Reply */}
+              {(decideMutation.isPending || decideResult?.reply) && (
+                <div className="px-1">
+                  <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+                    {decideMutation.isPending
+                      ? "正在按今晚剩余热量与蛋白缺口组合最优方案…"
+                      : decideResult?.reply}
+                  </p>
+                </div>
+              )}
 
-          {/* Borderless Pure-White 26px Squircle Recipe Decision Card or Live Empty Guide */}
-          {!currentRec && !decideMutation.isPending && (
-            <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <h2 className="text-[18px] font-bold text-[#111214]">
-                  {decideMode === "fridge"
-                    ? "按冰箱现有食材凑一顿"
-                    : decideMode === "menu"
-                      ? "拍外卖或堂食菜单帮你挑"
-                      : "拍两款商品标签对比"}
-                </h2>
-                <p className="text-[13px] leading-relaxed text-[#525B69]">
-                  结合今日剩余热量与蛋白缺口，给出不超预算的高蛋白搭配建议。
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => decideMutation.mutate({ mode: decideMode })}
-                className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
-              >
-                按当前剩额直接推荐
-              </button>
-            </section>
-          )}
+              {/* Borderless Pure-White 26px Squircle Recipe Decision Card or Live Empty Guide */}
+              {!currentRec && !decideMutation.isPending && (
+                <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <h2 className="text-[18px] font-bold text-[#111214]">
+                      {decideMode === "fridge"
+                        ? "按冰箱现有食材凑一顿"
+                        : decideMode === "menu"
+                          ? "拍外卖或堂食菜单帮你挑"
+                          : "拍两款商品标签对比"}
+                    </h2>
+                    <p className="text-[13px] leading-relaxed text-[#525B69]">
+                      结合今日剩余热量与蛋白缺口，给出不超预算的高蛋白搭配建议。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => decideMutation.mutate({ mode: decideMode })}
+                    className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                  >
+                    按当前剩额直接推荐
+                  </button>
+                </section>
+              )}
 
-          {currentRec && (
-            <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[18px] font-bold text-[#111214] tracking-tight">
-                  {currentRec.title}
-                </h2>
-                <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[12px] font-semibold text-[#047857] tabular-nums shrink-0">
-                  {formatNumber(currentRec.kcal)} kcal · 蛋白 {Math.round(currentRec.proteinG)}g
-                </span>
-              </div>
-
-              <ul className="flex flex-col gap-2 text-[14px] text-[#111214] tabular-nums">
-                {currentRec.items.map((item, idx) => (
-                  <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-3">
-                    <span className="font-medium">{item.name}</span>
-                    <span
-                      className={`font-semibold ${
-                        item.highlight ? "text-[#047857]" : "text-[#525B69]"
-                      }`}
-                    >
-                      {item.amountLabel}
+              {currentRec && (
+                <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-[18px] font-bold text-[#111214] tracking-tight">
+                      {currentRec.title}
+                    </h2>
+                    <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[12px] font-semibold text-[#047857] tabular-nums shrink-0">
+                      {formatNumber(currentRec.kcal)} kcal · 蛋白 {Math.round(currentRec.proteinG)}g
                     </span>
-                  </li>
-                ))}
-              </ul>
+                  </div>
 
-              {/* Soft Subtle Tip Row */}
-              <div className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-start gap-2">
-                <Sparkles className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" strokeWidth={2.1} />
-                <p className="text-[12px] leading-relaxed font-medium text-[#525B69] text-pretty">
-                  {currentRec.reason}
-                </p>
-              </div>
+                  <ul className="flex flex-col gap-2 text-[14px] text-[#111214] tabular-nums">
+                    {currentRec.items.map((item, idx) => (
+                      <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-3">
+                        <span className="font-medium">{item.name}</span>
+                        <span
+                          className={`font-semibold ${
+                            item.highlight ? "text-[#047857]" : "text-[#525B69]"
+                          }`}
+                        >
+                          {item.amountLabel}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
 
-              {/* Card Footer Buttons */}
-              <div className="grid grid-cols-5 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={scheduleDecisionMutation.isPending}
-                  onClick={() => scheduleDecisionMutation.mutate()}
-                  className="col-span-3 h-[48px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
-                >
-                  {scheduleDecisionMutation.isPending ? "排入中…" : "排入今晚"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const list = decideResult?.recommendations ?? [];
-                    if (list.length > 1) {
-                      setActiveRecIndex((i) => (i + 1) % list.length);
-                    } else {
-                      decideMutation.mutate({ mode: decideMode, prompt: "换一个方案" });
-                    }
-                  }}
-                  className="col-span-2 h-[48px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
-                >
-                  换一个
-                </button>
-              </div>
-            </section>
+                  {/* Soft Subtle Tip Row */}
+                  <div className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-start gap-2">
+                    <Sparkles className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" strokeWidth={2.1} />
+                    <p className="text-[12px] leading-relaxed font-medium text-[#525B69] text-pretty">
+                      {currentRec.reason}
+                    </p>
+                  </div>
+
+                  {/* Card Footer Buttons */}
+                  <div className="grid grid-cols-5 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={scheduleDecisionMutation.isPending}
+                      onClick={() => scheduleDecisionMutation.mutate()}
+                      className="col-span-3 h-[48px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                    >
+                      {scheduleDecisionMutation.isPending ? "排入中…" : "排入今晚"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const list = decideResult?.recommendations ?? [];
+                        if (list.length > 1) {
+                          setActiveRecIndex((i) => (i + 1) % list.length);
+                        } else {
+                          decideMutation.mutate({ mode: decideMode, prompt: "换一个方案" });
+                        }
+                      }}
+                      className="col-span-2 h-[48px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
+                    >
+                      换一个
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </>
       )}
 
       {/* Single Floating Frosted-White Chat Composer Capsule (ZERO double bottom bar!) */}
-      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 z-40">
-        <form
-          onSubmit={(e) => void handleComposerSend(e)}
-          className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center gap-2.5"
-        >
-          <button
-            type="button"
-            onClick={() => setPhotoMenuOpen((v) => !v)}
-            aria-label="拍照或识图"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
-          >
-            <Camera className="w-5 h-5" strokeWidth={1.9} />
-          </button>
+      {!(flow === "decide" && decideMode === "nearby") && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 z-40">
+          {recording ? (
+            <div
+              data-testid="audio-recording-bar"
+              className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center justify-between gap-2.5"
+            >
+              <button
+                type="button"
+                onClick={() => stopRecording(true)}
+                aria-label="取消录音"
+                className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+              >
+                <X className="w-4 h-4" />
+              </button>
 
-          <input
-            ref={inputRef}
-            type="text"
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            placeholder={
-              flow === "decide"
-                ? "换食材或口味要求，例如不想吃面…"
-                : "说说吃了什么，或直接改克重…"
-            }
-            className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
-          />
+              <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
+                <span className="flex items-center gap-1" aria-hidden="true">
+                  <span className="w-1 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
+                  <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                  <span className="w-1 h-3 rounded-full bg-[#10B981] animate-pulse" />
+                  <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                  <span className="w-1 h-2 rounded-full bg-[#10B981] animate-pulse" />
+                </span>
+                <span className="text-[13px] font-semibold text-[#111214] tabular-nums">
+                  {formatRecordingClock(recordingSec)} / 00:30
+                </span>
+              </div>
 
-          <button
-            type="submit"
-            aria-label="发送"
-            className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-          >
-            <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
-          </button>
-        </form>
-      </div>
+              <button
+                type="button"
+                onClick={() => stopRecording(false)}
+                aria-label="完成录音并识别"
+                className="h-10 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+              >
+                <Square className="w-3 h-3 fill-white" />
+                <span>识别</span>
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => void handleComposerSend(e)}
+              className="glass-composer h-[56px] rounded-full pl-3 pr-2 flex items-center gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => setPhotoMenuOpen((v) => !v)}
+                aria-label="拍照或识图"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
+              >
+                <Camera className="w-5 h-5" strokeWidth={1.9} />
+              </button>
+
+              {flow === "log" && (
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    pointerDownAtRef.current = Date.now();
+                    pointerStartedRecordingRef.current = true;
+                    if (!recording) void startRecording();
+                  }}
+                  onClick={() => {
+                    // Keyboard accessibility fallback (pointerDown won't fire on keyboard Enter/Space)
+                    if (Date.now() - pointerDownAtRef.current > 600) {
+                      pointerStartedRecordingRef.current = false;
+                      if (recording) {
+                        stopRecording(false);
+                      } else {
+                        void startRecording();
+                      }
+                    }
+                  }}
+                  aria-label="按住或点击说话记餐"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform"
+                >
+                  <Mic className="w-[19px] h-[19px]" strokeWidth={1.9} />
+                </button>
+              )}
+
+              <input
+                ref={inputRef}
+                type="text"
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder={
+                  flow === "decide"
+                    ? "换食材或口味要求，例如不想吃面…"
+                    : "说说吃了什么，或直接改克重…"
+                }
+                className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
+              />
+
+              <button
+                type="submit"
+                aria-label="发送"
+                className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+              >
+                <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
+              </button>
+            </form>
+          )}
+        </div>
+      )}
     </div>
   );
 }
