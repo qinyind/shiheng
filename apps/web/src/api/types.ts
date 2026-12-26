@@ -4,7 +4,15 @@ export type DayType = "training" | "rest";
 export type DayStatus = "complete" | "rough" | "skipped" | "feast";
 export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
 export type WeightBasis = "edible" | "as_purchased";
-export type DecideMode = "fridge" | "menu" | "compare";
+export type DecideMode = "fridge" | "nearby" | "menu" | "compare";
+export type ScheduleEventType = "normal" | "feast" | "travel";
+export type CookingMode = "self_cook" | "mixed" | "takeout_friendly";
+export type GroceryCategory =
+  | "protein"
+  | "vegetable"
+  | "staple"
+  | "dairy_soy"
+  | "seasoning_nut";
 export type RemediationOptionCode = "A" | "B" | "C";
 export type RemediationOptionKey = "flip_page" | "gentle_spread" | "eat_move_combo";
 export type GoalType = "cut" | "maintain" | "gain";
@@ -115,8 +123,16 @@ export interface TodayResponse {
   targets: MacroTotals & {
     baseKcal?: number;
     remediationDeltaKcal?: number;
+    preFeastBufferKcal?: number;
+    daytimeTargetKcal?: number;
     source?: string;
   };
+  schedule?: {
+    eventType: ScheduleEventType;
+    bufferKcal: number;
+    note?: string | null;
+    preFeastBuffer?: PreFeastBufferPlan | null;
+  } | null;
   consumed: MacroTotals;
   remaining: MacroTotals;
   progress: {
@@ -295,6 +311,8 @@ export interface AiQuota {
 
 export interface AiStatusResponse {
   configured: boolean;
+  visionConfigured?: boolean;
+  amapConfigured?: boolean;
   dailyLimit: number;
   usedToday?: number;
   remaining: number;
@@ -404,4 +422,292 @@ export interface DecideResponse {
 export interface AssistantChatCardEvent {
   type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";
   payload: Record<string, unknown>;
+}
+
+// ============================================================
+// Phase 2 Types: Aligned 1:1 with #45 /api/v1 Contract
+// ============================================================
+
+export interface PreFeastBufferPlan {
+  requestedBufferKcal: number;
+  cappedBufferKcal: number;
+  maxSafeBufferKcal: number;
+  wasCapped: boolean;
+  adjustedDaytimeKcal: number;
+  breakfastTargetKcal: number;
+  lunchTargetKcal: number;
+  dinnerBudgetKcal: number;
+  proteinFloorG: number;
+  fatFloorG: number;
+  notice?: string | null;
+}
+
+export interface WeeklyScheduleDay {
+  planDate: string;
+  weekday: number; // 1..7 (Mon..Sun)
+  dayType: DayType;
+  eventType: ScheduleEventType;
+  bufferKcal: number;
+  requestedBufferKcal?: number;
+  cappedBufferKcal?: number;
+  note?: string | null;
+  baseTargetKcal: number;
+  effectiveTargetKcal: number;
+  targetProteinG: number;
+  targetCarbsG: number;
+  targetFatG: number;
+  preFeastBuffer: PreFeastBufferPlan | null;
+  updatedAt?: string | null;
+}
+
+export interface RecipeMealIngredient {
+  name: string;
+  edibleGrams: number;
+  rawGrams?: number;
+  ediblePct?: number;
+  category?: GroceryCategory | string;
+}
+
+export interface RecipeDayMeal {
+  mealSlot: MealSlot;
+  title: string;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  prepMinutes?: number | null;
+  cookingNote?: string | null;
+  tip?: string | null;
+  ingredients: RecipeMealIngredient[];
+}
+
+export interface RecipeDayPlan {
+  planDate: string;
+  weekday: number;
+  dayType: DayType;
+  eventType: ScheduleEventType;
+  targetKcal: number;
+  totalKcal?: number;
+  totalProteinG?: number;
+  totalCarbsG?: number;
+  totalFatG?: number;
+  meals: RecipeDayMeal[];
+}
+
+export interface GroceryItem {
+  id: string;
+  name: string;
+  category: GroceryCategory;
+  categoryLabel: string;
+  edibleGrams: number;
+  ediblePct: number;
+  purchaseGrams: number;
+  checked: boolean;
+  usedInDays: string[];
+}
+
+export interface MealPlanPreferences {
+  daysCount: number;
+  budgetCny?: number | null;
+  cookingMode: CookingMode;
+  dislikes?: string[];
+  includeStaples?: boolean;
+}
+
+export interface MealPlanRecord {
+  id?: string;
+  weekStartDate: string;
+  title: string;
+  summary?: string | null;
+  preferences: MealPlanPreferences;
+  days: RecipeDayPlan[];
+  groceryList: GroceryItem[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WeeklyPlanResponse {
+  weekStartDate: string;
+  weekEndDate: string;
+  days: WeeklyScheduleDay[];
+  safetyFloors: SafetyFloors;
+  mealPlan: MealPlanRecord | null;
+}
+
+export interface PlanCommandDaySnapshot {
+  dayType: DayType;
+  eventType: ScheduleEventType;
+  bufferKcal: number;
+  note?: string | null;
+}
+
+export interface PlanCommandDayChange {
+  planDate: string;
+  weekday: number;
+  before: PlanCommandDaySnapshot;
+  after: PlanCommandDaySnapshot;
+  preFeastBuffer: PreFeastBufferPlan | null;
+  safetyNotice?: string | null;
+}
+
+export interface PlanCommandPreviewResponse {
+  preview: {
+    weekStartDate: string;
+    summary: string;
+    changes: PlanCommandDayChange[];
+    warnings: string[];
+  };
+  quota?: AiQuota;
+}
+
+export interface GenerateRecipesResponse {
+  preview: MealPlanRecord;
+  quota?: AiQuota;
+}
+
+// ============================================================
+// Phase 2 Types: Nearby Places (Amap poi_id) & Saved Flywheel
+// ============================================================
+
+export interface PlaceDishRecord {
+  id: string;
+  placeId?: string;
+  poiId: string;
+  name: string;
+  grams?: number | null;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  oilNote?: string | null;
+  source?: string;
+  createdAt?: string;
+}
+
+export interface ChainMatchedItem {
+  id?: string;
+  brand?: string;
+  name: string;
+  category?: string;
+  grams?: number;
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  tip?: string;
+}
+
+export interface NearbyPlaceAiSuggestion {
+  summary: string;
+  recommendedDishes: string[];
+  avoidTips: string[];
+  source: "ai" | "rule_fallback" | "chain_db";
+}
+
+export interface NearbyPlaceRecord {
+  poiId: string;
+  placeId?: string | null;
+  name: string;
+  category?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  distanceM?: number | null;
+  avgCostCny?: number | null;
+  businessHours?: string | null;
+  visited: boolean;
+  visitCount: number;
+  lastVisitedAt?: string | null;
+  fitnessScore?: number | null;
+  fitScore?: number | null;
+  oilRating?: OilTier | null;
+  note?: string | null;
+  dishes: PlaceDishRecord[];
+  chainMatches?: ChainMatchedItem[];
+  aiSuggestion?: NearbyPlaceAiSuggestion | null;
+}
+
+export interface NearbyPlacesResponse {
+  amapConfigured: boolean;
+  cacheHit: boolean;
+  coordSystem: "gcj02" | "wgs84";
+  remainingBudget: MacroTotals;
+  savedPlaces: NearbyPlaceRecord[];
+  discoveredPlaces: NearbyPlaceRecord[];
+  places: NearbyPlaceRecord[];
+  notice: string | null;
+}
+
+// ============================================================
+// Phase 2 Types: Weekly Flexible Adherence & Hidden Insights
+// ============================================================
+
+export type AdherenceDayStatus = "green" | "feast" | "missed" | "unlogged" | "upcoming";
+
+export interface WeeklyAdherenceDay {
+  date: string;
+  weekday: number;
+  status: AdherenceDayStatus;
+  consumedKcal?: number | null;
+  targetKcal?: number | null;
+  proteinG?: number | null;
+  targetProteinG?: number | null;
+}
+
+export type HiddenPatternCode =
+  | "weekend_spillover"
+  | "low_protein_lunch_evening_overage"
+  | "high_low_confidence_share"
+  | "fast_loss_rate"
+  | "weight_plateau";
+
+export interface HiddenPatternInsight {
+  code: HiddenPatternCode | string;
+  severity: "info" | "warning";
+  title: string;
+  detail: string;
+  suggestion: string;
+  metrics?: Record<string, unknown>;
+}
+
+export interface WeeklyInsightsResponse {
+  weekKey: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  dismissed: boolean;
+  adherence: {
+    targetDays: number;
+    totalDays: number;
+    greenDays: number;
+    feastDays: number;
+    loggedDays: number;
+    achieved: boolean;
+    headline: string;
+    days: WeeklyAdherenceDay[];
+  };
+  patternAnalysis: {
+    status: "ready" | "insufficient_data";
+    daysTracked: number;
+    minRequiredDays: number;
+    daysRemaining: number;
+    patterns: HiddenPatternInsight[];
+  };
+  summaryLines: string[];
+}
+
+// ============================================================
+// Phase 2 Types: Hold-to-Talk Audio Parse
+// ============================================================
+
+export interface ParseAudioResponse {
+  transcript: string;
+  durationSec?: number | null;
+  preview: ParseMealResponse["preview"];
+  cached?: boolean;
+  quota?: AiQuota;
+}
+
+export interface ParseAudioFallbackError {
+  error: string;
+  fallback: "dictation";
 }

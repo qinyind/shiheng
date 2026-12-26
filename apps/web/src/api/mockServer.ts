@@ -1,31 +1,48 @@
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
 import { getTodayIsoDate } from "../lib/format";
+import { getWeekDates, getWeekStartIsoDate, previewSafePreFeastBuffer } from "../lib/weekUtils";
 import type {
   ActiveRemediation,
   AiStatusResponse,
   AssistantChatCardEvent,
   AuthUser,
+  CookingMode,
   DayStatus,
   DayType,
   DecideMode,
   DecideResponse,
   FoodSearchItem,
+  GenerateRecipesResponse,
+  GroceryItem,
   LoginResponse,
   MealItemRecord,
+  MealPlanPreferences,
+  MealPlanRecord,
   MealRecord,
   MealSlot,
   MealTemplate,
+  NearbyPlaceRecord,
+  NearbyPlacesResponse,
   OcrLabelResponse,
+  ParseAudioResponse,
   ParseMealResponse,
+  PlaceDishRecord,
+  PlanCommandPreviewResponse,
+  PreFeastBufferPlan,
   ProfileResponse,
+  RecipeDayPlan,
   RemediationOptionCode,
   RemediationPreviewResponse,
   RemindersResponse,
+  ScheduleEventType,
   TodayResponse,
   TrendPoint,
   TrendResponse,
   UserMemory,
   UserProfileFields,
+  WeeklyInsightsResponse,
+  WeeklyPlanResponse,
+  WeeklyScheduleDay,
 } from "./types";
 
 const DEMO_USER: AuthUser = {
@@ -601,6 +618,243 @@ class DemoBackendStore {
 
   private trendSeries: TrendPoint[] = buildInitialTrendSeries(this.date);
 
+  // ============================================================
+  // Phase 2 Demo State (Weekly Plan, Places Flywheel, Weekly Insights)
+  // ============================================================
+  private weeklyScheduleMap: Map<
+    string,
+    { dayType: DayType; eventType: ScheduleEventType; bufferKcal: number; note: string | null }
+  > = (() => {
+    const start = getWeekStartIsoDate(this.date);
+    const dates = getWeekDates(start);
+    const defaults: Array<{
+      dayType: DayType;
+      eventType: ScheduleEventType;
+      bufferKcal: number;
+      note: string | null;
+    }> = [
+      { dayType: "training", eventType: "normal", bufferKcal: 0, note: "上肢推拉训练" },
+      { dayType: "training", eventType: "normal", bufferKcal: 0, note: "下肢深蹲日" },
+      { dayType: "rest", eventType: "travel", bufferKcal: 0, note: "外勤客户拜访" },
+      { dayType: "training", eventType: "normal", bufferKcal: 0, note: "背部与核心" },
+      { dayType: "training", eventType: "feast", bufferKcal: 600, note: "周五晚团队聚餐" },
+      { dayType: "training", eventType: "normal", bufferKcal: 0, note: "周末全身循环" },
+      { dayType: "rest", eventType: "normal", bufferKcal: 0, note: "主动恢复散步" },
+    ];
+    const map = new Map<
+      string,
+      { dayType: DayType; eventType: ScheduleEventType; bufferKcal: number; note: string | null }
+    >();
+    dates.forEach((d, idx) => {
+      map.set(d, defaults[idx] ?? { dayType: "rest", eventType: "normal", bufferKcal: 0, note: null });
+    });
+    return map;
+  })();
+
+  private savedMealPlans: MealPlanRecord[] = [];
+  private dismissedWeeks = new Set<string>();
+
+  private savedPlacesList: NearbyPlaceRecord[] = [
+    {
+      poiId: "B0FFDEMO01",
+      placeId: "sp-demo-1",
+      name: "潮味鲜牛肉火锅（科技园店）",
+      category: "潮汕牛肉火锅",
+      address: "高新南一道 18 号",
+      lat: 31.2304,
+      lng: 121.4737,
+      distanceM: 320,
+      avgCostCny: 68,
+      businessHours: "11:00-22:30",
+      visited: true,
+      visitCount: 4,
+      lastVisitedAt: new Date(Date.now() - 86400_000 * 3).toISOString(),
+      fitnessScore: 95,
+      fitScore: 94,
+      oilRating: "light",
+      note: "清汤锅底，酱料只用芹菜粒+生抽+小米辣",
+      dishes: [
+        {
+          id: "pd-demo-1",
+          placeId: "sp-demo-1",
+          poiId: "B0FFDEMO01",
+          name: "吊龙+匙仁拼盘配生菜（清汤）",
+          grams: 340,
+          kcal: 448,
+          proteinG: 52,
+          carbsG: 12,
+          fatG: 18,
+          oilNote: "清汤涮煮不沾沙茶酱",
+          source: "user_logged",
+          createdAt: new Date(Date.now() - 86400_000 * 5).toISOString(),
+        },
+        {
+          id: "pd-demo-2",
+          placeId: "sp-demo-1",
+          poiId: "B0FFDEMO01",
+          name: "鲜切嫩肉单人餐+半份粿条",
+          grams: 360,
+          kcal: 510,
+          proteinG: 46,
+          carbsG: 48,
+          fatG: 13,
+          oilNote: "清汤去浮油",
+          source: "user_logged",
+          createdAt: new Date(Date.now() - 86400_000 * 3).toISOString(),
+        },
+      ],
+      chainMatches: [],
+      aiSuggestion: null,
+    },
+    {
+      poiId: "B0FFDEMO02",
+      placeId: "sp-demo-2",
+      name: "沙县小吃（软件园二期店）",
+      category: "中式简餐",
+      address: "科苑路 66 号",
+      lat: 31.2289,
+      lng: 121.4712,
+      distanceM: 480,
+      avgCostCny: 22,
+      businessHours: "07:00-21:30",
+      visited: true,
+      visitCount: 6,
+      lastVisitedAt: new Date(Date.now() - 86400_000 * 2).toISOString(),
+      fitnessScore: 86,
+      fitScore: 89,
+      oilRating: "normal",
+      note: "直接跟老板说鸡腿去皮、青菜少油",
+      dishes: [
+        {
+          id: "pd-demo-3",
+          placeId: "sp-demo-2",
+          poiId: "B0FFDEMO02",
+          name: "去皮卤鸡腿饭（半碗饭+加卤蛋）",
+          grams: 390,
+          kcal: 535,
+          proteinG: 44,
+          carbsG: 56,
+          fatG: 14,
+          oilNote: "去鸡皮少浇卤汁",
+          source: "user_logged",
+          createdAt: new Date(Date.now() - 86400_000 * 2).toISOString(),
+        },
+      ],
+      chainMatches: [],
+      aiSuggestion: null,
+    },
+  ];
+
+  private discoveredPlacesSeed: NearbyPlaceRecord[] = [
+    {
+      poiId: "B0FFDISC01",
+      placeId: null,
+      name: "麦当劳（中心城餐厅）",
+      category: "快餐连锁",
+      address: "中心广场 B1 层 108",
+      lat: 31.2315,
+      lng: 121.4751,
+      distanceM: 290,
+      avgCostCny: 36,
+      businessHours: "06:30-23:00",
+      visited: false,
+      visitCount: 0,
+      lastVisitedAt: null,
+      fitnessScore: 84,
+      fitScore: 88,
+      oilRating: null,
+      note: null,
+      dishes: [],
+      chainMatches: [
+        {
+          id: "chain-mcd-1",
+          brand: "麦当劳",
+          name: "板烧鸡腿堡（去酱）+ 玉米杯",
+          category: "快餐连锁",
+          grams: 310,
+          kcal: 455,
+          proteinG: 31,
+          carbsG: 46,
+          fatG: 15,
+          tip: "去沙拉酱立省约 90 kcal 脂肪，配无糖可乐或美式。",
+        },
+      ],
+      aiSuggestion: {
+        summary: "命中长青连锁单品，点板烧鸡腿堡去酱 + 小玉米杯，精准匹配今晚蛋白缺口。",
+        recommendedDishes: ["板烧鸡腿堡（去沙拉酱）", "小杯玉米杯 + 零度可乐"],
+        avoidTips: ["避开炸薯条与麦辣鸡翅，酱包单拿少蘸"],
+        source: "chain_db",
+      },
+    },
+    {
+      poiId: "B0FFDISC02",
+      placeId: null,
+      name: "谷田稻香·轻食瓦锅饭",
+      category: "简餐轻食",
+      address: "创智天地广场 2 楼",
+      lat: 31.2321,
+      lng: 121.4762,
+      distanceM: 540,
+      avgCostCny: 38,
+      businessHours: "10:30-21:00",
+      visited: false,
+      visitCount: 0,
+      lastVisitedAt: null,
+      fitnessScore: 87,
+      fitScore: 86,
+      oilRating: null,
+      note: null,
+      dishes: [],
+      chainMatches: [],
+      aiSuggestion: {
+        summary: "可选清蒸鲈鱼或香菇滑鸡配杂粮饭，蛋白高且烹调油明显低于川湘盖饭。",
+        recommendedDishes: ["清蒸鲈鱼半份 + 杂粮饭 150g", "白灼菜心"],
+        avoidTips: ["尽量不点梅菜扣肉与油淋茄子，米饭留三分之一"],
+        source: "ai",
+      },
+    },
+    {
+      poiId: "B0FFDISC03",
+      placeId: null,
+      name: "全家 FamilyMart（高新南店）",
+      category: "便利店",
+      address: "高新南四道 12 号",
+      lat: 31.2298,
+      lng: 121.4744,
+      distanceM: 180,
+      avgCostCny: 24,
+      businessHours: "00:00-24:00",
+      visited: false,
+      visitCount: 0,
+      lastVisitedAt: null,
+      fitnessScore: 91,
+      fitScore: 93,
+      oilRating: null,
+      note: null,
+      dishes: [],
+      chainMatches: [
+        {
+          id: "chain-cvs-1",
+          brand: "全家",
+          name: "黑椒即食鸡胸肉 + 2颗茶叶蛋 + 饭团",
+          category: "便利店",
+          grams: 340,
+          kcal: 478,
+          proteinG: 48,
+          carbsG: 42,
+          fatG: 12,
+          tip: "包装自带营养成分表，零隐藏烹调油。",
+        },
+      ],
+      aiSuggestion: {
+        summary: "应急高蛋白零盲区：即食鸡胸肉 + 茶叶蛋 + 金枪鱼饭团，直接补齐 48g 蛋白。",
+        recommendedDishes: ["即食黑椒鸡胸肉 120g", "茶叶蛋 2 颗 + 关东煮萝卜魔芋"],
+        avoidTips: ["避开酥皮面包与蛋黄酱三明治"],
+        source: "chain_db",
+      },
+    },
+  ];
+
   private computeSafetyFloors() {
     const bw = this.profile.weightKg;
     const bmrKcal = Math.round(10 * bw + 6.25 * this.profile.heightCm - 5 * this.profile.age + (this.profile.sex === "male" ? 5 : -161));
@@ -676,11 +930,24 @@ class DemoBackendStore {
           ? `今日多出 ${excessKcal} kcal · 去全周恢复温和调整`
           : "今日节奏很稳 · 看看今晚清淡加餐建议";
 
+    const todayPlan = this.getWeeklyPlan(activeDate).days.find((d) => d.planDate === activeDate);
     return {
       date: activeDate,
       dayType: this.dayType,
       dayStatus: this.dayStatus,
-      targets,
+      targets: {
+        ...targets,
+        preFeastBufferKcal: todayPlan?.preFeastBuffer?.cappedBufferKcal ?? 0,
+        daytimeTargetKcal: todayPlan?.preFeastBuffer?.adjustedDaytimeKcal,
+      },
+      schedule: todayPlan
+        ? {
+            eventType: todayPlan.eventType,
+            bufferKcal: todayPlan.bufferKcal,
+            note: todayPlan.note,
+            preFeastBuffer: todayPlan.preFeastBuffer,
+          }
+        : null,
       consumed,
       remaining,
       progress: {
@@ -990,6 +1257,8 @@ class DemoBackendStore {
   getAiStatus(): AiStatusResponse {
     return {
       configured: true,
+      visionConfigured: true,
+      amapConfigured: true,
       dailyLimit: this.aiDailyLimit,
       usedToday: this.aiUsedToday,
       remaining: Math.max(0, this.aiDailyLimit - this.aiUsedToday),
@@ -1408,6 +1677,760 @@ class DemoBackendStore {
         usedToday: this.aiUsedToday,
         remaining: Math.max(0, this.aiDailyLimit - this.aiUsedToday),
       },
+    };
+  }
+
+  // ============================================================
+  // Phase 2 Demo Methods (1:1 aligned with #45 /api/v1 Contract)
+  // ============================================================
+
+  private buildScheduleDay(planDate: string, weekday: number): WeeklyScheduleDay {
+    const entry = this.weeklyScheduleMap.get(planDate) ?? {
+      dayType: weekday === 3 || weekday === 7 ? "rest" : "training",
+      eventType: "normal",
+      bufferKcal: 0,
+      note: null,
+    };
+    const floors = this.computeSafetyFloors();
+    const baseTargetKcal = entry.dayType === "training" ? 2240 : 2040;
+    const requested = entry.eventType === "feast" ? Math.max(0, entry.bufferKcal) : 0;
+
+    let preFeastBuffer: PreFeastBufferPlan | null = null;
+    if (entry.eventType === "feast" && requested > 0) {
+      const calc = previewSafePreFeastBuffer({
+        targetKcal: baseTargetKcal,
+        minKcal: floors.minKcal,
+        requestedBufferKcal: requested,
+      });
+      const maxSafe = Math.min(
+        Math.round(baseTargetKcal * 0.18),
+        350,
+        Math.max(0, baseTargetKcal - floors.minKcal)
+      );
+      preFeastBuffer = {
+        requestedBufferKcal: requested,
+        cappedBufferKcal: calc.cappedBufferKcal,
+        maxSafeBufferKcal: maxSafe,
+        wasCapped: calc.wasCapped,
+        adjustedDaytimeKcal: calc.breakfastTargetKcal + calc.lunchTargetKcal,
+        breakfastTargetKcal: calc.breakfastTargetKcal,
+        lunchTargetKcal: calc.lunchTargetKcal,
+        dinnerBudgetKcal: calc.dinnerFeastBudgetKcal,
+        proteinFloorG: floors.minProteinG,
+        fatFloorG: floors.minFatEmergencyG ?? floors.minFatRegularG,
+        notice: calc.notice,
+      };
+    }
+
+    return {
+      planDate,
+      weekday,
+      dayType: entry.dayType,
+      eventType: entry.eventType,
+      bufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+      requestedBufferKcal: requested,
+      cappedBufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+      note: entry.note,
+      baseTargetKcal,
+      effectiveTargetKcal: baseTargetKcal,
+      targetProteinG: 164,
+      targetCarbsG: entry.dayType === "training" ? 244 : 194,
+      targetFatG: 56,
+      preFeastBuffer,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  getWeeklyPlan(startDate?: string): WeeklyPlanResponse {
+    const weekStartDate = getWeekStartIsoDate(startDate || this.date);
+    const dates = getWeekDates(weekStartDate);
+    const days = dates.map((d, idx) => this.buildScheduleDay(d, idx + 1));
+    const mealPlan =
+      this.savedMealPlans.find((p) => p.weekStartDate === weekStartDate) ??
+      this.savedMealPlans[0] ??
+      null;
+    return {
+      weekStartDate,
+      weekEndDate: dates[6],
+      days,
+      safetyFloors: this.computeSafetyFloors(),
+      mealPlan,
+    };
+  }
+
+  updateWeeklyPlanDay(payload: {
+    planDate: string;
+    dayType?: DayType;
+    eventType?: ScheduleEventType;
+    bufferKcal?: number;
+    note?: string | null;
+  }): { day: WeeklyScheduleDay; safetyFloors: ReturnType<DemoBackendStore["computeSafetyFloors"]>; today: TodayResponse } {
+    const existing = this.weeklyScheduleMap.get(payload.planDate) ?? {
+      dayType: "training" as DayType,
+      eventType: "normal" as ScheduleEventType,
+      bufferKcal: 0,
+      note: null,
+    };
+    const nextEventType = payload.eventType ?? existing.eventType;
+    const nextBuffer =
+      nextEventType === "feast"
+        ? Math.max(0, payload.bufferKcal ?? (existing.bufferKcal || 350))
+        : 0;
+    const next = {
+      dayType: payload.dayType ?? existing.dayType,
+      eventType: nextEventType,
+      bufferKcal: nextBuffer,
+      note: payload.note !== undefined ? payload.note : existing.note,
+    };
+    this.weeklyScheduleMap.set(payload.planDate, next);
+    if (payload.planDate === this.date) {
+      this.dayType = next.dayType;
+    }
+    const start = getWeekStartIsoDate(payload.planDate);
+    const idx = Math.max(0, getWeekDates(start).indexOf(payload.planDate));
+    const day = this.buildScheduleDay(payload.planDate, idx + 1);
+    return {
+      day,
+      safetyFloors: this.computeSafetyFloors(),
+      today: this.getToday(this.date),
+    };
+  }
+
+  batchUpdateWeeklyPlan(payload: {
+    startDate?: string;
+    days: Array<{
+      planDate: string;
+      dayType?: DayType;
+      eventType?: ScheduleEventType;
+      bufferKcal?: number;
+      note?: string | null;
+    }>;
+  }): { updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse } {
+    const updatedDays = payload.days.map((d) => this.updateWeeklyPlanDay(d).day);
+    return {
+      updatedDays,
+      week: this.getWeeklyPlan(payload.startDate ?? payload.days[0]?.planDate),
+    };
+  }
+
+  parsePlanCommand(command: string, startDate?: string): PlanCommandPreviewResponse {
+    this.aiUsedToday = Math.min(this.aiDailyLimit, this.aiUsedToday + 1);
+    const week = this.getWeeklyPlan(startDate);
+    const dates = week.days.map((d) => d.planDate);
+    const changes: PlanCommandPreviewResponse["preview"]["changes"] = [];
+    const warnings: string[] = [];
+
+    const wed = week.days[2];
+    const thu = week.days[3];
+    const fri = week.days[4];
+    const sat = week.days[5];
+
+    if (command.includes("周三") && command.includes("周四") && wed && thu) {
+      changes.push({
+        planDate: wed.planDate,
+        weekday: 3,
+        before: { dayType: wed.dayType, eventType: wed.eventType, bufferKcal: wed.bufferKcal, note: wed.note },
+        after: { dayType: "training", eventType: "normal", bufferKcal: 0, note: "恢复常规力训日" },
+        preFeastBuffer: null,
+        safetyNotice: null,
+      });
+      changes.push({
+        planDate: thu.planDate,
+        weekday: 4,
+        before: { dayType: thu.dayType, eventType: thu.eventType, bufferKcal: thu.bufferKcal, note: thu.note },
+        after: { dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差外勤" },
+        preFeastBuffer: null,
+        safetyNotice: null,
+      });
+    }
+
+    const kcalMatch = command.match(/(\d{3,4})\s*(?:大卡|kcal|千卡)?/i);
+    const requestedKcal = kcalMatch ? Number(kcalMatch[1]) : 600;
+    if (command.includes("聚餐") || changes.length === 0) {
+      const targetDay = command.includes("周六") && sat ? sat : fri ?? week.days[4] ?? week.days[0];
+      const floors = this.computeSafetyFloors();
+      const calc = previewSafePreFeastBuffer({
+        targetKcal: targetDay.baseTargetKcal,
+        minKcal: floors.minKcal,
+        requestedBufferKcal: requestedKcal,
+      });
+      const maxSafe = Math.min(
+        Math.round(targetDay.baseTargetKcal * 0.18),
+        350,
+        Math.max(0, targetDay.baseTargetKcal - floors.minKcal)
+      );
+      if (calc.wasCapped && calc.notice) {
+        warnings.push(calc.notice);
+      }
+      changes.push({
+        planDate: targetDay.planDate,
+        weekday: targetDay.weekday,
+        before: {
+          dayType: targetDay.dayType,
+          eventType: targetDay.eventType,
+          bufferKcal: targetDay.bufferKcal,
+          note: targetDay.note,
+        },
+        after: {
+          dayType: targetDay.dayType,
+          eventType: "feast",
+          bufferKcal: calc.cappedBufferKcal,
+          note: "提前报备晚间聚餐",
+        },
+        preFeastBuffer: {
+          requestedBufferKcal: requestedKcal,
+          cappedBufferKcal: calc.cappedBufferKcal,
+          maxSafeBufferKcal: maxSafe,
+          wasCapped: calc.wasCapped,
+          adjustedDaytimeKcal: calc.breakfastTargetKcal + calc.lunchTargetKcal,
+          breakfastTargetKcal: calc.breakfastTargetKcal,
+          lunchTargetKcal: calc.lunchTargetKcal,
+          dinnerBudgetKcal: calc.dinnerFeastBudgetKcal,
+          proteinFloorG: floors.minProteinG,
+          fatFloorG: floors.minFatEmergencyG ?? floors.minFatRegularG,
+          notice: calc.notice,
+        },
+        safetyNotice: calc.notice,
+      });
+    }
+
+    return {
+      preview: {
+        weekStartDate: dates[0],
+        summary: `已解析出 ${changes.length} 项排班调整，核对无误后点击「应用排班」写入。`,
+        changes,
+        warnings,
+      },
+      quota: {
+        dailyLimit: this.aiDailyLimit,
+        usedToday: this.aiUsedToday,
+        remaining: Math.max(0, this.aiDailyLimit - this.aiUsedToday),
+      },
+    };
+  }
+
+  generateRecipes(payload: {
+    startDate?: string;
+    daysCount?: number;
+    budgetCny?: number;
+    cookingMode?: CookingMode;
+    dislikes?: string[];
+    includeStaples?: boolean;
+  }): GenerateRecipesResponse {
+    this.aiUsedToday = Math.min(this.aiDailyLimit, this.aiUsedToday + 1);
+    const week = this.getWeeklyPlan(payload.startDate);
+    const daysCount = Math.max(1, Math.min(7, payload.daysCount ?? 5));
+    const cookingMode: CookingMode = payload.cookingMode ?? "mixed";
+    const dislikes = payload.dislikes ?? [];
+    const avoidCoriander = dislikes.some((d) => d.includes("香菜"));
+
+    const days: RecipeDayPlan[] = week.days.slice(0, daysCount).map((d, idx) => {
+      const meals: RecipeDayPlan["meals"] = [
+        {
+          mealSlot: "breakfast",
+          title: idx % 2 === 0 ? "水煮蛋 + 即食燕麦脱脂奶" : "全麦贝果滑蛋牛奶碗",
+          kcal: d.preFeastBuffer ? d.preFeastBuffer.breakfastTargetKcal : 440,
+          proteinG: 30,
+          carbsG: 48,
+          fatG: 12,
+          prepMinutes: 8,
+          cookingNote: "快手高蛋白早餐",
+          ingredients: [
+            { name: "鸡蛋", edibleGrams: 100, ediblePct: 88, category: "protein" },
+            { name: "即食燕麦片", edibleGrams: 50, ediblePct: 100, category: "staple" },
+            { name: "脱脂纯牛奶", edibleGrams: 250, ediblePct: 100, category: "dairy_soy" },
+          ],
+        },
+        {
+          mealSlot: "lunch",
+          title:
+            d.eventType === "travel"
+              ? "外勤轻食 · 去皮卤鸡腿配杂粮饭"
+              : idx % 2 === 0
+                ? "黑椒去皮鸡腿配杂粮饭与西兰花"
+                : "清炒嫩牛肉配土豆泥与生菜",
+          kcal: d.preFeastBuffer ? d.preFeastBuffer.lunchTargetKcal : 660,
+          proteinG: 52,
+          carbsG: 68,
+          fatG: 16,
+          prepMinutes: 15,
+          cookingNote: "少油嫩煎，蛋白拉满",
+          ingredients: [
+            { name: idx % 2 === 0 ? "去皮鸡腿肉" : "牛里脊", edibleGrams: 180, ediblePct: 100, category: "protein" },
+            { name: "大米（生米）", edibleGrams: 85, ediblePct: 100, category: "staple" },
+            { name: "西兰花", edibleGrams: 180, ediblePct: 83, category: "vegetable" },
+          ],
+        },
+        {
+          mealSlot: "dinner",
+          title:
+            d.eventType === "feast"
+              ? "聚餐弹性预算（优先清汤蛋白菜）"
+              : cookingMode === "takeout_friendly"
+                ? "白灼基围虾配清汤豆腐青菜"
+                : "香煎龙利鱼配嫩豆腐菠菜汤",
+          kcal: d.preFeastBuffer ? d.preFeastBuffer.dinnerBudgetKcal : 620,
+          proteinG: 48,
+          carbsG: 54,
+          fatG: 14,
+          prepMinutes: 12,
+          cookingNote: avoidCoriander ? "已避开香菜，改用葱花蒜末提鲜" : "清汤快煮 10 分钟出锅，控油省心",
+          ingredients: [
+            { name: "龙利鱼柳", edibleGrams: 170, ediblePct: 100, category: "protein" },
+            { name: "嫩豆腐", edibleGrams: 150, ediblePct: 100, category: "dairy_soy" },
+            { name: "菠菜", edibleGrams: 160, ediblePct: 89, category: "vegetable" },
+          ],
+        },
+      ];
+      return {
+        planDate: d.planDate,
+        weekday: d.weekday,
+        dayType: d.dayType,
+        eventType: d.eventType,
+        targetKcal: d.effectiveTargetKcal,
+        totalKcal: meals.reduce((s, m) => s + m.kcal, 0),
+        totalProteinG: meals.reduce((s, m) => s + m.proteinG, 0),
+        totalCarbsG: meals.reduce((s, m) => s + m.carbsG, 0),
+        totalFatG: meals.reduce((s, m) => s + m.fatG, 0),
+        meals,
+      };
+    });
+
+    const groceryList: GroceryItem[] = [
+      {
+        id: "gr-1",
+        name: "去皮鸡腿肉（生重）",
+        category: "protein",
+        categoryLabel: "肉蛋水产",
+        edibleGrams: 540,
+        ediblePct: 100,
+        purchaseGrams: 540,
+        checked: false,
+        usedInDays: days.slice(0, 3).map((d) => d.planDate),
+      },
+      {
+        id: "gr-2",
+        name: "鸡蛋（带壳采购毛重）",
+        category: "protein",
+        categoryLabel: "肉蛋水产",
+        edibleGrams: 500,
+        ediblePct: 88,
+        purchaseGrams: Math.ceil(500 / 0.88),
+        checked: false,
+        usedInDays: days.map((d) => d.planDate),
+      },
+      {
+        id: "gr-3",
+        name: "龙利鱼柳",
+        category: "protein",
+        categoryLabel: "肉蛋水产",
+        edibleGrams: 680,
+        ediblePct: 100,
+        purchaseGrams: 680,
+        checked: false,
+        usedInDays: days.slice(0, 4).map((d) => d.planDate),
+      },
+      {
+        id: "gr-4",
+        name: "西兰花（含茎毛重）",
+        category: "vegetable",
+        categoryLabel: "蔬菜菌菇",
+        edibleGrams: 540,
+        ediblePct: 83,
+        purchaseGrams: Math.ceil(540 / 0.83),
+        checked: false,
+        usedInDays: days.slice(0, 3).map((d) => d.planDate),
+      },
+      {
+        id: "gr-5",
+        name: "菠菜（去根折算毛重）",
+        category: "vegetable",
+        categoryLabel: "蔬菜菌菇",
+        edibleGrams: 640,
+        ediblePct: 89,
+        purchaseGrams: Math.ceil(640 / 0.89),
+        checked: false,
+        usedInDays: days.slice(0, 4).map((d) => d.planDate),
+      },
+      {
+        id: "gr-6",
+        name: "即食燕麦片 + 大米",
+        category: "staple",
+        categoryLabel: "主食谷薯",
+        edibleGrams: 675,
+        ediblePct: 100,
+        purchaseGrams: 675,
+        checked: false,
+        usedInDays: days.map((d) => d.planDate),
+      },
+      {
+        id: "gr-7",
+        name: "脱脂纯牛奶 + 嫩豆腐",
+        category: "dairy_soy",
+        categoryLabel: "乳品豆制品",
+        edibleGrams: 1850,
+        ediblePct: 100,
+        purchaseGrams: 1850,
+        checked: false,
+        usedInDays: days.map((d) => d.planDate),
+      },
+      {
+        id: "gr-8",
+        name: "橄榄喷雾油 / 薄盐生抽",
+        category: "seasoning_nut",
+        categoryLabel: "调味坚果",
+        edibleGrams: 120,
+        ediblePct: 100,
+        purchaseGrams: 120,
+        checked: false,
+        usedInDays: days.map((d) => d.planDate),
+      },
+    ];
+
+    return {
+      preview: {
+        weekStartDate: week.weekStartDate,
+        title: `本周高蛋白轻备餐（${daysCount} 天）`,
+        summary: `已贴合本周训练与聚餐排班生成 ${daysCount} 天方案，采买清单已按可食率折算为生重采购克数。`,
+        preferences: {
+          daysCount,
+          budgetCny: payload.budgetCny ?? 320,
+          cookingMode,
+          dislikes,
+          includeStaples: payload.includeStaples ?? true,
+        },
+        days,
+        groceryList,
+      },
+      quota: {
+        dailyLimit: this.aiDailyLimit,
+        usedToday: this.aiUsedToday,
+        remaining: Math.max(0, this.aiDailyLimit - this.aiUsedToday),
+      },
+    };
+  }
+
+  saveMealPlan(payload: {
+    weekStartDate: string;
+    title: string;
+    summary?: string | null;
+    preferences?: MealPlanPreferences;
+    days: RecipeDayPlan[];
+    groceryList?: GroceryItem[];
+  }): { mealPlan: MealPlanRecord } {
+    const saved: MealPlanRecord = {
+      id: `mp-${Date.now()}`,
+      weekStartDate: payload.weekStartDate,
+      title: payload.title,
+      summary: payload.summary ?? null,
+      preferences: payload.preferences ?? { daysCount: payload.days.length, cookingMode: "mixed" },
+      days: payload.days,
+      groceryList: payload.groceryList ?? [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.savedMealPlans = [
+      saved,
+      ...this.savedMealPlans.filter((p) => p.weekStartDate !== payload.weekStartDate),
+    ];
+    return { mealPlan: saved };
+  }
+
+  getSavedMealPlans(weekStartDate?: string): MealPlanRecord[] {
+    if (!weekStartDate) return [...this.savedMealPlans];
+    return this.savedMealPlans.filter((p) => p.weekStartDate === weekStartDate);
+  }
+
+  toggleGroceryItem(planId: string, itemId: string, checked: boolean): { mealPlan: MealPlanRecord } {
+    const target = this.savedMealPlans.find((p) => p.id === planId);
+    if (!target) throw new Error("未找到对应周食谱");
+    const updated: MealPlanRecord = {
+      ...target,
+      groceryList: target.groceryList.map((item) =>
+        item.id === itemId ? { ...item, checked } : item
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    this.savedMealPlans = this.savedMealPlans.map((p) => (p.id === planId ? updated : p));
+    return { mealPlan: updated };
+  }
+
+  searchNearbyPlaces(payload: {
+    lat: number;
+    lng: number;
+    radiusM?: number;
+    budgetCny?: number;
+  }): NearbyPlacesResponse {
+    const today = this.getToday();
+    const maxBudget = payload.budgetCny;
+    const savedPoiIds = new Set(this.savedPlacesList.map((p) => p.poiId));
+
+    const savedPlaces = this.savedPlacesList.filter((p) =>
+      maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true
+    );
+    const discoveredPlaces = this.discoveredPlacesSeed.filter(
+      (p) => !savedPoiIds.has(p.poiId) && (maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true)
+    );
+
+    return {
+      amapConfigured: true,
+      cacheHit: false,
+      coordSystem: "gcj02",
+      remainingBudget: {
+        kcal: Math.max(0, today.remaining.kcal),
+        proteinG: Math.max(0, today.remaining.proteinG),
+        carbsG: Math.max(0, today.remaining.carbsG),
+        fatG: Math.max(0, today.remaining.fatG),
+      },
+      savedPlaces,
+      discoveredPlaces,
+      places: [...savedPlaces, ...discoveredPlaces],
+      notice: null,
+    };
+  }
+
+  getSavedPlaces(): NearbyPlaceRecord[] {
+    return this.savedPlacesList.map((p) => ({ ...p, dishes: [...p.dishes] }));
+  }
+
+  savePlace(payload: {
+    poiId: string;
+    name: string;
+    category?: string;
+    address?: string;
+    lat?: number;
+    lng?: number;
+    avgCostCny?: number;
+    businessHours?: string;
+    fitnessScore?: number;
+    oilRating?: "light" | "normal" | "heavy" | null;
+    note?: string;
+  }): { place: NearbyPlaceRecord } {
+    const existing = this.savedPlacesList.find((p) => p.poiId === payload.poiId);
+    if (existing) {
+      return { place: existing };
+    }
+    const created: NearbyPlaceRecord = {
+      poiId: payload.poiId,
+      placeId: `sp-${Date.now()}`,
+      name: payload.name,
+      category: payload.category ?? "外食好店",
+      address: payload.address ?? null,
+      lat: payload.lat ?? null,
+      lng: payload.lng ?? null,
+      distanceM: 350,
+      avgCostCny: payload.avgCostCny ?? null,
+      businessHours: payload.businessHours ?? null,
+      visited: true,
+      visitCount: 1,
+      lastVisitedAt: new Date().toISOString(),
+      fitnessScore: payload.fitnessScore ?? 85,
+      fitScore: 88,
+      oilRating: payload.oilRating ?? "normal",
+      note: payload.note ?? null,
+      dishes: [],
+      chainMatches: [],
+      aiSuggestion: null,
+    };
+    this.savedPlacesList = [created, ...this.savedPlacesList];
+    return { place: created };
+  }
+
+  addPlaceDish(
+    poiId: string,
+    payload: {
+      name: string;
+      grams?: number;
+      kcal: number;
+      proteinG: number;
+      carbsG: number;
+      fatG: number;
+      oilNote?: string;
+      source?: string;
+      place?: Partial<NearbyPlaceRecord>;
+    }
+  ): { place: NearbyPlaceRecord; dish: PlaceDishRecord } {
+    let place = this.savedPlacesList.find((p) => p.poiId === poiId);
+    if (!place) {
+      const fromDiscovered = this.discoveredPlacesSeed.find((p) => p.poiId === poiId);
+      place = this.savePlace({
+        poiId,
+        name: payload.place?.name || fromDiscovered?.name || "实地好店",
+        category: payload.place?.category || fromDiscovered?.category || "餐厅",
+        address: payload.place?.address || fromDiscovered?.address || undefined,
+        avgCostCny: payload.place?.avgCostCny ?? fromDiscovered?.avgCostCny ?? undefined,
+        fitnessScore: payload.place?.fitnessScore ?? fromDiscovered?.fitnessScore ?? 86,
+      }).place;
+      if (fromDiscovered?.distanceM) {
+        place.distanceM = fromDiscovered.distanceM;
+      }
+    }
+
+    const dish: PlaceDishRecord = {
+      id: `pd-${Date.now()}`,
+      placeId: place.placeId ?? undefined,
+      poiId,
+      name: payload.name.trim(),
+      grams: payload.grams ?? 320,
+      kcal: Math.round(payload.kcal),
+      proteinG: Number(payload.proteinG),
+      carbsG: Number(payload.carbsG),
+      fatG: Number(payload.fatG),
+      oilNote: payload.oilNote ?? "实测控油",
+      source: payload.source ?? "user_logged",
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedPlace: NearbyPlaceRecord = {
+      ...place,
+      visited: true,
+      visitCount: Math.max(1, place.visitCount + 1),
+      lastVisitedAt: new Date().toISOString(),
+      dishes: [dish, ...place.dishes],
+    };
+    this.savedPlacesList = this.savedPlacesList.map((p) => (p.poiId === poiId ? updatedPlace : p));
+    return { place: updatedPlace, dish };
+  }
+
+  deleteSavedPlace(poiId: string): { ok: true; poiId: string } {
+    this.savedPlacesList = this.savedPlacesList.filter((p) => p.poiId !== poiId);
+    return { ok: true, poiId };
+  }
+
+  deletePlaceDish(poiId: string, dishId: string): { ok: true; id: string } {
+    this.savedPlacesList = this.savedPlacesList.map((p) =>
+      p.poiId === poiId ? { ...p, dishes: p.dishes.filter((d) => d.id !== dishId) } : p
+    );
+    return { ok: true, id: dishId };
+  }
+
+  logPlaceDish(
+    poiId: string,
+    dishId: string,
+    payload?: {
+      logDate?: string;
+      mealSlot?: MealSlot;
+      oilTier?: "light" | "normal" | "heavy";
+      rinsed?: boolean;
+    }
+  ): { meal: MealRecord; place?: NearbyPlaceRecord } {
+    const place = this.savedPlacesList.find((p) => p.poiId === poiId);
+    const dish = place?.dishes.find((d) => d.id === dishId);
+    if (!place || !dish) throw new Error("未找到该好店实测菜品");
+
+    const meal = this.createMeal({
+      date: payload?.logDate || this.date,
+      mealSlot: payload?.mealSlot ?? "dinner",
+      title: `${place.name.split("（")[0]} · ${dish.name}`,
+      oilTier: payload?.oilTier ?? "light",
+      rinsed: payload?.rinsed ?? false,
+      items: [
+        {
+          id: `place-item-${Date.now()}`,
+          name: dish.name,
+          grams: dish.grams ?? 320,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: dish.kcal,
+          proteinG: dish.proteinG,
+          carbsG: dish.carbsG,
+          fatG: dish.fatG,
+          source: `好店实测 · ${place.name}`,
+        },
+      ],
+    });
+    place.visitCount += 1;
+    place.lastVisitedAt = new Date().toISOString();
+    return { meal, place };
+  }
+
+  getWeeklyInsights(date?: string): WeeklyInsightsResponse {
+    const targetDate = date || this.date;
+    const weekStartDate = getWeekStartIsoDate(targetDate);
+    const dates = getWeekDates(weekStartDate);
+    const weekKey = `${weekStartDate.slice(0, 4)}-W52`;
+
+    const statuses: WeeklyInsightsResponse["adherence"]["days"][number]["status"][] = [
+      "green",
+      "green",
+      "green",
+      "missed",
+      "feast",
+      "green",
+      "green",
+    ];
+
+    return {
+      weekKey,
+      weekStartDate,
+      weekEndDate: dates[6],
+      dismissed: this.dismissedWeeks.has(weekKey),
+      adherence: {
+        targetDays: 5,
+        totalDays: 7,
+        greenDays: 5,
+        feastDays: 1,
+        loggedDays: 7,
+        achieved: true,
+        headline: "本周达标 5/7 天 · 达标即全绿",
+        days: dates.map((d, idx) => ({
+          date: d,
+          weekday: idx + 1,
+          status: statuses[idx] ?? "unlogged",
+          consumedKcal: statuses[idx] === "feast" ? 2680 : 2160,
+          targetKcal: 2240,
+          proteinG: 156,
+          targetProteinG: 164,
+        })),
+      },
+      patternAnalysis: {
+        status: "ready",
+        daysTracked: 20,
+        minRequiredDays: 14,
+        daysRemaining: 0,
+        patterns: [
+          {
+            code: "weekend_spillover",
+            severity: "warning",
+            title: "周末两天多吃抵消了工作日缺口",
+            detail: "近两周周一至周四日均保持约 320 kcal 稳定缺口，但周五晚与周六累计多出约 760 kcal。",
+            suggestion: "下周聚餐前在「周计划」提前留出 300–350 kcal 缓冲，就能保住整周节奏。",
+          },
+          {
+            code: "low_protein_lunch_evening_overage",
+            severity: "info",
+            title: "午饭蛋白偏低的日子晚间更容易超标",
+            detail: "午饭蛋白低于 25g 的 4 天里，有 3 天晚间加餐超额；午饭蛋白 ≥ 35g 时晚间更稳。",
+            suggestion: "午饭加一颗卤蛋或 100g 鸡胸肉，能明显降低晚间饥饿感。",
+          },
+        ],
+      },
+      summaryLines: [
+        "本周节奏很稳，已达成 5/7 天弹性目标，周五聚餐自动柔和过渡不扣分。",
+      ],
+    };
+  }
+
+  dismissWeeklyInsights(weekKey?: string): { ok: true; weekKey: string; dismissed: true } {
+    const key = weekKey || `${getWeekStartIsoDate(this.date).slice(0, 4)}-W52`;
+    this.dismissedWeeks.add(key);
+    return { ok: true, weekKey: key, dismissed: true };
+  }
+
+  parseAudio(durationSec: number, mealSlot: MealSlot = "lunch"): ParseAudioResponse {
+    const transcript = "中午吃了 180 克去皮烤鸡腿肉，配一碗 180 克熟米饭和一份清炒西兰花";
+    const parsed = this.parseMeal(transcript, "light", false);
+    return {
+      transcript,
+      durationSec,
+      preview: {
+        ...parsed.preview,
+        mealSlot,
+        summary: "已听写并拆解语音记录，可在顶部直接改字重算，确认后一键入账。",
+      },
+      cached: false,
+      quota: parsed.quota,
     };
   }
 

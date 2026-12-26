@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
+import { CalendarDays, ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
@@ -38,7 +38,7 @@ export function TodayPage() {
     },
   });
 
-  const avatarChar = (profile?.profile.displayName || user?.displayName || "我").slice(0, 1);
+  const avatarChar = (profile?.profile?.displayName || user?.displayName || "我").slice(0, 1);
   const isTraining = (today?.dayType ?? "training") === "training";
   const remainingKcal = today?.remaining.kcal ?? 0;
   const overBudget = Boolean(today) && remainingKcal < 0;
@@ -56,13 +56,23 @@ export function TodayPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("plan")}
+            aria-label="周计划"
+            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0"
+          >
+            <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+            <span>周计划</span>
+          </button>
+
           <button
             type="button"
             disabled={toggleDayTypeMutation.isPending}
             onClick={() => toggleDayTypeMutation.mutate()}
             aria-label="切换力训日或休息日"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+            className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0"
           >
             {isTraining ? (
               <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
@@ -76,7 +86,7 @@ export function TodayPage() {
             type="button"
             onClick={() => navigate("profile")}
             aria-label="个人主页"
-            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214] active:scale-95 transition-transform"
+            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214] active:scale-95 transition-transform shrink-0"
           >
             {avatarChar}
           </button>
@@ -111,6 +121,15 @@ export function TodayPage() {
                 className="mt-1 self-start inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E] tabular-nums"
               >
                 {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
+              </button>
+            )}
+            {today?.schedule?.eventType === "feast" && today.schedule.preFeastBuffer && (
+              <button
+                type="button"
+                onClick={() => navigate("plan")}
+                className="mt-1 self-start inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E] tabular-nums"
+              >
+                聚餐已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
               </button>
             )}
           </div>

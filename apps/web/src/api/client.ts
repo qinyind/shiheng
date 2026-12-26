@@ -1,4 +1,5 @@
 import { API_REQUEST_TIMEOUT_MS, buildMultipartFormData } from "../lib/imageCompress";
+import { buildAudioFormData } from "../lib/audioRecorder";
 import type { OilTier } from "../lib/nutritionCalc";
 import type { SerializedPushSubscription } from "../lib/nativeBridge";
 import { demoStore } from "./mockServer";
@@ -6,27 +7,43 @@ import type {
   AiStatusResponse,
   AssistantChatCardEvent,
   AuthUser,
+  CookingMode,
   DayStatus,
   DayType,
   DecideMode,
   DecideRecommendation,
   DecideResponse,
   FoodSearchItem,
+  GenerateRecipesResponse,
+  GroceryItem,
   LoginResponse,
   MealItemRecord,
+  MealPlanPreferences,
+  MealPlanRecord,
   MealRecord,
   MealSlot,
   MealTemplate,
+  NearbyPlaceRecord,
+  NearbyPlacesResponse,
   OcrLabelResponse,
+  ParseAudioResponse,
   ParseMealResponse,
+  PlaceDishRecord,
+  PlanCommandPreviewResponse,
   ProfileResponse,
+  RecipeDayPlan,
   RemediationOptionCode,
   RemediationPreviewResponse,
   RemindersResponse,
+  SafetyFloors,
+  ScheduleEventType,
   TodayResponse,
   TrendResponse,
   UserMemory,
   UserProfileFields,
+  WeeklyInsightsResponse,
+  WeeklyPlanResponse,
+  WeeklyScheduleDay,
 } from "./types";
 
 export type ApiMode = "live" | "demo";
@@ -36,10 +53,12 @@ const STORAGE_MODE_KEY = "meal_meter_v2_mode";
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 500) {
+  fallback?: string;
+  constructor(message: string, status = 500, fallback?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.fallback = fallback;
   }
 }
 
@@ -99,13 +118,21 @@ async function requestJson<T>(
 
     if (!res.ok) {
       let msg = `请求失败 (${res.status})`;
+      let fallback: string | undefined;
       try {
-        const errBody = (await res.json()) as { error?: string; message?: string };
+        const errBody = (await res.json()) as {
+          error?: string;
+          message?: string;
+          fallback?: string;
+        };
         msg = errBody.error || errBody.message || msg;
+        if (typeof errBody.fallback === "string") {
+          fallback = errBody.fallback;
+        }
       } catch {
         // ignore non-json error body
       }
-      throw new ApiError(msg, res.status);
+      throw new ApiError(msg, res.status, fallback);
     }
 
     if (res.status === 204) return undefined as T;
@@ -566,6 +593,292 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
         ...raw,
         recommendations: normalizeDecideRecommendations(raw.recommendations ?? []),
       };
+    },
+
+    // ============================================================
+    // Phase 2 API Methods (Aligned with #45 /api/v1 Contract)
+    // ============================================================
+
+    async getWeeklyPlan(startDate?: string): Promise<WeeklyPlanResponse> {
+      if (isDemo()) return demoStore.getWeeklyPlan(startDate);
+      const query = startDate ? `?startDate=${encodeURIComponent(startDate)}` : "";
+      return requestJson<WeeklyPlanResponse>(`/plan/week${query}`, { token: token() });
+    },
+
+    async updateWeeklyPlanDay(payload: {
+      planDate: string;
+      dayType?: DayType;
+      eventType?: ScheduleEventType;
+      bufferKcal?: number;
+      note?: string | null;
+    }): Promise<{ day: WeeklyScheduleDay; safetyFloors: SafetyFloors; today?: TodayResponse }> {
+      if (isDemo()) return demoStore.updateWeeklyPlanDay(payload);
+      return requestJson<{ day: WeeklyScheduleDay; safetyFloors: SafetyFloors; today?: TodayResponse }>(
+        "/plan/week/day",
+        {
+          method: "PUT",
+          body: payload,
+          token: token(),
+        }
+      );
+    },
+
+    async batchUpdateWeeklyPlan(payload: {
+      startDate?: string;
+      days: Array<{
+        planDate: string;
+        dayType?: DayType;
+        eventType?: ScheduleEventType;
+        bufferKcal?: number;
+        note?: string | null;
+      }>;
+    }): Promise<{ updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse }> {
+      if (isDemo()) return demoStore.batchUpdateWeeklyPlan(payload);
+      return requestJson<{ updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse }>(
+        "/plan/week/batch",
+        {
+          method: "PUT",
+          body: payload,
+          token: token(),
+        }
+      );
+    },
+
+    async parsePlanCommand(payload: {
+      command: string;
+      startDate?: string;
+    }): Promise<PlanCommandPreviewResponse> {
+      if (isDemo()) return demoStore.parsePlanCommand(payload.command, payload.startDate);
+      return requestJson<PlanCommandPreviewResponse>("/assistant/plan-command", {
+        method: "POST",
+        body: payload,
+        token: token(),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
+      });
+    },
+
+    async generateRecipes(payload: {
+      startDate?: string;
+      daysCount?: number;
+      budgetCny?: number;
+      cookingMode?: CookingMode;
+      dislikes?: string[];
+      includeStaples?: boolean;
+    }): Promise<GenerateRecipesResponse> {
+      if (isDemo()) return demoStore.generateRecipes(payload);
+      return requestJson<GenerateRecipesResponse>("/plan/generate-recipes", {
+        method: "POST",
+        body: payload,
+        token: token(),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
+      });
+    },
+
+    async saveMealPlan(payload: {
+      weekStartDate: string;
+      title: string;
+      summary?: string | null;
+      preferences?: MealPlanPreferences;
+      days: RecipeDayPlan[];
+      groceryList?: GroceryItem[];
+    }): Promise<{ mealPlan: MealPlanRecord }> {
+      if (isDemo()) return demoStore.saveMealPlan(payload);
+      return requestJson<{ mealPlan: MealPlanRecord }>("/plan/recipes/save", {
+        method: "POST",
+        body: payload,
+        token: token(),
+      });
+    },
+
+    async getSavedMealPlans(weekStartDate?: string): Promise<MealPlanRecord[]> {
+      if (isDemo()) return demoStore.getSavedMealPlans(weekStartDate);
+      const query = weekStartDate ? `?weekStartDate=${encodeURIComponent(weekStartDate)}` : "";
+      const res = await requestJson<{ mealPlans?: MealPlanRecord[] } | MealPlanRecord[]>(
+        `/plan/recipes${query}`,
+        { token: token() }
+      );
+      return Array.isArray(res) ? res : res.mealPlans ?? [];
+    },
+
+    async toggleGroceryItem(
+      planId: string,
+      payload: { itemId: string; checked: boolean }
+    ): Promise<{ mealPlan: MealPlanRecord }> {
+      if (isDemo()) return demoStore.toggleGroceryItem(planId, payload.itemId, payload.checked);
+      return requestJson<{ mealPlan: MealPlanRecord }>(
+        `/plan/recipes/${encodeURIComponent(planId)}/grocery`,
+        {
+          method: "PATCH",
+          body: payload,
+          token: token(),
+        }
+      );
+    },
+
+    async searchNearbyPlaces(payload: {
+      lat: number;
+      lng: number;
+      radiusM?: number;
+      types?: string;
+      budgetCny?: number;
+      mealSlot?: MealSlot;
+      date?: string;
+    }): Promise<NearbyPlacesResponse> {
+      if (isDemo()) return demoStore.searchNearbyPlaces(payload);
+      return requestJson<NearbyPlacesResponse>("/places/nearby", {
+        method: "POST",
+        body: payload,
+        token: token(),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
+      });
+    },
+
+    async getSavedPlaces(): Promise<NearbyPlaceRecord[]> {
+      if (isDemo()) return demoStore.getSavedPlaces();
+      const res = await requestJson<{ places?: NearbyPlaceRecord[] } | NearbyPlaceRecord[]>(
+        "/places/saved",
+        { token: token() }
+      );
+      return Array.isArray(res) ? res : res.places ?? [];
+    },
+
+    async savePlace(payload: {
+      poiId: string;
+      name: string;
+      category?: string;
+      address?: string;
+      lat?: number;
+      lng?: number;
+      avgCostCny?: number;
+      businessHours?: string;
+      fitnessScore?: number;
+      oilRating?: OilTier;
+      note?: string;
+    }): Promise<{ place: NearbyPlaceRecord }> {
+      if (isDemo()) return demoStore.savePlace(payload);
+      return requestJson<{ place: NearbyPlaceRecord }>("/places/saved", {
+        method: "POST",
+        body: payload,
+        token: token(),
+      });
+    },
+
+    async deleteSavedPlace(poiId: string): Promise<{ ok: boolean; poiId?: string }> {
+      if (isDemo()) return demoStore.deleteSavedPlace(poiId);
+      return requestJson<{ ok: boolean; poiId?: string }>(
+        `/places/saved/${encodeURIComponent(poiId)}`,
+        {
+          method: "DELETE",
+          token: token(),
+        }
+      );
+    },
+
+    async addPlaceDish(
+      poiId: string,
+      payload: {
+        name: string;
+        grams?: number;
+        kcal: number;
+        proteinG: number;
+        carbsG: number;
+        fatG: number;
+        oilNote?: string;
+        source?: string;
+        place?: Partial<NearbyPlaceRecord>;
+      }
+    ): Promise<{ place: NearbyPlaceRecord; dish: PlaceDishRecord }> {
+      if (isDemo()) return demoStore.addPlaceDish(poiId, payload);
+      return requestJson<{ place: NearbyPlaceRecord; dish: PlaceDishRecord }>(
+        `/places/${encodeURIComponent(poiId)}/dishes`,
+        {
+          method: "POST",
+          body: payload,
+          token: token(),
+        }
+      );
+    },
+
+    async deletePlaceDish(poiId: string, dishId: string): Promise<{ ok: boolean; id?: string }> {
+      if (isDemo()) return demoStore.deletePlaceDish(poiId, dishId);
+      return requestJson<{ ok: boolean; id?: string }>(
+        `/places/${encodeURIComponent(poiId)}/dishes/${encodeURIComponent(dishId)}`,
+        {
+          method: "DELETE",
+          token: token(),
+        }
+      );
+    },
+
+    async logPlaceDish(
+      poiId: string,
+      dishId: string,
+      payload?: {
+        logDate?: string;
+        mealSlot?: MealSlot;
+        scale?: number;
+        oilTier?: OilTier;
+        rinsed?: boolean;
+        note?: string;
+      }
+    ): Promise<{ meal: MealRecord; place?: NearbyPlaceRecord }> {
+      if (isDemo()) return demoStore.logPlaceDish(poiId, dishId, payload);
+      return requestJson<{ meal: MealRecord; place?: NearbyPlaceRecord }>(
+        `/places/${encodeURIComponent(poiId)}/dishes/${encodeURIComponent(dishId)}/log`,
+        {
+          method: "POST",
+          body: payload ?? {},
+          token: token(),
+        }
+      );
+    },
+
+    async getWeeklyInsights(date?: string): Promise<WeeklyInsightsResponse> {
+      if (isDemo()) return demoStore.getWeeklyInsights(date);
+      const query = date ? `?date=${encodeURIComponent(date)}` : "";
+      return requestJson<WeeklyInsightsResponse>(`/insights/weekly${query}`, {
+        token: token(),
+      });
+    },
+
+    async dismissWeeklyInsights(payload: {
+      weekKey?: string;
+      date?: string;
+    }): Promise<{ ok: boolean; weekKey: string; dismissed: boolean }> {
+      if (isDemo()) return demoStore.dismissWeeklyInsights(payload.weekKey);
+      return requestJson<{ ok: boolean; weekKey: string; dismissed: boolean }>(
+        "/insights/dismiss",
+        {
+          method: "POST",
+          body: payload,
+          token: token(),
+        }
+      );
+    },
+
+    async parseAudio(input: {
+      blob: Blob;
+      mimeType?: string;
+      durationSec: number;
+      mealSlot?: MealSlot;
+      oilTier?: OilTier;
+      rinsed?: boolean;
+    }): Promise<ParseAudioResponse> {
+      if (isDemo()) return demoStore.parseAudio(input.durationSec, input.mealSlot);
+      const formData = buildAudioFormData({
+        blob: input.blob,
+        mimeType: input.mimeType,
+        durationSec: input.durationSec,
+        mealSlot: input.mealSlot,
+      });
+      if (input.oilTier) formData.append("oilTier", input.oilTier);
+      if (typeof input.rinsed === "boolean") formData.append("rinsed", String(input.rinsed));
+      return requestJson<ParseAudioResponse>("/assistant/parse-audio", {
+        method: "POST",
+        formData,
+        token: token(),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
+      });
     },
 
     async streamAssistantChat(

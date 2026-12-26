@@ -1,0 +1,635 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App } from "../App";
+
+function renderApp() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  );
+}
+
+describe("Meal Meter v2 Phase 2 Flows", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.location.hash = "";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("supports PlanPage 7-day schedule, IOC-capped pre-feast buffer, NL command preview/apply, and AI recipe + grocery checklist", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    // Enter 周计划 from Today top pill while bottom nav remains strictly 3 tabs
+    expect(screen.getAllByRole("button", { name: /^(今日|助手|趋势)$/ })).toHaveLength(3);
+    await user.click(screen.getByRole("button", { name: "周计划" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+
+    // 7-day strip renders 7 day options
+    const dayOptions = screen.getAllByRole("option");
+    expect(dayOptions).toHaveLength(7);
+
+    // Select Friday (index 4, feast day in demo) and verify IOC safety cap on 600 kcal request
+    await user.click(dayOptions[4]);
+    await waitFor(() => {
+      expect(screen.getByText(/实际预留 350 kcal/)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: /查看安全底线守护说明/ }));
+    expect(screen.getByText(/绝不极端空腹/)).toBeInTheDocument();
+
+    // Natural-language weekly schedule command -> preview card -> Apply
+    const cmdInput = screen.getByPlaceholderText(/一句话改排班/);
+    await user.type(cmdInput, "周三出差挪到周四，周五晚聚餐留 600 大卡");
+    await user.click(screen.getByRole("button", { name: "解析排班指令" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("plan-command-preview")).toBeInTheDocument();
+      expect(screen.getByText("确认本周排班调整")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "应用排班" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("plan-command-preview")).not.toBeInTheDocument();
+    });
+
+    // Switch to 食谱与采买 tab -> generate -> save -> toggle grocery item
+    await user.click(screen.getByRole("tab", { name: "食谱与采买" }));
+    await user.click(screen.getByRole("button", { name: "生成本周食谱" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/本周高蛋白轻备餐/)).toBeInTheDocument();
+      expect(screen.getByText("采买清单")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "保存本周食谱与清单" }));
+    await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
+
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes.length).toBeGreaterThanOrEqual(5);
+    expect(checkboxes[0]).toHaveAttribute("aria-checked", "false");
+    await user.click(checkboxes[0]);
+    await waitFor(() => {
+      expect(screen.getAllByRole("checkbox")[0]).toHaveAttribute("aria-checked", "true");
+    });
+  });
+
+  it("supports Nearby Places 4th Decide tab, recording verified dish to poi_id, and SavedPlacesSheet management", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(4));
+
+    await user.click(screen.getByRole("tab", { name: "附近找店" }));
+    await waitFor(() => {
+      expect(screen.getByText("去过的好店")).toBeInTheDocument();
+      expect(screen.getByText(/潮味鲜牛肉火锅/)).toBeInTheDocument();
+      expect(screen.getByText("附近发现")).toBeInTheDocument();
+      expect(screen.getByText(/麦当劳/)).toBeInTheDocument();
+    });
+
+    // Record a verified dish for a discovered place -> opens Vaul drawer -> saves to poi_id
+    const recordBtns = screen.getAllByRole("button", { name: /去过了 · 记录实测菜/ });
+    await user.click(recordBtns[0]);
+    await waitFor(() => expect(screen.getByText("记录实测菜品")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "绑定至该门店白名单" }));
+    await waitFor(() => {
+      expect(screen.queryByText("记录实测菜品")).not.toBeInTheDocument();
+    });
+
+    // Navigate to Trend -> open 好店白名单 drawer
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "趋势" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /好店白名单/ }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "好店白名单" })).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "一键记今日" }).length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it("renders Weekly Flexible Adherence & Hidden Insights on TrendPage and supports dismissing", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("weekly-insights-card")).toBeInTheDocument();
+      expect(screen.getByText(/本周达标 5\/7 天/)).toBeInTheDocument();
+      expect(screen.getByText(/周末两天多吃抵消了工作日缺口/)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "忽略本周复盘" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("weekly-insights-card")).not.toBeInTheDocument();
+    });
+  });
+
+  it("handles hold-to-talk audio recording with editable transcript and dictation fallback", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+
+    // 1. When MediaRecorder is unsupported -> graceful dictation fallback banner
+    vi.stubGlobal("MediaRecorder", undefined);
+    await user.click(screen.getByRole("button", { name: "按住或点击说话记餐" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("dictation-fallback-banner")).toHaveTextContent(
+        "已切换文字输入，可直接用键盘语音听写"
+      );
+    });
+
+    // 2. When MediaRecorder IS supported -> recording bar -> stop -> editable transcript
+    class MockMediaRecorder {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported(mime: string) {
+        return mime === "audio/webm";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["audio-bytes"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+
+    vi.stubGlobal("MediaRecorder", MockMediaRecorder);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "按住或点击说话记餐" }));
+    await waitFor(() => expect(screen.getByTestId("audio-recording-bar")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "完成录音并识别" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("audio-transcript-box")).toBeInTheDocument();
+      expect(screen.getByLabelText("语音听写原文")).toHaveValue(
+        "中午吃了 180 克去皮烤鸡腿肉，配一碗 180 克熟米饭和一份清炒西兰花"
+      );
+    });
+  });
+
+  it("shows live-mode <14d unlock progress, amapConfigured=false graceful notice, and 422 audio fallback without fake data", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_phase2");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-27",
+            dayType: "training",
+            dayStatus: "complete",
+            targets: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+            remaining: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+            weekBudget: {
+              startDate: "2026-12-21",
+              endDate: "2026-12-27",
+              targetKcal: 14700,
+              consumedKcal: 0,
+              remainingKcal: 14700,
+              excessKcal: 0,
+              weeklyImpactPct: 0,
+              daysLogged: 0,
+              avgDailyKcal: 0,
+            },
+            meals: [],
+            yesterdayLunch: null,
+            suggestion: null,
+            activeRemediation: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/insights/weekly")) {
+        return new Response(
+          JSON.stringify({
+            weekKey: "2026-W52",
+            weekStartDate: "2026-12-21",
+            weekEndDate: "2026-12-27",
+            dismissed: false,
+            adherence: {
+              targetDays: 5,
+              totalDays: 7,
+              greenDays: 2,
+              feastDays: 0,
+              loggedDays: 2,
+              achieved: false,
+              headline: "本周已达标 2/5 天",
+              days: [
+                { date: "2026-12-21", weekday: 1, status: "green" },
+                { date: "2026-12-22", weekday: 2, status: "green" },
+                { date: "2026-12-23", weekday: 3, status: "unlogged" },
+                { date: "2026-12-24", weekday: 4, status: "unlogged" },
+                { date: "2026-12-25", weekday: 5, status: "unlogged" },
+                { date: "2026-12-26", weekday: 6, status: "unlogged" },
+                { date: "2026-12-27", weekday: 7, status: "upcoming" },
+              ],
+            },
+            patternAnalysis: {
+              status: "insufficient_data",
+              daysTracked: 5,
+              minRequiredDays: 14,
+              daysRemaining: 9,
+              patterns: [],
+            },
+            summaryLines: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/places/saved")) {
+        return new Response(JSON.stringify({ places: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/places/nearby")) {
+        return new Response(
+          JSON.stringify({
+            amapConfigured: false,
+            cacheHit: false,
+            coordSystem: "wgs84",
+            remainingBudget: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            savedPlaces: [],
+            discoveredPlaces: [],
+            places: [],
+            notice: "服务端未配置高德地图 Key，当前仅显示已存好店。",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/assistant/parse-audio")) {
+        return new Response(
+          JSON.stringify({ error: "当前模型不支持语音输入", fallback: "dictation" }),
+          { status: 422, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/trend")) {
+        return new Response(
+          JSON.stringify({
+            days: 20,
+            series: [],
+            latestWeightKg: null,
+            latestEmaKg: null,
+            weeklyDeltaKg: null,
+            syncedToday: false,
+            fluctuation: null,
+            calibration: {
+              status: "cold_start",
+              statusNote: "冷启动中",
+              nextAdjustLabel: "冷启动锁定",
+              estimatedTdeeKcal: 2300,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/memory")) {
+        return new Response(JSON.stringify({ summaryText: "", updatedAt: "" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/templates")) {
+        return new Response(JSON.stringify({ templates: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/foods/search")) {
+        return new Response(JSON.stringify({ foods: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    // 1. Live TrendPage <14 days shows real unlock progress (zero fake demo patterns!)
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() => {
+      expect(screen.getByText(/已累计 5\/14 天，满两周自动开启/)).toBeInTheDocument();
+      expect(screen.getByText("0 家好店")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/周末两天多吃抵消了工作日缺口/)).not.toBeInTheDocument();
+
+    // 2. Live Nearby with amapConfigured=false shows calm notice & ZERO fake Amap stores
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    await user.click(screen.getByRole("tab", { name: "附近找店" }));
+
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: {
+        getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) =>
+          ok({ coords: { latitude: 31.23, longitude: 121.47 } }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "使用当前定位" }));
+    await waitFor(() => {
+      expect(screen.getByText(/服务端未配置高德地图 Key/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/麦当劳/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/潮味鲜/)).not.toBeInTheDocument();
+
+    // 3. Live 422 fallback='dictation' on parse-audio triggers friendly notice
+    await user.click(screen.getByRole("button", { name: "记账" }));
+    class LiveMockRecorder {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported(mime: string) {
+        return mime === "audio/webm";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["bytes"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal("MediaRecorder", LiveMockRecorder);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "按住或点击说话记餐" }));
+    await waitFor(() => expect(screen.getByTestId("audio-recording-bar")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "完成录音并识别" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("dictation-fallback-banner")).toHaveTextContent(
+        "已切换文字输入，可直接用键盘语音听写"
+      );
+    });
+  });
+
+  it("guards live-mode PlanPage empty dislikes, summary persistence, empty plan-command changes, and AssistantPage non-fake loading budget", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_phase2_guard");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+    window.location.hash = "#/plan";
+
+    let savedSummary: unknown = undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/plan/week")) {
+        return new Response(
+          JSON.stringify({
+            weekStartDate: "2026-12-21",
+            weekEndDate: "2026-12-27",
+            days: [
+              {
+                planDate: "2026-12-21",
+                weekday: 1,
+                dayType: "training",
+                eventType: "normal",
+                bufferKcal: 0,
+                note: null,
+                baseTargetKcal: 2100,
+                effectiveTargetKcal: 2100,
+                targetProteinG: 150,
+                targetCarbsG: 230,
+                targetFatG: 60,
+                preFeastBuffer: null,
+              },
+            ],
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            mealPlan: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/assistant/plan-command")) {
+        return new Response(
+          JSON.stringify({
+            preview: {
+              weekStartDate: "2026-12-21",
+              summary: "未识别出需要调整的日期。",
+              changes: [],
+              warnings: [],
+            },
+            quota: { dailyLimit: 100, remaining: 99 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/plan/generate-recipes")) {
+        return new Response(
+          JSON.stringify({
+            preview: {
+              weekStartDate: "2026-12-21",
+              title: "实测高蛋白周食谱",
+              summary: "已严格避开全部忌口并平衡蛋白分配。",
+              preferences: { daysCount: 3, budgetCny: 320, cookingMode: "mixed", dislikes: [], includeStaples: true },
+              days: [
+                {
+                  planDate: "2026-12-21",
+                  weekday: 1,
+                  dayType: "training",
+                  eventType: "normal",
+                  targetKcal: 2100,
+                  meals: [
+                    {
+                      mealSlot: "lunch",
+                      title: "鸡胸杂粮碗",
+                      kcal: 550,
+                      proteinG: 46,
+                      carbsG: 60,
+                      fatG: 12,
+                      ingredients: [{ name: "鸡胸肉", edibleGrams: 180, ediblePct: 100, category: "protein" }],
+                    },
+                  ],
+                },
+              ],
+              groceryList: [],
+            },
+            quota: { dailyLimit: 100, remaining: 98 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/plan/recipes/save")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        savedSummary = body.summary;
+        return new Response(
+          JSON.stringify({
+            mealPlan: {
+              id: "mp-live-1",
+              ...body,
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "林夕",
+              sex: "male",
+              age: 27,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: false,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.65,
+            },
+            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
+            webhookToken: "",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/today")) {
+        // Keep pending slightly to ensure live AssistantPage never flashes fake 580 kcal
+        return new Promise(() => {});
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+
+    // 1. Empty changes disables 应用排班
+    await user.type(screen.getByPlaceholderText(/一句话改排班/), "不用改了");
+    await user.click(screen.getByRole("button", { name: "解析排班指令" }));
+    await waitFor(() => expect(screen.getByTestId("plan-command-preview")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "应用排班" })).toBeDisabled();
+
+    // 2. Live mode dislikesInput starts empty (NO "香菜") & saveMealPlan forwards summary
+    await user.click(screen.getByRole("tab", { name: "食谱与采买" }));
+    expect(screen.getByPlaceholderText(/忌口食材/)).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "生成本周食谱" }));
+    await waitFor(() => expect(screen.getByText("实测高蛋白周食谱")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "保存本周食谱与清单" }));
+    await waitFor(() => expect(savedSummary).toBe("已严格避开全部忌口并平衡蛋白分配。"));
+
+    // 3. Live mode AssistantPage never flashes fake 580 kcal while today is still loading
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await user.click(screen.getByRole("button", { name: "吃什么" }));
+    expect(screen.getByText("正在读取今日剩余额度…")).toBeInTheDocument();
+    expect(screen.queryByText(/580 kcal/)).not.toBeInTheDocument();
+  });
+});
