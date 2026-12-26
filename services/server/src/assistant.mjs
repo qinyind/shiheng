@@ -981,7 +981,7 @@ ${weekLines}
       const bufferKcal = eventType === "feast"
         ? Math.max(0, Math.round(Number(ch?.bufferKcal ?? prev.bufferKcal ?? 0)))
         : 0;
-      const note = ch?.note !== undefined ? String(ch.note).trim().slice(0, 120) : prev.note;
+      const note = ch?.note !== undefined ? String(ch.note ?? "").trim().slice(0, 120) : prev.note;
       proposed.push({ planDate, dayType, eventType, bufferKcal, note });
     }
     if (proposed.length > 0) {

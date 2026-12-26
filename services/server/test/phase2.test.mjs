@@ -373,6 +373,29 @@ test("周排班、聚餐蓄水 IOC 红线与等式守恒、同步联动 /today�
   assert.equal(wedRes.statusCode, 200);
   assert.equal(wedRes.json().day.weekday, 3); // ISO Wednesday = 3
 
+  // Verify explicit `note: null` clears note to "" and NEVER stores literal "null"
+  const clearNoteRes = await app.inject({
+    method: "PUT",
+    url: "/api/v1/plan/week/day",
+    headers: alice.headers,
+    payload: { planDate: "2026-12-22", dayType: "training", eventType: "normal", note: null },
+  });
+  assert.equal(clearNoteRes.statusCode, 200);
+  assert.equal(clearNoteRes.json().day.note, "");
+  assert.notEqual(clearNoteRes.json().day.note, "null");
+  const tueToday = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-22", headers: alice.headers });
+  assert.equal(tueToday.json().schedule.note, "");
+
+  // Also verify dayStatus & meal PATCH handle `note: null` cleanly without literal "null"
+  const statusNullNote = await app.inject({
+    method: "POST",
+    url: "/api/v1/days/2026-12-22/status",
+    headers: alice.headers,
+    payload: { dayType: "training", note: null },
+  });
+  assert.equal(statusNullNote.statusCode, 200);
+  assert.equal((await repository.getDayStatus(alice.user.id, "2026-12-22")).note, "");
+
   const friRes = await app.inject({
     method: "PUT",
     url: "/api/v1/plan/week/day",
