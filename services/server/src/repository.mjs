@@ -8,27 +8,34 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-
 import {
   aiConversations,
   aiUserDailyUsage,
+  amapPoiCache,
   canonicalFoods,
   cookingYieldFactors,
   dayStatuses,
   deviceTokens,
   foodAnalyses,
+  insightDismissals,
   mealItems,
   mealLogs,
+  mealPlans,
   mealTemplates,
+  placeDishes,
   profiles,
   pushSubscriptions,
   remediationPlans,
   reminderRules,
+  savedPlaces,
   schema,
   teamFoods,
   userMemories,
   users,
+  weeklySchedules,
   weightLogs,
 } from "./schema.mjs";
 import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
 import {
   FOOD_STATES,
+  OIL_TIERS,
   REMEDIATION_OPTIONS,
   SEED_CANONICAL_FOODS,
   SEED_YIELD_FACTORS,
@@ -40,6 +47,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
+const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
 
 function defaultProfile(userId, timezone = "Asia/Shanghai", displayName = "") {
   const now = new Date().toISOString();
@@ -286,6 +294,71 @@ function mapTemplateRow(row) {
   };
 }
 
+function mapWeeklyScheduleRow(row) {
+  return {
+    id: row.id,
+    planDate: row.planDate,
+    dayType: row.dayType,
+    eventType: row.eventType,
+    bufferKcal: Number(row.bufferKcal || 0),
+    note: row.note || "",
+    updatedAt: toIsoString(row.updatedAt),
+  };
+}
+
+function mapMealPlanRow(row) {
+  return {
+    id: row.id,
+    weekStartDate: row.weekStartDate,
+    title: row.title,
+    summary: row.summary ?? null,
+    preferences: row.preferencesJson ?? row.preferences ?? {},
+    days: Array.isArray(row.daysJson ?? row.days) ? (row.daysJson ?? row.days) : [],
+    groceryList: Array.isArray(row.groceryListJson ?? row.groceryList) ? (row.groceryListJson ?? row.groceryList) : [],
+    createdAt: toIsoString(row.createdAt),
+    updatedAt: toIsoString(row.updatedAt),
+  };
+}
+
+function mapPlaceDishRow(row) {
+  return {
+    id: row.id,
+    placeId: row.placeId,
+    poiId: row.poiId,
+    name: row.name,
+    grams: round1(row.grams ?? 100),
+    kcal: round1(row.kcal),
+    proteinG: round1(row.proteinG),
+    carbsG: round1(row.carbsG),
+    fatG: round1(row.fatG),
+    oilNote: row.oilNote ? String(row.oilNote) : null,
+    source: row.source || "user_logged",
+    createdAt: toIsoString(row.createdAt),
+  };
+}
+
+function mapSavedPlaceRow(row, dishes = []) {
+  return {
+    id: row.id,
+    poiId: row.poiId,
+    name: row.name,
+    category: row.category || "",
+    address: row.address || "",
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    avgCostCny: row.avgCostCny != null ? Number(row.avgCostCny) : null,
+    businessHours: row.businessHours ? String(row.businessHours) : null,
+    fitnessScore: Number(row.fitnessScore ?? 75),
+    oilRating: OIL_TIERS.includes(row.oilRating) ? row.oilRating : "normal",
+    visitCount: Number(row.visitCount ?? 1),
+    note: row.note ? String(row.note) : null,
+    lastVisitedAt: toIsoString(row.lastVisitedAt),
+    createdAt: toIsoString(row.createdAt),
+    updatedAt: toIsoString(row.updatedAt),
+    dishes: dishes.map(mapPlaceDishRow),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // PostgresRepository (Drizzle ORM + pg.Pool + strict user_id isolation)
 // ---------------------------------------------------------------------------
@@ -302,6 +375,8 @@ export class PostgresRepository {
   async initialize() {
     const ddl = await readFile(initialSqlPath, "utf8");
     await this.pool.query(ddl);
+    const phase2Ddl = await readFile(phase2SqlPath, "utf8");
+    await this.pool.query(phase2Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -1370,20 +1445,327 @@ export class PostgresRepository {
     return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
   }
 
+  // --- Phase 2: Weekly Schedules, Meal Plans, Saved Places, AMap Cache, Insight Dismissals ---
+
+  async listWeeklySchedules(userID, startDate, endDate) {
+    const conds = [eq(weeklySchedules.userId, userID)];
+    if (startDate) conds.push(gte(weeklySchedules.planDate, startDate));
+    if (endDate) conds.push(lte(weeklySchedules.planDate, endDate));
+    const rows = await this.db
+      .select()
+      .from(weeklySchedules)
+      .where(and(...conds))
+      .orderBy(asc(weeklySchedules.planDate));
+    return rows.map(mapWeeklyScheduleRow);
+  }
+
+  async getWeeklySchedule(userID, planDate) {
+    const rows = await this.db
+      .select()
+      .from(weeklySchedules)
+      .where(and(eq(weeklySchedules.userId, userID), eq(weeklySchedules.planDate, planDate)))
+      .limit(1);
+    return rows[0] ? mapWeeklyScheduleRow(rows[0]) : null;
+  }
+
+  async upsertWeeklySchedule(userID, { planDate, dayType, eventType, bufferKcal, note }) {
+    const existing = await this.getWeeklySchedule(userID, planDate);
+    const id = existing?.id || randomUUID();
+    const now = new Date();
+    const next = {
+      dayType: dayType ?? existing?.dayType ?? "rest",
+      eventType: eventType ?? existing?.eventType ?? "normal",
+      bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
+      note: note !== undefined ? String(note).trim().slice(0, 200) : (existing?.note ?? ""),
+      updatedAt: now,
+    };
+    const rows = await this.db
+      .insert(weeklySchedules)
+      .values({ id, userId: userID, planDate, ...next })
+      .onConflictDoUpdate({
+        target: [weeklySchedules.userId, weeklySchedules.planDate],
+        set: next,
+      })
+      .returning();
+    return mapWeeklyScheduleRow(rows[0]);
+  }
+
+  async createMealPlan(userID, { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] }) {
+    const id = randomUUID();
+    const now = new Date();
+    const rows = await this.db
+      .insert(mealPlans)
+      .values({
+        id,
+        userId: userID,
+        weekStartDate,
+        title,
+        summary,
+        preferencesJson: preferences,
+        daysJson: days,
+        groceryListJson: groceryList,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    return mapMealPlanRow(rows[0]);
+  }
+
+  async listMealPlans(userID, { weekStartDate } = {}) {
+    const conds = [eq(mealPlans.userId, userID)];
+    if (weekStartDate) conds.push(eq(mealPlans.weekStartDate, weekStartDate));
+    const rows = await this.db
+      .select()
+      .from(mealPlans)
+      .where(and(...conds))
+      .orderBy(desc(mealPlans.updatedAt));
+    return rows.map(mapMealPlanRow);
+  }
+
+  async getMealPlanById(userID, planID) {
+    const rows = await this.db
+      .select()
+      .from(mealPlans)
+      .where(and(eq(mealPlans.userId, userID), eq(mealPlans.id, planID)))
+      .limit(1);
+    return rows[0] ? mapMealPlanRow(rows[0]) : null;
+  }
+
+  async updateMealPlanGrocery(userID, planID, groceryList) {
+    const now = new Date();
+    const rows = await this.db
+      .update(mealPlans)
+      .set({ groceryListJson: groceryList, updatedAt: now })
+      .where(and(eq(mealPlans.userId, userID), eq(mealPlans.id, planID)))
+      .returning();
+    return rows[0] ? mapMealPlanRow(rows[0]) : null;
+  }
+
+  async listSavedPlaces(userID) {
+    const places = await this.db
+      .select()
+      .from(savedPlaces)
+      .where(eq(savedPlaces.userId, userID))
+      .orderBy(desc(savedPlaces.visitCount), desc(savedPlaces.updatedAt));
+    if (places.length === 0) return [];
+    const placeIds = places.map((p) => p.id);
+    const dishes = await this.db
+      .select()
+      .from(placeDishes)
+      .where(and(eq(placeDishes.userId, userID), inArray(placeDishes.placeId, placeIds)))
+      .orderBy(desc(placeDishes.createdAt));
+    const byPlace = new Map();
+    for (const d of dishes) {
+      if (!byPlace.has(d.placeId)) byPlace.set(d.placeId, []);
+      byPlace.get(d.placeId).push(d);
+    }
+    return places.map((p) => mapSavedPlaceRow(p, byPlace.get(p.id) || []));
+  }
+
+  async getSavedPlaceByPoiId(userID, poiId) {
+    const rows = await this.db
+      .select()
+      .from(savedPlaces)
+      .where(and(eq(savedPlaces.userId, userID), eq(savedPlaces.poiId, poiId)))
+      .limit(1);
+    if (!rows[0]) return null;
+    const dishes = await this.db
+      .select()
+      .from(placeDishes)
+      .where(and(eq(placeDishes.userId, userID), eq(placeDishes.placeId, rows[0].id)))
+      .orderBy(desc(placeDishes.createdAt));
+    return mapSavedPlaceRow(rows[0], dishes);
+  }
+
+  async upsertSavedPlace(userID, payload) {
+    const existing = await this.getSavedPlaceByPoiId(userID, payload.poiId);
+    const id = existing?.id || randomUUID();
+    const now = new Date();
+    const next = {
+      name: payload.name ?? existing?.name ?? "",
+      category: payload.category ?? existing?.category ?? "",
+      address: payload.address ?? existing?.address ?? "",
+      lat: Number(payload.lat ?? existing?.lat ?? 0),
+      lng: Number(payload.lng ?? existing?.lng ?? 0),
+      avgCostCny: payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
+      businessHours: payload.businessHours !== undefined ? String(payload.businessHours || "") : (existing?.businessHours || ""),
+      fitnessScore: payload.fitnessScore !== undefined ? Number(payload.fitnessScore) : (existing?.fitnessScore ?? 75),
+      oilRating: payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
+      visitCount: payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
+      note: payload.note !== undefined ? String(payload.note || "") : (existing?.note || ""),
+      lastVisitedAt: payload.lastVisitedAt ? new Date(payload.lastVisitedAt) : (existing?.lastVisitedAt ? new Date(existing.lastVisitedAt) : now),
+      updatedAt: now,
+    };
+    await this.db
+      .insert(savedPlaces)
+      .values({ id, userId: userID, poiId: payload.poiId, ...next, createdAt: now })
+      .onConflictDoUpdate({
+        target: [savedPlaces.userId, savedPlaces.poiId],
+        set: next,
+      });
+    return this.getSavedPlaceByPoiId(userID, payload.poiId);
+  }
+
+  async deleteSavedPlace(userID, poiId) {
+    const rows = await this.db
+      .delete(savedPlaces)
+      .where(and(eq(savedPlaces.userId, userID), eq(savedPlaces.poiId, poiId)))
+      .returning({ id: savedPlaces.id });
+    return rows.length > 0;
+  }
+
+  async incrementSavedPlaceVisit(userID, poiId) {
+    const now = new Date();
+    const rows = await this.db
+      .update(savedPlaces)
+      .set({
+        visitCount: sql`${savedPlaces.visitCount} + 1`,
+        lastVisitedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(savedPlaces.userId, userID), eq(savedPlaces.poiId, poiId)))
+      .returning({ id: savedPlaces.id });
+    if (rows.length === 0) return null;
+    return this.getSavedPlaceByPoiId(userID, poiId);
+  }
+
+  async addPlaceDish(userID, poiId, dishPayload) {
+    const place = await this.getSavedPlaceByPoiId(userID, poiId);
+    if (!place) return null;
+    const id = randomUUID();
+    const now = new Date();
+    const rows = await this.db
+      .insert(placeDishes)
+      .values({
+        id,
+        userId: userID,
+        placeId: place.id,
+        poiId,
+        name: dishPayload.name,
+        grams: dishPayload.grams ?? 100,
+        kcal: dishPayload.kcal,
+        proteinG: dishPayload.proteinG,
+        carbsG: dishPayload.carbsG,
+        fatG: dishPayload.fatG,
+        oilNote: dishPayload.oilNote || "",
+        source: dishPayload.source || "user_logged",
+        createdAt: now,
+      })
+      .returning();
+    await this.db
+      .update(savedPlaces)
+      .set({ lastVisitedAt: now, updatedAt: now })
+      .where(and(eq(savedPlaces.userId, userID), eq(savedPlaces.id, place.id)));
+    return mapPlaceDishRow(rows[0]);
+  }
+
+  async getPlaceDishById(userID, poiId, dishId) {
+    const rows = await this.db
+      .select()
+      .from(placeDishes)
+      .where(and(eq(placeDishes.userId, userID), eq(placeDishes.poiId, poiId), eq(placeDishes.id, dishId)))
+      .limit(1);
+    return rows[0] ? mapPlaceDishRow(rows[0]) : null;
+  }
+
+  async deletePlaceDish(userID, poiId, dishId) {
+    const rows = await this.db
+      .delete(placeDishes)
+      .where(and(eq(placeDishes.userId, userID), eq(placeDishes.poiId, poiId), eq(placeDishes.id, dishId)))
+      .returning({ id: placeDishes.id });
+    return rows.length > 0;
+  }
+
+  async getAmapPoiCache(cacheKey, now = new Date()) {
+    const rows = await this.db
+      .select()
+      .from(amapPoiCache)
+      .where(eq(amapPoiCache.cacheKey, cacheKey))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    if (new Date(row.expiresAt).getTime() <= now.getTime()) return null;
+    return {
+      cacheKey: row.cacheKey,
+      latGcj: Number(row.latGcj),
+      lngGcj: Number(row.lngGcj),
+      pois: Array.isArray(row.poisJson) ? row.poisJson : [],
+      fetchedAt: toIsoString(row.fetchedAt),
+      expiresAt: toIsoString(row.expiresAt),
+    };
+  }
+
+  async saveAmapPoiCache(cacheKey, { latGcj, lngGcj, pois = [], ttlHours = 24 }) {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
+    await this.db
+      .insert(amapPoiCache)
+      .values({
+        cacheKey,
+        latGcj,
+        lngGcj,
+        poisJson: pois,
+        fetchedAt: now,
+        expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: amapPoiCache.cacheKey,
+        set: { latGcj, lngGcj, poisJson: pois, fetchedAt: now, expiresAt },
+      });
+  }
+
+  async isInsightDismissed(userID, weekKey) {
+    const rows = await this.db
+      .select({ weekKey: insightDismissals.weekKey })
+      .from(insightDismissals)
+      .where(and(eq(insightDismissals.userId, userID), eq(insightDismissals.weekKey, weekKey)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async dismissInsight(userID, weekKey) {
+    const now = new Date();
+    const rows = await this.db
+      .insert(insightDismissals)
+      .values({ userId: userID, weekKey, dismissedAt: now })
+      .onConflictDoUpdate({
+        target: [insightDismissals.userId, insightDismissals.weekKey],
+        set: { dismissedAt: now },
+      })
+      .returning();
+    return { weekKey: rows[0].weekKey, dismissedAt: toIsoString(rows[0].dismissedAt) };
+  }
+
   async exportUserData(userID) {
-    const [user, profile, memory, weightLogList, meals, templates, teamFoodList, remediations, reminders, dayStatusRows] =
-      await Promise.all([
-        this.findUserById(userID),
-        this.getProfile(userID),
-        this.getMemory(userID),
-        this.listWeightLogs(userID),
-        this.listMealsInRange(userID, "1970-01-01", "2999-12-31"),
-        this.listTemplates(userID),
-        this.listTeamFoods(userID),
-        this.listRemediationPlans(userID),
-        this.getReminderRule(userID),
-        this.getDayStatusesInRange(userID, "1970-01-01", "2999-12-31"),
-      ]);
+    const [
+      user,
+      profile,
+      memory,
+      weightLogList,
+      meals,
+      templates,
+      teamFoodList,
+      remediations,
+      reminders,
+      dayStatusRows,
+      weeklyScheduleRows,
+      mealPlanRows,
+      savedPlaceRows,
+    ] = await Promise.all([
+      this.findUserById(userID),
+      this.getProfile(userID),
+      this.getMemory(userID),
+      this.listWeightLogs(userID),
+      this.listMealsInRange(userID, "1970-01-01", "2999-12-31"),
+      this.listTemplates(userID),
+      this.listTeamFoods(userID),
+      this.listRemediationPlans(userID),
+      this.getReminderRule(userID),
+      this.getDayStatusesInRange(userID, "1970-01-01", "2999-12-31"),
+      this.listWeeklySchedules(userID),
+      this.listMealPlans(userID),
+      this.listSavedPlaces(userID),
+    ]);
     return {
       version: "2.0.0",
       exportedAt: new Date().toISOString(),
@@ -1397,6 +1779,9 @@ export class PostgresRepository {
       teamFoods: teamFoodList,
       remediationPlans: remediations,
       reminders,
+      weeklySchedules: weeklyScheduleRows,
+      mealPlans: mealPlanRows,
+      savedPlaces: savedPlaceRows,
     };
   }
 }
@@ -1425,6 +1810,13 @@ export class MemoryRepository {
     this.conversations = new Map();
     this.analyses = new Map();
     this.usage = new Map();
+    // Phase 2 in-memory stores
+    this.weeklySchedules = new Map();
+    this.mealPlans = new Map();
+    this.savedPlaces = new Map();
+    this.placeDishes = new Map();
+    this.amapPoiCache = new Map();
+    this.insightDismissals = new Map();
   }
 
   async initialize() {}
@@ -2097,20 +2489,257 @@ export class MemoryRepository {
     return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
   }
 
+  // --- Phase 2 MemoryRepository Methods ---
+
+  async listWeeklySchedules(userID, startDate, endDate) {
+    return [...this.weeklySchedules.values()]
+      .filter(
+        (s) =>
+          s.userId === userID &&
+          (!startDate || s.planDate >= startDate) &&
+          (!endDate || s.planDate <= endDate),
+      )
+      .sort((a, b) => a.planDate.localeCompare(b.planDate))
+      .map(mapWeeklyScheduleRow);
+  }
+
+  async getWeeklySchedule(userID, planDate) {
+    const entry = this.weeklySchedules.get(`${userID}:${planDate}`);
+    return entry ? mapWeeklyScheduleRow(entry) : null;
+  }
+
+  async upsertWeeklySchedule(userID, { planDate, dayType, eventType, bufferKcal, note }) {
+    const key = `${userID}:${planDate}`;
+    const existing = this.weeklySchedules.get(key);
+    const now = new Date().toISOString();
+    const entry = {
+      id: existing?.id || randomUUID(),
+      userId: userID,
+      planDate,
+      dayType: dayType ?? existing?.dayType ?? "rest",
+      eventType: eventType ?? existing?.eventType ?? "normal",
+      bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
+      note: note !== undefined ? String(note).trim().slice(0, 200) : (existing?.note ?? ""),
+      updatedAt: now,
+    };
+    this.weeklySchedules.set(key, entry);
+    return mapWeeklyScheduleRow(entry);
+  }
+
+  async createMealPlan(userID, { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] }) {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const plan = {
+      id,
+      userId: userID,
+      weekStartDate,
+      title,
+      summary,
+      preferencesJson: structuredClone(preferences),
+      daysJson: structuredClone(days),
+      groceryListJson: structuredClone(groceryList),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.mealPlans.set(id, plan);
+    return mapMealPlanRow(structuredClone(plan));
+  }
+
+  async listMealPlans(userID, { weekStartDate } = {}) {
+    return [...this.mealPlans.values()]
+      .filter((p) => p.userId === userID && (!weekStartDate || p.weekStartDate === weekStartDate))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((p) => mapMealPlanRow(structuredClone(p)));
+  }
+
+  async getMealPlanById(userID, planID) {
+    const plan = this.mealPlans.get(planID);
+    if (!plan || plan.userId !== userID) return null;
+    return mapMealPlanRow(structuredClone(plan));
+  }
+
+  async updateMealPlanGrocery(userID, planID, groceryList) {
+    const plan = this.mealPlans.get(planID);
+    if (!plan || plan.userId !== userID) return null;
+    plan.groceryListJson = structuredClone(groceryList);
+    plan.updatedAt = new Date().toISOString();
+    return mapMealPlanRow(structuredClone(plan));
+  }
+
+  async listSavedPlaces(userID) {
+    const places = [...this.savedPlaces.values()]
+      .filter((p) => p.userId === userID)
+      .sort((a, b) => b.visitCount - a.visitCount || b.updatedAt.localeCompare(a.updatedAt));
+    return places.map((place) => {
+      const dishes = [...this.placeDishes.values()]
+        .filter((d) => d.userId === userID && d.placeId === place.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return mapSavedPlaceRow(place, dishes);
+    });
+  }
+
+  async getSavedPlaceByPoiId(userID, poiId) {
+    const place = this.savedPlaces.get(`${userID}:${poiId}`);
+    if (!place) return null;
+    const dishes = [...this.placeDishes.values()]
+      .filter((d) => d.userId === userID && d.placeId === place.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return mapSavedPlaceRow(place, dishes);
+  }
+
+  async upsertSavedPlace(userID, payload) {
+    const key = `${userID}:${payload.poiId}`;
+    const existing = this.savedPlaces.get(key);
+    const now = new Date().toISOString();
+    const entry = {
+      id: existing?.id || randomUUID(),
+      userId: userID,
+      poiId: payload.poiId,
+      name: payload.name ?? existing?.name ?? "",
+      category: payload.category ?? existing?.category ?? "",
+      address: payload.address ?? existing?.address ?? "",
+      lat: Number(payload.lat ?? existing?.lat ?? 0),
+      lng: Number(payload.lng ?? existing?.lng ?? 0),
+      avgCostCny: payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
+      businessHours: payload.businessHours !== undefined ? String(payload.businessHours || "") : (existing?.businessHours || ""),
+      fitnessScore: payload.fitnessScore !== undefined ? Number(payload.fitnessScore) : (existing?.fitnessScore ?? 75),
+      oilRating: payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
+      visitCount: payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
+      note: payload.note !== undefined ? String(payload.note || "") : (existing?.note || ""),
+      lastVisitedAt: payload.lastVisitedAt || existing?.lastVisitedAt || now,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+    this.savedPlaces.set(key, entry);
+    return this.getSavedPlaceByPoiId(userID, payload.poiId);
+  }
+
+  async deleteSavedPlace(userID, poiId) {
+    const key = `${userID}:${poiId}`;
+    const existing = this.savedPlaces.get(key);
+    if (!existing) return false;
+    this.savedPlaces.delete(key);
+    for (const [dishId, dish] of [...this.placeDishes.entries()]) {
+      if (dish.userId === userID && dish.placeId === existing.id) {
+        this.placeDishes.delete(dishId);
+      }
+    }
+    return true;
+  }
+
+  async incrementSavedPlaceVisit(userID, poiId) {
+    const key = `${userID}:${poiId}`;
+    const existing = this.savedPlaces.get(key);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    existing.visitCount += 1;
+    existing.lastVisitedAt = now;
+    existing.updatedAt = now;
+    return this.getSavedPlaceByPoiId(userID, poiId);
+  }
+
+  async addPlaceDish(userID, poiId, dishPayload) {
+    const key = `${userID}:${poiId}`;
+    const place = this.savedPlaces.get(key);
+    if (!place) return null;
+    const now = new Date().toISOString();
+    const dish = {
+      id: randomUUID(),
+      userId: userID,
+      placeId: place.id,
+      poiId,
+      name: dishPayload.name,
+      grams: dishPayload.grams ?? 100,
+      kcal: dishPayload.kcal,
+      proteinG: dishPayload.proteinG,
+      carbsG: dishPayload.carbsG,
+      fatG: dishPayload.fatG,
+      oilNote: dishPayload.oilNote || "",
+      source: dishPayload.source || "user_logged",
+      createdAt: now,
+    };
+    this.placeDishes.set(dish.id, dish);
+    place.lastVisitedAt = now;
+    place.updatedAt = now;
+    return mapPlaceDishRow(dish);
+  }
+
+  async getPlaceDishById(userID, poiId, dishId) {
+    const dish = this.placeDishes.get(dishId);
+    if (!dish || dish.userId !== userID || dish.poiId !== poiId) return null;
+    return mapPlaceDishRow(dish);
+  }
+
+  async deletePlaceDish(userID, poiId, dishId) {
+    const dish = this.placeDishes.get(dishId);
+    if (!dish || dish.userId !== userID || dish.poiId !== poiId) return false;
+    this.placeDishes.delete(dishId);
+    return true;
+  }
+
+  async getAmapPoiCache(cacheKey, now = new Date()) {
+    const entry = this.amapPoiCache.get(cacheKey);
+    if (!entry) return null;
+    if (new Date(entry.expiresAt).getTime() <= now.getTime()) {
+      this.amapPoiCache.delete(cacheKey);
+      return null;
+    }
+    return structuredClone(entry);
+  }
+
+  async saveAmapPoiCache(cacheKey, { latGcj, lngGcj, pois = [], ttlHours = 24 }) {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
+    this.amapPoiCache.set(cacheKey, {
+      cacheKey,
+      latGcj,
+      lngGcj,
+      pois: structuredClone(pois),
+      fetchedAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    });
+  }
+
+  async isInsightDismissed(userID, weekKey) {
+    return this.insightDismissals.has(`${userID}:${weekKey}`);
+  }
+
+  async dismissInsight(userID, weekKey) {
+    const dismissedAt = new Date().toISOString();
+    this.insightDismissals.set(`${userID}:${weekKey}`, { weekKey, dismissedAt });
+    return { weekKey, dismissedAt };
+  }
+
   async exportUserData(userID) {
-    const [user, profile, memory, weightLogList, meals, templates, teamFoodList, remediations, reminders, dayStatusRows] =
-      await Promise.all([
-        this.findUserById(userID),
-        this.getProfile(userID),
-        this.getMemory(userID),
-        this.listWeightLogs(userID),
-        this.listMealsInRange(userID, "1970-01-01", "2999-12-31"),
-        this.listTemplates(userID),
-        this.listTeamFoods(userID),
-        this.listRemediationPlans(userID),
-        this.getReminderRule(userID),
-        this.getDayStatusesInRange(userID, "1970-01-01", "2999-12-31"),
-      ]);
+    const [
+      user,
+      profile,
+      memory,
+      weightLogList,
+      meals,
+      templates,
+      teamFoodList,
+      remediations,
+      reminders,
+      dayStatusRows,
+      weeklyScheduleRows,
+      mealPlanRows,
+      savedPlaceRows,
+    ] = await Promise.all([
+      this.findUserById(userID),
+      this.getProfile(userID),
+      this.getMemory(userID),
+      this.listWeightLogs(userID),
+      this.listMealsInRange(userID, "1970-01-01", "2999-12-31"),
+      this.listTemplates(userID),
+      this.listTeamFoods(userID),
+      this.listRemediationPlans(userID),
+      this.getReminderRule(userID),
+      this.getDayStatusesInRange(userID, "1970-01-01", "2999-12-31"),
+      this.listWeeklySchedules(userID),
+      this.listMealPlans(userID),
+      this.listSavedPlaces(userID),
+    ]);
     return {
       version: "2.0.0",
       exportedAt: new Date().toISOString(),
@@ -2124,6 +2753,9 @@ export class MemoryRepository {
       teamFoods: teamFoodList,
       remediationPlans: remediations,
       reminders,
+      weeklySchedules: weeklyScheduleRows,
+      mealPlans: mealPlanRows,
+      savedPlaces: savedPlaceRows,
     };
   }
 }

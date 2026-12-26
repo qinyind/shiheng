@@ -332,6 +332,118 @@ export const aiUserDailyUsage = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.usageDate] })],
 );
 
+// ---------------------------------------------------------------------------
+// Phase 2 Tables
+// ---------------------------------------------------------------------------
+
+export const weeklySchedules = pgTable(
+  "weekly_schedules",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    planDate: text("plan_date").notNull(),
+    dayType: text("day_type").notNull().default("rest"),
+    eventType: text("event_type").notNull().default("normal"),
+    bufferKcal: integer("buffer_kcal").notNull().default(0),
+    note: text("note").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("uq_weekly_schedules_user_date").on(table.userId, table.planDate),
+    index("idx_weekly_schedules_user_date").on(table.userId, table.planDate),
+  ],
+);
+
+export const mealPlans = pgTable(
+  "meal_plans",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    weekStartDate: text("week_start_date").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    preferencesJson: jsonb("preferences_json").notNull().default({}),
+    daysJson: jsonb("days_json").notNull().default([]),
+    groceryListJson: jsonb("grocery_list_json").notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_meal_plans_user_week").on(table.userId, table.weekStartDate, table.updatedAt)],
+);
+
+export const savedPlaces = pgTable(
+  "saved_places",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    poiId: text("poi_id").notNull(),
+    name: text("name").notNull(),
+    category: text("category").notNull().default(""),
+    address: text("address").notNull().default(""),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    avgCostCny: doublePrecision("avg_cost_cny"),
+    businessHours: text("business_hours").notNull().default(""),
+    fitnessScore: integer("fitness_score").notNull().default(75),
+    oilRating: text("oil_rating").notNull().default("normal"),
+    visitCount: integer("visit_count").notNull().default(1),
+    note: text("note").notNull().default(""),
+    lastVisitedAt: timestamp("last_visited_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("uq_saved_places_user_poi").on(table.userId, table.poiId),
+    index("idx_saved_places_user_updated").on(table.userId, table.visitCount, table.updatedAt),
+  ],
+);
+
+export const placeDishes = pgTable(
+  "place_dishes",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    placeId: uuid("place_id").notNull().references(() => savedPlaces.id, { onDelete: "cascade" }),
+    poiId: text("poi_id").notNull(),
+    name: text("name").notNull(),
+    grams: doublePrecision("grams").notNull().default(100),
+    kcal: doublePrecision("kcal").notNull(),
+    proteinG: doublePrecision("protein_g").notNull(),
+    carbsG: doublePrecision("carbs_g").notNull(),
+    fatG: doublePrecision("fat_g").notNull(),
+    oilNote: text("oil_note").notNull().default(""),
+    source: text("source").notNull().default("user_logged"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_place_dishes_user_poi").on(table.userId, table.poiId, table.createdAt),
+    index("idx_place_dishes_place").on(table.placeId),
+  ],
+);
+
+export const amapPoiCache = pgTable(
+  "amap_poi_cache",
+  {
+    cacheKey: text("cache_key").primaryKey(),
+    latGcj: doublePrecision("lat_gcj").notNull(),
+    lngGcj: doublePrecision("lng_gcj").notNull(),
+    poisJson: jsonb("pois_json").notNull().default([]),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("idx_amap_poi_cache_expires").on(table.expiresAt)],
+);
+
+export const insightDismissals = pgTable(
+  "insight_dismissals",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    weekKey: text("week_key").notNull(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.weekKey] })],
+);
+
 export const schema = {
   users,
   deviceTokens,
@@ -351,4 +463,10 @@ export const schema = {
   aiConversations,
   foodAnalyses,
   aiUserDailyUsage,
+  weeklySchedules,
+  mealPlans,
+  savedPlaces,
+  placeDishes,
+  amapPoiCache,
+  insightDismissals,
 };

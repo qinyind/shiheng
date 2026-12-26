@@ -3,18 +3,27 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
 import { FifoConcurrencyQueue } from "./aiQueue.mjs";
+import { AmapClient } from "./amap.mjs";
 import {
+  AudioFallbackError,
   buildInputHash,
   decideMealWithAI,
+  enrichNearbyPlacesWithAI,
+  generateWeeklyRecipesWithAI,
   ocrLabelWithAI,
+  parseAudioWithAI,
   parseMealWithAI,
+  parsePlanCommandWithAI,
   runAssistantChat,
 } from "./assistant.mjs";
 import {
   DEFAULT_AI_MAX_CONCURRENT,
   DEFAULT_AI_MAX_QUEUE,
   DEFAULT_AI_TIMEOUT_MS,
+  MAX_AUDIO_DURATION_SEC,
+  MAX_AUDIO_UPLOAD_BYTES,
   MAX_IMAGE_UPLOAD_BYTES,
+  resolveAiEndpoint,
 } from "./config.mjs";
 import {
   DAY_STATUSES,
@@ -23,6 +32,7 @@ import {
   FOOD_STATES,
   KG_PER_LB,
   MEAL_SLOTS,
+  OIL_TIERS,
   POROSITY_CLASSES,
   WEIGHT_BASES,
   addDays,
@@ -33,6 +43,7 @@ import {
   calculateSafetyFloors,
   calculateTrendAndCalibration,
   checkAtwaterConsistency,
+  clamp,
   formatDateInTimeZone,
   isValidIsoDate,
   normalizeBmrFormula,
@@ -41,11 +52,44 @@ import {
   round1,
   sumMealItems,
 } from "./nutritionDomain.mjs";
+import {
+  COOKING_MODES,
+  EVENT_TYPES,
+  GROCERY_CATEGORY_LABELS,
+  aggregateGroceryList,
+  buildRuleFallbackPlaceAdvice,
+  buildWeeklySummaryLines,
+  computeMacroFitScore,
+  computePreFeastBuffer,
+  computeWeeklyAdherence,
+  detectHiddenPatterns,
+  getIsoWeekKey,
+  getIsoWeekday,
+  getMondayOfWeek,
+  haversineDistanceM,
+  inferEdiblePct,
+  inferGroceryCategory,
+  matchChainItems,
+} from "./phase2Domain.mjs";
 import { createDeviceToken, hashPassword, verifyPassword } from "./security.mjs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ISO_WEEK_KEY_PATTERN = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
 const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/webm",
+  "audio/ogg",
+  "audio/wav",
+  "audio/wave",
+  "audio/x-wav",
+  "audio/mpeg",
+  "audio/mp3",
+  "video/webm",
+]);
 const DUMMY_PASSWORD_HASH_PROMISE = hashPassword("dummy-timing-guard-password");
 
 function bearerToken(request) {
@@ -151,12 +195,55 @@ async function readMultipartOrJson(request) {
   return { fields: body, imageBuffer: null, imageMime: "" };
 }
 
+async function readAudioMultipart(request) {
+  if (typeof request.isMultipart !== "function" || !request.isMultipart()) {
+    const err = new Error("请以 multipart/form-data 上传音频文件");
+    err.statusCode = 400;
+    throw err;
+  }
+  const fields = {};
+  let audioBuffer = null;
+  let audioMime = "";
+  for await (const part of request.parts()) {
+    if (part.type === "file") {
+      if (part.fieldname !== "audio" && part.fieldname !== "file") {
+        part.file.resume();
+        continue;
+      }
+      const baseMime = String(part.mimetype || "").split(";")[0].trim().toLowerCase();
+      if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
+        part.file.resume();
+        const err = new Error("音频仅支持 audio/mp4、audio/webm、audio/ogg 或 audio/wav 格式");
+        err.statusCode = 400;
+        throw err;
+      }
+      const chunks = [];
+      let totalBytes = 0;
+      for await (const chunk of part.file) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_AUDIO_UPLOAD_BYTES) {
+          part.file.resume();
+          const err = new Error("音频文件不能超过 512KB");
+          err.statusCode = 413;
+          throw err;
+        }
+        chunks.push(chunk);
+      }
+      audioMime = baseMime;
+      audioBuffer = Buffer.concat(chunks);
+    } else {
+      fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
+    }
+  }
+  return { fields, audioBuffer, audioMime };
+}
+
 function writeSseEvent(rawResponse, event, data) {
   if (rawResponse.writableEnded || rawResponse.destroyed) return;
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-export async function buildApp({ config, repository, fetchImpl = fetch, logger = true }) {
+export async function buildApp({ config, repository, fetchImpl = fetch, amapClient = null, logger = true }) {
   const app = Fastify({
     logger,
     bodyLimit: 1_048_576, // 1 MiB for JSON routes; binary images use @fastify/multipart (3 MiB limit)
@@ -170,6 +257,13 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
   const aiTimeoutMs = config.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
+  const amap = amapClient || new AmapClient({
+    apiKey: config.amapApiKey || "",
+    maxQps: config.amapMaxQps,
+    cacheTtlHours: config.amapCacheTtlHours,
+    repository,
+    fetchImpl,
+  });
 
   await app.register(multipart, {
     limits: {
@@ -235,18 +329,38 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const weekStart = addDays(date, -6);
     const yesterday = addDays(date, -1);
 
-    const [dayStatus, meals, activeRemediation, weekMeals, yesterdayMeals] = await Promise.all([
+    const [dayStatus, weeklySchedule, meals, activeRemediation, weekMeals, yesterdayMeals] = await Promise.all([
       repository.getDayStatus(userID, date),
+      repository.getWeeklySchedule(userID, date),
       repository.listMealsByDate(userID, date),
       repository.getActiveRemediationPlan(userID, date),
       repository.listMealsInRange(userID, weekStart, date),
       repository.listMealsByDate(userID, yesterday),
     ]);
 
-    const targets = calculateDailyTargets(profile, {
-      dayType: dayStatus.dayType,
+    const effectiveDayType = dayStatus.updatedAt == null && weeklySchedule?.dayType
+      ? weeklySchedule.dayType
+      : dayStatus.dayType;
+
+    const baseTargets = calculateDailyTargets(profile, {
+      dayType: effectiveDayType,
       remediationDeltaKcal: activeRemediation?.dailyDeltaKcal || 0,
     });
+
+    const preFeastBuffer = weeklySchedule?.eventType === "feast" && weeklySchedule.bufferKcal > 0
+      ? computePreFeastBuffer({
+          profile,
+          baseTargetKcal: baseTargets.kcal,
+          requestedBufferKcal: weeklySchedule.bufferKcal,
+          dayType: effectiveDayType,
+        })
+      : null;
+
+    const targets = {
+      ...baseTargets,
+      preFeastBufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+      daytimeTargetKcal: preFeastBuffer ? preFeastBuffer.adjustedDaytimeKcal : baseTargets.kcal,
+    };
 
     const consumed = meals.reduce(
       (acc, meal) => ({
@@ -300,7 +414,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
 
     return {
       date,
-      dayType: dayStatus.dayType,
+      dayType: effectiveDayType,
       dayStatus: dayStatus.dayStatus,
       targets,
       consumed,
@@ -311,6 +425,101 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       yesterdayLunch,
       suggestion,
       activeRemediation,
+      schedule: {
+        eventType: weeklySchedule?.eventType || "normal",
+        bufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+        note: weeklySchedule?.note || "",
+        preFeastBuffer,
+      },
+    };
+  }
+
+  function buildWeeklyScheduleDayView({
+    profile,
+    planDate,
+    scheduleRow,
+    dayStatusRow,
+    remediationDeltaKcal = 0,
+    requestedBufferOverride = null,
+  }) {
+    const dayType = DAY_TYPES.includes(scheduleRow?.dayType)
+      ? scheduleRow.dayType
+      : (DAY_TYPES.includes(dayStatusRow?.dayType) ? dayStatusRow.dayType : "rest");
+    const eventType = EVENT_TYPES.includes(scheduleRow?.eventType) ? scheduleRow.eventType : "normal";
+    const targets = calculateDailyTargets(profile, { dayType, remediationDeltaKcal });
+    const rawRequested = eventType === "feast"
+      ? Math.max(0, Math.round(Number(requestedBufferOverride ?? scheduleRow?.bufferKcal ?? 0)))
+      : 0;
+    const preFeastBuffer = eventType === "feast" && rawRequested > 0
+      ? computePreFeastBuffer({
+          profile,
+          baseTargetKcal: targets.kcal,
+          requestedBufferKcal: rawRequested,
+          dayType,
+        })
+      : null;
+
+    return {
+      planDate,
+      weekday: getIsoWeekday(planDate),
+      dayType,
+      eventType,
+      bufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+      requestedBufferKcal: rawRequested,
+      cappedBufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
+      note: scheduleRow?.note || "",
+      baseTargetKcal: targets.baseKcal,
+      effectiveTargetKcal: targets.kcal,
+      targetProteinG: targets.proteinG,
+      targetCarbsG: targets.carbsG,
+      targetFatG: targets.fatG,
+      preFeastBuffer,
+      updatedAt: scheduleRow?.updatedAt ?? null,
+    };
+  }
+
+  async function buildWeeklyPlanResponse(userID, requestedStartDate) {
+    const profile = await repository.getProfile(userID);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const todayDate = formatDateInTimeZone(new Date(), tz);
+    const weekStartDate = isValidIsoDate(requestedStartDate)
+      ? requestedStartDate
+      : getMondayOfWeek(todayDate);
+    const weekEndDate = addDays(weekStartDate, 6);
+
+    const [schedules, statuses, plans, activeRemediation] = await Promise.all([
+      repository.listWeeklySchedules(userID, weekStartDate, weekEndDate),
+      repository.getDayStatusesInRange(userID, weekStartDate, weekEndDate),
+      repository.listMealPlans(userID, { weekStartDate }),
+      repository.getActiveRemediationPlan(userID, weekStartDate),
+    ]);
+
+    const scheduleByDate = new Map(schedules.map((s) => [s.planDate, s]));
+    const statusByDate = new Map(statuses.map((s) => [s.date, s]));
+    const remByDate = new Map(
+      (activeRemediation?.dailyAdjustments || []).map((adj) => [adj.date, Number(adj.deltaKcal) || 0]),
+    );
+
+    const days = Array.from({ length: 7 }, (_, idx) => {
+      const planDate = addDays(weekStartDate, idx);
+      return buildWeeklyScheduleDayView({
+        profile,
+        planDate,
+        scheduleRow: scheduleByDate.get(planDate) || null,
+        dayStatusRow: statusByDate.get(planDate) || null,
+        remediationDeltaKcal: remByDate.get(planDate) || 0,
+      });
+    });
+
+    const refTargets = calculateDailyTargets(profile);
+    const safetyFloors = calculateSafetyFloors(profile, refTargets.baseKcal);
+
+    return {
+      weekStartDate,
+      weekEndDate,
+      days,
+      safetyFloors,
+      mealPlan: plans[0] || null,
     };
   }
 
@@ -349,8 +558,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
 
   // --- Shared AI Execution Helper (Cache + In-flight Dedup + FIFO Queue + Disconnect Abort) ---
 
-  async function runQueuedAiTask({ request, reply, kind, inputHash = null, taskFn }) {
-    if (!config.aiKey) {
+  async function runQueuedAiTask({ request, reply, kind, inputHash = null, apiKeyOverride = null, taskFn }) {
+    const effectiveKey = apiKeyOverride ?? config.aiKey;
+    if (!effectiveKey) {
       return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
     }
     const userID = request.identity.userID;
@@ -394,6 +604,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
         } catch (error) {
           if (error?.code === "QUEUE_FULL") {
             return { statusCode: 503, body: { error: "AI 助手繁忙，请稍后重试" } };
+          }
+          if (error instanceof AudioFallbackError || error?.fallback === "dictation") {
+            return { statusCode: 422, body: { error: error.message, fallback: "dictation" } };
           }
           if (error?.name === "AbortError" || controller.signal.aborted) {
             return { statusCode: 499, body: { error: "请求已取消" } };
@@ -641,6 +854,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       dayStatus: body.dayStatus,
       note: body.note !== undefined ? String(body.note).trim().slice(0, 200) : undefined,
     });
+    if (body.dayType !== undefined) {
+      const existingSchedule = await repository.getWeeklySchedule(request.identity.userID, date);
+      if (existingSchedule) {
+        await repository.upsertWeeklySchedule(request.identity.userID, {
+          planDate: date,
+          dayType: body.dayType,
+        });
+      }
+    }
     return buildTodayResponse(request.identity.userID, date);
   });
 
@@ -1126,9 +1348,17 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
   }, async (request) => {
     const stats = aiQueue.stats;
+    const visionConfigured = Boolean(
+      String(config.aiVisionModel || "").trim() ||
+      String(config.aiVisionBaseURL || "").trim() ||
+      String(config.aiVisionKey || "").trim(),
+    );
+    const amapConfigured = Boolean(amap.configured);
     if (!config.aiKey) {
       return {
         configured: false,
+        visionConfigured,
+        amapConfigured,
         dailyLimit: config.aiDailyLimit,
         usedToday: 0,
         remaining: 0,
@@ -1142,6 +1372,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const quota = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit, tz);
     return {
       configured: true,
+      visionConfigured,
+      amapConfigured,
       dailyLimit: quota.dailyLimit,
       usedToday: quota.usedToday,
       remaining: quota.remaining,
@@ -1240,6 +1472,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     if (description.length > 2000) {
       return reply.code(400).send({ error: "食物描述不能超过 2000 字" });
     }
+    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+    if (aiEndpoint.visionUnsupported) {
+      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+    }
+
     const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
     const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
     const memory = await repository.getMemory(request.identity.userID);
@@ -1251,6 +1488,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       oil.oilTier,
       oil.rinsed,
       memory.summaryText,
+      aiEndpoint.model,
     ]);
 
     const outcome = await runQueuedAiTask({
@@ -1258,6 +1496,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       reply,
       kind: "parse_meal",
       inputHash,
+      apiKeyOverride: aiEndpoint.apiKey,
       taskFn: ({ signal }) =>
         parseMealWithAI({
           description,
@@ -1269,9 +1508,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
           userMemory: memory.summaryText,
           userID: request.identity.userID,
           repository,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
+          apiKey: aiEndpoint.apiKey,
+          model: aiEndpoint.model,
+          baseURL: aiEndpoint.baseURL,
           timeoutMs: aiTimeoutMs,
           fetchImpl,
           signal,
@@ -1291,13 +1530,24 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     if (!imageBuffer && !rawText) {
       return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
     }
+    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+    if (aiEndpoint.visionUnsupported) {
+      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+    }
 
-    const inputHash = buildInputHash("ocr_label", [imageBuffer || "", rawText, barcode || "", productName]);
+    const inputHash = buildInputHash("ocr_label", [
+      imageBuffer || "",
+      rawText,
+      barcode || "",
+      productName,
+      aiEndpoint.model,
+    ]);
     const outcome = await runQueuedAiTask({
       request,
       reply,
       kind: "ocr_label",
       inputHash,
+      apiKeyOverride: aiEndpoint.apiKey,
       taskFn: ({ signal }) =>
         ocrLabelWithAI({
           imageBuffer,
@@ -1305,9 +1555,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
           rawText,
           barcode,
           productName,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
+          apiKey: aiEndpoint.apiKey,
+          model: aiEndpoint.model,
+          baseURL: aiEndpoint.baseURL,
           timeoutMs: aiTimeoutMs,
           fetchImpl,
           signal,
@@ -1325,6 +1575,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     if (!DECIDE_MODES.includes(mode)) {
       return reply.code(400).send({ error: "mode 仅支持 fridge、menu 或 compare" });
     }
+    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+    if (aiEndpoint.visionUnsupported) {
+      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+    }
     const prompt = String(fields.prompt ?? fields.text ?? "").trim().slice(0, 1000);
     const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
     const [today, memory] = await Promise.all([
@@ -1337,6 +1591,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       reply,
       kind: "decide",
       inputHash: null,
+      apiKeyOverride: aiEndpoint.apiKey,
       taskFn: ({ signal }) =>
         decideMealWithAI({
           mode,
@@ -1345,6 +1600,61 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
           imageMime,
           remainingBudget: today.remaining,
           userMemory: memory.summaryText,
+          apiKey: aiEndpoint.apiKey,
+          model: aiEndpoint.model,
+          baseURL: aiEndpoint.baseURL,
+          timeoutMs: aiTimeoutMs,
+          fetchImpl,
+          signal,
+        }),
+    });
+    if (!outcome.ok) return;
+    return { ...outcome.result, quota: outcome.quota };
+  });
+
+  app.post("/api/v1/assistant/parse-audio", {
+    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+  }, async (request, reply) => {
+    const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+    if (!audioBuffer || audioBuffer.length === 0) {
+      return reply.code(400).send({ error: "请上传有效音频文件" });
+    }
+    let durationSec = null;
+    if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+      const parsedDuration = Number(fields.durationSec);
+      if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
+        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+      }
+      durationSec = round1(parsedDuration);
+    }
+
+    if (!config.aiKey) {
+      return reply.code(422).send({
+        error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+        fallback: "dictation",
+      });
+    }
+
+    const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+    const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+    const memory = await repository.getMemory(request.identity.userID);
+
+    const outcome = await runQueuedAiTask({
+      request,
+      reply,
+      kind: "parse_audio",
+      inputHash: null,
+      taskFn: ({ signal }) =>
+        parseAudioWithAI({
+          audioBuffer,
+          audioMime,
+          durationSec,
+          mealSlot,
+          oilTier: oil.oilTier,
+          rinsed: oil.rinsed,
+          userMemory: memory.summaryText,
+          userID: request.identity.userID,
+          repository,
           apiKey: config.aiKey,
           model: config.aiModel,
           baseURL: config.aiBaseURL,
@@ -1354,7 +1664,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
         }),
     });
     if (!outcome.ok) return;
-    return { ...outcome.result, quota: outcome.quota };
+    return {
+      transcript: outcome.result.transcript,
+      durationSec: outcome.result.durationSec,
+      preview: outcome.result.preview,
+      quota: outcome.quota,
+    };
   });
 
   app.post("/api/v1/assistant/chat", {
@@ -1605,6 +1920,903 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       pushSubscribed: subs.length > 0,
       subscriptionCount: subs.length,
     };
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase 2: Weekly Schedule, Pre-Feast Buffer, AI Recipes & Grocery List
+  // -------------------------------------------------------------------------
+
+  async function applySingleScheduleDayUpdate(userID, profile, rawInput) {
+    const planDate = String(rawInput.planDate ?? rawInput.date ?? "").trim();
+    if (!isValidIsoDate(planDate)) {
+      const err = new Error("planDate 格式需为 YYYY-MM-DD");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (rawInput.dayType !== undefined && !DAY_TYPES.includes(rawInput.dayType)) {
+      const err = new Error("dayType 仅支持 training 或 rest");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (rawInput.eventType !== undefined && !EVENT_TYPES.includes(rawInput.eventType)) {
+      const err = new Error("eventType 仅支持 normal、feast 或 travel");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [existingSchedule, existingDayStatus, activeRemediation] = await Promise.all([
+      repository.getWeeklySchedule(userID, planDate),
+      repository.getDayStatus(userID, planDate),
+      repository.getActiveRemediationPlan(userID, planDate),
+    ]);
+
+    const nextDayType = rawInput.dayType ?? existingSchedule?.dayType ?? existingDayStatus.dayType ?? "rest";
+    const nextEventType = rawInput.eventType ?? existingSchedule?.eventType ?? "normal";
+    const nextNote = rawInput.note !== undefined ? String(rawInput.note).trim().slice(0, 200) : (existingSchedule?.note ?? "");
+
+    const dayTargets = calculateDailyTargets(profile, {
+      dayType: nextDayType,
+      remediationDeltaKcal: activeRemediation?.dailyDeltaKcal || 0,
+    });
+
+    let requestedBufferKcal = 0;
+    let storedBufferKcal = 0;
+    if (nextEventType === "feast") {
+      requestedBufferKcal = Math.max(0, Math.round(Number(rawInput.bufferKcal ?? existingSchedule?.bufferKcal ?? 0)));
+      if (requestedBufferKcal > 0) {
+        const bufferCheck = computePreFeastBuffer({
+          profile,
+          baseTargetKcal: dayTargets.kcal,
+          requestedBufferKcal,
+          dayType: nextDayType,
+        });
+        storedBufferKcal = bufferCheck.cappedBufferKcal;
+      }
+    }
+
+    const saved = await repository.upsertWeeklySchedule(userID, {
+      planDate,
+      dayType: nextDayType,
+      eventType: nextEventType,
+      bufferKcal: storedBufferKcal,
+      note: nextNote,
+    });
+    // Keep day_statuses.dayType strictly synchronized with weekly_schedules
+    await repository.upsertDayStatus(userID, planDate, { dayType: nextDayType });
+
+    return buildWeeklyScheduleDayView({
+      profile,
+      planDate,
+      scheduleRow: saved,
+      dayStatusRow: { date: planDate, dayType: nextDayType, dayStatus: existingDayStatus.dayStatus },
+      remediationDeltaKcal: activeRemediation?.dailyDeltaKcal || 0,
+      requestedBufferOverride: requestedBufferKcal,
+    });
+  }
+
+  app.get("/api/v1/plan/week", async (request, reply) => {
+    const rawStart = request.query?.startDate ? String(request.query.startDate) : undefined;
+    if (rawStart && !isValidIsoDate(rawStart)) {
+      return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
+    }
+    return buildWeeklyPlanResponse(request.identity.userID, rawStart);
+  });
+
+  app.put("/api/v1/plan/week/day", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const profile = await repository.getProfile(request.identity.userID);
+    const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, body);
+    const refTargets = calculateDailyTargets(profile, { dayType: day.dayType });
+    const safetyFloors = calculateSafetyFloors(profile, refTargets.baseKcal);
+    const today = await buildTodayResponse(request.identity.userID, day.planDate);
+    return { day, safetyFloors, today };
+  });
+
+  app.put("/api/v1/plan/week/batch", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    if (!Array.isArray(body.days) || body.days.length === 0 || body.days.length > 14) {
+      return reply.code(400).send({ error: "请提供 1-14 条有效的周排班变更" });
+    }
+    const profile = await repository.getProfile(request.identity.userID);
+    const updatedDays = [];
+    for (const item of body.days) {
+      if (!item || typeof item !== "object") {
+        return reply.code(400).send({ error: "排班条目格式无效" });
+      }
+      updatedDays.push(await applySingleScheduleDayUpdate(request.identity.userID, profile, item));
+    }
+    const weekStart = body.startDate && isValidIsoDate(String(body.startDate))
+      ? String(body.startDate)
+      : getMondayOfWeek(updatedDays[0].planDate);
+    const week = await buildWeeklyPlanResponse(request.identity.userID, weekStart);
+    return { updatedDays, week };
+  });
+
+  app.post("/api/v1/plan/generate-recipes", {
+    config: { rateLimit: { max: 12, timeWindow: "1 minute", groupId: "ai-assistant" } },
+  }, async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const rawStart = body.startDate ? String(body.startDate) : undefined;
+    if (rawStart && !isValidIsoDate(rawStart)) {
+      return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
+    }
+    if (body.cookingMode !== undefined && !COOKING_MODES.includes(body.cookingMode)) {
+      return reply.code(400).send({ error: "cookingMode 仅支持 self_cook、mixed 或 takeout_friendly" });
+    }
+    const [week, memory, profile] = await Promise.all([
+      buildWeeklyPlanResponse(request.identity.userID, rawStart),
+      repository.getMemory(request.identity.userID),
+      repository.getProfile(request.identity.userID),
+    ]);
+
+    const preferences = {
+      daysCount: body.daysCount !== undefined ? clamp(Math.round(Number(body.daysCount) || 7), 1, 7) : 7,
+      budgetCny: body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Math.round(Number(body.budgetCny)) : null,
+      cookingMode: COOKING_MODES.includes(body.cookingMode) ? body.cookingMode : "mixed",
+      dislikes: Array.isArray(body.dislikes) ? body.dislikes.map((d) => String(d).trim()).filter(Boolean).slice(0, 12) : [],
+      includeStaples: body.includeStaples !== false,
+    };
+
+    const outcome = await runQueuedAiTask({
+      request,
+      reply,
+      kind: "generate_recipes",
+      inputHash: null,
+      taskFn: ({ signal }) =>
+        generateWeeklyRecipesWithAI({
+          weekStartDate: week.weekStartDate,
+          scheduleDays: week.days,
+          preferences,
+          profile,
+          userMemory: memory.summaryText,
+          apiKey: config.aiKey,
+          model: config.aiModel,
+          baseURL: config.aiBaseURL,
+          timeoutMs: aiTimeoutMs,
+          fetchImpl,
+          signal,
+        }),
+    });
+    if (!outcome.ok) return;
+    return { preview: outcome.result, quota: outcome.quota };
+  });
+
+  app.post("/api/v1/plan/recipes/save", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const weekStartDate = String(body.weekStartDate || "").trim();
+    if (!isValidIsoDate(weekStartDate)) {
+      return reply.code(400).send({ error: "weekStartDate 格式需为 YYYY-MM-DD" });
+    }
+    const title = String(body.title || "").trim().slice(0, 80);
+    if (!title) {
+      return reply.code(400).send({ error: "请填写食谱方案标题" });
+    }
+    if (!Array.isArray(body.days) || body.days.length === 0 || body.days.length > 7) {
+      return reply.code(400).send({ error: "请提供 1-7 天有效食谱内容" });
+    }
+
+    const normalizedDays = body.days.map((day, idx) => {
+      const rawDate = String(day?.planDate ?? day?.date ?? addDays(weekStartDate, idx)).trim();
+      const planDate = isValidIsoDate(rawDate) ? rawDate : addDays(weekStartDate, idx);
+      const meals = (Array.isArray(day?.meals) ? day.meals : []).map((m) => ({
+        mealSlot: MEAL_SLOTS.includes(m?.mealSlot) ? m.mealSlot : "lunch",
+        title: String(m?.title || "均衡餐").trim().slice(0, 80),
+        kcal: round1(Math.max(0, Number(m?.kcal) || 0)),
+        proteinG: round1(Math.max(0, Number(m?.proteinG) || 0)),
+        carbsG: round1(Math.max(0, Number(m?.carbsG) || 0)),
+        fatG: round1(Math.max(0, Number(m?.fatG) || 0)),
+        prepMinutes: Number.isFinite(Number(m?.prepMinutes)) && Number(m.prepMinutes) >= 0
+          ? Math.round(Number(m.prepMinutes))
+          : null,
+        cookingNote: m?.cookingNote ? String(m.cookingNote).trim().slice(0, 120) : null,
+        ingredients: (Array.isArray(m?.ingredients) ? m.ingredients : [])
+          .map((ing) => {
+            const name = String(ing?.name || "").trim().slice(0, 60);
+            const edibleGrams = round1(Math.max(0, Number(ing?.edibleGrams ?? ing?.grams) || 0));
+            if (!name || edibleGrams <= 0) return null;
+            return {
+              name,
+              category: inferGroceryCategory(name, ing?.category),
+              edibleGrams,
+              ediblePct: inferEdiblePct(name, ing?.ediblePct),
+            };
+          })
+          .filter(Boolean),
+      }));
+      return {
+        planDate,
+        weekday: getIsoWeekday(planDate),
+        dayType: DAY_TYPES.includes(day?.dayType) ? day.dayType : "rest",
+        eventType: EVENT_TYPES.includes(day?.eventType) ? day.eventType : "normal",
+        targetKcal: Math.round(Number(day?.targetKcal) || 0),
+        totalKcal: round1(meals.reduce((s, m) => s + m.kcal, 0)),
+        totalProteinG: round1(meals.reduce((s, m) => s + m.proteinG, 0)),
+        totalCarbsG: round1(meals.reduce((s, m) => s + m.carbsG, 0)),
+        totalFatG: round1(meals.reduce((s, m) => s + m.fatG, 0)),
+        meals,
+      };
+    });
+
+    const existingChecked = new Map();
+    if (Array.isArray(body.groceryList)) {
+      for (const item of body.groceryList) {
+        if (item?.id && item?.checked) existingChecked.set(String(item.id), true);
+      }
+    }
+    const groceryList = Array.isArray(body.groceryList) && body.groceryList.length > 0
+      ? body.groceryList.map((g, idx) => {
+          const cat = inferGroceryCategory(g.name, g.category);
+          return {
+            id: String(g.id || `groc_${idx + 1}`),
+            name: String(g.name || "食材").trim().slice(0, 60),
+            category: cat,
+            categoryLabel: String(g.categoryLabel || GROCERY_CATEGORY_LABELS[cat] || ""),
+            edibleGrams: round1(Math.max(0, Number(g.edibleGrams) || 0)),
+            ediblePct: inferEdiblePct(g.name, g.ediblePct),
+            purchaseGrams: Math.max(1, Math.ceil(Number(g.purchaseGrams) || Number(g.edibleGrams) || 1)),
+            checked: Boolean(g.checked),
+            usedInDays: Array.isArray(g.usedInDays) ? g.usedInDays.map(String) : [],
+          };
+        })
+      : aggregateGroceryList(normalizedDays, existingChecked);
+
+    const preferences = {
+      daysCount: clamp(Math.round(Number(body.preferences?.daysCount) || normalizedDays.length), 1, 7),
+      budgetCny: body.preferences?.budgetCny != null && Number(body.preferences.budgetCny) > 0
+        ? Math.round(Number(body.preferences.budgetCny))
+        : null,
+      cookingMode: COOKING_MODES.includes(body.preferences?.cookingMode) ? body.preferences.cookingMode : "mixed",
+      dislikes: Array.isArray(body.preferences?.dislikes) ? body.preferences.dislikes.map(String).slice(0, 12) : [],
+      includeStaples: body.preferences?.includeStaples !== false,
+    };
+
+    const mealPlan = await repository.createMealPlan(request.identity.userID, {
+      weekStartDate,
+      title,
+      summary: body.summary ? String(body.summary).trim().slice(0, 200) : null,
+      preferences,
+      days: normalizedDays,
+      groceryList,
+    });
+    return reply.code(201).send({ mealPlan });
+  });
+
+  app.get("/api/v1/plan/recipes", async (request, reply) => {
+    const weekStartDate = request.query?.weekStartDate ? String(request.query.weekStartDate) : undefined;
+    if (weekStartDate && !isValidIsoDate(weekStartDate)) {
+      return reply.code(400).send({ error: "weekStartDate 格式需为 YYYY-MM-DD" });
+    }
+    const mealPlans = await repository.listMealPlans(request.identity.userID, { weekStartDate });
+    return { mealPlans };
+  });
+
+  app.patch("/api/v1/plan/recipes/:id/grocery", async (request, reply) => {
+    const planID = String(request.params.id || "");
+    if (!UUID_PATTERN.test(planID)) return reply.code(400).send({ error: "食谱计划 ID 格式无效" });
+    const existing = await repository.getMealPlanById(request.identity.userID, planID);
+    if (!existing) return reply.code(404).send({ error: "食谱计划不存在" });
+
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const updates = new Map();
+    if (Array.isArray(body.items)) {
+      for (const item of body.items) {
+        if (item?.id !== undefined) updates.set(String(item.id), Boolean(item.checked));
+      }
+    } else if (body.itemId !== undefined) {
+      updates.set(String(body.itemId), Boolean(body.checked));
+    } else {
+      return reply.code(400).send({ error: "请提供 itemId/checked 或 items 更新列表" });
+    }
+
+    let matchedAny = false;
+    const nextGrocery = existing.groceryList.map((item) => {
+      if (updates.has(item.id)) {
+        matchedAny = true;
+        return { ...item, checked: updates.get(item.id) };
+      }
+      return item;
+    });
+    if (!matchedAny) {
+      return reply.code(404).send({ error: "未找到指定的采买项" });
+    }
+
+    const updated = await repository.updateMealPlanGrocery(request.identity.userID, planID, nextGrocery);
+    return { mealPlan: updated };
+  });
+
+  app.post("/api/v1/assistant/plan-command", {
+    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+  }, async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const command = String(body.command || "").trim();
+    if (!command || command.length > 500) {
+      return reply.code(400).send({ error: "请输入 1-500 字的排班调整指令" });
+    }
+    const rawStart = body.startDate ? String(body.startDate) : undefined;
+    if (rawStart && !isValidIsoDate(rawStart)) {
+      return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
+    }
+
+    const userID = request.identity.userID;
+    const [week, profile] = await Promise.all([
+      buildWeeklyPlanResponse(userID, rawStart),
+      repository.getProfile(userID),
+    ]);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+    let parsedResult;
+    let quota;
+    if (config.aiKey) {
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "plan_command",
+        inputHash: null,
+        taskFn: ({ signal }) =>
+          parsePlanCommandWithAI({
+            command,
+            weekStartDate: week.weekStartDate,
+            existingDays: week.days,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
+      });
+      if (!outcome.ok) return;
+      parsedResult = outcome.result;
+      quota = outcome.quota;
+    } else {
+      parsedResult = await parsePlanCommandWithAI({
+        command,
+        weekStartDate: week.weekStartDate,
+        existingDays: week.days,
+        apiKey: "",
+      });
+      quota = await repository.peekAIQuota(userID, config.aiDailyLimit, tz);
+    }
+
+    const existingByDate = new Map(week.days.map((d) => [d.planDate, d]));
+    const warnings = [];
+    const changes = [];
+
+    for (const proposed of parsedResult.proposedDays) {
+      const beforeDay = existingByDate.get(proposed.planDate);
+      if (!beforeDay) continue;
+      const nextDayType = DAY_TYPES.includes(proposed.dayType) ? proposed.dayType : beforeDay.dayType;
+      const nextEventType = EVENT_TYPES.includes(proposed.eventType) ? proposed.eventType : beforeDay.eventType;
+      const dayTargets = calculateDailyTargets(profile, { dayType: nextDayType });
+
+      let preFeastBuffer = null;
+      let safeBufferKcal = 0;
+      let safetyNotice = null;
+      if (nextEventType === "feast" && Number(proposed.bufferKcal) > 0) {
+        preFeastBuffer = computePreFeastBuffer({
+          profile,
+          baseTargetKcal: dayTargets.kcal,
+          requestedBufferKcal: Number(proposed.bufferKcal),
+          dayType: nextDayType,
+        });
+        safeBufferKcal = preFeastBuffer.cappedBufferKcal;
+        if (preFeastBuffer.wasCapped) {
+          safetyNotice = preFeastBuffer.notice;
+          warnings.push(`${proposed.planDate}：${preFeastBuffer.notice}`);
+        }
+      }
+
+      const before = {
+        dayType: beforeDay.dayType,
+        eventType: beforeDay.eventType,
+        bufferKcal: beforeDay.bufferKcal,
+        note: beforeDay.note,
+      };
+      const after = {
+        dayType: nextDayType,
+        eventType: nextEventType,
+        bufferKcal: safeBufferKcal,
+        note: String(proposed.note ?? beforeDay.note ?? "").trim().slice(0, 200),
+      };
+
+      const changed =
+        before.dayType !== after.dayType ||
+        before.eventType !== after.eventType ||
+        before.bufferKcal !== after.bufferKcal ||
+        before.note !== after.note;
+      if (!changed) continue;
+
+      changes.push({
+        planDate: proposed.planDate,
+        weekday: getIsoWeekday(proposed.planDate),
+        before,
+        after,
+        preFeastBuffer,
+        safetyNotice,
+      });
+    }
+
+    return {
+      preview: {
+        weekStartDate: week.weekStartDate,
+        summary: parsedResult.summary,
+        changes,
+        warnings,
+      },
+      quota,
+    };
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase 2: AMap poi_id Nearby Dining Flywheel & Saved Places
+  // -------------------------------------------------------------------------
+
+  app.post("/api/v1/places/nearby", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "places-nearby" } },
+  }, async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      return reply.code(400).send({ error: "请提供有效的经纬度坐标 lat / lng" });
+    }
+    const radiusM = body.radiusM !== undefined ? clamp(Math.round(Number(body.radiusM) || 1500), 300, 3000) : 1500;
+    const types = String(body.types || "050000").trim().slice(0, 40) || "050000";
+    const budgetCny = body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Number(body.budgetCny) : null;
+    const requestedDate = body.date && isValidIsoDate(String(body.date)) ? String(body.date) : undefined;
+
+    const userID = request.identity.userID;
+    const [profile, today, memory, savedRecords] = await Promise.all([
+      repository.getProfile(userID),
+      buildTodayResponse(userID, requestedDate),
+      repository.getMemory(userID),
+      repository.listSavedPlaces(userID),
+    ]);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+    const controller = new AbortController();
+    const onDisconnect = () => {
+      if (!reply.raw.writableFinished && !reply.sent) controller.abort();
+    };
+    reply.raw.on("close", onDisconnect);
+    request.raw.on("aborted", onDisconnect);
+
+    try {
+      let amapResult = {
+        amapConfigured: amap.configured,
+        cacheHit: false,
+        coordSystem: "wgs84",
+        searchLat: lat,
+        searchLng: lng,
+        pois: [],
+      };
+      let notice = null;
+
+      if (!amap.configured) {
+        notice = "服务端尚未配置高德检索 Key，已为你展示附近已沉淀的好店白名单。";
+      } else {
+        try {
+          amapResult = await amap.searchNearby({
+            lat,
+            lng,
+            radiusM,
+            types,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            request.log.error(error);
+          }
+          notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
+        }
+      }
+
+      const amapPoiById = new Map(amapResult.pois.map((p) => [p.poiId, p]));
+      const savedByPoiId = new Map(savedRecords.map((p) => [p.poiId, p]));
+      const maxSavedRadiusM = Math.max(radiusM, 3000);
+
+      const savedPlaces = savedRecords
+        .map((saved) => {
+          const livePoi = amapPoiById.get(saved.poiId);
+          const distanceM = livePoi
+            ? livePoi.distanceM
+            : haversineDistanceM(amapResult.searchLat, amapResult.searchLng, saved.lat, saved.lng);
+          const chainMatches = matchChainItems(saved.name, saved.category);
+          const dishFitScores = saved.dishes.map((d) =>
+            computeMacroFitScore({
+              kcal: d.kcal,
+              proteinG: d.proteinG,
+              fatG: d.fatG,
+              remainingBudget: today.remaining,
+            }),
+          );
+          const bestFit = dishFitScores.length > 0
+            ? Math.max(...dishFitScores)
+            : chainMatches.length > 0
+              ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
+              : saved.fitnessScore;
+
+          return {
+            poiId: saved.poiId,
+            placeId: saved.id,
+            name: saved.name,
+            category: saved.category,
+            address: saved.address,
+            lat: saved.lat,
+            lng: saved.lng,
+            distanceM,
+            avgCostCny: saved.avgCostCny ?? null,
+            businessHours: saved.businessHours || null,
+            visited: true,
+            visitCount: saved.visitCount,
+            lastVisitedAt: saved.lastVisitedAt ?? null,
+            fitnessScore: saved.fitnessScore,
+            fitScore: clamp(Math.round(bestFit), 15, 100),
+            oilRating: saved.oilRating,
+            note: saved.note || null,
+            dishes: saved.dishes,
+            chainMatches,
+            aiSuggestion: null,
+          };
+        })
+        .filter((place) => place.distanceM <= maxSavedRadiusM)
+        .sort((a, b) => a.distanceM - b.distanceM || b.fitScore - a.fitScore);
+
+      const rawDiscovered = amapResult.pois
+        .filter((poi) => !savedByPoiId.has(poi.poiId))
+        .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25);
+
+      let aiAdviceMap = new Map();
+      if (config.aiKey && rawDiscovered.length > 0 && !controller.signal.aborted) {
+        const nonChainPois = rawDiscovered.filter((p) => matchChainItems(p.name, p.category).length === 0);
+        if (nonChainPois.length > 0) {
+          let releaseSlot = null;
+          try {
+            releaseSlot = await aiQueue.acquire(controller.signal);
+            const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+            if (quota.allowed) {
+              aiAdviceMap = await enrichNearbyPlacesWithAI({
+                pois: nonChainPois,
+                remainingBudget: today.remaining,
+                userMemory: memory.summaryText,
+                apiKey: config.aiKey,
+                model: config.aiModel,
+                baseURL: config.aiBaseURL,
+                timeoutMs: Math.min(aiTimeoutMs, 20_000),
+                fetchImpl,
+                signal: controller.signal,
+              });
+            }
+          } catch {
+            // Queue full, client abort, or AI error -> silently fall back to rule-based advice
+          } finally {
+            releaseSlot?.();
+          }
+        }
+      }
+
+      const discoveredPlaces = rawDiscovered
+        .map((poi) => {
+          const chainMatches = matchChainItems(poi.name, poi.category);
+          const aiAdvice = aiAdviceMap.get(poi.poiId) || null;
+          const fallbackAdvice = buildRuleFallbackPlaceAdvice({
+            poiName: poi.name,
+            category: poi.category,
+            avgCostCny: poi.avgCostCny,
+            chainMatches,
+            remainingBudget: today.remaining,
+          });
+          const chosen = aiAdvice || fallbackAdvice;
+          const fitScore = chainMatches.length > 0
+            ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
+            : chosen.fitnessScore;
+
+          return {
+            poiId: poi.poiId,
+            placeId: null,
+            name: poi.name,
+            category: poi.category,
+            address: poi.address,
+            lat: poi.lat,
+            lng: poi.lng,
+            distanceM: poi.distanceM,
+            avgCostCny: poi.avgCostCny ?? null,
+            businessHours: poi.businessHours || null,
+            visited: false,
+            visitCount: 0,
+            lastVisitedAt: null,
+            fitnessScore: chosen.fitnessScore,
+            fitScore: clamp(Math.round(fitScore), 15, 100),
+            oilRating: null,
+            note: null,
+            dishes: [],
+            chainMatches,
+            aiSuggestion: chosen.aiSuggestion || null,
+          };
+        })
+        .sort((a, b) => b.fitScore - a.fitScore || a.distanceM - b.distanceM);
+
+      return {
+        amapConfigured: amapResult.amapConfigured,
+        cacheHit: amapResult.cacheHit,
+        coordSystem: amapResult.coordSystem,
+        remainingBudget: today.remaining,
+        savedPlaces,
+        discoveredPlaces,
+        places: [...savedPlaces, ...discoveredPlaces],
+        notice,
+      };
+    } finally {
+      reply.raw.off("close", onDisconnect);
+      request.raw.off("aborted", onDisconnect);
+    }
+  });
+
+  app.get("/api/v1/places/saved", async (request) => {
+    const places = await repository.listSavedPlaces(request.identity.userID);
+    return { places };
+  });
+
+  app.post("/api/v1/places/saved", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const poiId = String(body.poiId || "").trim().slice(0, 100);
+    const name = String(body.name || "").trim().slice(0, 120);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!poiId || !name) return reply.code(400).send({ error: "请提供 poiId 与门店名称 name" });
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      return reply.code(400).send({ error: "门店坐标 lat / lng 无效" });
+    }
+    if (body.oilRating !== undefined && body.oilRating !== null && !OIL_TIERS.includes(body.oilRating)) {
+      return reply.code(400).send({ error: "oilRating 仅支持 light、normal 或 heavy" });
+    }
+
+    const place = await repository.upsertSavedPlace(request.identity.userID, {
+      poiId,
+      name,
+      category: String(body.category || "").trim().slice(0, 100),
+      address: String(body.address || "").trim().slice(0, 200),
+      lat,
+      lng,
+      avgCostCny: body.avgCostCny != null && Number.isFinite(Number(body.avgCostCny)) ? Number(body.avgCostCny) : null,
+      businessHours: body.businessHours ? String(body.businessHours).trim().slice(0, 120) : "",
+      fitnessScore: body.fitnessScore !== undefined ? clamp(Math.round(Number(body.fitnessScore) || 75), 0, 100) : 75,
+      oilRating: OIL_TIERS.includes(body.oilRating) ? body.oilRating : "normal",
+      note: body.note ? String(body.note).trim().slice(0, 240) : "",
+    });
+    return reply.code(201).send({ place });
+  });
+
+  app.delete("/api/v1/places/saved/:poiId", async (request, reply) => {
+    const poiId = String(request.params.poiId || "").trim();
+    if (!poiId) return reply.code(400).send({ error: "poiId 不能为空" });
+    const deleted = await repository.deleteSavedPlace(request.identity.userID, poiId);
+    if (!deleted) return reply.code(404).send({ error: "已存门店不存在" });
+    return { ok: true, poiId };
+  });
+
+  app.post("/api/v1/places/:poiId/dishes", async (request, reply) => {
+    const poiId = String(request.params.poiId || "").trim().slice(0, 100);
+    if (!poiId) return reply.code(400).send({ error: "poiId 无效" });
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const name = String(body.name || "").trim().slice(0, 100);
+    const grams = body.grams !== undefined ? Number(body.grams) : 100;
+    const kcal = Number(body.kcal);
+    const proteinG = Number(body.proteinG ?? body.protein ?? 0);
+    const carbsG = Number(body.carbsG ?? body.carbs ?? 0);
+    const fatG = Number(body.fatG ?? body.fat ?? 0);
+
+    if (!name) return reply.code(400).send({ error: "请填写实测菜品名称" });
+    if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) {
+      return reply.code(400).send({ error: "菜品克重 grams 无效" });
+    }
+    if (![kcal, proteinG, carbsG, fatG].every((v) => Number.isFinite(v) && v >= 0 && v <= 10_000)) {
+      return reply.code(400).send({ error: "菜品营养数值无效" });
+    }
+
+    let place = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
+    if (!place) {
+      if (body.place && typeof body.place === "object" && String(body.place.name || "").trim()) {
+        const pLat = Number(body.place.lat);
+        const pLng = Number(body.place.lng);
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) {
+          return reply.code(400).send({ error: "自动收藏门店需提供有效的 place.lat / place.lng" });
+        }
+        place = await repository.upsertSavedPlace(request.identity.userID, {
+          poiId,
+          name: String(body.place.name).trim().slice(0, 120),
+          category: String(body.place.category || "").trim().slice(0, 100),
+          address: String(body.place.address || "").trim().slice(0, 200),
+          lat: pLat,
+          lng: pLng,
+          avgCostCny: body.place.avgCostCny != null ? Number(body.place.avgCostCny) : null,
+          businessHours: body.place.businessHours ? String(body.place.businessHours).trim().slice(0, 120) : "",
+          fitnessScore: body.place.fitnessScore !== undefined ? clamp(Math.round(Number(body.place.fitnessScore) || 75), 0, 100) : 75,
+          oilRating: OIL_TIERS.includes(body.place.oilRating) ? body.place.oilRating : "normal",
+          note: body.place.note ? String(body.place.note).trim().slice(0, 240) : "",
+        });
+      } else {
+        return reply.code(404).send({ error: "门店尚未收藏，请先收藏门店或在请求中附带 place 信息" });
+      }
+    }
+
+    const allowedDishSources = new Set(["user_logged", "evergreen_chain", "ai_estimated", "manual"]);
+    const rawSource = String(body.source || "user_logged").trim();
+    const dishSource = allowedDishSources.has(rawSource) ? rawSource : "user_logged";
+    const dish = await repository.addPlaceDish(request.identity.userID, poiId, {
+      name,
+      grams: round1(grams),
+      kcal: round1(kcal),
+      proteinG: round1(proteinG),
+      carbsG: round1(carbsG),
+      fatG: round1(fatG),
+      oilNote: String(body.oilNote || "").trim().slice(0, 120),
+      source: dishSource,
+    });
+    const updatedPlace = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
+    return reply.code(201).send({ place: updatedPlace, dish });
+  });
+
+  app.delete("/api/v1/places/:poiId/dishes/:dishId", async (request, reply) => {
+    const poiId = String(request.params.poiId || "").trim();
+    const dishId = String(request.params.dishId || "").trim();
+    if (!poiId || !UUID_PATTERN.test(dishId)) {
+      return reply.code(400).send({ error: "门店或菜品 ID 格式无效" });
+    }
+    const deleted = await repository.deletePlaceDish(request.identity.userID, poiId, dishId);
+    if (!deleted) return reply.code(404).send({ error: "菜品记录不存在" });
+    return { ok: true, id: dishId };
+  });
+
+  app.post("/api/v1/places/:poiId/dishes/:dishId/log", async (request, reply) => {
+    const poiId = String(request.params.poiId || "").trim();
+    const dishId = String(request.params.dishId || "").trim();
+    if (!poiId || !UUID_PATTERN.test(dishId)) {
+      return reply.code(400).send({ error: "门店或菜品 ID 格式无效" });
+    }
+    const [place, dish, profile] = await Promise.all([
+      repository.getSavedPlaceByPoiId(request.identity.userID, poiId),
+      repository.getPlaceDishById(request.identity.userID, poiId, dishId),
+      repository.getProfile(request.identity.userID),
+    ]);
+    if (!place || !dish) return reply.code(404).send({ error: "门店或实测菜品不存在" });
+
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const rawDate = body.logDate ?? body.date;
+    const logDate = rawDate ? String(rawDate) : formatDateInTimeZone(new Date(), tz);
+    if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
+
+    const scale = Number.isFinite(Number(body.scale)) ? clamp(Number(body.scale), 0.25, 5) : 1;
+    const mealSlot = MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : "lunch";
+    const oil = normalizeOilSelection(body.oilTier ?? place.oilRating ?? "normal", body.rinsed ?? false);
+
+    const scaledItem = {
+      id: randomUUID(),
+      name: dish.name,
+      foodId: null,
+      foodTier: 0,
+      state: "ready_to_eat",
+      weightBasis: "edible",
+      grams: round1(dish.grams * scale),
+      rawEquivGrams: null,
+      yieldFactor: null,
+      ediblePct: 100,
+      porosityClass: "none",
+      oilTier: oil.oilTier,
+      rinsed: oil.rinsed,
+      absorbedOilG: 0,
+      kcal: round1(dish.kcal * scale),
+      proteinG: round1(dish.proteinG * scale),
+      carbsG: round1(dish.carbsG * scale),
+      fatG: round1(dish.fatG * scale),
+      source: "saved_place",
+      needsConfirmation: false,
+      verificationNotes: dish.oilNote ? [`门店实测：${dish.oilNote}`] : [`来自好店「${place.name}」`],
+    };
+
+    const meal = await repository.createMeal(request.identity.userID, {
+      logDate,
+      mealSlot,
+      title: `${place.name} · ${dish.name}`.slice(0, 100),
+      loggedAt: new Date().toISOString(),
+      source: "saved_place",
+      confidence: "high",
+      oilTier: oil.oilTier,
+      rinsed: oil.rinsed,
+      totalGrams: scaledItem.grams,
+      kcal: scaledItem.kcal,
+      proteinG: scaledItem.proteinG,
+      carbsG: scaledItem.carbsG,
+      fatG: scaledItem.fatG,
+      note: String(body.note || dish.oilNote || `好店复点：${place.name}`).trim().slice(0, 300),
+      photoUrl: null,
+      items: [scaledItem],
+    });
+    const updatedPlace = await repository.incrementSavedPlaceVisit(request.identity.userID, poiId);
+    return reply.code(201).send({ meal, place: updatedPlace });
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase 2: Cross-Week Hidden Pattern Insights & Low-Pressure Weekly Review
+  // -------------------------------------------------------------------------
+
+  app.get("/api/v1/insights/weekly", async (request, reply) => {
+    const rawDate = request.query?.date ? String(request.query.date) : undefined;
+    if (rawDate && !isValidIsoDate(rawDate)) {
+      return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+    }
+    const userID = request.identity.userID;
+    const profile = await repository.getProfile(userID);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const todayDate = formatDateInTimeZone(new Date(), tz);
+    const refDate = rawDate || todayDate;
+    const weekStartDate = getMondayOfWeek(refDate);
+    const weekEndDate = addDays(weekStartDate, 6);
+    const weekKey = getIsoWeekKey(refDate);
+    const lookbackStart = addDays(refDate, -27);
+
+    const [mealsLast28d, weightLogsList, statusRows, scheduleRows, dismissed] = await Promise.all([
+      repository.listMealsInRange(userID, lookbackStart, weekEndDate),
+      repository.listWeightLogs(userID),
+      repository.getDayStatusesInRange(userID, lookbackStart, weekEndDate),
+      repository.listWeeklySchedules(userID, lookbackStart, weekEndDate),
+      repository.isInsightDismissed(userID, weekKey),
+    ]);
+
+    const dayStatusesByDate = new Map(statusRows.map((s) => [s.date, s]));
+    const schedulesByDate = new Map(scheduleRows.map((s) => [s.planDate, s]));
+    const mealsInWeek = mealsLast28d.filter((m) => m.logDate >= weekStartDate && m.logDate <= weekEndDate);
+
+    const adherence = computeWeeklyAdherence({
+      weekStartDate,
+      todayDate: refDate,
+      profile,
+      mealsInWeek,
+      dayStatusesByDate,
+      schedulesByDate,
+    });
+    const patternAnalysis = detectHiddenPatterns({
+      todayDate: refDate,
+      profile,
+      mealsLast28d,
+      weightLogs: weightLogsList,
+      dayStatusesByDate,
+      schedulesByDate,
+    });
+    const summaryLines = buildWeeklySummaryLines({ adherence, patternAnalysis });
+
+    return {
+      weekKey,
+      weekStartDate,
+      weekEndDate,
+      dismissed,
+      adherence,
+      patternAnalysis,
+      summaryLines,
+    };
+  });
+
+  app.post("/api/v1/insights/dismiss", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const profile = await repository.getProfile(request.identity.userID);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+    let weekKey = body.weekKey ? String(body.weekKey).trim() : "";
+    if (weekKey) {
+      if (!ISO_WEEK_KEY_PATTERN.test(weekKey)) {
+        return reply.code(400).send({ error: "weekKey 格式需为 YYYY-Www（如 2026-W52）" });
+      }
+    } else {
+      const refDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
+      if (!isValidIsoDate(refDate)) {
+        return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+      }
+      weekKey = getIsoWeekKey(refDate);
+    }
+
+    const record = await repository.dismissInsight(request.identity.userID, weekKey);
+    return { ok: true, weekKey: record.weekKey, dismissed: true, dismissedAt: record.dismissedAt };
   });
 
   return app;
