@@ -11,6 +11,7 @@ services:
       DATABASE_URL: postgres://meal_meter:${POSTGRES_PASSWORD}@postgres:5432/meal_meter
       PAIRING_CODE: ${PAIRING_CODE}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
       AI_BASE_URL: ${AI_BASE_URL:-http://cli-proxy-api:8317/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gemini-3.7-flash-high}

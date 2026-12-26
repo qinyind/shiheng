@@ -1,10 +1,34 @@
+/**
+ * Parse TRUST_PROXY from env into boolean, numeric hop count, or IP/CIDR string.
+ */
+export function parseTrustProxy(value) {
+  if (value === undefined || value === null || value === false) return false;
+  if (value === true) return true;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 0) throw new Error("TRUST_PROXY 无效");
+    return value === 0 ? false : value;
+  }
+  const trimmed = String(value).trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower === "false") return false;
+  if (lower === "true") return true;
+  if (/^\d+$/.test(trimmed)) {
+    const hops = Number(trimmed);
+    if (!Number.isSafeInteger(hops) || hops < 0) throw new Error("TRUST_PROXY 无效");
+    return hops === 0 ? false : hops;
+  }
+  return trimmed;
+}
+
 export function readConfig(env = process.env) {
   const config = {
     nodeEnv: env.NODE_ENV || "development",
     port: Number(env.PORT || 8080),
     databaseURL: env.DATABASE_URL || "postgres://meal_meter:meal_meter@127.0.0.1:5432/meal_meter",
     pairingCode: env.PAIRING_CODE || "",
-    trustProxy: env.TRUST_PROXY || false,
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    corsOrigin: env.CORS_ORIGIN || "*",
     aiBaseURL: env.AI_BASE_URL || env.OPENAI_BASE_URL || "https://api.openai.com/v1",
     aiKey: env.AI_API_KEY || env.OPENAI_API_KEY || "",
     aiModel: env.AI_MODEL || env.OPENAI_MODEL || "gemini-3.7-flash-high",

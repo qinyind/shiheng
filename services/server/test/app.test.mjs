@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp } from "../src/app.mjs";
+import { parseTrustProxy, readConfig } from "../src/config.mjs";
+import { analyzeFood } from "../src/nutrition.mjs";
 import { hashToken } from "../src/security.mjs";
 
 class MemoryRepository {
@@ -37,7 +39,7 @@ class MemoryRepository {
   // F0-08 数据权利：设备列表 / 撤销 / 删除全部 / 清 AI 缓存
   async listDevices(userID) {
     return [...this.devices.values()]
-      .filter((device) => device.userID === userID)
+      .filter((device) => device.userID === userID && device.revokedAt == null)
       .map((device) => ({ deviceID: device.deviceID, deviceName: device.deviceName, createdAt: device.createdAt, lastUsedAt: device.lastUsedAt }));
   }
   async revokeDevice(userID, deviceID) {
@@ -99,6 +101,7 @@ test("AI 识餐使用结构化结果并缓存", async () => {
     assert.equal(url, "http://cpa.internal:8317/v1/chat/completions");
     const request = JSON.parse(options.body);
     assert.equal(request.model, "gemini-3.7-flash-high");
+    assert.equal(request.reasoning_effort, "none");
     assert.deepEqual(request.thinking, { type: "disabled" });
     assert.equal(request.messages[0].role, "user");
     assert.equal(typeof request.messages[0].content, "string");
@@ -309,12 +312,27 @@ test("撤销设备后其 token 无法再访问，其他设备不受影响", asyn
   const revoke = await app.inject({ method: "POST", url: `/v1/devices/${second.id}/revoke`, headers: headersFirst });
   assert.equal(revoke.statusCode, 200);
   assert.deepEqual(revoke.json(), { ok: true, revoked: true });
+  // 已撤销设备不再出现在设备列表中
+  const listedAfter = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
+  assert.equal(listedAfter.statusCode, 200);
+  assert.equal(listedAfter.json().devices.length, 1);
+  assert.equal(listedAfter.json().devices.some((d) => d.id === second.id), false);
   // 被撤销的 token 立刻失效
   const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersSecond });
   assert.equal(denied.statusCode, 401);
   // 请求方（未撤销）仍可用
   const allowed = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
   assert.equal(allowed.statusCode, 200);
+  await app.close();
+});
+
+test("撤销非法 UUID 格式的设备 ID 返回 400", async () => {
+  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const headers = { authorization: `Bearer ${paired.json().token}` };
+  const response = await app.inject({ method: "POST", url: "/v1/devices/not-a-uuid/revoke", headers });
+  assert.equal(response.statusCode, 400);
+  assert.deepEqual(response.json(), { error: "设备 ID 格式无效" });
   await app.close();
 });
 
@@ -513,4 +531,210 @@ test("AI 上游错误不会泄露给客户端", async () => {
   assert.equal(response.statusCode, 502);
   assert.deepEqual(response.json(), { error: "AI 服务暂时不可用，请稍后重试" });
   await app.close();
+});
+
+test("Web 跨域 OPTIONS 预检返回 204 与 CORS 响应头且不拦截 401", async () => {
+  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
+  const preflightSync = await app.inject({
+    method: "OPTIONS",
+    url: "/v1/sync",
+    headers: {
+      origin: "https://diet.example.com",
+      "access-control-request-method": "PUT",
+      "access-control-request-headers": "authorization,content-type",
+    },
+  });
+  assert.equal(preflightSync.statusCode, 204);
+  assert.equal(preflightSync.headers["access-control-allow-origin"], "*");
+  assert.match(preflightSync.headers["access-control-allow-methods"], /DELETE/);
+  assert.match(preflightSync.headers["access-control-allow-headers"], /Authorization/);
+
+  const pairQuery = await app.inject({
+    method: "POST",
+    url: "/v1/auth/pair?from=web",
+    payload: { pairingCode: "correct-horse" },
+  });
+  assert.equal(pairQuery.statusCode, 201);
+  assert.equal(pairQuery.headers["access-control-allow-origin"], "*");
+  await app.close();
+});
+
+test("AI 上游返回非 JSON 502 HTML 时仍安全返回 502", async () => {
+  const app = await buildApp({
+    config,
+    repository: new MemoryRepository(),
+    logger: false,
+    fetchImpl: async () => new Response("<html>502 Bad Gateway</html>", {
+      status: 502,
+      headers: { "content-type": "text/html" },
+    }),
+  });
+  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/ai/analyze-food",
+    headers: { authorization: `Bearer ${paired.json().token}` },
+    payload: { description: "一碗饭" },
+  });
+  assert.equal(response.statusCode, 502);
+  assert.deepEqual(response.json(), { error: "AI 服务暂时不可用，请稍后重试" });
+  await app.close();
+});
+
+test("TRUST_PROXY 字符串安全解析且可直接启动 Fastify", async () => {
+  assert.equal(parseTrustProxy(undefined), false);
+  assert.equal(parseTrustProxy(""), false);
+  assert.equal(parseTrustProxy("false"), false);
+  assert.equal(parseTrustProxy("FALSE"), false);
+  assert.equal(parseTrustProxy("0"), false);
+  assert.equal(parseTrustProxy("true"), true);
+  assert.equal(parseTrustProxy("TRUE"), true);
+  assert.equal(parseTrustProxy("1"), 1);
+  assert.equal(parseTrustProxy("2"), 2);
+  assert.equal(parseTrustProxy("127.0.0.1,172.18.0.1"), "127.0.0.1,172.18.0.1");
+  assert.throws(() => parseTrustProxy(-1), /TRUST_PROXY 无效/);
+
+  for (const raw of ["true", "false", "1"]) {
+    const parsed = readConfig({ TRUST_PROXY: raw });
+    const app = await buildApp({ config: { ...config, trustProxy: parsed.trustProxy }, repository: new MemoryRepository(), logger: false });
+    if (raw === "1") {
+      let seenIP = "";
+      app.get("/test-ip", async (req) => {
+        seenIP = req.ip;
+        return { ip: req.ip };
+      });
+      await app.inject({ method: "GET", url: "/test-ip", headers: { "x-forwarded-for": "203.0.113.9" } });
+      assert.equal(seenIP, "203.0.113.9");
+    }
+    await app.close();
+  }
+});
+
+test("并发相同 AI 识餐请求在内存中合并，只调一次上游且只扣一次额度", async () => {
+  const repository = new MemoryRepository();
+  let calls = 0;
+  let releaseRequest;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseRequest = resolve; });
+  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
+  const app = await buildApp({
+    config: { ...config, aiDailyLimit: 5, aiMaxConcurrent: 1 },
+    repository,
+    logger: false,
+    fetchImpl: async () => {
+      calls += 1;
+      markStarted();
+      await blocked;
+      return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  const { headersFirst, headersSecond } = await pairTwoDevices(app);
+  const firstReq = app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "一个苹果" } });
+  await started;
+  const secondReq = app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersSecond, payload: { description: "一个苹果" } });
+  releaseRequest();
+  const [first, second] = await Promise.all([firstReq, secondReq]);
+  assert.equal(first.statusCode, 200);
+  assert.equal(second.statusCode, 200);
+  assert.equal(calls, 1);
+  assert.equal(first.json().cached, false);
+  assert.equal(second.json().cached, true);
+  assert.equal(first.json().quota.remaining, 4);
+  assert.equal(second.json().quota.remaining, 4);
+  assert.equal(first.json().estimate.name, "苹果");
+  assert.equal(second.json().estimate.name, "苹果");
+  await app.close();
+});
+
+test("HTTP 客户端断开连接时中止上游 AI 请求并释放并发槽位", async () => {
+  const repository = new MemoryRepository();
+  let upstreamAborted = false;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const estimate = aiEstimate("香蕉", { name: "香蕉", grams: 100, carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 });
+  let callIndex = 0;
+
+  const app = await buildApp({
+    config: { ...config, aiMaxConcurrent: 1 },
+    repository,
+    logger: false,
+    fetchImpl: async (_url, options) => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        markStarted();
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () => {
+            upstreamAborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        });
+      }
+      assert.equal(options.signal.aborted, false);
+      return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  const baseURL = await app.listen({ host: "127.0.0.1", port: 0 });
+  try {
+    const pairRes = await fetch(`${baseURL}/v1/auth/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: "correct-horse" }),
+    });
+    const { token } = await pairRes.json();
+
+    const ac = new AbortController();
+    const firstFetch = fetch(`${baseURL}/v1/ai/analyze-food`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: "一根香蕉" }),
+      signal: ac.signal,
+    }).catch((err) => err);
+
+    await started;
+    ac.abort();
+    const err = await firstFetch;
+    assert.equal(err.name, "AbortError");
+
+    // 等待服务端观察断开并释放并发槽位
+    for (let i = 0; i < 20 && !upstreamAborted; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(upstreamAborted, true);
+
+    // 紧接着发起第二个正常 HTTP 请求应正常走通且不被误中止
+    const secondRes = await fetch(`${baseURL}/v1/ai/analyze-food`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: "另一根香蕉" }),
+    });
+    assert.equal(secondRes.status, 200);
+    const secondBody = await secondRes.json();
+    assert.equal(secondBody.estimate.name, "香蕉");
+  } finally {
+    await app.close();
+  }
+});
+
+test("analyzeFood 将外部 signal 与 50s 超时信号组合传给 fetchImpl", async () => {
+  const controller = new AbortController();
+  let seenSignal;
+  await assert.rejects(
+    analyzeFood({
+      description: "测试",
+      apiKey: "k",
+      model: "m",
+      signal: controller.signal,
+      fetchImpl: async (_url, opts) => {
+        seenSignal = opts.signal;
+        assert.equal(seenSignal.aborted, false);
+        controller.abort();
+        assert.equal(seenSignal.aborted, true);
+        throw new DOMException("Aborted", "AbortError");
+      },
+    }),
+    /Aborted/,
+  );
+  assert.ok(seenSignal instanceof AbortSignal);
 });

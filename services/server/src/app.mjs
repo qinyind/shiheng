@@ -9,6 +9,7 @@ const maxStateBytes = 2_000_000;
 const maxImageLength = 12_000_000;
 const pairBodyLimit = 16_384;
 const syncBodyLimit = 2_200_000;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function bearerToken(request) {
   const header = request.headers.authorization || "";
@@ -16,8 +17,27 @@ function bearerToken(request) {
 }
 
 export async function buildApp({ config, repository, fetchImpl = fetch, logger = true }) {
-  const app = Fastify({ logger, bodyLimit: 13_000_000, trustProxy: config.trustProxy || false });
+  const app = Fastify({ logger, bodyLimit: 13_000_000, trustProxy: config.trustProxy ?? false });
   let activeAIRequests = 0;
+  const inFlightAI = new Map();
+  const corsOrigin = config.corsOrigin || "*";
+
+  app.addHook("onClose", async () => {
+    for (const entry of inFlightAI.values()) {
+      entry.controller.abort();
+    }
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("Access-Control-Allow-Origin", corsOrigin);
+    reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    reply.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    reply.header("Access-Control-Max-Age", "86400");
+    if (corsOrigin !== "*") reply.header("Vary", "Origin");
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
 
   await app.register(rateLimit, {
     global: true,
@@ -45,7 +65,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
   });
 
   app.addHook("preHandler", async (request, reply) => {
-    if (!request.url.startsWith("/v1/") || request.url === "/v1/auth/pair") return;
+    const pathname = request.url.split("?")[0];
+    if (!pathname.startsWith("/v1/") || pathname === "/v1/auth/pair") return;
     const token = bearerToken(request);
     const identity = token ? await repository.authenticate(token) : null;
     if (!identity) return reply.code(401).send({ error: "设备令牌无效或已撤销" });
@@ -84,7 +105,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
   app.post("/v1/devices/:id/revoke", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
   }, async (request, reply) => {
-    const revoked = await repository.revokeDevice(request.identity.userID, request.params.id);
+    const deviceID = String(request.params.id || "");
+    if (!uuidPattern.test(deviceID)) return reply.code(400).send({ error: "设备 ID 格式无效" });
+    const revoked = await repository.revokeDevice(request.identity.userID, deviceID);
     if (!revoked) return reply.code(404).send({ error: "设备不存在" });
     return { ok: true, revoked: true };
   });
@@ -129,28 +152,94 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       const { remaining } = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit);
       return { estimate: cached, cached: true, quota: { remaining } };
     }
-    if (activeAIRequests >= config.aiMaxConcurrent) {
-      return reply.code(503).send({ error: "AI 服务繁忙，请稍后重试" });
+    const inflightKey = `${request.identity.userID}:${inputHash}`;
+    const waiterToken = Symbol("ai-waiter");
+    let entry = inFlightAI.get(inflightKey);
+    if (entry && !entry.controller.signal.aborted) {
+      entry.waiters.add(waiterToken);
+    } else {
+      if (activeAIRequests >= config.aiMaxConcurrent) {
+        return reply.code(503).send({ error: "AI 服务繁忙，请稍后重试" });
+      }
+      activeAIRequests += 1;
+      const controller = new AbortController();
+      const created = { controller, waiters: new Set([waiterToken]), owner: waiterToken, promise: null };
+      created.promise = (async () => {
+        try {
+          const quota = await repository.consumeAIQuota(request.identity.userID, config.aiDailyLimit);
+          if (!quota.allowed) {
+            return { statusCode: 429, body: { error: "今日 AI 识餐次数已用完" } };
+          }
+          const estimate = await analyzeFood({
+            description,
+            imageDataURL,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            fetchImpl,
+            signal: controller.signal,
+          });
+          await repository.saveAnalysis(request.identity.userID, inputHash, estimate);
+          return { statusCode: 200, estimate, remaining: quota.remaining };
+        } catch (error) {
+          request.log.error(error);
+          return { statusCode: 502, body: { error: "AI 服务暂时不可用，请稍后重试" } };
+        } finally {
+          activeAIRequests -= 1;
+          if (inFlightAI.get(inflightKey) === created) {
+            inFlightAI.delete(inflightKey);
+          }
+        }
+      })();
+      entry = created;
+      inFlightAI.set(inflightKey, entry);
     }
-    activeAIRequests += 1;
+
+    let disconnected = false;
+    let resolveDisconnect = null;
+    // In Node >=16 HTTP, request.raw emits 'close' with destroyed=true once body EOF is read on normal requests;
+    // reply.raw emits 'close' with !writableFinished && !reply.sent only when the client actually disconnects early.
+    const onDisconnect = () => {
+      if (disconnected || reply.raw.writableFinished || reply.sent) return;
+      disconnected = true;
+      entry.waiters.delete(waiterToken);
+      if (entry.waiters.size === 0) {
+        if (inFlightAI.get(inflightKey) === entry) {
+          inFlightAI.delete(inflightKey);
+        }
+        entry.controller.abort();
+      }
+      resolveDisconnect?.({ disconnected: true });
+    };
+    const onAborted = () => {
+      if (!reply.sent) onDisconnect();
+    };
+    reply.raw.on("close", onDisconnect);
+    request.raw.on("aborted", onAborted);
     try {
-      const quota = await repository.consumeAIQuota(request.identity.userID, config.aiDailyLimit);
-      if (!quota.allowed) return reply.code(429).send({ error: "今日 AI 识餐次数已用完" });
-      const estimate = await analyzeFood({
-        description,
-        imageDataURL,
-        apiKey: config.aiKey,
-        model: config.aiModel,
-        baseURL: config.aiBaseURL,
-        fetchImpl,
-      });
-      await repository.saveAnalysis(request.identity.userID, inputHash, estimate);
-      return { estimate, cached: false, quota: { remaining: quota.remaining } };
-    } catch (error) {
-      request.log.error(error);
-      return reply.code(502).send({ error: "AI 服务暂时不可用，请稍后重试" });
+      const result = await Promise.race([
+        entry.promise,
+        new Promise((resolve) => {
+          if (disconnected) resolve({ disconnected: true });
+          else resolveDisconnect = resolve;
+        }),
+      ]);
+      if (result.disconnected || disconnected) {
+        reply.hijack();
+        return;
+      }
+      if (result.statusCode !== 200) {
+        return reply.code(result.statusCode).send(result.body);
+      }
+      return {
+        estimate: result.estimate,
+        cached: entry.owner !== waiterToken,
+        quota: { remaining: result.remaining },
+      };
     } finally {
-      activeAIRequests -= 1;
+      reply.raw.off("close", onDisconnect);
+      request.raw.off("aborted", onAborted);
+      entry.waiters.delete(waiterToken);
     }
   });
 

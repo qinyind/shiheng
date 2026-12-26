@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS device_tokens (
   last_used_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS idx_device_tokens_user_created ON device_tokens(user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS user_states (
   user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
@@ -62,6 +63,9 @@ export const personalUserID = "00000000-0000-4000-8000-000000000001";
 export class PostgresRepository {
   constructor(databaseURL) {
     this.pool = new pg.Pool({ connectionString: databaseURL, max: 10 });
+    this.pool.on("error", (error) => {
+      console.error("Postgres pool error:", error);
+    });
   }
 
   async initialize() {
@@ -81,9 +85,21 @@ export class PostgresRepository {
 
   async authenticate(token) {
     const result = await this.pool.query(
-      `UPDATE device_tokens SET last_used_at = now()
-       WHERE token_hash = $1 AND revoked_at IS NULL
-       RETURNING user_id AS "userID", id AS "deviceID", device_name AS "deviceName"`,
+      `WITH auth AS (
+         SELECT id, user_id, device_name, last_used_at
+         FROM device_tokens
+         WHERE token_hash = $1 AND revoked_at IS NULL
+       ),
+       touch AS (
+         UPDATE device_tokens
+         SET last_used_at = now()
+         WHERE id IN (
+           SELECT id FROM auth
+           WHERE last_used_at IS NULL OR last_used_at < now() - interval '5 minutes'
+         )
+       )
+       SELECT user_id AS "userID", id AS "deviceID", device_name AS "deviceName"
+       FROM auth`,
       [hashToken(token)],
     );
     return result.rows[0] || null;
@@ -95,6 +111,7 @@ export class PostgresRepository {
       [userID],
     );
     const row = result.rows[0];
+    if (!row) return { version: 0, state: {}, updatedAt: null };
     return { version: Number(row.version), state: row.state, updatedAt: row.updatedAt };
   }
 
@@ -131,7 +148,7 @@ export class PostgresRepository {
   async listDevices(userID) {
     const result = await this.pool.query(
       `SELECT id AS "deviceID", device_name AS "deviceName", created_at AS "createdAt", last_used_at AS "lastUsedAt"
-       FROM device_tokens WHERE user_id = $1 ORDER BY created_at ASC`,
+       FROM device_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at ASC`,
       [userID],
     );
     return result.rows;
