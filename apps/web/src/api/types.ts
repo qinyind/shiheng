@@ -177,7 +177,7 @@ export interface MealTemplate {
 export interface TrendPoint {
   date: string;
   rawWeightKg: number | null;
-  emaWeightKg: number;
+  emaWeightKg: number | null;
   winsorized?: boolean;
   interpolated?: boolean;
   bodyFatPct?: number | null;
@@ -187,9 +187,9 @@ export interface TrendPoint {
 export interface TrendResponse {
   days: number;
   series: TrendPoint[];
-  latestWeightKg: number;
-  latestEmaKg: number;
-  weeklyDeltaKg: number;
+  latestWeightKg: number | null;
+  latestEmaKg: number | null;
+  weeklyDeltaKg: number | null;
   syncedToday: boolean;
   fluctuation: {
     date: string;
@@ -213,11 +213,11 @@ export interface TrendResponse {
     excludedDaysLast14d?: number;
     lowConfidenceKcalShare?: number;
     dampingLambda?: number;
-    estimatedTdeeKcal: number;
-    previousTdeeKcal?: number;
-    observedTdeeKcal?: number;
-    recommendedTdeeKcal?: number;
-    weeklyDeltaKcal?: number;
+    estimatedTdeeKcal: number | null;
+    previousTdeeKcal?: number | null;
+    observedTdeeKcal?: number | null;
+    recommendedTdeeKcal?: number | null;
+    weeklyDeltaKcal?: number | null;
     clamped?: boolean;
     skipReason?: string | null;
   };

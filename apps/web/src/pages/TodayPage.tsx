@@ -38,10 +38,10 @@ export function TodayPage() {
     },
   });
 
-  const avatarChar = (profile?.profile.displayName || user?.displayName || "陈").slice(0, 1);
+  const avatarChar = (profile?.profile.displayName || user?.displayName || "我").slice(0, 1);
   const isTraining = (today?.dayType ?? "training") === "training";
-  const remainingKcal = today?.remaining.kcal ?? 640;
-  const overBudget = remainingKcal < 0;
+  const remainingKcal = today?.remaining.kcal ?? 0;
+  const overBudget = Boolean(today) && remainingKcal < 0;
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
@@ -101,8 +101,8 @@ export function TodayPage() {
               <span className="text-[14px] font-semibold text-[#525B69]">kcal</span>
             </div>
             <span className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5">
-              目标 {formatNumber(today?.targets.kcal ?? 2240)} · 已摄入{" "}
-              {formatNumber(today?.consumed.kcal ?? 0)}
+              目标 {today ? formatNumber(today.targets.kcal) : "—"} · 已摄入{" "}
+              {today ? formatNumber(today.consumed.kcal) : "—"}
             </span>
             {today?.activeRemediation && (
               <button
@@ -216,7 +216,7 @@ export function TodayPage() {
               />
             </span>
             <span className="text-[13px] font-medium text-[#374151] truncate">
-              {today?.suggestion?.text ?? "晚饭补 54g 蛋白 · 按冰箱食材凑一顿"}
+              {today?.suggestion?.text ?? "按今日剩余预算 · 看看此刻吃什么"}
             </span>
           </div>
           <ChevronRight className="w-4 h-4 text-[#525B69] shrink-0 ml-2" />

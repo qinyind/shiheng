@@ -25,9 +25,12 @@ export function ShortcutModal({
     typeof window !== "undefined" && window.location.origin
       ? window.location.origin
       : "https://meal.yourdomain.com";
-  const webhookUrl = `${origin}/api/v1/webhooks/weight/${webhookToken}`;
+  const webhookUrl = webhookToken
+    ? `${origin}/api/v1/webhooks/weight/${webhookToken}`
+    : "";
 
   const handleCopy = async () => {
+    if (!webhookUrl) return;
     try {
       await navigator.clipboard.writeText(webhookUrl);
       setCopied(true);
@@ -81,12 +84,13 @@ export function ShortcutModal({
               </button>
             </div>
             <div className="rounded-2xl bg-white px-3.5 py-2.5 text-[12px] font-medium text-[#111214] break-all select-all">
-              {webhookUrl}
+              {webhookUrl || "正在获取专属同步链接…"}
             </div>
             <button
               type="button"
+              disabled={!webhookUrl}
               onClick={() => void handleCopy()}
-              className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
+              className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               {copied ? <Check className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4" />}
               <span>{copied ? "已复制同步链接" : "一键复制链接"}</span>

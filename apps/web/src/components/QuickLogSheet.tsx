@@ -45,12 +45,7 @@ export function QuickLogSheet() {
     },
   });
 
-  const yesterdayLunch = today?.yesterdayLunch ?? {
-    title: "青椒肉丝饭",
-    kcal: 612,
-    proteinG: 36,
-    photoUrl: "/demo/cafeteria_stirfry_rice.jpg",
-  };
+  const yesterdayLunch = today?.yesterdayLunch ?? null;
 
   const handleOpenChange = (open: boolean) => {
     setQuickLogOpen(open);
@@ -152,36 +147,38 @@ export function QuickLogSheet() {
             </div>
           )}
 
-          {/* Full-Width One-Tap Repeat Row */}
-          <div className="rounded-[20px] bg-[#F7F8FA] p-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {yesterdayLunch.photoUrl ? (
-                <img
-                  src={yesterdayLunch.photoUrl}
-                  alt={yesterdayLunch.title}
-                  className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
-                />
-              ) : (
-                <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center text-[#525B69] shrink-0">
-                  <Utensils className="w-5 h-5" />
+          {/* Full-Width One-Tap Repeat Row (shown only when yesterday lunch exists) */}
+          {yesterdayLunch && (
+            <div className="rounded-[20px] bg-[#F7F8FA] p-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {yesterdayLunch.photoUrl ? (
+                  <img
+                    src={yesterdayLunch.photoUrl}
+                    alt={yesterdayLunch.title}
+                    className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center text-[#525B69] shrink-0">
+                    <Utensils className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[13px] font-bold text-[#111214] truncate">复用昨天午饭</span>
+                  <span className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
+                    {yesterdayLunch.title} · {formatNumber(yesterdayLunch.kcal)} kcal
+                  </span>
                 </div>
-              )}
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <span className="text-[13px] font-bold text-[#111214] truncate">复用昨天午饭</span>
-                <span className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
-                  {yesterdayLunch.title} · {formatNumber(yesterdayLunch.kcal)} kcal
-                </span>
               </div>
+              <button
+                type="button"
+                disabled={repeatMutation.isPending}
+                onClick={() => repeatMutation.mutate()}
+                className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+              >
+                {repeatMutation.isPending ? "记录中" : "复用"}
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={repeatMutation.isPending}
-              onClick={() => repeatMutation.mutate()}
-              className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
-            >
-              {repeatMutation.isPending ? "记录中" : "复用"}
-            </button>
-          </div>
+          )}
 
           {/* Clean Borderless Quick Links List */}
           <div className="flex flex-col gap-1 pt-0.5">
@@ -201,7 +198,7 @@ export function QuickLogSheet() {
               </div>
               <div className="flex items-center gap-1.5 text-[#525B69]">
                 <span className="text-[12px] font-medium tabular-nums">
-                  {templates?.length ?? 6} 套
+                  {templates?.length ?? 0} 套
                 </span>
                 <ChevronRight className="w-4 h-4" />
               </div>

@@ -80,8 +80,9 @@ const INITIAL_DRAFT_ITEMS: EditableDraftItem[] = [
 ];
 
 export function AssistantPage() {
-  const { api, navigate, selectedDate, assistantIntent, showToast } = useApp();
+  const { api, mode, navigate, selectedDate, assistantIntent, showToast } = useApp();
   const queryClient = useQueryClient();
+  const isDemo = mode === "demo";
 
   const [flow, setFlow] = useState<"log" | "decide">(assistantIntent.tab);
   const [decideMode, setDecideMode] = useState<DecideMode>(assistantIntent.decideMode ?? "fridge");
@@ -91,18 +92,28 @@ export function AssistantPage() {
   const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode>("dish");
   const [compressing, setCompressing] = useState(false);
 
-  // Log flow state
-  const [userPrompt, setUserPrompt] = useState("食堂青椒肉丝盖饭，米饭剩了三分之一，菜偏油");
-  const [userPhoto, setUserPhoto] = useState<string | null>("/demo/cafeteria_stirfry_rice.jpg");
-  const [aiReply, setAiReply] = useState("已按你的常用碗量估算好午饭，确认烹调油后即可入账。");
-  const [draftTitle, setDraftTitle] = useState("青椒肉丝饭");
-  const [mealSlot, setMealSlot] = useState<MealSlot>("lunch");
-  const [draftItems, setDraftItems] = useState<EditableDraftItem[]>(INITIAL_DRAFT_ITEMS);
-  const [oilChoice, setOilChoice] = useState<OilUiChoice>("heavy");
+  // Log flow state（仅 demo 模式预填演示草稿，live 模式默认干净空引导态避免误写入真库）
+  const [userPrompt, setUserPrompt] = useState(
+    isDemo ? "食堂青椒肉丝盖饭，米饭剩了三分之一，菜偏油" : ""
+  );
+  const [userPhoto, setUserPhoto] = useState<string | null>(
+    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
+  );
+  const [aiReply, setAiReply] = useState(
+    isDemo ? "已按你的常用碗量估算好午饭，确认烹调油后即可入账。" : ""
+  );
+  const [draftTitle, setDraftTitle] = useState(isDemo ? "青椒肉丝饭" : "");
+  const [mealSlot, setMealSlot] = useState<MealSlot>(isDemo ? "lunch" : inferCurrentMealSlot());
+  const [draftItems, setDraftItems] = useState<EditableDraftItem[]>(
+    isDemo ? INITIAL_DRAFT_ITEMS : []
+  );
+  const [oilChoice, setOilChoice] = useState<OilUiChoice>(isDemo ? "heavy" : "normal");
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [showProvenance, setShowProvenance] = useState(false);
   const [provenanceNote, setProvenanceNote] = useState(
-    "米饭按熟重 140g（生米约 60g，蒸煮得率 2.35）折算；瘦肉丝按炒制后净重 95g（生肉约 136g，得率 0.70）计入；烹调油按食堂重油档位与食材吸油率动态估算。"
+    isDemo
+      ? "米饭按熟重 140g（生米约 60g，蒸煮得率 2.35）折算；瘦肉丝按炒制后净重 95g（生肉约 136g，得率 0.70）计入；烹调油按食堂重油档位与食材吸油率动态估算。"
+      : ""
   );
   const [ocrResult, setOcrResult] = useState<OcrLabelResponse["preview"] | null>(null);
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
@@ -110,9 +121,11 @@ export function AssistantPage() {
 
   // Decide flow state
   const [decidePromptBubble, setDecidePromptBubble] = useState(
-    "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶"
+    isDemo ? "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶" : ""
   );
-  const [decidePhoto, setDecidePhoto] = useState<string | null>("/demo/fridge_ingredients.jpg");
+  const [decidePhoto, setDecidePhoto] = useState<string | null>(
+    isDemo ? "/demo/fridge_ingredients.jpg" : null
+  );
   const [decideResult, setDecideResult] = useState<DecideResponse | null>(null);
   const [activeRecIndex, setActiveRecIndex] = useState(0);
 
@@ -155,20 +168,26 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (flow === "decide") {
-      if (decideMode === "fridge") {
-        setDecidePromptBubble("家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶");
-        setDecidePhoto("/demo/fridge_ingredients.jpg");
-      } else if (decideMode === "menu") {
-        setDecidePromptBubble("帮我从这份粤菜外卖菜单里挑一顿高蛋白少油晚饭");
-        setDecidePhoto(null);
+      if (isDemo) {
+        if (decideMode === "fridge") {
+          setDecidePromptBubble("家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶");
+          setDecidePhoto("/demo/fridge_ingredients.jpg");
+        } else if (decideMode === "menu") {
+          setDecidePromptBubble("帮我从这份粤菜外卖菜单里挑一顿高蛋白少油晚饭");
+          setDecidePhoto(null);
+        } else {
+          setDecidePromptBubble("帮我对比货架上这两款酸奶的蛋白密度与含糖量");
+          setDecidePhoto(null);
+        }
+        decideMutation.mutate({ mode: decideMode });
       } else {
-        setDecidePromptBubble("帮我对比货架上这两款酸奶的蛋白密度与含糖量");
+        setDecideResult(null);
+        setDecidePromptBubble("");
         setDecidePhoto(null);
       }
-      decideMutation.mutate({ mode: decideMode });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flow, decideMode]);
+  }, [flow, decideMode, isDemo]);
 
   const computed = useMemo(
     () => calculateDraftNutrition(draftItems, oilChoice),
@@ -194,6 +213,22 @@ export function AssistantPage() {
       setAiReply(res.preview.summary);
       if (res.preview.provenanceNote) {
         setProvenanceNote(res.preview.provenanceNote);
+      } else {
+        const notes = res.preview.items
+          .flatMap((it) => it.verificationNotes ?? [])
+          .filter(Boolean);
+        setProvenanceNote(
+          notes.length > 0
+            ? notes.join("；")
+            : res.preview.items
+                .map(
+                  (it) =>
+                    `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
+                      it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
+                    }）`
+                )
+                .join("；")
+        );
       }
       setDraftItems(
         res.preview.items.map((item) => ({
@@ -401,17 +436,64 @@ export function AssistantPage() {
             onDelta: (chunk) => setAiReply((prev) => prev + chunk),
             onCard: (card) => {
               if (card.type === "meal_edit_preview") {
-                const targetName = String(card.payload.patchItemName || "");
-                const nextGrams = Number(card.payload.grams || 0);
-                if (targetName && nextGrams > 0) {
-                  setDraftItems((prev) =>
-                    prev.map((it) =>
-                      it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
-                    )
+                const payload = card.payload;
+                if (typeof payload.oilTier === "string" || typeof payload.rinsed === "boolean") {
+                  const nextTier =
+                    payload.oilTier === "light" || payload.oilTier === "normal" || payload.oilTier === "heavy"
+                      ? payload.oilTier
+                      : mapOilChoiceToDomain(oilChoice).oilTier;
+                  const nextRinsed =
+                    typeof payload.rinsed === "boolean"
+                      ? payload.rinsed
+                      : mapOilChoiceToDomain(oilChoice).rinsed;
+                  setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
+                }
+                if (Array.isArray(payload.items) && payload.items.length > 0) {
+                  setDraftItems(
+                    (payload.items as Array<Record<string, unknown>>).map((it, idx) => {
+                      const g = Number(it.grams ?? 100);
+                      const kcal = Number(it.kcal ?? 0);
+                      const p = Number(it.proteinG ?? 0);
+                      const c = Number(it.carbsG ?? 0);
+                      const f = Number(it.fatG ?? 0);
+                      const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
+                        kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
+                        proteinG: g > 0 ? Number(((p / g) * 100).toFixed(1)) : 0,
+                        carbsG: g > 0 ? Number(((c / g) * 100).toFixed(1)) : 0,
+                        fatG: g > 0 ? Number(((f / g) * 100).toFixed(1)) : 0,
+                      };
+                      return {
+                        id: String(it.id || `sse-item-${idx}`),
+                        name: String(it.name || "食材"),
+                        grams: g,
+                        state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
+                        weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
+                        ediblePct: Number(it.ediblePct ?? 100),
+                        yieldFactor: Number(it.yieldFactor ?? 1),
+                        porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
+                        basePer100g: base,
+                        sourceLabel: typeof it.source === "string" ? it.source : undefined,
+                      };
+                    })
                   );
+                } else {
+                  const targetName = String(payload.patchItemName || "");
+                  const nextGrams = Number(payload.grams || 0);
+                  if (targetName && nextGrams > 0) {
+                    setDraftItems((prev) =>
+                      prev.map((it) =>
+                        it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
+                      )
+                    );
+                  }
                 }
               } else if (card.type === "memory_suggestion") {
-                const pref = String(card.payload.preferences || card.payload.summaryText || "");
+                const pref = String(
+                  card.payload.proposedSummaryText ||
+                    card.payload.summaryText ||
+                    card.payload.preferences ||
+                    ""
+                );
                 if (pref) setMemorySuggestion(pref);
               }
             },
@@ -583,32 +665,38 @@ export function AssistantPage() {
       {flow === "log" ? (
         <>
           {/* Right-aligned User Message with Photo Thumbnail */}
-          <div className="flex justify-end">
-            <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
-              {userPhoto && (
-                <img
-                  src={userPhoto}
-                  alt="已上传餐食照片"
-                  className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
-                />
-              )}
-              <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
-                {userPrompt}
-              </p>
+          {(userPrompt || userPhoto) && (
+            <div className="flex justify-end">
+              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                {userPhoto && (
+                  <img
+                    src={userPhoto}
+                    alt="已上传餐食照片"
+                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                  />
+                )}
+                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                  {userPrompt}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Left-aligned Concise 2-Line AI Reply */}
-          <div className="px-1">
-            <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
-              {compressing
-                ? "正在压缩图片并上传识别…"
-                : parseMealMutation.isPending || ocrMutation.isPending
-                  ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                  : aiReply}
-              {streamingChat && <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />}
-            </p>
-          </div>
+          {(compressing || parseMealMutation.isPending || ocrMutation.isPending || aiReply) && (
+            <div className="px-1">
+              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+                {compressing
+                  ? "正在压缩图片并上传识别…"
+                  : parseMealMutation.isPending || ocrMutation.isPending
+                    ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                    : aiReply}
+                {streamingChat && (
+                  <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
+                )}
+              </p>
+            </div>
+          )}
 
           {/* Optional Memory Update Suggestion */}
           {memorySuggestion && (
@@ -697,6 +785,39 @@ export function AssistantPage() {
                   <span>{saveOcrFoodMutation.isPending ? "保存中…" : "收录至扫码食物库"}</span>
                 </button>
               )}
+            </section>
+          ) : draftItems.length === 0 ? (
+            <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[18px] font-bold text-[#111214]">拍一拍或说一句记这顿</h2>
+                <p className="text-[13px] leading-relaxed text-[#525B69]">
+                  拍照拆解饭菜克重与烹调油，或拍摄包装营养成分表自动换算，核对确认后再记入今日。
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingUploadMode("dish");
+                    fileInputRef.current?.click();
+                  }}
+                  className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>拍照识餐</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingUploadMode("label_ocr");
+                    fileInputRef.current?.click();
+                  }}
+                  className="h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <ScanBarcode className="w-4 h-4" />
+                  <span>拍营养表</span>
+                </button>
+              </div>
             </section>
           ) : (
             <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
@@ -901,32 +1022,59 @@ export function AssistantPage() {
           </div>
 
           {/* User Bubble with Rounded Fridge Photo */}
-          <div className="flex justify-end">
-            <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
-              {decidePhoto && (
-                <img
-                  src={decidePhoto}
-                  alt="冰箱食材照片"
-                  className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
-                />
-              )}
-              <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
-                {decidePromptBubble}
-              </p>
+          {(decidePromptBubble || decidePhoto) && (
+            <div className="flex justify-end">
+              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                {decidePhoto && (
+                  <img
+                    src={decidePhoto}
+                    alt="冰箱食材照片"
+                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                  />
+                )}
+                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                  {decidePromptBubble}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Concise 2-Line AI Reply */}
-          <div className="px-1">
-            <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
-              {decideMutation.isPending
-                ? "正在按今晚剩余热量与蛋白缺口组合最优方案…"
-                : decideResult?.reply ??
-                  "优先补足 52g 蛋白并控油，10 分钟一锅搞定，贴合晚间练后。"}
-            </p>
-          </div>
+          {(decideMutation.isPending || decideResult?.reply) && (
+            <div className="px-1">
+              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+                {decideMutation.isPending
+                  ? "正在按今晚剩余热量与蛋白缺口组合最优方案…"
+                  : decideResult?.reply}
+              </p>
+            </div>
+          )}
 
-          {/* Borderless Pure-White 26px Squircle Recipe Decision Card */}
+          {/* Borderless Pure-White 26px Squircle Recipe Decision Card or Live Empty Guide */}
+          {!currentRec && !decideMutation.isPending && (
+            <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-[18px] font-bold text-[#111214]">
+                  {decideMode === "fridge"
+                    ? "按冰箱现有食材凑一顿"
+                    : decideMode === "menu"
+                      ? "拍外卖或堂食菜单帮你挑"
+                      : "拍两款商品标签对比"}
+                </h2>
+                <p className="text-[13px] leading-relaxed text-[#525B69]">
+                  结合今日剩余热量与蛋白缺口，给出不超预算的高蛋白搭配建议。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => decideMutation.mutate({ mode: decideMode })}
+                className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+              >
+                按当前剩额直接推荐
+              </button>
+            </section>
+          )}
+
           {currentRec && (
             <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">

@@ -324,7 +324,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
         `/templates/${encodeURIComponent(id)}/apply`,
         {
           method: "POST",
-          body: { date },
+          body: { date, logDate: date },
           token: token(),
         }
       );

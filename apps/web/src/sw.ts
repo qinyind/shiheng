@@ -37,6 +37,9 @@ interface PushPayload {
   body?: string;
   url?: string;
   tag?: string;
+  data?: {
+    url?: string;
+  };
 }
 
 /**
@@ -56,7 +59,8 @@ self.addEventListener("push", (event) => {
 
   const title = payload.title?.trim() || "食衡 · 轻提醒";
   const body = payload.body?.trim() || "记得记录这一餐，保持全周节奏。";
-  const targetUrl = payload.url?.startsWith("/") ? payload.url : "/";
+  const rawUrl = payload.url || payload.data?.url;
+  const targetUrl = rawUrl?.startsWith("/") ? rawUrl : "/";
 
   event.waitUntil(
     self.registration.showNotification(title, {

@@ -89,9 +89,9 @@ export function parseMemorySummary(summaryText: string): {
   }
 
   return {
-    utensils: utensils || lines[0] || "家里蓝碗米饭约 200g",
-    staples: staples || lines[1] || "鸡胸、山姆鸡腿、鸡蛋、燕麦",
-    preferences: preferences || lines[2] || "少油、不吃香菜与内脏",
+    utensils: utensils || lines[0] || "未填写",
+    staples: staples || lines[1] || "未填写",
+    preferences: preferences || lines[2] || "未填写",
   };
 }
 

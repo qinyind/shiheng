@@ -927,7 +927,7 @@ class DemoBackendStore {
     } else {
       this.trendSeries.push(point);
     }
-    this.profile.weightKg = point.emaWeightKg;
+    this.profile.weightKg = point.emaWeightKg ?? weightKg;
     return this.getTrend(20);
   }
 

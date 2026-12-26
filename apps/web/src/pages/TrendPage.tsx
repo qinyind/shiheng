@@ -8,12 +8,20 @@ import { formatNumber, formatSigned, parseMemorySummary, serializeMemorySummary 
 import type { TrendPoint } from "../api/types";
 
 function buildSmoothSvgChart(series: TrendPoint[]) {
-  if (series.length === 0) {
+  const validEmaEntries = series
+    .map((pt, idx) => ({ pt, idx }))
+    .filter(
+      (entry): entry is { pt: TrendPoint & { emaWeightKg: number }; idx: number } =>
+        typeof entry.pt.emaWeightKg === "number" && Number.isFinite(entry.pt.emaWeightKg)
+    );
+
+  if (validEmaEntries.length === 0) {
     return {
+      hasChart: false,
       linePath: "",
       areaPath: "",
       dots: [] as Array<{ x: number; y: number; spike: boolean; date: string; kg: number }>,
-      endPoint: { x: 300, y: 50 },
+      endPoint: null as { x: number; y: number } | null,
       spikeAnchorX: 255,
     };
   }
@@ -24,21 +32,25 @@ function buildSmoothSvgChart(series: TrendPoint[]) {
   const bottomY = 86;
 
   const allValues: number[] = [];
-  for (const pt of series) {
+  for (const { pt } of validEmaEntries) {
     allValues.push(pt.emaWeightKg);
-    if (pt.rawWeightKg !== null) allValues.push(pt.rawWeightKg);
+    if (typeof pt.rawWeightKg === "number" && Number.isFinite(pt.rawWeightKg)) {
+      allValues.push(pt.rawWeightKg);
+    }
   }
   const minVal = Math.min(...allValues) - 0.25;
   const maxVal = Math.max(...allValues) + 0.25;
   const span = Math.max(0.5, maxVal - minVal);
 
-  const mapX = (index: number) =>
-    series.length === 1
-      ? width / 2
-      : padX + (index / (series.length - 1)) * (width - padX * 2);
+  const totalLen = Math.max(1, validEmaEntries.length);
+  const mapX = (pos: number) =>
+    totalLen === 1 ? width / 2 : padX + (pos / (totalLen - 1)) * (width - padX * 2);
   const mapY = (val: number) => bottomY - ((val - minVal) / span) * (bottomY - topY);
 
-  const emaCoords = series.map((pt, i) => ({ x: mapX(i), y: mapY(pt.emaWeightKg) }));
+  const emaCoords = validEmaEntries.map(({ pt }, pos) => ({
+    x: mapX(pos),
+    y: mapY(pt.emaWeightKg),
+  }));
 
   // Catmull-Rom 转平滑三次贝塞尔路径
   let linePath = `M ${emaCoords[0].x.toFixed(1)} ${emaCoords[0].y.toFixed(1)}`;
@@ -55,23 +67,32 @@ function buildSmoothSvgChart(series: TrendPoint[]) {
   }
 
   const last = emaCoords[emaCoords.length - 1];
-  const areaPath = `${linePath} L ${last.x.toFixed(1)} 96 L ${emaCoords[0].x.toFixed(1)} 96 Z`;
+  const areaPath =
+    emaCoords.length >= 2
+      ? `${linePath} L ${last.x.toFixed(1)} 96 L ${emaCoords[0].x.toFixed(1)} 96 Z`
+      : "";
 
-  // 采样原始称重点，确保 390px 视口下呼吸感充足不拥挤，始终保留水分尖峰点
   const dots: Array<{ x: number; y: number; spike: boolean; date: string; kg: number }> = [];
   let spikeAnchorX = 255;
-  series.forEach((pt, idx) => {
-    if (pt.rawWeightKg === null) return;
+  validEmaEntries.forEach(({ pt }, pos) => {
+    if (typeof pt.rawWeightKg !== "number" || !Number.isFinite(pt.rawWeightKg)) return;
     const isSpike = Boolean(pt.winsorized);
-    const keep = isSpike || idx === 0 || idx === series.length - 1 || idx % 3 === 0;
+    const keep = isSpike || pos === 0 || pos === validEmaEntries.length - 1 || pos % 3 === 0;
     if (!keep) return;
-    const x = mapX(idx);
+    const x = mapX(pos);
     const y = mapY(pt.rawWeightKg);
     if (isSpike) spikeAnchorX = x;
     dots.push({ x, y, spike: isSpike, date: pt.date, kg: pt.rawWeightKg });
   });
 
-  return { linePath, areaPath, dots, endPoint: last, spikeAnchorX };
+  return {
+    hasChart: validEmaEntries.length >= 2,
+    linePath: validEmaEntries.length >= 2 ? linePath : "",
+    areaPath,
+    dots,
+    endPoint: last,
+    spikeAnchorX,
+  };
 }
 
 export function TrendPage() {
@@ -186,12 +207,14 @@ export function TrendPage() {
             <span className="text-[12px] font-medium text-[#525B69]">趋势体重</span>
             <div className="flex items-baseline gap-1">
               <span className="text-[32px] font-extrabold tracking-tight text-[#111214] tabular-nums leading-none">
-                {(trend?.latestEmaKg ?? 72.4).toFixed(1)}
+                {typeof trend?.latestEmaKg === "number" ? trend.latestEmaKg.toFixed(1) : "—"}
               </span>
               <span className="text-[13px] font-semibold text-[#525B69]">kg</span>
             </div>
             <span className="inline-flex items-center self-start rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-bold text-[#047857] tabular-nums mt-0.5">
-              {formatSigned(trend?.weeklyDeltaKg ?? -0.4, " kg")}
+              {typeof trend?.weeklyDeltaKg === "number"
+                ? formatSigned(trend.weeklyDeltaKg, " kg")
+                : "待累计"}
             </span>
           </div>
 
@@ -199,84 +222,103 @@ export function TrendPage() {
             <span className="text-[12px] font-medium text-[#525B69]">每日消耗</span>
             <div className="flex items-baseline gap-1">
               <span className="text-[32px] font-extrabold tracking-tight text-[#111214] tabular-nums leading-none">
-                {formatNumber(trend?.calibration.estimatedTdeeKcal ?? 2420)}
+                {typeof trend?.calibration.estimatedTdeeKcal === "number"
+                  ? formatNumber(trend.calibration.estimatedTdeeKcal)
+                  : "—"}
               </span>
               <span className="text-[13px] font-semibold text-[#525B69]">kcal</span>
             </div>
             <span className="text-[11px] font-semibold text-[#525B69] tabular-nums mt-1">
-              {trend?.calibration.nextAdjustLabel ?? "+40 校准"}
+              {trend?.calibration.nextAdjustLabel ?? "冷启动观察中"}
             </span>
           </div>
         </div>
 
         {/* Ultra-clean Modern SVG Smooth 20-Day EMA Curve + Annotation Pill */}
-        <div className="relative pt-7 pb-1">
-          {trend?.fluctuation && (
+        {chart.hasChart ? (
+          <div className="relative pt-7 pb-1">
+            {trend?.fluctuation && (
+              <button
+                type="button"
+                onClick={() => setShowSpikeNote((v) => !v)}
+                className="absolute right-2 top-0 rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#525B69] tabular-nums active:scale-95 transition-transform"
+              >
+                {trend.fluctuation.label}
+              </button>
+            )}
+
+            <svg
+              className="w-full h-[108px] overflow-visible"
+              viewBox="0 0 310 100"
+              fill="none"
+              role="img"
+              aria-label="20日平滑趋势体重曲线"
+            >
+              <defs>
+                <linearGradient id="trendFade" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.16" />
+                  <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+
+              {chart.areaPath && <path d={chart.areaPath} fill="url(#trendFade)" />}
+
+              {chart.dots.map((dot) =>
+                dot.spike ? (
+                  <g key={dot.date}>
+                    <circle cx={dot.x} cy={dot.y} r="8" fill="#F59E0B" fillOpacity="0.16" />
+                    <circle cx={dot.x} cy={dot.y} r="4.5" fill="#F59E0B" />
+                  </g>
+                ) : (
+                  <circle key={dot.date} cx={dot.x} cy={dot.y} r="3.2" fill="#CBD5E1" />
+                )
+              )}
+
+              {chart.linePath && (
+                <path
+                  d={chart.linePath}
+                  stroke="#10B981"
+                  strokeWidth="2.75"
+                  strokeLinecap="round"
+                />
+              )}
+
+              {chart.endPoint && (
+                <circle
+                  cx={chart.endPoint.x}
+                  cy={chart.endPoint.y}
+                  r="4.5"
+                  fill="#10B981"
+                  stroke="#FFFFFF"
+                  strokeWidth="2"
+                />
+              )}
+            </svg>
+
+            {showSpikeNote && trend?.fluctuation && (
+              <div className="mt-2 rounded-2xl bg-[#FEF7EC] px-3.5 py-2.5 text-[12px] leading-relaxed text-[#78350F]">
+                {trend.fluctuation.explanation}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-[#F7F8FA] p-5 flex flex-col items-center gap-2 text-center">
+            <span className="text-[13px] font-semibold text-[#111214]">
+              记录满 2 天晨起体重后自动生成平滑曲线
+            </span>
             <button
               type="button"
-              onClick={() => setShowSpikeNote((v) => !v)}
-              className="absolute right-2 top-0 rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#525B69] tabular-nums active:scale-95 transition-transform"
+              onClick={() => setWeightSheetOpen(true)}
+              className="rounded-full bg-[#111214] px-4 py-1.5 text-[12px] font-semibold text-white"
             >
-              {trend.fluctuation.label}
+              记一次今早体重
             </button>
-          )}
-
-          <svg
-            className="w-full h-[108px] overflow-visible"
-            viewBox="0 0 310 100"
-            fill="none"
-            role="img"
-            aria-label="20日平滑趋势体重曲线"
-          >
-            <defs>
-              <linearGradient id="trendFade" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10B981" stopOpacity="0.16" />
-                <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-
-            {chart.areaPath && <path d={chart.areaPath} fill="url(#trendFade)" />}
-
-            {chart.dots.map((dot) =>
-              dot.spike ? (
-                <g key={dot.date}>
-                  <circle cx={dot.x} cy={dot.y} r="8" fill="#F59E0B" fillOpacity="0.16" />
-                  <circle cx={dot.x} cy={dot.y} r="4.5" fill="#F59E0B" />
-                </g>
-              ) : (
-                <circle key={dot.date} cx={dot.x} cy={dot.y} r="3.2" fill="#CBD5E1" />
-              )
-            )}
-
-            {chart.linePath && (
-              <path
-                d={chart.linePath}
-                stroke="#10B981"
-                strokeWidth="2.75"
-                strokeLinecap="round"
-              />
-            )}
-
-            <circle
-              cx={chart.endPoint.x}
-              cy={chart.endPoint.y}
-              r="4.5"
-              fill="#10B981"
-              stroke="#FFFFFF"
-              strokeWidth="2"
-            />
-          </svg>
-
-          {showSpikeNote && trend?.fluctuation && (
-            <div className="mt-2 rounded-2xl bg-[#FEF7EC] px-3.5 py-2.5 text-[12px] leading-relaxed text-[#78350F]">
-              {trend.fluctuation.explanation}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Quiet Bottom Status Line */}
         <div className="text-[12px] font-medium text-[#525B69] tabular-nums pt-0.5">
-          {trend?.calibration.statusNote ?? "本周完整记餐 6/7 天 · 每周自动微调"}
+          {trend?.calibration.statusNote ?? "连续记录饮食与体重后，每周自动微调消耗估算"}
         </div>
       </section>
 
@@ -384,7 +426,7 @@ export function TrendPage() {
           <div className="flex flex-col gap-0.5">
             <span className="text-[14px] font-bold text-[#111214]">扫码食物库</span>
             <span className="text-[12px] font-medium text-[#525B69] tabular-nums">
-              {Math.max(teamFoods.length, 3)} 项已存
+              {teamFoods.length} 项已存
             </span>
           </div>
         </button>
@@ -400,14 +442,14 @@ export function TrendPage() {
           <div className="flex flex-col gap-0.5">
             <span className="text-[14px] font-bold text-[#111214]">常吃模板</span>
             <span className="text-[12px] font-medium text-[#525B69] tabular-nums">
-              {templates.length || 6} 套快记
+              {templates.length} 套快记
             </span>
           </div>
         </button>
       </section>
 
       <FloatingNav activeTab="trend" />
-      <WeightLogSheet defaultWeightKg={trend?.latestWeightKg ?? 72.4} />
+      <WeightLogSheet defaultWeightKg={trend?.latestWeightKg ?? profile?.profile.weightKg ?? 70} />
     </div>
   );
 }

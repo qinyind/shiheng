@@ -6,15 +6,23 @@ import type { RemediationOptionCode } from "../api/types";
 import { formatNumber } from "../lib/format";
 
 export function RecoveryPage() {
-  const { api, selectedDate, navigate, showToast } = useApp();
+  const { api, mode, selectedDate, navigate, showToast } = useApp();
   const queryClient = useQueryClient();
 
   const [selectedOption, setSelectedOption] = useState<RemediationOptionCode>("A");
   const [showSafety, setShowSafety] = useState(false);
+  const [customExcessKcal, setCustomExcessKcal] = useState<number | undefined>(
+    mode === "demo" ? 560 : undefined
+  );
 
   const { data: preview, isLoading } = useQuery({
-    queryKey: ["remediation-preview", selectedDate],
-    queryFn: () => api.previewRemediation({ date: selectedDate, excessKcal: 560, spreadDays: 3 }),
+    queryKey: ["remediation-preview", selectedDate, mode, customExcessKcal ?? "auto"],
+    queryFn: () =>
+      api.previewRemediation({
+        date: selectedDate,
+        ...(typeof customExcessKcal === "number" ? { excessKcal: customExcessKcal } : {}),
+        spreadDays: 3,
+      }),
   });
 
   const applyMutation = useMutation({
@@ -22,7 +30,9 @@ export function RecoveryPage() {
       api.applyRemediation({
         date: selectedDate,
         optionCode: selectedOption,
-        excessKcal: preview?.excessKcal ?? 560,
+        ...(typeof preview?.excessKcal === "number" && preview.excessKcal > 0
+          ? { excessKcal: preview.excessKcal }
+          : {}),
         spreadDays: 3,
       }),
     onSuccess: () => {
@@ -35,6 +45,9 @@ export function RecoveryPage() {
       showToast(err instanceof Error ? err.message : "应用恢复方案失败", "amber");
     },
   });
+
+  const excessKcal = preview?.excessKcal ?? 0;
+  const noExcessYet = !isLoading && preview !== undefined && excessKcal <= 0;
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-8 safe-pb flex flex-col justify-between gap-5">
@@ -54,32 +67,55 @@ export function RecoveryPage() {
           </h1>
         </header>
 
-        {/* 2. Top Calm Anti-Guilt Soft-Apricot Squircle Card */}
-        <section className="rounded-[26px] bg-[#FEF7EC] p-5 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[20px] font-extrabold tracking-tight text-[#111214] tabular-nums">
-              全周预算仅多出 {preview?.weeklyImpactPct ?? 3.8}%
-            </h2>
-            <span className="inline-flex items-center rounded-full bg-[#FDE8C8] px-2.5 py-1 text-[11px] font-bold text-[#92400E] tabular-nums shrink-0">
-              +{formatNumber(preview?.excessKcal ?? 560)} kcal
-            </span>
-          </div>
+        {/* 2. Top Calm Anti-Guilt Soft-Apricot Squircle Card (or Zero-Excess Calm State) */}
+        {noExcessYet ? (
+          <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[19px] font-extrabold tracking-tight text-[#111214]">
+                今日热量仍在预算内
+              </h2>
+              <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857] shrink-0">
+                节奏很稳
+              </span>
+            </div>
+            <p className="text-[13px] leading-[1.55] font-medium text-[#525B69] text-pretty">
+              目前尚未超出今日预算，无需任何扣减或补救；如果刚结束一顿还没记账的聚餐，可以先估算超额预览温和方案。
+            </p>
+            <button
+              type="button"
+              onClick={() => setCustomExcessKcal(560)}
+              className="self-start rounded-full bg-[#F3F4F6] px-3.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+            >
+              按聚餐多吃约 560 kcal 预览方案
+            </button>
+          </section>
+        ) : (
+          <section className="rounded-[26px] bg-[#FEF7EC] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[20px] font-extrabold tracking-tight text-[#111214] tabular-nums">
+                全周预算仅多出 {preview?.weeklyImpactPct ?? 0}%
+              </h2>
+              <span className="inline-flex items-center rounded-full bg-[#FDE8C8] px-2.5 py-1 text-[11px] font-bold text-[#92400E] tabular-nums shrink-0">
+                +{formatNumber(excessKcal)} kcal
+              </span>
+            </div>
 
-          {/* Compact 7-day horizontal budget bar */}
-          <div className="w-full h-2.5 rounded-full bg-[#F5E6CE] overflow-hidden flex items-center">
-            <div className="h-full rounded-l-full bg-[#D97706]" style={{ width: "78%" }} />
-            <div
-              className="h-full rounded-r-full bg-[#F59E0B]"
-              style={{
-                width: `${Math.min(22, Math.max(4, Math.round((preview?.weeklyImpactPct ?? 3.8) * 1.6)))}%`,
-              }}
-            />
-          </div>
+            {/* Compact 7-day horizontal budget bar */}
+            <div className="w-full h-2.5 rounded-full bg-[#F5E6CE] overflow-hidden flex items-center">
+              <div className="h-full rounded-l-full bg-[#D97706]" style={{ width: "78%" }} />
+              <div
+                className="h-full rounded-r-full bg-[#F59E0B]"
+                style={{
+                  width: `${Math.min(22, Math.max(4, Math.round((preview?.weeklyImpactPct ?? 0) * 1.6)))}%`,
+                }}
+              />
+            </div>
 
-          <p className="text-[13px] leading-[1.55] font-medium text-[#78350F] text-pretty">
-            今晚约多吃 {formatNumber(preview?.excessKcal ?? 560)} kcal，次日体重上涨多为水分，不必节食。
-          </p>
-        </section>
+            <p className="text-[13px] leading-[1.55] font-medium text-[#78350F] text-pretty">
+              今晚约多吃 {formatNumber(excessKcal)} kcal，次日体重上涨多为水分，不必节食。
+            </p>
+          </section>
+        )}
 
         {/* Optional Protein Rescue Hint (only when protein deficit > 15g) */}
         {preview?.proteinRescue?.triggered && (
@@ -167,21 +203,33 @@ export function RecoveryPage() {
 
       {/* 5. Clean Single Bottom CTA Area */}
       <div className="flex flex-col gap-2 pt-2">
-        <button
-          type="button"
-          disabled={applyMutation.isPending}
-          onClick={() => applyMutation.mutate()}
-          className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
-        >
-          {applyMutation.isPending ? "正在应用…" : "采用此方案"}
-        </button>
-        <button
-          type="button"
-          onClick={() => navigate("today")}
-          className="w-full h-[42px] rounded-2xl text-[#525B69] text-[14px] font-medium"
-        >
-          先这样
-        </button>
+        {noExcessYet ? (
+          <button
+            type="button"
+            onClick={() => navigate("today")}
+            className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform"
+          >
+            返回今日
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              disabled={applyMutation.isPending || isLoading}
+              onClick={() => applyMutation.mutate()}
+              className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+            >
+              {applyMutation.isPending ? "正在应用…" : "采用此方案"}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("today")}
+              className="w-full h-[42px] rounded-2xl text-[#525B69] text-[14px] font-medium"
+            >
+              先这样
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

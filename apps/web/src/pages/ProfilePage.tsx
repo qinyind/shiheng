@@ -158,7 +158,7 @@ export function ProfilePage() {
 
   const p = profileData?.profile;
   const floors = profileData?.safetyFloors;
-  const avatarChar = (p?.displayName || "陈").slice(0, 1);
+  const avatarChar = (p?.displayName || "我").slice(0, 1);
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-10 safe-pb flex flex-col gap-5">
@@ -183,11 +183,12 @@ export function ProfilePage() {
           </div>
           <div className="flex flex-col gap-0.5 min-w-0">
             <h2 className="text-[17px] font-bold text-[#111214] leading-tight">
-              {p?.displayName ?? "陈默"}
+              {p?.displayName ?? "加载中…"}
             </h2>
             <p className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
-              {goalLabel(p?.goal ?? "cut")} · {p?.heightCm ?? 180} cm ·{" "}
-              {(p?.weightKg ?? 72.4).toFixed(1)} kg
+              {p
+                ? `${goalLabel(p.goal)} · ${p.heightCm} cm · ${p.weightKg.toFixed(1)} kg`
+                : "正在读取个人档案…"}
             </p>
           </div>
         </div>
@@ -274,7 +275,7 @@ export function ProfilePage() {
               </span>
             </div>
             <span className="text-[12px] font-semibold text-[#525B69] tabular-nums shrink-0">
-              ≥{floors?.minProteinG ?? 145}g / ≥{floors?.minFatRegularG ?? 45}g
+              {floors ? `≥${floors.minProteinG}g / ≥${floors.minFatRegularG}g` : "—"}
             </span>
           </button>
 
@@ -287,7 +288,7 @@ export function ProfilePage() {
               </span>
             </div>
             <span className="inline-flex items-center rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#525B69] tabular-nums shrink-0">
-              剩 {aiStatus?.remaining ?? 94} / {aiStatus?.dailyLimit ?? 100}
+              {aiStatus ? `剩 ${aiStatus.remaining} / ${aiStatus.dailyLimit}` : "—"}
             </span>
           </div>
 
@@ -612,7 +613,7 @@ export function ProfilePage() {
       <ShortcutModal
         open={shortcutOpen}
         onOpenChange={setShortcutOpen}
-        webhookToken={profileData?.webhookToken ?? "mm_wh_demo_9f4c2a8e1b6d"}
+        webhookToken={profileData?.webhookToken ?? ""}
         onRotateToken={async () => {
           await rotateTokenMutation.mutateAsync();
         }}
