@@ -1,14 +1,27 @@
 import { readConfig } from "./config.mjs";
 import { PostgresRepository } from "./repository.mjs";
 import { buildApp } from "./app.mjs";
+import { ReminderScheduler, createWebPushSender } from "./reminderScheduler.mjs";
 
 const config = readConfig();
 const repository = new PostgresRepository(config.databaseURL);
 await repository.initialize();
+
+const pushSender = createWebPushSender({
+  vapidPublicKey: config.vapidPublicKey,
+  vapidPrivateKey: config.vapidPrivateKey,
+  vapidSubject: config.vapidSubject,
+});
+const scheduler = new ReminderScheduler({ repository, pushSender });
+if (pushSender) {
+  scheduler.start(config.reminderPollIntervalMs);
+}
+
 const app = await buildApp({ config, repository });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, async () => {
+    scheduler.stop();
     await app.close();
     await repository.close();
     process.exit(0);

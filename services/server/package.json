@@ -1,6 +1,6 @@
 {
   "name": "meal-meter-server",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,11 +9,15 @@
   "scripts": {
     "dev": "node --watch src/index.mjs",
     "start": "node src/index.mjs",
+    "user:create": "node src/cli-create-user.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.2.0",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.6.2",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "web-push": "^4.0.0"
   }
 }

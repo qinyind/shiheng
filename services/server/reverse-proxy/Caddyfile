@@ -1,32 +1,42 @@
-{
-	default_sni {$SERVER_IP}
-}
+# 食衡 Meal Meter v2 — 固定域名 FQDN 同域反代模板
+# 告别 6 天裸 IP 短期证书：Caddy 自动为 {$APP_DOMAIN} 签发并续期 ACME TLS 证书
+# 同域部署：/ 托管 PWA 静态产物，/api/* 同域反代 Fastify（零 CORS、70s 超时 > 前端 65s > 后端 AI 55s）
 
-(meal_meter_backend) {
+{$APP_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy {$MEAL_METER_UPSTREAM}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "no-referrer"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
 	}
-}
 
-{$APP_DOMAIN} {
-	import meal_meter_backend
-}
+	# 健康检查与同域 API 反向代理（无 CORS 预检损耗）
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy {$MEAL_METER_UPSTREAM} {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 70s
+				read_timeout 70s
+				write_timeout 70s
+			}
+		}
+	}
 
-http://{$SERVER_IP} {
-	handle /.well-known/acme-challenge/* {
-		root * /var/www/certbot
+	# PWA 静态资源托管
+	handle {
+		root * /srv/web
+
+		@immutable path /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+		@nocache path /sw.js /registerSW.js /manifest.webmanifest /index.html
+		header @nocache Cache-Control "no-cache, no-store, must-revalidate"
+
+		try_files {path} /index.html
 		file_server
 	}
-
-	redir https://{$SERVER_IP}{uri} permanent
-}
-
-https://{$SERVER_IP} {
-	tls /etc/letsencrypt/live/{$SERVER_IP}/fullchain.pem /etc/letsencrypt/live/{$SERVER_IP}/privkey.pem
-	import meal_meter_backend
 }
