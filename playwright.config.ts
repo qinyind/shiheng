@@ -1,21 +1,28 @@
-import { defineConfig, devices } from '@playwright/test'
+import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
-  testDir: './e2e',
+  testDir: "./e2e",
   timeout: 60_000,
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  reporter: [['list']],
+  reporter: [["list"]],
   use: {
-    baseURL: 'http://localhost:8081',
-    trace: 'on-first-retry',
+    baseURL: "http://127.0.0.1:4173",
+    trace: "on-first-retry",
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  // 静态 Web 产物（expo export web → apps/expo/dist）由 serve 托管
+  projects: [
+    {
+      name: "mobile-chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 390, height: 884 },
+      },
+    },
+  ],
   webServer: {
-    command: 'npm run build && npx serve apps/expo/dist -l 8081',
-    url: 'http://localhost:8081',
+    command: "npm run build && npm run start",
+    url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
+    timeout: 120_000,
   },
-})
+});

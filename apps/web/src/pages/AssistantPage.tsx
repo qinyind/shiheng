@@ -186,7 +186,6 @@ export function AssistantPage() {
         setDecidePhoto(null);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow, decideMode, isDemo]);
 
   const computed = useMemo(

@@ -1,19 +1,20 @@
 # CLAUDE.md
 
-健身/饮食管理应用。前端统一在 `apps/expo/`（Expo/React Native，一套代码库覆盖 Web + iOS + Android，react-native-web 渲染 Web），共享领域逻辑在 `packages/domain/`，后端服务在 `services/server/`（独立部署，Fastify + Postgres），数据库迁移配置在 `packages/db/`（drizzle）。git 仓库在根目录；`data/` 存个人数据套表与发行产物（gitignored）。
+食衡（Meal Meter v2）个人/小圈子高精度饮食营养记录应用。前端统一在 `apps/web/`（`@meal-meter/web`，React 19 + Vite 6 + Tailwind v4 + `vite-plugin-pwa`，预留 Capacitor 7 移动打包配置），共享科学营养与数学领域层在 `packages/domain/`（`@diet/domain`，含 `packages/domain/data/canonical-foods-seed.json`），后端服务在 `services/server/`（独立部署与独立 `package-lock.json`，Fastify 5 + Drizzle ORM + PostgreSQL 17）。根目录 `/data/` 存个人数据文件（已 gitignore）。
 
 ## 常用命令（在根目录执行）
 
-- **dev**:   `npm run dev`（Expo Metro，Web 打开 http://localhost:8081；真机用 Expo Go 扫码）
-- **build**: `npm run build`（`expo export --platform web`，静态产物在 `apps/expo/dist/`）
-- **start**: `npm run start`（`serve` 托管静态 Web 产物）
-- **test**:  `npm test`（`packages/domain` 单测 + 覆盖率）；类型检查 `npm run test:expo`；服务端测试 `npm run test:server`
-- **lint**:  `npm run lint`（eslint）
-- **db**:    `npm run db:generate`（drizzle-kit 生成迁移，配置在 `packages/db/`）
+- **dev**:         `npm run dev`（Vite 开发服务器 `http://127.0.0.1:5173`，`/api` 默认代理到 `http://127.0.0.1:8080`）
+- **build**:       `npm run build`（构建 PWA 静态产物至 `apps/web/dist/`）
+- **start**:       `npm run start`（本地预览构建产物 `http://127.0.0.1:4173`）
+- **test**:        `npm test`（`packages/domain` 单测 + 覆盖率）；服务端 `npm run test:server`；前端 `npm run test:web`；全仓 `npm run test:all`
+- **lint**:        `npm run lint`（全仓 ESLint）
+- **e2e**:         `npm run test:e2e`（Playwright 390×884 移动视口 Web PWA 冒烟）
+- **user:create**: `npm --prefix services/server run user:create -- --username <user> --password "<pass>" --name "<name>"`
 
 ## 备注
 
-- 个人数据 Excel 与发行产物在 `data/`（`*.xlsx` 及整个 `data/` 被 git 忽略）
-- `apps/expo/` 是唯一前端实现（旧 Capacitor/SwiftUI 壳已于 Phase 4 删除）
-- Web 与 iOS 领域逻辑共用 `packages/domain`，避免双实现漂移
-- `.claude/`（ECC 配置）被 git 忽略，仅本机生效
+- 仅根目录 `/data/` 与 `*.xlsx` 被 git 忽略，`packages/domain/data/` 为受跟踪的种子食物库目录。
+- 视觉规范见 `DESIGN.md`（方案 A 极净白瓷，底部三栏导航：今日 / 助手 / 趋势）。
+- 账号仅由后端 CLI 创建，全部数据按 `user_id` 严格隔离；所有 AI 助手餐食记录均须用户显式确认后写库。
+- `.claude/` 与 `.codegraph/` 均被 git 忽略，仅本机生效。

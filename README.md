@@ -1,78 +1,84 @@
-# 食衡
+# 食衡 Meal Meter v2
 
-面向手机的饮食营养记录工具。根据身高、体重、性别和训练方案，生成每天、每餐的碳水/蛋白质/脂肪/热量指标；支持食物记录、历史、自定义食物库，以及 AI 文字/图片识餐。
+面向手机端优先的个人/小圈子高精度中式饮食与自适应营养记录应用。采用同域 **PWA（React 19 + Vite 6 + Tailwind v4）+ 纯 TypeScript 科学营养领域层 + Fastify 5 / PostgreSQL 17 后端**架构，支持离线缓存、高精度中式算餐、20 日 EMA 趋势体重、动态 TDEE 校准与聚餐恢复计划。
 
-- **一套代码库**覆盖 Web + iOS + Android（Expo / React Native，Web 由 react-native-web 渲染），离线优先，可连接自建服务器跨设备同步。
+## 核心能力
 
-## 功能
-
-- **个性化目标**：按性别、年龄、身高、体重、训练目标（增肌/减脂）、训练方案（力训日/休息日）计算每日与每餐的三大营养素 + 热量指标
-- **食物记录**：内置食物库 + 自定义食物，按餐次（早/午/晚/加餐）记录克数
-- **AI 识餐**：输入文字描述或拍照，AI 估算营养并生成食物条目
-- **离线优先 + 可选同步**：本地持久化；配对自己的服务器后自动跨设备同步（配对码 + Bearer token，乐观锁 + 409 冲突自动合并）
-- **历史与趋势**：每日记录回溯
+- **高精度中式算餐与生熟隔离**：内置 8 种食物物理状态强制隔离、Bognár/USDA 48 条生熟得率表、4 档二维吸油矩阵（含「过水去油 × 0.65」）、三道物理自检门与 GB 28050 营养标签 kJ/kcal 自动换算拦截。
+- **今日 / 助手 / 趋势三栏架构**：
+  - **今日**：热量与三大营养素进度环、力训日/休息日切换、单行情境建议、悬浮 `+` 快捷记录（语音/拍照、快记模板、食物库搜索、聚餐恢复）。
+  - **助手**：拍照/一句话算餐、四档油量与过水实时重算、折叠成分折算依据抽屉，以及「此刻吃什么」（冰箱凑一顿 / 拍菜单点菜）双流推荐；所有写库均需用户显式确认。
+  - **趋势与恢复**：20 日 EMA 平滑趋势体重、14 天动态 TDEE 熔断护栏、饮食记忆编辑，以及基于安全底线的确定性聚餐恢复方案。
+- **免登 iOS 快捷指令同步与低打扰提醒**：每账号独立 Webhook 令牌接收 Apple Health 体重（自动兼容 kg / lb）；支持 Web Push 低打扰餐次提醒。
+- **私有账号体系**：仅通过后端 CLI 创建账号（`node:crypto` 内置 `scrypt` 加盐哈希），不开放公开自助注册，全部业务表强制按 `user_id` 隔离。
 
 ## 技术栈
 
 | 层 | 技术 |
 |----|------|
-| 前端 | Expo SDK / React Native + react-native-web、Expo Router、Zustand、TypeScript |
-| 领域逻辑 | `packages/domain`（纯 TS，zod 校验，node:test 单测）—— Web 与原生共用，避免双实现漂移 |
-| 后端 | `services/server`（Fastify + PostgreSQL，Drizzle 迁移，独立部署） |
-| 测试 | node:test（domain）、jest-expo（前端单测）、Playwright（Web E2E）、Maestro（iOS/Android UI 冒烟） |
-| CI | GitHub Actions（Linux 全量门禁 + macOS iOS 构建） |
+| 前端 PWA | `apps/web`（React 19、TypeScript、Vite 6、Tailwind CSS v4、TanStack Query、Vaul、vite-plugin-pwa / Workbox、Capacitor 7 配置） |
+| 领域逻辑 | `packages/domain`（`@diet/domain`，纯 TS + Zod v4 + `node:test`，含 189 条中式/USDA 种子食物库） |
+| 后端服务 | `services/server`（Fastify 5 + Drizzle ORM + PostgreSQL 17，独立 `package-lock.json` 与 Docker 部署） |
+| 测试 | `node:test`（domain & server）、Vitest + Testing Library（web）、Playwright（Web PWA 冒烟） |
 
 ## 项目结构
 
-```
-apps/expo/        # 唯一前端（Web + iOS + Android）
-packages/domain/  # 共享领域逻辑（指标计算、餐次方案、同步合并、数据迁移）
-packages/db/      # Drizzle 迁移配置
-services/server/  # Fastify + PostgreSQL API（设备配对 / 同步 / AI 识餐）
-e2e/              # Playwright Web 端到端
-.maestro/         # 跨平台 UI 冒烟流（iOS/Android 模拟器共用）
-.github/workflows/# CI
+```text
+apps/web/              # React 19 + Vite 6 移动优先 PWA（Capacitor 7 就绪）
+packages/domain/       # 共享科学营养与数学领域层（含 data/canonical-foods-seed.json）
+services/server/       # Fastify 5 + PostgreSQL 17 API、SSE 助手、Webhook 与低打扰提醒调度
+scripts/               # 多源食物库 ETL 脚本（import-food-catalog.mjs）
+e2e/                   # Playwright Web PWA 端到端冒烟测试
+.github/workflows/     # GitHub Actions CI（domain / server / web / lint / e2e）
 ```
 
 ## 快速开始
 
+### 1. 安装依赖
+
 ```bash
 npm install
-npm run dev        # Expo Metro（Web: http://localhost:8081；真机用 Expo Go 扫码）
-npm run build      # expo export --platform web（静态产物在 apps/expo/dist/）
-npm run start      # serve 托管静态 Web 产物
+npm --prefix services/server install
 ```
 
-## 测试与 CI
+### 2. 启动后端并创建账号
+
+参考 `services/server/README.md` 配置 `services/server/.env`，启动 PostgreSQL 与 API 服务，然后使用 CLI 创建个人账号：
 
 ```bash
-npm test                # packages/domain 单测 + 覆盖率
-npm run test:expo:unit  # 前端 jest 单测
-npm run test:expo       # 前端类型检查
-npm run test:e2e        # Playwright Web 端到端（10 个用例）
-npm run test:server     # 服务端测试（内存 repository，无需 Postgres）
-npm run lint
+npm --prefix services/server run user:create -- --username alice --password "your-strong-password" --name "Alice"
 ```
 
-CI 由 3 个 workflow 组成（全部免费 runner）：
+本地开发启动后端（默认监听 `8080`）：
 
-| workflow | 触发 | 内容 |
-|----------|------|------|
-| `ci` | push/PR 自动 | 4 个并行 job：domain 单测、前端单测+类型检查、服务端测试、Playwright Web E2E |
-| `build-android` | 手动 | 构建 APK（arm64 / x86_64 / debug）+ Android 模拟器 Maestro 冒烟 |
-| `ios-e2e` | 手动 | iOS 模拟器 Release 构建 + Maestro 冒烟（macOS runner） |
+```bash
+npm --prefix services/server run dev
+```
 
-iOS/Android 冒烟共用 `.maestro/smoke.yaml`（首页 → 加餐 → 弹窗开合 → 训练日 → 历史 → 食物 → 外观），与 Web E2E 覆盖同一批关键交互。Maestro 只断言文案/可见性，**不断言颜色**。
+### 3. 启动前端 PWA
 
-**何时点 `ios-e2e` / `build-android`：** 改了原生壳、手势、无障碍文案或 `.maestro/` 本身。不必点：只改 domain 计算、主题色 token（走自动 `ci`）。macOS runner 每次全量编译约 28 分钟。
+```bash
+npm run dev        # 启动 Vite 开发服务器（http://127.0.0.1:5173，/api 代理至 127.0.0.1:8080）
+npm run build      # 构建生产 PWA 静态产物至 apps/web/dist/
+npm run start      # 启动本地静态预览（http://127.0.0.1:4173）
+```
 
-**主题色 / 截图不像：** 不进 CI。本机 Linux 没有模拟器，rsync 到局域网 Mac（`x@192.168.0.110`），`expo start --go` 打开 Expo Go，截几张关键屏。需要代点时用 idb，用完停 Metro，不当常驻设施。
+## 测试与校验
 
-## 部署
+```bash
+npm test               # 运行 packages/domain 领域层单测与覆盖率（等同 npm run test:domain）
+npm run test:server    # 运行服务端测试（内置内存 repository，无需 Postgres）
+npm run test:web       # 运行 apps/web TypeScript 类型检查 + Vitest 单测
+npm run build          # 构建前端 PWA 生产产物
+npm run test:all       # 依次执行 test:domain、test:server、test:web、build
+npm run lint           # 全仓 ESLint 检查
+npm run test:e2e       # Playwright 390×884 移动视口 Web PWA 冒烟测试
+```
 
-- 服务端上线步骤见 `services/server/README.md`
-- iOS 本地构建见 `docs/IOS_BUILD.md`
-- 真机验收清单见 `docs/device-acceptance-checklist.md`
+## 部署与文档
+
+- 服务端部署与反代配置见 `services/server/README.md` 与 `services/server/reverse-proxy/README.md`
+- 视觉与交互设计规范见 `DESIGN.md`
 
 ## License
 

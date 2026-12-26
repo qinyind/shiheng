@@ -27,22 +27,19 @@ services/server/node_modules/
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
-next-env.d.ts
 
-# --- Data / personal workbooks (gitignored workspace files) ---
+# --- Data / personal workbooks (root only; keep packages/domain/data tracked) ---
 *.xlsx
-data/
+/data/
 
-# --- Build output / generated (web build stays at root) ---
-.next/
-.vinext/
-.wrangler/
+# --- Build output / generated ---
 dist/
+apps/web/dist/
+apps/web/dev-dist/
 out/
 outputs/
 work/
 coverage/
-.vercel
 *-preview.png
 
 # --- Playwright artifacts ---
@@ -51,16 +48,13 @@ playwright-report/
 blob-report/
 
 # --- Local tooling artifacts (not committed) ---
+.codegraph/
 .mcp.json
 temp/
 
-# --- Native (apps/native) build output ---
-apps/native/capacitor-shell/
-apps/native/ios/App/App/public/
-apps/native/ios/App/Pods/
-apps/native/ios/build/
-apps/native/ios/DerivedData/
-apps/native/android/
+# --- Native Capacitor shells (generated locally when packaging) ---
+apps/web/android/
+apps/web/ios/
 
 # --- Claude Code tool config (personal, not shared with team) ---
 .claude/

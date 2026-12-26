@@ -1,19 +1,31 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-// Next/vinext 栈已删除（Web 入口由 apps/expo 接管），不再依赖 eslint-config-next。
 const eslintConfig = defineConfig([
   ...tseslint.configs.recommended,
+  {
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+        },
+      ],
+    },
+  },
   globalIgnores([
-    "dist/**",
-    ".next/**",
-    "out/**",
-    "build/**",
-    "coverage/**",
-    "apps/native/capacitor-shell/**",
-    "apps/native/ios/App/App/public/**",
-    "apps/native/ios/**",
-    "apps/expo/**",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/dev-dist/**",
+    "**/coverage/**",
+    "data/**",
+    ".codegraph/**",
+    "playwright-report/**",
+    "test-results/**",
+    "apps/web/android/**",
+    "apps/web/ios/**",
   ]),
 ]);
 

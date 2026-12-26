@@ -1,46 +1,38 @@
 {
-  "name": "site-creator-vinext-starter",
-  "version": "0.1.0",
+  "name": "meal-meter",
+  "version": "2.0.0",
   "private": true,
+  "type": "module",
   "engines": {
     "node": ">=22.13.0"
   },
   "workspaces": [
-    "apps/*",
+    "apps/web",
     "packages/domain"
   ],
   "scripts": {
-    "postinstall": "patch-package",
-    "dev": "npm run dev:expo",
-    "dev:expo": "npm run start --workspace @diet/expo",
-    "build": "npm run build --workspace @diet/expo",
-    "start": "npm run preview --workspace @diet/expo",
+    "dev": "npm run dev --workspace @meal-meter/web",
+    "build": "npm run build --workspace @meal-meter/web",
+    "start": "npm run preview --workspace @meal-meter/web",
     "test": "npm run test:domain",
     "test:domain": "node --test --experimental-test-coverage \"packages/domain/src/**/*.test.ts\"",
-    "test:expo": "npm run typecheck --workspace @diet/expo",
-    "test:expo:unit": "npm run test:unit --workspace @diet/expo",
-    "test:e2e": "playwright test",
+    "test:web": "npm run typecheck --workspace @meal-meter/web && npm run test --workspace @meal-meter/web",
     "test:server": "npm --prefix services/server test",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern apps/expo",
-    "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts"
+    "test:e2e": "playwright test",
+    "test:all": "npm run test:domain && npm run test:server && npm run test:web && npm run build",
+    "lint": "eslint ."
   },
   "overrides": {
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
-  "dependencies": {
-    "drizzle-orm": "0.45.2"
-  },
   "devDependencies": {
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "1.62.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "patch-package": "^8.0.1",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.59.3"
-  },
-  "type": "module"
+  }
 }
