@@ -319,10 +319,13 @@ test("食物库搜索按 Tier 0 > Tier 1 > Tier 2 排序且严格按 state 过�
     method: "POST",
     url: `/api/v1/templates/${tplId}/apply`,
     headers: alice.headers,
-    payload: { logDate: "2026-12-26", scale: 1.5 },
+    payload: { date: "2026-12-24", scale: 1.5, oilTier: "light", rinsed: true },
   });
   assert.equal(applied.statusCode, 201);
   assert.equal(applied.json().template.useCount, 1);
+  assert.equal(applied.json().meal.logDate, "2026-12-24");
+  assert.equal(applied.json().meal.oilTier, "light");
+  assert.equal(applied.json().meal.rinsed, true);
   assert.equal(applied.json().meal.totalGrams, 525);
 
   await app.close();
@@ -333,14 +336,15 @@ test("体重记录、iOS 快捷指令免登 Webhook（支持 lb 转换与令牌�
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   const alice = await createAuthedUser(app, repository);
 
-  // Manual weight log
+  // Manual weight log using `date` alias
   const w1 = await app.inject({
     method: "POST",
     url: "/api/v1/weights",
     headers: alice.headers,
-    payload: { logDate: "2026-12-24", weightKg: 72.0 },
+    payload: { date: "2026-12-24", weightKg: 72.0 },
   });
   assert.equal(w1.statusCode, 201);
+  assert.equal(w1.json().weightLog.logDate, "2026-12-24");
 
   // Unauthenticated Apple Health iOS Shortcut webhook (in lb!)
   const hookRes = await app.inject({
@@ -389,12 +393,16 @@ test("确定性聚餐安全补救预览与应用：守住 IOC 底线、每日扣
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   const alice = await createAuthedUser(app, repository);
 
-  await app.inject({
+  const putProfileRes = await app.inject({
     method: "PUT",
     url: "/api/v1/profile",
     headers: alice.headers,
     payload: { sex: "male", age: 28, heightCm: 178, weightKg: 75, activityLevel: "active", goal: "cut", goalRatePct: -18 },
   });
+  assert.equal(putProfileRes.statusCode, 200);
+  assert.equal(putProfileRes.json().webhookToken, alice.user.webhookToken);
+  assert.ok(putProfileRes.json().webhookUrl.includes(alice.user.webhookToken));
+  assert.equal(typeof putProfileRes.json().webhookConnected, "boolean");
 
   const previewRes = await app.inject({
     method: "POST",
@@ -913,6 +921,9 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   });
   assert.equal(putRem.statusCode, 200);
   assert.equal(putRem.json().rule.maxPerDay, 2); // Hard-clamped to <= 2
+  assert.equal(putRem.json().vapidPublicKey, "BTestVapidPublicKey123");
+  assert.equal(putRem.json().pushSubscribed, true);
+  assert.equal(putRem.json().subscriptionCount, 1);
 
   const getRem = await app.inject({ method: "GET", url: "/api/v1/reminders", headers: alice.headers });
   assert.equal(getRem.statusCode, 200);

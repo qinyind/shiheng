@@ -648,7 +648,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const logDate = body.logDate ? String(body.logDate) : formatDateInTimeZone(new Date(), tz);
+    const rawLogDate = body.logDate ?? body.date;
+    const logDate = rawLogDate ? String(rawLogDate) : formatDateInTimeZone(new Date(), tz);
     if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
 
     const mealSlot = MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : "lunch";
@@ -695,7 +696,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     if (!existing) return reply.code(404).send({ error: "餐次记录不存在" });
 
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    if (body.logDate !== undefined && !isValidIsoDate(String(body.logDate))) {
+    const patchLogDate = body.logDate ?? body.date;
+    if (patchLogDate !== undefined && !isValidIsoDate(String(patchLogDate))) {
       return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
     }
     const nextOil = body.oilTier !== undefined || body.rinsed !== undefined
@@ -716,7 +718,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
 
     const totals = sumMealItems(nextItems ?? existing.items);
     const updated = await repository.updateMeal(request.identity.userID, mealID, {
-      logDate: body.logDate ?? existing.logDate,
+      logDate: patchLogDate !== undefined ? String(patchLogDate) : existing.logDate,
       mealSlot: MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : existing.mealSlot,
       title: body.title !== undefined ? String(body.title).trim().slice(0, 100) || existing.title : existing.title,
       confidence: ["low", "medium", "high"].includes(body.confidence) ? body.confidence : existing.confidence,
@@ -746,7 +748,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const targetDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
+    const rawRepeatDate = body.date ?? body.logDate;
+    const targetDate = rawRepeatDate ? String(rawRepeatDate) : formatDateInTimeZone(new Date(), tz);
     if (!isValidIsoDate(targetDate)) return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
 
     const yesterday = addDays(targetDate, -1);
@@ -903,15 +906,22 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const logDate = body.logDate ? String(body.logDate) : formatDateInTimeZone(new Date(), tz);
+    const rawApplyDate = body.logDate ?? body.date;
+    const logDate = rawApplyDate ? String(rawApplyDate) : formatDateInTimeZone(new Date(), tz);
     if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
     const scale = Number.isFinite(Number(body.scale)) ? Math.min(5, Math.max(0.25, Number(body.scale))) : 1;
+    const oil = normalizeOilSelection(
+      body.oilTier ?? template.items[0]?.oilTier ?? "normal",
+      body.rinsed ?? template.items[0]?.rinsed ?? false,
+    );
 
     const scaledItems = template.items.map((item) => ({
       ...item,
       id: randomUUID(),
       grams: round1(item.grams * scale),
       rawEquivGrams: item.rawEquivGrams != null ? round1(item.rawEquivGrams * scale) : null,
+      oilTier: body.oilTier !== undefined ? oil.oilTier : (item.oilTier ?? oil.oilTier),
+      rinsed: body.rinsed !== undefined ? oil.rinsed : Boolean(item.rinsed ?? oil.rinsed),
       absorbedOilG: round1((item.absorbedOilG || 0) * scale),
       kcal: round1(item.kcal * scale),
       proteinG: round1((item.proteinG ?? item.protein ?? 0) * scale),
@@ -928,8 +938,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
       loggedAt: new Date().toISOString(),
       source: "template",
       confidence: "high",
-      oilTier: "normal",
-      rinsed: false,
+      oilTier: oil.oilTier,
+      rinsed: oil.rinsed,
       totalGrams: totals.totalGrams,
       kcal: totals.kcal,
       proteinG: totals.proteinG,
@@ -964,7 +974,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     }
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const logDate = body.logDate ? String(body.logDate) : formatDateInTimeZone(new Date(), tz);
+    const rawWeightDate = body.logDate ?? body.date;
+    const logDate = rawWeightDate ? String(rawWeightDate) : formatDateInTimeZone(new Date(), tz);
     if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
 
     const weightLog = await repository.upsertWeightLog(request.identity.userID, {
@@ -1077,10 +1088,21 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
     if (body.timezone !== undefined) patch.timezone = String(body.timezone).trim().slice(0, 64) || "Asia/Shanghai";
     if (body.onboardingCompleted !== undefined) patch.onboardingCompleted = Boolean(body.onboardingCompleted);
 
-    const profile = await repository.updateProfile(request.identity.userID, patch);
+    const [profile, user, webhookConnected] = await Promise.all([
+      repository.updateProfile(request.identity.userID, patch),
+      repository.findUserById(request.identity.userID),
+      repository.hasWebhookWeightSync(request.identity.userID),
+    ]);
     const targets = calculateDailyTargets(profile);
     const safetyFloors = calculateSafetyFloors(profile, targets.baseKcal);
-    return { profile, safetyFloors };
+    const webhookToken = user?.webhookToken || "";
+    return {
+      profile,
+      safetyFloors,
+      webhookToken,
+      webhookUrl: buildWebhookUrl(config, request, webhookToken),
+      webhookConnected,
+    };
   });
 
   app.post("/api/v1/profile/webhook-token/rotate", async (request) => {
@@ -1553,16 +1575,19 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
         return reply.code(400).send({ error: `${key} 格式需为 HH:MM` });
       }
     }
-    const updated = await repository.updateReminderRule(request.identity.userID, {
-      enabled: body.enabled,
-      maxPerDay: body.maxPerDay,
-      lunchTime: body.lunchTime,
-      dinnerTime: body.dinnerTime,
-      quietStart: body.quietStart,
-      quietEnd: body.quietEnd,
-      skipIfLogged: body.skipIfLogged,
-      timezone: body.timezone,
-    });
+    const [updated, subs] = await Promise.all([
+      repository.updateReminderRule(request.identity.userID, {
+        enabled: body.enabled,
+        maxPerDay: body.maxPerDay,
+        lunchTime: body.lunchTime,
+        dinnerTime: body.dinnerTime,
+        quietStart: body.quietStart,
+        quietEnd: body.quietEnd,
+        skipIfLogged: body.skipIfLogged,
+        timezone: body.timezone,
+      }),
+      repository.listPushSubscriptions(request.identity.userID),
+    ]);
     return {
       rule: {
         enabled: updated.enabled,
@@ -1576,6 +1601,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, logger =
         sentCountToday: updated.sentCountToday,
         sentSlotsToday: updated.sentSlotsToday,
       },
+      vapidPublicKey: config.vapidPublicKey || "",
+      pushSubscribed: subs.length > 0,
+      subscriptionCount: subs.length,
     };
   });
 
