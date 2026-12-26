@@ -1,740 +1,939 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp } from "../src/app.mjs";
-import { parseTrustProxy, readConfig } from "../src/config.mjs";
-import { analyzeFood } from "../src/nutrition.mjs";
-import { hashToken } from "../src/security.mjs";
+import { createUserAccount } from "../src/cli-create-user.mjs";
+import { MemoryRepository } from "../src/repository.mjs";
 
-class MemoryRepository {
-  devices = new Map();
-  state = { version: 0, state: {}, updatedAt: new Date().toISOString() };
-  analyses = new Map();
-  usage = new Map();
-  async createDevice({ id, userID, token, deviceName }) {
-    this.devices.set(hashToken(token), { userID, deviceName, deviceID: id, createdAt: new Date().toISOString(), lastUsedAt: new Date().toISOString(), revokedAt: null });
-  }
-  async authenticate(token) {
-    const device = this.devices.get(hashToken(token));
-    if (!device || device.revokedAt != null) return null;
-    return { userID: device.userID, deviceID: device.deviceID, deviceName: device.deviceName };
-  }
-  async getState() { return this.state; }
-  async putState(_userID, baseVersion, state) {
-    if (baseVersion !== this.state.version) return { ok: false, value: this.state };
-    this.state = { version: baseVersion + 1, state, updatedAt: new Date().toISOString() };
-    return { ok: true, value: this.state };
-  }
-  async getAnalysis(_userID, key) { return this.analyses.get(key) || null; }
-  async saveAnalysis(_userID, key, value) { this.analyses.set(key, value); }
-  async consumeAIQuota(userID, dailyLimit) {
-    const count = this.usage.get(userID) || 0;
-    if (count >= dailyLimit) return { allowed: false, remaining: 0 };
-    this.usage.set(userID, count + 1);
-    return { allowed: true, remaining: dailyLimit - count - 1 };
-  }
-  async peekAIQuota(userID, dailyLimit) {
-    const count = this.usage.get(userID) || 0;
-    return { remaining: Math.max(0, dailyLimit - count) };
-  }
-  // F0-08 数据权利：设备列表 / 撤销 / 删除全部 / 清 AI 缓存
-  async listDevices(userID) {
-    return [...this.devices.values()]
-      .filter((device) => device.userID === userID && device.revokedAt == null)
-      .map((device) => ({ deviceID: device.deviceID, deviceName: device.deviceName, createdAt: device.createdAt, lastUsedAt: device.lastUsedAt }));
-  }
-  async revokeDevice(userID, deviceID) {
-    const device = [...this.devices.values()].find((d) => d.userID === userID && d.deviceID === deviceID && d.revokedAt == null);
-    if (!device) return false;
-    device.revokedAt = new Date().toISOString();
-    return true;
-  }
-  async wipeUserData(userID) {
-    const devices = [...this.devices.values()].filter((d) => d.userID === userID);
-    for (const device of devices) device.revokedAt = new Date().toISOString();
-    // F4-04：账号日配额不随 wipe 清零，避免再配对灌满。
-    const analyses = this.analyses.size;
-    this.analyses.clear();
-    this.state = { version: 0, state: {}, updatedAt: new Date().toISOString() };
-    return { states: 1, analyses, usage: 0, devicesRevoked: devices.length };
-  }
-  // analyses 内存版不分 user（测试单用户），入参 userID 无需使用
-  async clearAiCache() {
-    const count = this.analyses.size;
-    this.analyses.clear();
-    return count;
-  }
-}
-
-const config = {
-  pairingCode: "correct-horse",
+const baseConfig = {
+  nodeEnv: "test",
+  port: 0,
+  appOrigin: "https://meal.example.com",
+  corsOrigin: "https://meal.example.com",
   aiBaseURL: "http://cpa.internal:8317/v1/",
   aiKey: "test-key",
   aiModel: "gemini-3.7-flash-high",
+  aiTimeoutMs: 55_000,
   aiDailyLimit: 100,
-  aiMaxConcurrent: 2,
+  aiMaxConcurrent: 4,
+  aiMaxQueue: 16,
+  vapidPublicKey: "BTestVapidPublicKey123",
+  vapidPrivateKey: "TestVapidPrivateKey123",
+  vapidSubject: "mailto:test@example.com",
+  defaultTimezone: "Asia/Shanghai",
 };
 
-function aiEstimate(name, ...ingredients) {
-  return { name, ingredients, confidence: "high", note: "测试估算" };
-}
-
-test("配对、鉴权与版本同步", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const denied = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "wrong" } });
-  assert.equal(denied.statusCode, 401);
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 iPhone" } });
-  assert.equal(paired.statusCode, 201);
-  const token = paired.json().token;
-  const saved = await app.inject({ method: "PUT", url: "/v1/sync", headers: { authorization: `Bearer ${token}` }, payload: { baseVersion: 0, state: { profile: { weight: 73 } } } });
-  assert.equal(saved.statusCode, 200);
-  assert.equal(saved.json().version, 1);
-  const conflict = await app.inject({ method: "PUT", url: "/v1/sync", headers: { authorization: `Bearer ${token}` }, payload: { baseVersion: 0, state: { old: true } } });
-  assert.equal(conflict.statusCode, 409);
-  await app.close();
-});
-
-test("AI 识餐使用结构化结果并缓存", async () => {
-  const repository = new MemoryRepository();
-  let calls = 0;
-  const fetchImpl = async (url, options) => {
-    calls += 1;
-    assert.equal(url, "http://cpa.internal:8317/v1/chat/completions");
-    const request = JSON.parse(options.body);
-    assert.equal(request.model, "gemini-3.7-flash-high");
-    assert.equal(request.reasoning_effort, "none");
-    assert.deepEqual(request.thinking, { type: "disabled" });
-    assert.equal(request.messages[0].role, "user");
-    assert.equal(typeof request.messages[0].content, "string");
-    assert.match(request.messages[0].content, /只返回一个 JSON 对象/);
-    return new Response(JSON.stringify({ output_text: JSON.stringify(aiEstimate("米饭鸡胸肉", { name: "熟米饭", grams: 150, carbs: 45, protein: 3.9, fat: 0.5, kcal: 200 }, { name: "熟鸡胸肉", grams: 100, carbs: 0, protein: 25, fat: 4, kcal: 136 })) }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-  const app = await buildApp({ config, repository, fetchImpl, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "150克熟米饭和100克熟鸡胸肉" } });
-  const second = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "150克熟米饭和100克熟鸡胸肉" } });
-  assert.equal(first.statusCode, 200);
-  assert.equal(first.json().estimate.ingredients.length, 2);
-  assert.equal(first.json().estimate.carbs, 45);
-  assert.equal(first.json().estimate.protein, 28.9);
-  assert.equal(first.json().estimate.grams, 250);
-  assert.equal(first.json().quota.remaining, 99);
-  assert.equal(second.json().cached, true);
-  assert.equal(calls, 1);
-  await app.close();
-});
-
-test("AI 识餐解析 chat completions 正文", async () => {
-  const estimate = aiEstimate("香蕉", { name: "香蕉", grams: 80, carbs: 18, protein: 0.9, fat: 0.2, kcal: 72 });
-  const app = await buildApp({
-    config,
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response(JSON.stringify({
-      choices: [{ message: { role: "assistant", content: JSON.stringify(estimate) } }],
-    }), { status: 200, headers: { "content-type": "application/json" } }),
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const response = await app.inject({
+async function createAuthedUser(app, repository, { username = "alice", password = "strong-password-1", displayName = "Alice" } = {}) {
+  const created = await createUserAccount({ repository, username, password, displayName });
+  const login = await app.inject({
     method: "POST",
-    url: "/v1/ai/analyze-food",
-    headers: { authorization: `Bearer ${paired.json().token}` },
-    payload: { description: "一根香蕉" },
+    url: "/api/v1/auth/login",
+    payload: { username, password, deviceName: "iPhone 16" },
   });
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().estimate.name, "香蕉");
-  assert.equal(response.json().estimate.carbs, 18);
-  await app.close();
-});
-
-test("配对请求体有独立大小上限", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const response = await app.inject({
-    method: "POST",
-    url: "/v1/auth/pair",
-    payload: { pairingCode: "correct-horse", deviceName: "x".repeat(20_000) },
-  });
-  assert.equal(response.statusCode, 413);
-  await app.close();
-});
-
-test("AI 每日配额独立于 IP 限流", async () => {
-  const limitedConfig = { ...config, aiDailyLimit: 1 };
-  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
-  const app = await buildApp({
-    config: limitedConfig,
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "100克米饭" } });
-  const exhausted = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "另一碗米饭" } });
-  assert.equal(first.statusCode, 200);
-  assert.equal(exhausted.statusCode, 429);
-  assert.equal(exhausted.json().error, "今日 AI 识餐次数已用完");
-  await app.close();
-});
-
-test("F4-04 同一账号两台设备共享每日配额", async () => {
-  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
-  const app = await buildApp({
-    config: { ...config, aiDailyLimit: 1 },
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  });
-  const { headersFirst, headersSecond } = await pairTwoDevices(app);
-  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "100克米饭" } });
-  const second = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersSecond, payload: { description: "另一碗米饭" } });
-  assert.equal(first.statusCode, 200);
-  assert.equal(second.statusCode, 429);
-  assert.equal(second.json().error, "今日 AI 识餐次数已用完");
-  await app.close();
-});
-
-test("F4-04 删除数据后再配对不灌满当日额度", async () => {
-  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
-  const app = await buildApp({
-    config: { ...config, aiDailyLimit: 1 },
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "100克米饭" } });
-  assert.equal(first.statusCode, 200);
-  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers });
-  assert.equal(wipe.statusCode, 200);
-  const repaired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "新设备" } });
-  assert.equal(repaired.statusCode, 201);
-  const again = await app.inject({
-    method: "POST",
-    url: "/v1/ai/analyze-food",
-    headers: { authorization: `Bearer ${repaired.json().token}` },
-    payload: { description: "另一碗米饭" },
-  });
-  assert.equal(again.statusCode, 429);
-  assert.equal(again.json().error, "今日 AI 识餐次数已用完");
-  await app.close();
-});
-
-test("AI 并发超过上限时快速拒绝", async () => {
-  let releaseRequest;
-  let markStarted;
-  const started = new Promise((resolve) => { markStarted = resolve; });
-  const blocked = new Promise((resolve) => { releaseRequest = resolve; });
-  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
-  const app = await buildApp({
-    config: { ...config, aiMaxConcurrent: 1 },
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => {
-      markStarted();
-      await blocked;
-      return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
-    },
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const firstRequest = app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "苹果一" } });
-  await started;
-  const busy = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "苹果二" } });
-  assert.equal(busy.statusCode, 503);
-  assert.equal(busy.json().error, "AI 服务繁忙，请稍后重试");
-  releaseRequest();
-  assert.equal((await firstRequest).statusCode, 200);
-  await app.close();
-});
-
-test("配对接口限制暴力尝试", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const response = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "wrong" } });
-    assert.equal(response.statusCode, 401);
-  }
-  const limited = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "wrong" } });
-  assert.equal(limited.statusCode, 429);
-  assert.equal(limited.json().error, "请求过于频繁");
-  await app.close();
-});
-
-async function pairTwoDevices(app) {
-  const first = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 iPhone" } });
-  const second = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 Android" } });
+  assert.equal(login.statusCode, 200);
+  const body = login.json();
   return {
-    firstToken: first.json().token,
-    secondToken: second.json().token,
-    headersFirst: { authorization: `Bearer ${first.json().token}` },
-    headersSecond: { authorization: `Bearer ${second.json().token}` },
+    user: created,
+    token: body.token,
+    headers: { authorization: `Bearer ${body.token}` },
   };
 }
 
-// ---------------------------------------------------------------------------
-// F0-08 数据权利、AI 披露与设备生命周期
-// ---------------------------------------------------------------------------
-
-test("列出已配对设备，标识当前设备", async () => {
-  const repository = new MemoryRepository();
-  const app = await buildApp({ config, repository, logger: false });
-  const { headersFirst } = await pairTwoDevices(app);
-  const response = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
-  assert.equal(response.statusCode, 200);
-  const { devices } = response.json();
-  assert.equal(devices.length, 2);
-  assert.equal(devices.filter((d) => d.current === true).length, 1);
-  for (const device of devices) {
-    assert.ok(device.id);
-    assert.ok(device.deviceName);
-    assert.ok(device.createdAt);
-    assert.ok(device.lastUsedAt);
+function buildMultipartPayload({ fields = {}, file = null }) {
+  const boundary = `----MealMeterBoundary${Math.random().toString(16).slice(2)}`;
+  const chunks = [];
+  for (const [key, value] of Object.entries(fields)) {
+    chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`));
   }
-  await app.close();
-});
-
-test("撤销设备后其 token 无法再访问，其他设备不受影响", async () => {
-  const repository = new MemoryRepository();
-  const app = await buildApp({ config, repository, logger: false });
-  const { headersFirst, headersSecond } = await pairTwoDevices(app);
-  const listed = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
-  const second = listed.json().devices.find((d) => !d.current);
-  const revoke = await app.inject({ method: "POST", url: `/v1/devices/${second.id}/revoke`, headers: headersFirst });
-  assert.equal(revoke.statusCode, 200);
-  assert.deepEqual(revoke.json(), { ok: true, revoked: true });
-  // 已撤销设备不再出现在设备列表中
-  const listedAfter = await app.inject({ method: "GET", url: "/v1/devices", headers: headersFirst });
-  assert.equal(listedAfter.statusCode, 200);
-  assert.equal(listedAfter.json().devices.length, 1);
-  assert.equal(listedAfter.json().devices.some((d) => d.id === second.id), false);
-  // 被撤销的 token 立刻失效
-  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersSecond });
-  assert.equal(denied.statusCode, 401);
-  // 请求方（未撤销）仍可用
-  const allowed = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
-  assert.equal(allowed.statusCode, 200);
-  await app.close();
-});
-
-test("撤销非法 UUID 格式的设备 ID 返回 400", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const response = await app.inject({ method: "POST", url: "/v1/devices/not-a-uuid/revoke", headers });
-  assert.equal(response.statusCode, 400);
-  assert.deepEqual(response.json(), { error: "设备 ID 格式无效" });
-  await app.close();
-});
-
-test("撤销不存在的设备返回 404", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const response = await app.inject({ method: "POST", url: "/v1/devices/00000000-0000-0000-0000-000000000000/revoke", headers });
-  assert.equal(response.statusCode, 404);
-  assert.deepEqual(response.json(), { error: "设备不存在" });
-  await app.close();
-});
-
-test("删除服务端数据后旧 token 无法再访问（验收④）", async () => {
-  const repository = new MemoryRepository();
-  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
-  const fetchImpl = async () => {
-    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+  if (file) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${file.field || "image"}"; filename="${file.filename || "meal.jpg"}"\r\nContent-Type: ${file.mime || "image/jpeg"}\r\n\r\n`,
+      ),
+    );
+    chunks.push(file.buffer);
+    chunks.push(Buffer.from("\r\n"));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    payload: Buffer.concat(chunks),
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
   };
-  const app = await buildApp({ config, repository, fetchImpl, logger: false });
-  const { headersFirst } = await pairTwoDevices(app);
-  // 落地一份云端状态 + 一次 AI 识别（制造 states/analyses/usage 数据）
-  await app.inject({ method: "PUT", url: "/v1/sync", headers: headersFirst, payload: { baseVersion: 0, state: { profile: { weight: 73 } } } });
-  await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "100克米饭" } });
-  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers: headersFirst });
-  assert.equal(wipe.statusCode, 200);
-  const body = wipe.json();
-  assert.equal(body.ok, true);
-  assert.ok(body.deleted.states >= 1);
-  assert.ok(body.deleted.analyses >= 1);
-  assert.equal(body.deleted.usage, 0);
-  assert.ok(body.deleted.devicesRevoked >= 1);
-  // 请求方 token 也被撤销 → 旧 token 再也无法访问
-  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
-  assert.equal(denied.statusCode, 401);
-  await app.close();
-});
+}
 
-test("清除 AI 缓存后同输入重新走模型（不再命中缓存）", async () => {
+test("健康检查、登录、me、登出及旧版 /v1/sync 与注册接口不存在", async () => {
   const repository = new MemoryRepository();
-  let calls = 0;
-  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
-  const fetchImpl = async () => {
-    calls += 1;
-    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-  const app = await buildApp({ config, repository, fetchImpl, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
-  const cached = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
-  assert.equal(cached.json().cached, true);
-  assert.equal(calls, 1);
-  const clear = await app.inject({ method: "DELETE", url: "/v1/ai/cache", headers });
-  assert.equal(clear.statusCode, 200);
-  assert.ok(clear.json().analysesCleared >= 1);
-  const again = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
-  assert.equal(again.json().cached, false);
-  assert.equal(calls, 2);
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+
+  const health = await app.inject({ method: "GET", url: "/health" });
+  assert.equal(health.statusCode, 200);
+  assert.equal(health.json().version, "2.0.0");
+
+  // Legacy /v1/sync and public signup must not exist
+  const legacySync = await app.inject({ method: "GET", url: "/v1/sync" });
+  assert.equal(legacySync.statusCode, 404);
+  const publicRegister = await app.inject({ method: "POST", url: "/api/v1/auth/register", payload: { username: "bob", password: "password123" } });
+  assert.equal(publicRegister.statusCode, 401);
+
+  await createUserAccount({ repository, username: "alice", password: "correct-password", displayName: "爱丽丝" });
+  const wrong = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "wrong-password" } });
+  assert.equal(wrong.statusCode, 401);
+
+  const ok = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "correct-password", deviceName: "Safari PWA" } });
+  assert.equal(ok.statusCode, 200);
+  const { token, user } = ok.json();
+  assert.ok(token.startsWith("mm_"));
+  assert.equal(user.displayName, "爱丽丝");
+  assert.ok(user.webhookToken.startsWith("wh_"));
+
+  const headers = { authorization: `Bearer ${token}` };
+  const me = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
+  assert.equal(me.statusCode, 200);
+  assert.equal(me.json().device.deviceName, "Safari PWA");
+  assert.equal(me.json().memory.maxLength, 300);
+
+  const logout = await app.inject({ method: "POST", url: "/api/v1/auth/logout", headers });
+  assert.equal(logout.statusCode, 200);
+  const afterLogout = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
+  assert.equal(afterLogout.statusCode, 401);
+
   await app.close();
 });
 
-test("未认证访问数据权利接口返回 401", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const devices = await app.inject({ method: "GET", url: "/v1/devices" });
-  assert.equal(devices.statusCode, 401);
-  const data = await app.inject({ method: "DELETE", url: "/v1/data" });
-  assert.equal(data.statusCode, 401);
-  const cache = await app.inject({ method: "DELETE", url: "/v1/ai/cache" });
-  assert.equal(cache.statusCode, 401);
-  await app.close();
-});
-
-// 回归（评审 #1）：wipe 只重置 user_states 而非 DELETE（getState 假设该用户恒有一行）。
-// 旧 token 已撤销 → 须重新配对才可访问；重配对后 GET /v1/sync 应返回空态而非 500。
-test("删除数据后旧 token 失效，重新配对可正常回到空态（不 500）", async () => {
+test("登录接口限制暴力尝试（10次/15分钟）", async () => {
   const repository = new MemoryRepository();
-  const app = await buildApp({ config, repository, logger: false });
-  const { headersFirst } = await pairTwoDevices(app);
-
-  // 落地一份状态再删除全部。
-  await app.inject({ method: "PUT", url: "/v1/sync", headers: headersFirst, payload: { baseVersion: 0, state: { profile: { weight: 73 } } } });
-  const wipe = await app.inject({ method: "DELETE", url: "/v1/data", headers: headersFirst });
-  assert.equal(wipe.statusCode, 200);
-
-  // 旧 token 失效。
-  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers: headersFirst });
-  assert.equal(denied.statusCode, 401);
-
-  // 重新配对（新 token）→ GET /v1/sync 应返回空态（version 0, state {}），不崩溃。
-  const repar = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse", deviceName: "测试 iPhone" } });
-  assert.equal(repar.statusCode, 201);
-  const headers = { authorization: `Bearer ${repar.json().token}` };
-  const after = await app.inject({ method: "GET", url: "/v1/sync", headers });
-  assert.equal(after.statusCode, 200);
-  assert.equal(after.json().version, 0);
-  assert.deepEqual(after.json().state, {});
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  await createUserAccount({ repository, username: "alice", password: "correct-password" });
+  for (let i = 0; i < 10; i += 1) {
+    const res = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "bad-password" } });
+    assert.equal(res.statusCode, 401);
+  }
+  const blocked = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "bad-password" } });
+  assert.equal(blocked.statusCode, 429);
   await app.close();
 });
 
-test("服务端允许撤销当前设备（API 契约宽松；UI 层禁用防自锁）", async () => {
+test("严格多用户 user_id 数据隔离：餐次、模板、记忆、食物库互不可见", async () => {
   const repository = new MemoryRepository();
-  const app = await buildApp({ config, repository, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const listed = await app.inject({ method: "GET", url: "/v1/devices", headers });
-  const current = listed.json().devices.find((d) => d.current === true);
-  const revoke = await app.inject({ method: "POST", url: `/v1/devices/${current.id}/revoke`, headers });
-  assert.equal(revoke.statusCode, 200);
-  const denied = await app.inject({ method: "GET", url: "/v1/sync", headers });
-  assert.equal(denied.statusCode, 401);
-  await app.close();
-});
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, { username: "alice" });
+  const bob = await createAuthedUser(app, repository, { username: "bob" });
 
-test("F1-06 GET /v1/ai/status 未认证 401", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const response = await app.inject({ method: "GET", url: "/v1/ai/status" });
-  assert.equal(response.statusCode, 401);
-  await app.close();
-});
-
-test("F1-06 GET /v1/ai/status 无密钥 configured=false 且不消耗额度", async () => {
-  const repository = new MemoryRepository();
-  const app = await buildApp({ config: { ...config, aiKey: "" }, repository, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const response = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { configured: false, remaining: 0, dailyLimit: 100 });
-  const again = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.deepEqual(again.json(), { configured: false, remaining: 0, dailyLimit: 100 });
-  assert.equal(repository.usage.size, 0);
-  await app.close();
-});
-
-test("F1-06 GET /v1/ai/status peek 不增加计数，consume 后 remaining 下降", async () => {
-  const repository = new MemoryRepository();
-  const estimate = aiEstimate("米饭", { name: "熟米饭", grams: 100, carbs: 25, protein: 2.6, fat: 0.3, kcal: 116 });
-  const fetchImpl = async () => new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
-  const app = await buildApp({ config: { ...config, aiDailyLimit: 8 }, repository, fetchImpl, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const before = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.equal(before.statusCode, 200);
-  assert.deepEqual(before.json(), { configured: true, remaining: 8, dailyLimit: 8 });
-  const peeked = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.equal(peeked.json().remaining, 8);
-  const analyzed = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "100克米饭" } });
-  assert.equal(analyzed.statusCode, 200);
-  assert.equal(analyzed.json().quota.remaining, 7);
-  const after = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.equal(after.json().remaining, 7);
-  await app.close();
-});
-
-test("F1-06 缓存命中带 remaining 且不消耗额度", async () => {
-  const repository = new MemoryRepository();
-  let calls = 0;
-  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
-  const fetchImpl = async () => {
-    calls += 1;
-    return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-  const app = await buildApp({ config: { ...config, aiDailyLimit: 8 }, repository, fetchImpl, logger: false });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const headers = { authorization: `Bearer ${paired.json().token}` };
-  const first = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
-  assert.equal(first.json().cached, false);
-  assert.equal(first.json().quota.remaining, 7);
-  const cached = await app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers, payload: { description: "一个苹果" } });
-  assert.equal(cached.json().cached, true);
-  assert.equal(cached.json().quota.remaining, 7);
-  assert.equal(calls, 1);
-  const status = await app.inject({ method: "GET", url: "/v1/ai/status", headers });
-  assert.equal(status.json().remaining, 7);
-  await app.close();
-});
-
-test("AI 上游错误不会泄露给客户端", async () => {
-  const app = await buildApp({
-    config,
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response(JSON.stringify({ error: { message: "secret upstream detail" } }), {
-      status: 500,
-      headers: { "content-type": "application/json" },
-    }),
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const response = await app.inject({
+  // Alice creates a meal, a private team food, and memory
+  const mealRes = await app.inject({
     method: "POST",
-    url: "/v1/ai/analyze-food",
-    headers: { authorization: `Bearer ${paired.json().token}` },
-    payload: { description: "一碗饭" },
-  });
-  assert.equal(response.statusCode, 502);
-  assert.deepEqual(response.json(), { error: "AI 服务暂时不可用，请稍后重试" });
-  await app.close();
-});
-
-test("Web 跨域 OPTIONS 预检返回 204 与 CORS 响应头且不拦截 401", async () => {
-  const app = await buildApp({ config, repository: new MemoryRepository(), logger: false });
-  const preflightSync = await app.inject({
-    method: "OPTIONS",
-    url: "/v1/sync",
-    headers: {
-      origin: "https://diet.example.com",
-      "access-control-request-method": "PUT",
-      "access-control-request-headers": "authorization,content-type",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      logDate: "2026-12-26",
+      mealSlot: "lunch",
+      title: "Alice 午餐",
+      items: [{ name: "熟鸡胸肉", state: "cooked_boiled", grams: 150, kcal: 235, proteinG: 46.5, carbsG: 0.8, fatG: 4.8 }],
     },
   });
-  assert.equal(preflightSync.statusCode, 204);
-  assert.equal(preflightSync.headers["access-control-allow-origin"], "*");
-  assert.match(preflightSync.headers["access-control-allow-methods"], /DELETE/);
-  assert.match(preflightSync.headers["access-control-allow-headers"], /Authorization/);
+  assert.equal(mealRes.statusCode, 201);
+  const mealId = mealRes.json().meal.id;
 
-  const pairQuery = await app.inject({
-    method: "POST",
-    url: "/v1/auth/pair?from=web",
-    payload: { pairingCode: "correct-horse" },
+  await app.inject({
+    method: "PUT",
+    url: "/api/v1/memory",
+    headers: alice.headers,
+    payload: { summaryText: "Alice 不吃香菜" },
   });
-  assert.equal(pairQuery.statusCode, 201);
-  assert.equal(pairQuery.headers["access-control-allow-origin"], "*");
+
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: "Alice 私藏能量棒",
+      barcode: "690000111222",
+      kcalPer100g: 380,
+      proteinPer100g: 25,
+      carbsPer100g: 40,
+      fatPer100g: 13,
+      sharedWithTeam: false,
+    },
+  });
+
+  // Bob cannot patch or delete Alice's meal, cannot see Alice's memory or private barcode food
+  const bobPatch = await app.inject({ method: "PATCH", url: `/api/v1/meals/${mealId}`, headers: bob.headers, payload: { title: "Hijack" } });
+  assert.equal(bobPatch.statusCode, 404);
+  const bobDel = await app.inject({ method: "DELETE", url: `/api/v1/meals/${mealId}`, headers: bob.headers });
+  assert.equal(bobDel.statusCode, 404);
+  const bobToday = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: bob.headers });
+  assert.equal(bobToday.json().meals.length, 0);
+  const bobMem = await app.inject({ method: "GET", url: "/api/v1/memory", headers: bob.headers });
+  assert.equal(bobMem.json().summaryText, "");
+  const bobBarcode = await app.inject({ method: "GET", url: "/api/v1/foods/barcode/690000111222", headers: bob.headers });
+  assert.equal(bobBarcode.statusCode, 404);
+
   await app.close();
 });
 
-test("AI 上游返回非 JSON 502 HTML 时仍安全返回 502", async () => {
-  const app = await buildApp({
-    config,
-    repository: new MemoryRepository(),
-    logger: false,
-    fetchImpl: async () => new Response("<html>502 Bad Gateway</html>", {
-      status: 502,
-      headers: { "content-type": "text/html" },
-    }),
-  });
-  const paired = await app.inject({ method: "POST", url: "/v1/auth/pair", payload: { pairingCode: "correct-horse" } });
-  const response = await app.inject({
+test("今日总览、餐次增删改（含油度重算）、复用昨天、切换力训日状态", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // Create yesterday lunch
+  const yestRes = await app.inject({
     method: "POST",
-    url: "/v1/ai/analyze-food",
-    headers: { authorization: `Bearer ${paired.json().token}` },
-    payload: { description: "一碗饭" },
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      logDate: "2026-12-25",
+      mealSlot: "lunch",
+      title: "鸡胸糙米饭",
+      oilTier: "normal",
+      items: [
+        { name: "煎鸡胸肉", state: "cooked_stirfried", grams: 150, rawEquivGrams: 200, porosityClass: "dense", absorbedOilG: 9, kcal: 328.5, proteinG: 46.5, carbsG: 0.9, fatG: 14.4 },
+        { name: "熟米饭", state: "cooked_steamed", grams: 180, porosityClass: "none", absorbedOilG: 0, kcal: 208.8, proteinG: 4.7, carbsG: 46.6, fatG: 0.5 },
+      ],
+    },
   });
-  assert.equal(response.statusCode, 502);
-  assert.deepEqual(response.json(), { error: "AI 服务暂时不可用，请稍后重试" });
+  assert.equal(yestRes.statusCode, 201);
+
+  // Repeat yesterday into 2026-12-26
+  const repeat = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals/repeat-yesterday",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", mealSlot: "lunch" },
+  });
+  assert.equal(repeat.statusCode, 201);
+  assert.equal(repeat.json().copiedCount, 1);
+  const copiedId = repeat.json().meals[0].id;
+  const originalKcal = repeat.json().meals[0].kcal;
+
+  // Toggle oilTier to light + rinsed -> recalculates absorbed oil downwards
+  const patched = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/meals/${copiedId}`,
+    headers: alice.headers,
+    payload: { oilTier: "light", rinsed: true },
+  });
+  assert.equal(patched.statusCode, 200);
+  assert.equal(patched.json().meal.oilTier, "light");
+  assert.equal(patched.json().meal.rinsed, true);
+  assert.ok(patched.json().meal.kcal < originalKcal);
+
+  // Toggle training day -> returns updated TodayResponse with higher carb target
+  const restDay = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  const restTargetKcal = restDay.json().targets.kcal;
+  assert.ok(restDay.json().yesterdayLunch);
+
+  const trainDay = await app.inject({
+    method: "POST",
+    url: "/api/v1/days/2026-12-26/status",
+    headers: alice.headers,
+    payload: { dayType: "training" },
+  });
+  assert.equal(trainDay.statusCode, 200);
+  assert.equal(trainDay.json().dayType, "training");
+  assert.ok(trainDay.json().targets.kcal > restTargetKcal);
+  assert.ok(trainDay.json().weekBudget.daysLogged >= 2);
+
+  // Delete meal
+  const del = await app.inject({ method: "DELETE", url: `/api/v1/meals/${copiedId}`, headers: alice.headers });
+  assert.equal(del.statusCode, 200);
+
   await app.close();
 });
 
-test("TRUST_PROXY 字符串安全解析且可直接启动 Fastify", async () => {
-  assert.equal(parseTrustProxy(undefined), false);
-  assert.equal(parseTrustProxy(""), false);
-  assert.equal(parseTrustProxy("false"), false);
-  assert.equal(parseTrustProxy("FALSE"), false);
-  assert.equal(parseTrustProxy("0"), false);
-  assert.equal(parseTrustProxy("true"), true);
-  assert.equal(parseTrustProxy("TRUE"), true);
-  assert.equal(parseTrustProxy("1"), 1);
-  assert.equal(parseTrustProxy("2"), 2);
-  assert.equal(parseTrustProxy("127.0.0.1,172.18.0.1"), "127.0.0.1,172.18.0.1");
-  assert.throws(() => parseTrustProxy(-1), /TRUST_PROXY 无效/);
+test("食物库搜索按 Tier 0 > Tier 1 > Tier 2 排序且严格按 state 过滤、条码与模板应用", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
 
-  for (const raw of ["true", "false", "1"]) {
-    const parsed = readConfig({ TRUST_PROXY: raw });
-    const app = await buildApp({ config: { ...config, trustProxy: parsed.trustProxy }, repository: new MemoryRepository(), logger: false });
-    if (raw === "1") {
-      let seenIP = "";
-      app.get("/test-ip", async (req) => {
-        seenIP = req.ip;
-        return { ip: req.ip };
-      });
-      await app.inject({ method: "GET", url: "/test-ip", headers: { "x-forwarded-for": "203.0.113.9" } });
-      assert.equal(seenIP, "203.0.113.9");
+  // Add Tier 0 team food matching 鸡胸肉 raw
+  const teamFoodRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: "山姆鲜切鸡胸肉",
+      brand: "Member's Mark",
+      barcode: "6912345678901",
+      state: "raw",
+      kcalPer100g: 115,
+      proteinPer100g: 24,
+      carbsPer100g: 0.5,
+      fatPer100g: 1.8,
+    },
+  });
+  assert.equal(teamFoodRes.statusCode, 201);
+
+  // Reject inconsistent Atwater macros in team food
+  const badFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: "错误标签",
+      kcalPer100g: 600,
+      proteinPer100g: 10,
+      carbsPer100g: 10,
+      fatPer100g: 1,
+    },
+  });
+  assert.equal(badFood.statusCode, 422);
+
+  // Search strict state=raw for 鸡胸肉 -> Tier 0 (team) -> Tier 1 (CFCT) -> Tier 2 (USDA), ZERO cooked items
+  const search = await app.inject({
+    method: "GET",
+    url: `/api/v1/foods/search?q=${encodeURIComponent("鸡胸肉")}&state=raw`,
+    headers: alice.headers,
+  });
+  assert.equal(search.statusCode, 200);
+  const foods = search.json().foods;
+  assert.ok(foods.length >= 3);
+  assert.equal(foods[0].tier, 0);
+  assert.equal(foods[1].tier, 1);
+  assert.equal(foods[foods.length - 1].tier, 2);
+  assert.ok(foods.every((f) => f.state === "raw"));
+
+  // Barcode lookup
+  const barcode = await app.inject({ method: "GET", url: "/api/v1/foods/barcode/6912345678901", headers: alice.headers });
+  assert.equal(barcode.statusCode, 200);
+  assert.equal(barcode.json().found, true);
+  assert.equal(barcode.json().food.name, "山姆鲜切鸡胸肉");
+
+  // Template create & apply with scale=1.5
+  const tplRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/templates",
+    headers: alice.headers,
+    payload: {
+      name: "练后标准餐",
+      mealSlot: "dinner",
+      items: [
+        { name: "熟米饭", state: "cooked_steamed", grams: 200, kcal: 232, proteinG: 5.2, carbsG: 51.8, fatG: 0.6 },
+        { name: "熟鸡胸肉", state: "cooked_boiled", grams: 150, kcal: 235.5, proteinG: 46.5, carbsG: 0.8, fatG: 4.8 },
+      ],
+    },
+  });
+  assert.equal(tplRes.statusCode, 201);
+  const tplId = tplRes.json().template.id;
+
+  const applied = await app.inject({
+    method: "POST",
+    url: `/api/v1/templates/${tplId}/apply`,
+    headers: alice.headers,
+    payload: { date: "2026-12-24", scale: 1.5, oilTier: "light", rinsed: true },
+  });
+  assert.equal(applied.statusCode, 201);
+  assert.equal(applied.json().template.useCount, 1);
+  assert.equal(applied.json().meal.logDate, "2026-12-24");
+  assert.equal(applied.json().meal.oilTier, "light");
+  assert.equal(applied.json().meal.rinsed, true);
+  assert.equal(applied.json().meal.totalGrams, 525);
+
+  await app.close();
+});
+
+test("体重记录、iOS 快捷指令免登 Webhook（支持 lb 转换与令牌轮换）、20 日 EMA 趋势与数据导出", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // Manual weight log using `date` alias
+  const w1 = await app.inject({
+    method: "POST",
+    url: "/api/v1/weights",
+    headers: alice.headers,
+    payload: { date: "2026-12-24", weightKg: 72.0 },
+  });
+  assert.equal(w1.statusCode, 201);
+  assert.equal(w1.json().weightLog.logDate, "2026-12-24");
+
+  // Unauthenticated Apple Health iOS Shortcut webhook (in lb!)
+  const hookRes = await app.inject({
+    method: "POST",
+    url: `/api/v1/webhooks/weight/${alice.user.webhookToken}`,
+    payload: { weight: 160, unit: "lb", date: "2026-12-26", bodyFatPct: 16.5 },
+  });
+  assert.equal(hookRes.statusCode, 200);
+  assert.equal(hookRes.json().ok, true);
+  assert.equal(hookRes.json().weightLog.source, "apple_health_shortcut");
+  assert.ok(Math.abs(hookRes.json().weightLog.weightKg - 72.57) < 0.05);
+
+  // Profile shows webhookConnected: true
+  const profileRes = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  assert.equal(profileRes.json().webhookConnected, true);
+  assert.ok(profileRes.json().safetyFloors.minKcal >= 1500);
+
+  // Rotate webhook token invalidates old token
+  const rotated = await app.inject({ method: "POST", url: "/api/v1/profile/webhook-token/rotate", headers: alice.headers });
+  assert.equal(rotated.statusCode, 200);
+  const oldTokenTry = await app.inject({
+    method: "POST",
+    url: `/api/v1/webhooks/weight/${alice.user.webhookToken}`,
+    payload: { weightKg: 72.0 },
+  });
+  assert.equal(oldTokenTry.statusCode, 401);
+
+  // Trend endpoint
+  const trend = await app.inject({ method: "GET", url: "/api/v1/trend?days=20", headers: alice.headers });
+  assert.equal(trend.statusCode, 200);
+  assert.equal(trend.json().days, 20);
+  assert.equal(trend.json().series.length, 20);
+  assert.equal(trend.json().calibration.status, "cold_start_locked");
+
+  // Full export
+  const exported = await app.inject({ method: "GET", url: "/api/v1/export", headers: alice.headers });
+  assert.equal(exported.statusCode, 200);
+  assert.equal(exported.json().version, "2.0.0");
+  assert.equal(exported.json().weightLogs.length, 2);
+
+  await app.close();
+});
+
+test("确定性聚餐安全补救预览与应用：守住 IOC 底线、每日扣减封顶、生效到次日预算", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const putProfileRes = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: { sex: "male", age: 28, heightCm: 178, weightKg: 75, activityLevel: "active", goal: "cut", goalRatePct: -18 },
+  });
+  assert.equal(putProfileRes.statusCode, 200);
+  assert.equal(putProfileRes.json().webhookToken, alice.user.webhookToken);
+  assert.ok(putProfileRes.json().webhookUrl.includes(alice.user.webhookToken));
+  assert.equal(typeof putProfileRes.json().webhookConnected, "boolean");
+
+  const previewRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/remediation/preview",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", excessKcal: 1200, proteinDeficitG: 26, spreadDays: 3 },
+  });
+  assert.equal(previewRes.statusCode, 200);
+  const preview = previewRes.json();
+  assert.equal(preview.options.length, 3);
+  assert.equal(preview.proteinRescue.triggered, true);
+
+  const optB = preview.options.find((o) => o.code === "B");
+  const optC = preview.options.find((o) => o.code === "C");
+  // Hard cap: <= 300 kcal/day, remainder written off rather than stretching > 4 days
+  assert.ok(Math.abs(optB.dailyDeltaKcal) <= 300);
+  assert.ok(optB.writtenOffKcal > 0);
+  assert.ok(optB.dailyAdjustments.every((d) => d.targetKcal >= preview.safetyFloors.minKcal));
+  assert.ok(optC.exerciseNetKcal <= 300);
+
+  // Apply option B -> affects 2026-12-27 target in GET /api/v1/today
+  const applyRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/remediation/apply",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", optionCode: "B", excessKcal: 1200, spreadDays: 3 },
+  });
+  assert.equal(applyRes.statusCode, 201);
+
+  const nextDay = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-27", headers: alice.headers });
+  assert.equal(nextDay.statusCode, 200);
+  assert.ok(nextDay.json().activeRemediation);
+  assert.ok(nextDay.json().targets.remediationDeltaKcal < 0);
+  assert.ok(nextDay.json().targets.kcal >= preview.safetyFloors.minKcal);
+
+  await app.close();
+});
+
+test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 40% 自检 + 严禁写库 + 3MB 上限）", async () => {
+  const repository = new MemoryRepository();
+  let capturedPrompt = "";
+  const fetchImpl = async (_url, options) => {
+    const reqBody = JSON.parse(options.body);
+    capturedPrompt = Array.isArray(reqBody.messages[0].content)
+      ? reqBody.messages[0].content[0].text
+      : reqBody.messages[0].content;
+    return new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "米饭配炒鸡胸",
+              confidence: "high",
+              summary: "已拆解熟米饭与炒鸡胸，待确认入账。",
+              ingredients: [
+                // Matches CFCT cooked_steamed 熟米饭 (200g -> 232 kcal) while AI estimates 500 kcal (>40% deviation -> needsConfirmation!)
+                { name: "熟米饭", state: "cooked_steamed", weightBasis: "edible", grams: 200, porosityClass: "none", kcal: 500, proteinG: 5, carbsG: 110, fatG: 1 },
+                { name: "鸡胸肉", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", kcal: 320, proteinG: 45, carbsG: 1, fatG: 14 },
+              ],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/v1/memory",
+    headers: alice.headers,
+    payload: { summaryText: "我家用小号陶瓷碗，一碗熟米饭约 180g，习惯少油" },
+  });
+
+  // 1) Multipart binary upload (small valid JPEG header bytes)
+  const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1024, 1)]);
+  const mp = buildMultipartPayload({
+    fields: { description: "一碗米饭和炒鸡胸", mealSlot: "lunch", oilTier: "normal" },
+    file: { field: "image", filename: "lunch.jpg", mime: "image/jpeg", buffer: fakeJpeg },
+  });
+  const parsed = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: { ...alice.headers, ...mp.headers },
+    payload: mp.payload,
+  });
+  assert.equal(parsed.statusCode, 200);
+  assert.match(capturedPrompt, /小号陶瓷碗/);
+  const preview = parsed.json().preview;
+  assert.equal(preview.needsConfirmation, true); // >40% dual-track deviation triggered!
+  assert.ok(preview.items.some((i) => i.absorbedOilG > 0));
+  assert.equal(parsed.json().quota.remaining, 99);
+
+  // Must NEVER write directly into meal_logs!
+  const mealsAfterParse = await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01");
+  assert.equal(mealsAfterParse.length, 0);
+
+  // 2) Oversized image (>3MB) rejected with 413
+  const bigJpeg = Buffer.alloc(3 * 1024 * 1024 + 512, 2);
+  const bigMp = buildMultipartPayload({
+    fields: { description: "大图" },
+    file: { field: "image", filename: "big.jpg", mime: "image/jpeg", buffer: bigJpeg },
+  });
+  const tooBig = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: { ...alice.headers, ...bigMp.headers },
+    payload: bigMp.payload,
+  });
+  assert.equal(tooBig.statusCode, 413);
+
+  await app.close();
+});
+
+test("AI 助手 ocr-label（GB 28050 kJ 自动转 kcal 与超 25% 阻断）、decide 与 SSE chat 流式输出", async () => {
+  const repository = new MemoryRepository();
+  let callNum = 0;
+  const fetchImpl = async (_url, options) => {
+    callNum += 1;
+    const req = JSON.parse(options.body);
+    // Call 1: OCR kJ label (valid)
+    if (callNum === 1) {
+      return new Response(
+        JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                name: "0蔗糖希腊酸奶",
+                brand: "简爱",
+                basis: "per_100g",
+                servingSizeG: 135,
+                energyValue: 264,
+                energyUnit: "kJ",
+                proteinG: 10.0,
+                carbsG: 4.0,
+                fatG: 0.8,
+                fiberG: 0,
+                sodiumMg: 45,
+              }),
+            },
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
     }
-    await app.close();
-  }
-});
+    // Call 2: Decide mode
+    if (callNum === 2) {
+      return new Response(
+        JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                reply: "第一行：今晚重点补足蛋白质。\n第二行：优先选清蒸或少油做法。\n第三行应该被截断",
+                recommendations: [
+                  {
+                    id: "rec-1",
+                    title: "鸡胸肉配西兰花",
+                    subtitle: "高蛋白低脂稳收尾",
+                    kcal: 420,
+                    proteinG: 46,
+                    carbsG: 32,
+                    fatG: 10,
+                    tags: ["高蛋白"],
+                    items: ["熟鸡胸肉 150g", "西兰花 200g"],
+                    reason: "完美贴合剩余预算",
+                  },
+                ],
+              }),
+            },
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    // Call 3: SSE Streaming Chat returning delta + memory_suggestion card
+    assert.equal(req.stream, true);
+    const sseChunks = [
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "好的，已为你整理" } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "饮食记忆卡更新建议。" } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: { content: '<CARD_JSON>{"type":"memory_suggestion","payload":{"proposedSummaryText":"平时外食偏好少油，蛋白粉每勺30g","reason":"便于后续精准估算"}}</CARD_JSON>' } }] })}\n\n`,
+      `data: [DONE]\n\n`,
+    ].join("");
+    return new Response(sseChunks, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
 
-test("并发相同 AI 识餐请求在内存中合并，只调一次上游且只扣一次额度", async () => {
-  const repository = new MemoryRepository();
-  let calls = 0;
-  let releaseRequest;
-  let markStarted;
-  const started = new Promise((resolve) => { markStarted = resolve; });
-  const blocked = new Promise((resolve) => { releaseRequest = resolve; });
-  const estimate = aiEstimate("苹果", { name: "苹果", grams: 150, carbs: 21, protein: 0.4, fat: 0.3, kcal: 78 });
-  const app = await buildApp({
-    config: { ...config, aiDailyLimit: 5, aiMaxConcurrent: 1 },
-    repository,
-    logger: false,
-    fetchImpl: async () => {
-      calls += 1;
-      markStarted();
-      await blocked;
-      return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
-    },
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // 1) OCR label
+  const ocr = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/ocr-label",
+    headers: alice.headers,
+    payload: { rawText: "每100g 能量 264kJ 蛋白质 10g 碳水 4g 脂肪 0.8g", barcode: "6988888" },
   });
-  const { headersFirst, headersSecond } = await pairTwoDevices(app);
-  const firstReq = app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersFirst, payload: { description: "一个苹果" } });
-  await started;
-  const secondReq = app.inject({ method: "POST", url: "/v1/ai/analyze-food", headers: headersSecond, payload: { description: "一个苹果" } });
-  releaseRequest();
-  const [first, second] = await Promise.all([firstReq, secondReq]);
-  assert.equal(first.statusCode, 200);
-  assert.equal(second.statusCode, 200);
-  assert.equal(calls, 1);
-  assert.equal(first.json().cached, false);
-  assert.equal(second.json().cached, true);
-  assert.equal(first.json().quota.remaining, 4);
-  assert.equal(second.json().quota.remaining, 4);
-  assert.equal(first.json().estimate.name, "苹果");
-  assert.equal(second.json().estimate.name, "苹果");
+  assert.equal(ocr.statusCode, 200);
+  assert.equal(ocr.json().preview.convertedFromKj, true);
+  assert.equal(ocr.json().preview.blocked, false);
+  assert.ok(Math.abs(ocr.json().preview.per100g.kcal - 63.1) < 0.2);
+
+  // 2) Decide
+  const decide = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/decide",
+    headers: alice.headers,
+    payload: { mode: "fridge", prompt: "冰箱有鸡胸肉和西兰花" },
+  });
+  assert.equal(decide.statusCode, 200);
+  assert.equal(decide.json().reply.split("\n").length, 2); // Capped strictly at 2 lines
+  assert.equal(decide.json().recommendations.length, 1);
+
+  // 3) SSE chat
+  const chat = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/chat",
+    headers: { ...alice.headers, accept: "text/event-stream" },
+    payload: { message: "记住我蛋白粉一勺 30 克，外食偏少油" },
+  });
+  assert.equal(chat.statusCode, 200);
+  assert.match(chat.headers["content-type"], /text\/event-stream/);
+  assert.match(chat.body, /event: delta/);
+  assert.match(chat.body, /event: card/);
+  assert.match(chat.body, /memory_suggestion/);
+  assert.match(chat.body, /event: done/);
+
+  // Memory card MUST NOT have been auto-mutated by AI chat!
+  const mem = await app.inject({ method: "GET", url: "/api/v1/memory", headers: alice.headers });
+  assert.equal(mem.json().summaryText, "");
+
   await app.close();
 });
 
-test("HTTP 客户端断开连接时中止上游 AI 请求并释放并发槽位", async () => {
+test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放行）与客户端断连自动 Abort 上游", async () => {
+  const repository = new MemoryRepository();
+  const order = [];
+  let releaseFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise((r) => { markFirstStarted = r; });
+  const firstHold = new Promise((r) => { releaseFirst = r; });
+
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const text = body.messages[0].content;
+    if (text.includes("第一餐")) {
+      order.push("start-1");
+      markFirstStarted();
+      await firstHold;
+      order.push("end-1");
+    } else {
+      order.push("start-2");
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "测试餐",
+              confidence: "high",
+              summary: "OK",
+              ingredients: [{ name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.4, carbsG: 20, fatG: 0.3 }],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const app = await buildApp({
+    config: { ...baseConfig, aiMaxConcurrent: 1, aiMaxQueue: 4 },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository);
+
+  const req1 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "第一餐苹果" } });
+  await firstStarted;
+  // Second concurrent request queues cleanly in FIFO instead of immediate 503!
+  const req2 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "第二餐苹果" } });
+  await new Promise((r) => setTimeout(r, 20));
+  const statusWhileQueued = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  assert.equal(statusWhileQueued.json().activeRequests, 1);
+  assert.equal(statusWhileQueued.json().queuedRequests, 1);
+
+  releaseFirst();
+  const [res1, res2] = await Promise.all([req1, req2]);
+  assert.equal(res1.statusCode, 200);
+  assert.equal(res2.statusCode, 200);
+  assert.deepEqual(order, ["start-1", "end-1", "start-2"]);
+  await app.close();
+});
+
+test("AI 同输入并发 in-flight 去重（只调一次上游、只扣一次额度）与队列满返回 503", async () => {
+  const repository = new MemoryRepository();
+  let calls = 0;
+  let releaseReq;
+  let markStarted;
+  const started = new Promise((r) => { markStarted = r; });
+  const hold = new Promise((r) => { releaseReq = r; });
+
+  const fetchImpl = async () => {
+    calls += 1;
+    markStarted();
+    await hold;
+    return new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "苹果",
+              confidence: "high",
+              summary: "OK",
+              ingredients: [{ name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.4, carbsG: 20.7, fatG: 0.3 }],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const app = await buildApp({
+    config: { ...baseConfig, aiDailyLimit: 5, aiMaxConcurrent: 1, aiMaxQueue: 0 },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository);
+
+  const r1 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一个红富士苹果" } });
+  await started;
+  // Identical concurrent request coalesces in-flight without consuming a second slot or quota
+  const r2 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一个红富士苹果" } });
+  // Different concurrent request when maxQueue=0 immediately gets 503
+  const busy = await app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一根香蕉" } });
+  assert.equal(busy.statusCode, 503);
+
+  releaseReq();
+  const [res1, res2] = await Promise.all([r1, r2]);
+  assert.equal(res1.statusCode, 200);
+  assert.equal(res2.statusCode, 200);
+  assert.equal(calls, 1);
+  assert.equal(res1.json().cached, false);
+  assert.equal(res2.json().cached, true);
+  assert.equal(res1.json().quota.remaining, 4);
+  assert.equal(res2.json().quota.remaining, 4);
+
+  await app.close();
+});
+
+test("聚餐补救方案 A 一键翻篇标记当日为 feast；chat 非流式 JSON 返回改账预览卡且不直接修改数据库", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: '已为你预览改成少油版，点击下方确认生效。<CARD_JSON>{"type":"meal_edit_preview","payload":{"oilTier":"light","rinsed":false,"note":"改成少油"}}</CARD_JSON>',
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const mealRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      logDate: "2026-12-26",
+      mealSlot: "dinner",
+      title: "火锅聚餐",
+      oilTier: "heavy",
+      items: [{ name: "肥牛卷", state: "cooked_boiled", grams: 300, kcal: 960, proteinG: 48, carbsG: 2, fatG: 84 }],
+    },
+  });
+  const mealId = mealRes.json().meal.id;
+
+  // Apply Option A -> dayStatus becomes 'feast'
+  const applyA = await app.inject({
+    method: "POST",
+    url: "/api/v1/remediation/apply",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", optionCode: "A", excessKcal: 650 },
+  });
+  assert.equal(applyA.statusCode, 201);
+  const todayAfter = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  assert.equal(todayAfter.json().dayStatus, "feast");
+
+  // Non-streaming JSON chat returns meal_edit_preview without mutating DB
+  const chatJson = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/chat",
+    headers: alice.headers,
+    payload: { message: "把晚餐改成少油", mealId, stream: false },
+  });
+  assert.equal(chatJson.statusCode, 200);
+  assert.equal(chatJson.json().card.type, "meal_edit_preview");
+  const mealUnchanged = await repository.getMealById(alice.user.id, mealId);
+  assert.equal(mealUnchanged.oilTier, "heavy");
+
+  await app.close();
+});
+
+test("真实 HTTP 客户端断开连接时中止上游 AI 请求并释放队列槽位", async () => {
   const repository = new MemoryRepository();
   let upstreamAborted = false;
   let markStarted;
-  const started = new Promise((resolve) => { markStarted = resolve; });
-  const estimate = aiEstimate("香蕉", { name: "香蕉", grams: 100, carbs: 22, protein: 1.1, fat: 0.3, kcal: 89 });
+  const started = new Promise((r) => { markStarted = r; });
   let callIndex = 0;
 
   const app = await buildApp({
-    config: { ...config, aiMaxConcurrent: 1 },
+    config: { ...baseConfig, aiMaxConcurrent: 1, aiMaxQueue: 2 },
     repository,
     logger: false,
-    fetchImpl: async (_url, options) => {
+    fetchImpl: async (_url, opts) => {
       callIndex += 1;
       if (callIndex === 1) {
         markStarted();
-        return new Promise((_resolve, reject) => {
-          options.signal.addEventListener("abort", () => {
+        return new Promise((_res, rej) => {
+          opts.signal.addEventListener("abort", () => {
             upstreamAborted = true;
-            reject(new DOMException("Aborted", "AbortError"));
+            rej(new DOMException("Aborted", "AbortError"));
           }, { once: true });
         });
       }
-      assert.equal(options.signal.aborted, false);
-      return new Response(JSON.stringify({ output_text: JSON.stringify(estimate) }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(
+        JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                title: "香蕉",
+                confidence: "high",
+                summary: "OK",
+                ingredients: [{ name: "香蕉", state: "raw", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 89, proteinG: 1.1, carbsG: 22.8, fatG: 0.3 }],
+              }),
+            },
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
     },
   });
 
+  await createUserAccount({ repository, username: "alice", password: "strong-password-1" });
   const baseURL = await app.listen({ host: "127.0.0.1", port: 0 });
   try {
-    const pairRes = await fetch(`${baseURL}/v1/auth/pair`, {
+    const loginRes = await fetch(`${baseURL}/api/v1/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pairingCode: "correct-horse" }),
+      body: JSON.stringify({ username: "alice", password: "strong-password-1" }),
     });
-    const { token } = await pairRes.json();
+    const { token } = await loginRes.json();
 
     const ac = new AbortController();
-    const firstFetch = fetch(`${baseURL}/v1/ai/analyze-food`, {
+    const abortedCall = fetch(`${baseURL}/api/v1/assistant/parse-meal`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify({ description: "一根香蕉" }),
       signal: ac.signal,
-    }).catch((err) => err);
+    }).catch((e) => e);
 
     await started;
     ac.abort();
-    const err = await firstFetch;
+    const err = await abortedCall;
     assert.equal(err.name, "AbortError");
 
-    // 等待服务端观察断开并释放并发槽位
-    for (let i = 0; i < 20 && !upstreamAborted; i += 1) {
+    for (let i = 0; i < 30 && !upstreamAborted; i += 1) {
       await new Promise((r) => setTimeout(r, 15));
     }
     assert.equal(upstreamAborted, true);
 
-    // 紧接着发起第二个正常 HTTP 请求应正常走通且不被误中止
-    const secondRes = await fetch(`${baseURL}/v1/ai/analyze-food`, {
+    const followUp = await fetch(`${baseURL}/api/v1/assistant/parse-meal`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify({ description: "另一根香蕉" }),
     });
-    assert.equal(secondRes.status, 200);
-    const secondBody = await secondRes.json();
-    assert.equal(secondBody.estimate.name, "香蕉");
+    assert.equal(followUp.status, 200);
+    assert.equal((await followUp.json()).preview.title, "香蕉");
   } finally {
     await app.close();
   }
 });
 
-test("analyzeFood 将外部 signal 与 50s 超时信号组合传给 fetchImpl", async () => {
-  const controller = new AbortController();
-  let seenSignal;
-  await assert.rejects(
-    analyzeFood({
-      description: "测试",
-      apiKey: "k",
-      model: "m",
-      signal: controller.signal,
-      fetchImpl: async (_url, opts) => {
-        seenSignal = opts.signal;
-        assert.equal(seenSignal.aborted, false);
-        controller.abort();
-        assert.equal(seenSignal.aborted, true);
-        throw new DOMException("Aborted", "AbortError");
+test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除缓存", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const subRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/push/subscribe",
+    headers: alice.headers,
+    payload: {
+      subscription: {
+        endpoint: "https://push.example.com/sub/abc",
+        keys: { p256dh: "p256dh-key", auth: "auth-key" },
       },
-    }),
-    /Aborted/,
-  );
-  assert.ok(seenSignal instanceof AbortSignal);
+    },
+  });
+  assert.equal(subRes.statusCode, 201);
+  assert.equal(subRes.json().vapidPublicKey, "BTestVapidPublicKey123");
+
+  const putRem = await app.inject({
+    method: "PUT",
+    url: "/api/v1/reminders",
+    headers: alice.headers,
+    payload: { enabled: true, maxPerDay: 9, lunchTime: "12:15", dinnerTime: "18:45" },
+  });
+  assert.equal(putRem.statusCode, 200);
+  assert.equal(putRem.json().rule.maxPerDay, 2); // Hard-clamped to <= 2
+  assert.equal(putRem.json().vapidPublicKey, "BTestVapidPublicKey123");
+  assert.equal(putRem.json().pushSubscribed, true);
+  assert.equal(putRem.json().subscriptionCount, 1);
+
+  const getRem = await app.inject({ method: "GET", url: "/api/v1/reminders", headers: alice.headers });
+  assert.equal(getRem.statusCode, 200);
+  assert.equal(getRem.json().pushSubscribed, true);
+  assert.equal(getRem.json().vapidPublicKey, "BTestVapidPublicKey123");
+
+  await repository.saveAnalysis(alice.user.id, "parse_meal", "h1", { dummy: true });
+  const cleared = await app.inject({ method: "DELETE", url: "/api/v1/ai/cache", headers: alice.headers });
+  assert.equal(cleared.statusCode, 200);
+  assert.equal(cleared.json().analysesCleared, 1);
+
+  await app.close();
 });

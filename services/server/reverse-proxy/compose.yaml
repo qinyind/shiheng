@@ -5,12 +5,10 @@ services:
     network_mode: host
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
-      SERVER_IP: ${SERVER_IP}
       MEAL_METER_UPSTREAM: ${MEAL_METER_UPSTREAM:-127.0.0.1:18080}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./certbot/www:/var/www/certbot:ro
-      - ./certbot/conf:/etc/letsencrypt:ro
+      - ${WEB_DIST_DIR:-./web}:/srv/web:ro
       - gateway_data:/data
       - gateway_config:/config
     mem_limit: 96m
@@ -21,18 +19,6 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-
-  certbot:
-    image: certbot/certbot:v5.4.0
-    profiles: ["maintenance"]
-    volumes:
-      - ./certbot/www:/var/www/certbot
-      - ./certbot/conf:/etc/letsencrypt
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
 
 volumes:
   gateway_data:

@@ -8,6 +8,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./
+COPY --chown=node:node drizzle ./drizzle
 COPY --chown=node:node src ./src
 USER node
 EXPOSE 8080

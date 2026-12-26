@@ -1,11 +1,15 @@
-# 统一反向代理网关
+# 统一反向代理网关（FQDN 同域版）
 
-该 Compose 项目与食衡 API 分开运行。网关统一监听 80/443，并将请求转发到只监听本机的食衡 API。中国大陆云服务器会拦截未备案域名，因此生产入口使用 Let’s Encrypt 的短期公网 IP 证书，不依赖域名；域名入口仅作为可选方案保留。
+食衡 v2 网关使用 Caddy 2 为固定域名（FQDN）自动签发与续期 HTTPS 证书，不再依赖 6 天裸 IP 短期证书与 Certbot 定时任务。
 
-1. 将 `.env.example` 复制为 `.env`，设置域名与上游地址。
+## 架构特点
+
+- **同域零 CORS**：`/` 直接托管 `apps/web/dist` PWA 静态产物，`/api/*` 与 `/health` 同域反代至本机 Fastify（默认 `127.0.0.1:18080`）。
+- **超时梯度对齐**：Caddy 上游响应/读写超时 `70s` > 前端 `65s` > 后端 AI 上游 `55s`，避免长耗时多模态识餐被中间层提前掐断；启用 `flush_interval -1` 保障 `/api/v1/assistant/chat` SSE 流式输出零缓冲。
+- **PWA 缓存策略**：`/assets/*` 长期不可变缓存，`/sw.js`、`/manifest.webmanifest`、`/index.html` 禁用缓存，确保新版 PWA 即时生效。
+
+## 部署步骤
+
+1. 将 `.env.example` 复制为 `.env`，填入已解析到本机的固定域名 `APP_DOMAIN` 以及前端构建目录 `WEB_DIST_DIR`（默认指向 `../../apps/web/dist`）。
 2. 执行 `docker compose up -d`。
-3. 使用 Certbot 5.4 或更高版本签发 `shortlived` 公网 IP 证书，并在 Caddyfile 中加载证书。
-4. 启用 `meal-meter-cert-renew.timer`，每天检查两次续期。
-5. 访问 `https://服务器公网IP/health` 验证 HTTPS 与转发。
-
-以后增加其他服务时，可在 `Caddyfile` 中增加新的域名块，不需要让业务容器直接暴露 80/443。
+3. 访问 `https://<APP_DOMAIN>/health` 确认 API 与自动 TLS 正常，访问 `https://<APP_DOMAIN>/` 打开 PWA。
