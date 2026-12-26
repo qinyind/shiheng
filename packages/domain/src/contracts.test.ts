@@ -560,6 +560,66 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({}).success, false);
     assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({ itemId: "g1", checked: true }).success, true);
 
+    // Verify TodayResponseSchema preserves optional Phase 2 PreFeastBuffer fields (no silent stripping)
+    const todayWithSchedule = TodayResponseSchema.parse({
+      date: "2026-04-10",
+      dayType: "training",
+      dayStatus: "complete",
+      targets: {
+        kcal: 2050,
+        proteinG: 150,
+        carbsG: 220,
+        fatG: 62,
+        baseKcal: 2050,
+        remediationDeltaKcal: 0,
+        source: "cold_start",
+        preFeastBufferKcal: 322,
+        daytimeTargetKcal: 949,
+      },
+      consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+      remaining: { kcal: 2050, proteinG: 150, carbsG: 220, fatG: 62 },
+      progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+      weekBudget: {
+        startDate: "2026-04-06",
+        endDate: "2026-04-12",
+        targetKcal: 14350,
+        consumedKcal: 8200,
+        remainingKcal: 6150,
+        excessKcal: 0,
+        weeklyImpactPct: 0,
+        daysLogged: 4,
+        avgDailyKcal: 2050,
+      },
+      meals: [],
+      yesterdayLunch: null,
+      suggestion: null,
+      activeRemediation: null,
+      schedule: {
+        eventType: "feast",
+        bufferKcal: 322,
+        note: "周五聚餐",
+        preFeastBuffer: {
+          requestedBufferKcal: 600,
+          cappedBufferKcal: 600,
+          maxSafeBufferKcal: 644,
+          wasCapped: false,
+          adjustedDaytimeKcal: 949,
+          breakfastTargetKcal: 380,
+          lunchTargetKcal: 569,
+          dinnerBudgetKcal: 1379,
+          proteinFloorG: 135,
+          fatFloorG: 38,
+          notice: "两日温和蓄水",
+          priorDayPlanDate: "2026-04-09",
+          priorDayBufferKcal: 278,
+          sameDayBufferKcal: 322,
+          fatRegularFloorG: 46,
+        },
+      },
+    });
+    assert.equal(todayWithSchedule.schedule?.preFeastBuffer?.priorDayPlanDate, "2026-04-09");
+    assert.equal(todayWithSchedule.schedule?.preFeastBuffer?.fatRegularFloorG, 46);
+
     // Ensure Phase 2 functions are exported from index.ts
     assert.equal(typeof domain.computePreFeastBuffer, "function");
     assert.equal(typeof domain.aggregateGroceryList, "function");

@@ -734,6 +734,29 @@ export const TodaySuggestionSchema = z.object({
 });
 export type TodaySuggestion = z.infer<typeof TodaySuggestionSchema>;
 
+export const SCHEDULE_EVENT_TYPES = ["normal", "feast", "travel"] as const;
+export const ScheduleEventTypeSchema = z.enum(SCHEDULE_EVENT_TYPES);
+export type ScheduleEventType = z.infer<typeof ScheduleEventTypeSchema>;
+
+export const PreFeastBufferSchema = z.object({
+  requestedBufferKcal: z.number().min(0),
+  cappedBufferKcal: z.number().min(0),
+  maxSafeBufferKcal: z.number().min(0),
+  wasCapped: z.boolean(),
+  adjustedDaytimeKcal: z.number().min(0),
+  breakfastTargetKcal: z.number().min(0),
+  lunchTargetKcal: z.number().min(0),
+  dinnerBudgetKcal: z.number().min(0),
+  proteinFloorG: z.number().min(0),
+  fatFloorG: z.number().min(0),
+  notice: z.string(),
+  priorDayPlanDate: DateKeySchema.nullable().optional(),
+  priorDayBufferKcal: z.number().min(0).optional(),
+  sameDayBufferKcal: z.number().min(0).optional(),
+  fatRegularFloorG: z.number().min(0).optional(),
+});
+export type PreFeastBuffer = z.infer<typeof PreFeastBufferSchema>;
+
 export const TodayResponseSchema = z.object({
   date: DateKeySchema,
   dayType: DayTypeSchema,
@@ -769,24 +792,10 @@ export const TodayResponseSchema = z.object({
   activeRemediation: ActiveRemediationSummarySchema.nullable(),
   schedule: z
     .object({
-      eventType: z.enum(["normal", "feast", "travel"]),
+      eventType: ScheduleEventTypeSchema,
       bufferKcal: z.number().min(0),
       note: z.string().nullable(),
-      preFeastBuffer: z
-        .object({
-          requestedBufferKcal: z.number().min(0),
-          cappedBufferKcal: z.number().min(0),
-          maxSafeBufferKcal: z.number().min(0),
-          wasCapped: z.boolean(),
-          adjustedDaytimeKcal: z.number().min(0),
-          breakfastTargetKcal: z.number().min(0),
-          lunchTargetKcal: z.number().min(0),
-          dinnerBudgetKcal: z.number().min(0),
-          proteinFloorG: z.number().min(0),
-          fatFloorG: z.number().min(0),
-          notice: z.string(),
-        })
-        .nullable(),
+      preFeastBuffer: PreFeastBufferSchema.nullable(),
     })
     .optional(),
 });
@@ -1088,11 +1097,8 @@ export type PushSubscribeRequest = z.infer<typeof PushSubscribeRequestSchema>;
 // ---------------------------------------------------------------------------
 // 8. Phase 2 扩展契约：周排班/聚餐蓄水/食谱采买、高德好店飞轮、跨周洞察、语音解析
 //    三端严格对齐 #45 与 #46 定稿（100% 向后兼容 Phase 1）
+//    注：ScheduleEventTypeSchema 与 PreFeastBufferSchema 已在 Section 7 声明供 TodayResponse 复用
 // ---------------------------------------------------------------------------
-
-export const SCHEDULE_EVENT_TYPES = ["normal", "feast", "travel"] as const;
-export const ScheduleEventTypeSchema = z.enum(SCHEDULE_EVENT_TYPES);
-export type ScheduleEventType = z.infer<typeof ScheduleEventTypeSchema>;
 
 export const GROCERY_CATEGORIES = [
   "protein",
@@ -1137,25 +1143,6 @@ export const IsoWeekKeySchema = z.string().regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3]
 export type IsoWeekKey = z.infer<typeof IsoWeekKeySchema>;
 
 // 8.1 周训练排班、聚餐提前蓄水与 AI 食谱/采买清单
-
-export const PreFeastBufferSchema = z.object({
-  requestedBufferKcal: z.number().min(0),
-  cappedBufferKcal: z.number().min(0),
-  maxSafeBufferKcal: z.number().min(0),
-  wasCapped: z.boolean(),
-  adjustedDaytimeKcal: z.number().min(0),
-  breakfastTargetKcal: z.number().min(0),
-  lunchTargetKcal: z.number().min(0),
-  dinnerBudgetKcal: z.number().min(0),
-  proteinFloorG: z.number().min(0),
-  fatFloorG: z.number().min(0),
-  notice: z.string(),
-  priorDayPlanDate: DateKeySchema.nullable().optional(),
-  priorDayBufferKcal: z.number().min(0).optional(),
-  sameDayBufferKcal: z.number().min(0).optional(),
-  fatRegularFloorG: z.number().min(0).optional(),
-});
-export type PreFeastBuffer = z.infer<typeof PreFeastBufferSchema>;
 
 export const WeeklyScheduleDaySchema = z.object({
   planDate: DateKeySchema,

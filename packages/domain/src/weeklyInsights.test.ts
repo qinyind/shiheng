@@ -59,6 +59,33 @@ describe("weeklyInsights (flexible weekly adherence & deterministic 14d+ hidden 
     });
     assert.equal(lowProt.days[0].status, "missed");
     assert.equal(lowProt.greenDays, 0);
+
+    // Future pre-booked feast day (e.g., today is Wed, Fri has eventType:"feast" with no meals yet)
+    // must remain "upcoming" and NOT increment feastDays or relax effectiveTarget prematurely
+    const midWeekWithFutureFeast = computeWeeklyAdherence({
+      weekStartDate: "2026-04-06",
+      asOfDate: "2026-04-08", // Wed
+      days: [
+        { date: "2026-04-06", consumedKcal: 2000, targetKcal: 2000, proteinG: 150, targetProteinG: 150 },
+        { date: "2026-04-07", consumedKcal: 1980, targetKcal: 2000, proteinG: 145, targetProteinG: 150 },
+        { date: "2026-04-08", consumedKcal: 2020, targetKcal: 2000, proteinG: 148, targetProteinG: 150 },
+        {
+          date: "2026-04-10", // Fri (future!)
+          consumedKcal: 0,
+          targetKcal: 2000,
+          proteinG: 0,
+          targetProteinG: 150,
+          eventType: "feast",
+          hasMeals: false,
+        },
+      ],
+    });
+    assert.equal(midWeekWithFutureFeast.days[4].status, "upcoming");
+    assert.equal(midWeekWithFutureFeast.feastDays, 0);
+    assert.equal(midWeekWithFutureFeast.greenDays, 3);
+    assert.equal(midWeekWithFutureFeast.loggedDays, 3);
+    assert.equal(midWeekWithFutureFeast.achieved, false);
+    assert.doesNotMatch(midWeekWithFutureFeast.headline, /聚餐/);
   });
 
   it("enforces strict 14-day minimum gate and never fabricates patterns on <14 days", () => {

@@ -126,14 +126,16 @@ export function computeWeeklyAdherence(input: ComputeWeeklyAdherenceInput): Week
     const hasLoggedFood = rec ? (rec.hasMeals ?? rec.consumedKcal > 0) : false;
 
     let status: WeeklyAdherenceDayStatus;
-    if (rec && (rec.dayStatus === "feast" || rec.eventType === "feast")) {
+    if (input.asOfDate && date > input.asOfDate && !hasLoggedFood && rec?.dayStatus !== "feast") {
+      status = "upcoming";
+    } else if (rec && (rec.dayStatus === "feast" || rec.eventType === "feast")) {
       status = "feast";
       feastDays++;
       if (hasLoggedFood || rec.dayStatus === "feast") {
         loggedDays++;
       }
     } else if (!rec || rec.dayStatus === "skipped" || !hasLoggedFood) {
-      status = input.asOfDate && date > input.asOfDate ? "upcoming" : "unlogged";
+      status = "unlogged";
     } else {
       loggedDays++;
       const kcalErrPct = targetKcal > 0 ? (Math.abs(consumedKcal - targetKcal) / targetKcal) * 100 : 100;
