@@ -852,7 +852,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     await repository.upsertDayStatus(request.identity.userID, date, {
       dayType: body.dayType,
       dayStatus: body.dayStatus,
-      note: body.note !== undefined ? String(body.note).trim().slice(0, 200) : undefined,
+      note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 200) : undefined,
     });
     if (body.dayType !== undefined) {
       const existingSchedule = await repository.getWeeklySchedule(request.identity.userID, date);
@@ -951,7 +951,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       proteinG: totals.proteinG,
       carbsG: totals.carbsG,
       fatG: totals.fatG,
-      note: body.note !== undefined ? String(body.note).trim().slice(0, 300) : existing.note,
+      note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 300) : existing.note,
       photoUrl: body.photoUrl !== undefined ? (body.photoUrl ? String(body.photoUrl).slice(0, 2048) : null) : existing.photoUrl,
       ...(nextItems ? { items: nextItems } : {}),
     });
@@ -1952,7 +1952,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const nextDayType = rawInput.dayType ?? existingSchedule?.dayType ?? existingDayStatus.dayType ?? "rest";
     const nextEventType = rawInput.eventType ?? existingSchedule?.eventType ?? "normal";
-    const nextNote = rawInput.note !== undefined ? String(rawInput.note).trim().slice(0, 200) : (existingSchedule?.note ?? "");
+    const nextNote = rawInput.note !== undefined ? String(rawInput.note ?? "").trim().slice(0, 200) : (existingSchedule?.note ?? "");
 
     const dayTargets = calculateDailyTargets(profile, {
       dayType: nextDayType,
@@ -2002,7 +2002,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return buildWeeklyPlanResponse(request.identity.userID, rawStart);
   });
 
-  app.put("/api/v1/plan/week/day", async (request, reply) => {
+  app.put("/api/v1/plan/week/day", async (request) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const profile = await repository.getProfile(request.identity.userID);
     const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, body);

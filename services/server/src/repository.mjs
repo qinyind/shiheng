@@ -1476,7 +1476,7 @@ export class PostgresRepository {
       dayType: dayType ?? existing?.dayType ?? "rest",
       eventType: eventType ?? existing?.eventType ?? "normal",
       bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
-      note: note !== undefined ? String(note).trim().slice(0, 200) : (existing?.note ?? ""),
+      note: note !== undefined ? String(note ?? "").trim().slice(0, 200) : (existing?.note ?? ""),
       updatedAt: now,
     };
     const rows = await this.db
@@ -2519,7 +2519,7 @@ export class MemoryRepository {
       dayType: dayType ?? existing?.dayType ?? "rest",
       eventType: eventType ?? existing?.eventType ?? "normal",
       bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
-      note: note !== undefined ? String(note).trim().slice(0, 200) : (existing?.note ?? ""),
+      note: note !== undefined ? String(note ?? "").trim().slice(0, 200) : (existing?.note ?? ""),
       updatedAt: now,
     };
     this.weeklySchedules.set(key, entry);
