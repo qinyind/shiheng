@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Download, ShieldCheck, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { IosSwitch } from "../components/IosSwitch";
 import { ShortcutModal } from "../components/ShortcutModal";
@@ -236,6 +236,34 @@ export function ProfilePage() {
           编辑
         </button>
       </section>
+
+      <button
+        type="button"
+        data-testid="profile-ai-goal-plan-btn"
+        onClick={() =>
+          openAssistant({
+            tab: "log",
+            deepThink: true,
+            focusInput: true,
+            prefillPrompt:
+              "结合我现在的身高体重、体脂和日常作息，帮我判断该减脂、身体重组还是增肌，并制定一套阶段目标计划",
+          })
+        }
+        className="rounded-[22px] bg-white px-4 py-3.5 diffuse-shadow flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214] shrink-0">
+            <Target className="w-[18px] h-[18px]" strokeWidth={2} />
+          </div>
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-[15px] font-semibold text-[#111214]">AI 协助定目标计划</span>
+            <span className="text-[12px] font-medium text-[#525B69] truncate">
+              判断减脂/重组/增肌，定热量与周期
+            </span>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-[#525B69] shrink-0" />
+      </button>
 
       {/* 3. Group 1: 提醒与同步 */}
       <section className="flex flex-col gap-2.5">

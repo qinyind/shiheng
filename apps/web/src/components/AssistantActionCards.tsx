@@ -990,7 +990,9 @@ export function AssistantActionCards({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex flex-col gap-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-[16px] font-bold text-[#111214]">能量基准校准</h2>
+                    <h2 className="text-[16px] font-bold text-[#111214]">
+                      {p.phasePlan ? "阶段目标计划" : "能量基准校准"}
+                    </h2>
                     <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
                       {p.methodLabel}
                     </span>
@@ -1008,6 +1010,34 @@ export function AssistantActionCards({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+
+              {p.phasePlan && (
+                <div
+                  data-testid="goal-phase-plan-box"
+                  className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex flex-col gap-1.5 text-[12px]"
+                >
+                  <div className="flex items-center justify-between gap-2 tabular-nums">
+                    <span className="font-bold text-[#111214]">
+                      周期 {p.phasePlan.durationWeeks} 周
+                    </span>
+                    <span className="font-semibold text-[#047857]">
+                      {Math.abs(p.phasePlan.expectedWeeklyDeltaKg) >= 0.05
+                        ? `预计 ${p.phasePlan.expectedWeeklyDeltaKg > 0 ? "+" : ""}${p.phasePlan.expectedWeeklyDeltaKg} kg/周`
+                        : "体重维稳塑形"}
+                    </span>
+                  </div>
+                  {p.phasePlan.milestoneTarget && (
+                    <div className="text-[#525B69] leading-snug">
+                      阶段目标：<span className="text-[#111214] font-medium">{p.phasePlan.milestoneTarget}</span>
+                    </div>
+                  )}
+                  {p.phasePlan.checkinRule && (
+                    <div className="text-[#525B69] leading-snug">
+                      复核信号：{p.phasePlan.checkinRule}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {p.insufficientTrendData && p.trendSkipReason && (
                 <div className="rounded-xl bg-[#FEF7EC] px-3 py-2 text-[11px] leading-relaxed text-[#B45309]">
@@ -1123,7 +1153,7 @@ export function AssistantActionCards({
               )}
 
               {applied ? (
-                <DoneBadge label="已启用新能量基准" />
+                <DoneBadge label={p.phasePlan ? "已启用阶段目标计划" : "已启用新能量基准"} />
               ) : (
                 <button
                   type="button"
@@ -1136,7 +1166,11 @@ export function AssistantActionCards({
                   }
                   className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
-                  {profileUpdateMutation.isPending ? "启用中…" : "确认启用新基准"}
+                  {profileUpdateMutation.isPending
+                    ? "启用中…"
+                    : p.phasePlan
+                      ? "确认启用该阶段计划"
+                      : "确认启用新基准"}
                 </button>
               )}
             </section>

@@ -2580,12 +2580,13 @@ class DemoBackendStore {
       mealSlot?: MealSlot;
       oilTier?: "light" | "normal" | "heavy";
       rinsed?: boolean;
+      deepThink?: boolean;
     },
     handlers: {
       onStatus?: (text: string) => void;
       onDelta: (text: string) => void;
       onCard?: (card: AssistantChatCardEvent) => void;
-      onDone?: () => void;
+      onDone?: (meta?: { deepThinkUsed?: boolean }) => void;
     }
   ): Promise<void> {
     const text = String(input.message || "").trim();
@@ -2620,6 +2621,76 @@ class DemoBackendStore {
       handlers.onCard?.(card);
       handlers.onDelta(reply);
       handlers.onDone?.();
+      return;
+    }
+
+    if (/(定(?:个|一套)?(?:目标|阶段)?计划|减脂还是增肌|往减脂还是|体态.*规划|阶段目标计划)/.test(text)) {
+      handlers.onStatus?.("正在深度思考…");
+      await new Promise((r) => setTimeout(r, 30));
+      const beforeTargets = this.computeTargets();
+      const card: AssistantChatCardEvent = {
+        type: "energy_calibration_preview",
+        payload: {
+          methodLabel: "阶段一：干净减脂",
+          rationale: "体脂约 21% 且腰腹偏软，先以温和缺口干净减脂 8 周，保住肌肉的同时让体脂降回 16–17%。",
+          phasePlan: {
+            stageName: "阶段一：干净减脂",
+            durationWeeks: 8,
+            expectedWeeklyDeltaKg: -0.32,
+            milestoneTarget: "体脂降至 16–17%，体重约 68–69 kg",
+            checkinRule: "每 14 天对比 20 日均重与晨起腰围，周均降幅 0.3–0.5 kg 为理想",
+          },
+          patch: {
+            goal: "cut",
+            goalRatePct: -16,
+            currentTdeeKcal: 2200,
+            bodyFatPct: 21,
+            bmrFormula: "katch_mcardle",
+            activityLevel: "light",
+            trainingDayCarbSplit: true,
+            proteinGPerKg: 2.0,
+            fatGPerKg: 0.75,
+            onboardingCompleted: true,
+          },
+          afterProfile: {
+            ...this.profile,
+            goal: "cut",
+            goalRatePct: -16,
+            bodyFatPct: 21,
+            bmrFormula: "katch_mcardle",
+            activityLevel: "light",
+            trainingDayCarbSplit: true,
+            proteinGPerKg: 2.0,
+            fatGPerKg: 0.75,
+          },
+          beforeTargets: { ...beforeTargets, tdeeKcal: this.profile.currentTdeeKcal ?? 2420 },
+          afterTargets: { kcal: 1848, proteinG: 145, carbsG: 196, fatG: 54, tdeeKcal: 2200, goalRatePct: -16 },
+          afterTrainingTargets: { kcal: 1996, proteinG: 145, carbsG: 233, fatG: 54 },
+          afterRestTargets: { kcal: 1737, proteinG: 145, carbsG: 168, fatG: 54 },
+          breakdown: {
+            bmrKcal: 1598,
+            bmrFormulaUsed: "katch_mcardle",
+            bodyFatPct: 21,
+            bodyFatSource: "self_reported",
+            resolvedNeatBand: "light",
+            neatPal: 1.3,
+            trainingSessionsPerWeek: 3,
+            exerciseDailyKcal: 112,
+            formulaTdeeKcal: 2190,
+            recommendedTdeeKcal: 2200,
+            nextTdeeKcal: 2200,
+            previousTdeeKcal: this.profile.currentTdeeKcal ?? 2420,
+            source: "decomposed_formula",
+            trainingDaysPerWeek: 3,
+          },
+        },
+      };
+      const reply =
+        "综合你的身高体重与训练习惯，现阶段更建议先做 8 周「干净减脂」：日均 1,848 kcal、蛋白 145g，力训日略高碳水。每两周看一次 20 日均重与晨起腰围即可。";
+      this.pushAssistantTurn("assistant", reply, card);
+      handlers.onCard?.(card);
+      handlers.onDelta(reply);
+      handlers.onDone?.({ deepThinkUsed: true });
       return;
     }
 

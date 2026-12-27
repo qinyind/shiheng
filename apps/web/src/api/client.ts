@@ -1092,12 +1092,13 @@ export function createApiClient(
         rinsed?: boolean;
         mealId?: string;
         draftSummary?: string;
+        deepThink?: boolean;
       },
       handlers: {
         onStatus?: (text: string) => void;
         onDelta: (text: string) => void;
         onCard?: (card: AssistantChatCardEvent) => void;
-        onDone?: (meta?: { messageId?: string }) => void;
+        onDone?: (meta?: { messageId?: string; deepThinkUsed?: boolean }) => void;
       }
     ): Promise<void> {
       if (isDemo()) {
@@ -1134,6 +1135,9 @@ export function createApiClient(
           if (typeof input.rinsed === "boolean") form.append("rinsed", String(input.rinsed));
           if (input.mealId) form.append("mealId", input.mealId);
           if (input.draftSummary) form.append("draftSummary", input.draftSummary);
+          if (typeof input.deepThink === "boolean") {
+            form.append("deepThink", String(input.deepThink));
+          }
           if (typeof input.lat === "number" && Number.isFinite(input.lat)) {
             form.append("lat", String(input.lat));
           }
@@ -1152,6 +1156,7 @@ export function createApiClient(
             rinsed: input.rinsed,
             mealId: input.mealId,
             draftSummary: input.draftSummary,
+            deepThink: typeof input.deepThink === "boolean" ? input.deepThink : undefined,
             lat: typeof input.lat === "number" && Number.isFinite(input.lat) ? input.lat : undefined,
             lng: typeof input.lng === "number" && Number.isFinite(input.lng) ? input.lng : undefined,
             stream: true,
@@ -1183,6 +1188,7 @@ export function createApiClient(
         if (!contentType.includes("text/event-stream") || !res.body) {
           const json = (await res.json()) as {
             messageId?: string;
+            deepThinkUsed?: boolean;
             reply?: string;
             card?: AssistantChatCardEvent | null;
             cards?: AssistantChatCardEvent[];
@@ -1193,7 +1199,10 @@ export function createApiClient(
           } else if (json.card && handlers.onCard) {
             handlers.onCard(json.card);
           }
-          handlers.onDone?.({ messageId: typeof json.messageId === "string" ? json.messageId : undefined });
+          handlers.onDone?.({
+            messageId: typeof json.messageId === "string" ? json.messageId : undefined,
+            deepThinkUsed: typeof json.deepThinkUsed === "boolean" ? json.deepThinkUsed : undefined,
+          });
           return;
         }
 
@@ -1235,6 +1244,8 @@ export function createApiClient(
                 doneCalled = true;
                 handlers.onDone?.({
                   messageId: typeof parsed.messageId === "string" ? parsed.messageId : undefined,
+                  deepThinkUsed:
+                    typeof parsed.deepThinkUsed === "boolean" ? parsed.deepThinkUsed : undefined,
                 });
               }
             } catch (e) {

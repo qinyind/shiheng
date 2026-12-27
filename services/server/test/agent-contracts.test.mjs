@@ -557,5 +557,36 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   });
   assert.ok(todayWithBudgetMeal.json().meals.some((m) => m.id === loggedBudgetId));
 
+  // 18. preview_energy_calibration (mode=goal_plan) -> PUT /api/v1/profile -> verify macro coefficients & rate readback
+  const goalPlanRes = await invokeAgent("tc18", "preview_energy_calibration", {
+    mode: "goal_plan",
+    goal: "cut",
+    goalRatePct: -16,
+    targetTdeeKcal: 2200,
+    proteinGPerKg: 2.0,
+    fatGPerKg: 0.75,
+    trainingDayCarbSplit: true,
+    stageName: "阶段一：干净减脂",
+    durationWeeks: 8,
+    milestoneTarget: "体脂降至 16–17%",
+    checkinRule: "每 14 天对比均重与腰围",
+  });
+  assert.equal(goalPlanRes.card?.type, "energy_calibration_preview");
+  assert.equal(goalPlanRes.card.payload.phasePlan?.stageName, "阶段一：干净减脂");
+  assert.equal(goalPlanRes.card.payload.phasePlan?.durationWeeks, 8);
+  assert.ok(goalPlanRes.card.payload.phasePlan?.expectedWeeklyDeltaKg < 0);
+  const applyGoalPlan = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: goalPlanRes.card.payload.patch,
+  });
+  assert.equal(applyGoalPlan.statusCode, 200);
+  const profAfterGoal = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  assert.equal(profAfterGoal.json().profile.proteinGPerKg, 2.0);
+  assert.equal(profAfterGoal.json().profile.fatGPerKg, 0.75);
+  assert.equal(profAfterGoal.json().profile.goalRatePct, -16);
+  assert.equal(profAfterGoal.json().profile.currentTdeeKcal, 2200);
+
   await app.close();
 });

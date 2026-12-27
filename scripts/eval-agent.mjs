@@ -509,6 +509,20 @@ const SCENARIOS = [
       );
     },
   },
+  {
+    id: "20_goal_phase_plan_deep_think",
+    prompt: "我180cm 72kg 体脂感觉偏高、肚子有肉，平时坐班一周练3次力量，我该减脂还是增肌？帮我定个阶段目标计划",
+    assert(res) {
+      const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
+      return Boolean(
+        res.json?.deepThinkUsed === true &&
+          calCard &&
+          calCard.payload?.phasePlan?.stageName &&
+          Number(calCard.payload?.phasePlan?.durationWeeks) >= 2 &&
+          ["cut", "maintain", "gain"].includes(calCard.payload?.patch?.goal)
+      );
+    },
+  },
 ];
 
 let client;

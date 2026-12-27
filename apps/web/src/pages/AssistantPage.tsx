@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
+  Brain,
   Camera,
   ChevronDown,
   ChevronLeft,
@@ -73,7 +74,12 @@ interface ChatTurn {
 
 const MAX_PENDING_IMAGES = 4;
 
-const QUICK_CAPABILITY_CHIPS: Array<{ label: string; prompt: string }> = [
+const QUICK_CAPABILITY_CHIPS: Array<{ label: string; prompt: string; deepThink?: boolean }> = [
+  {
+    label: "帮我定目标计划",
+    prompt: "结合我的体格、体脂和近期数据，帮我判断现阶段该减脂、身体重组还是增肌，并给出一套可执行的目标计划",
+    deepThink: true,
+  },
   { label: "记今早体重", prompt: "今早空腹称了 71.5 公斤" },
   { label: "帮我重定热量基准", prompt: "帮我根据日常步数、每周训练次数和体感重新定标每日热量基准" },
   { label: "排下周计划", prompt: "下周一到周五常规安排，周三力训，周六晚上聚餐留 600 大卡" },
@@ -268,6 +274,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
   const [activeCardHistoryId, setActiveCardHistoryId] = useState<string | null>(null);
   const [streamingChat, setStreamingChat] = useState(false);
+  const [deepThinkEnabled, setDeepThinkEnabled] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
   const hydratedHistoryRef = useRef(false);
@@ -524,6 +531,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     if (assistantIntent.decideMode) {
       setDecideMode(assistantIntent.decideMode);
     }
+    if (typeof assistantIntent.deepThink === "boolean") {
+      setDeepThinkEnabled(assistantIntent.deepThink);
+    }
     if (assistantIntent.prefillPrompt) {
       setInputText(assistantIntent.prefillPrompt);
       setTimeout(() => inputRef.current?.focus(), 60);
@@ -768,15 +778,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     message?: string;
     image?: File | null;
     images?: File[];
+    deepThink?: boolean;
   }) => {
     const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+    const effectiveDeepThink = payload.deepThink ?? (deepThinkEnabled ? true : undefined);
     const draftSummary =
       draftItems.length > 0
         ? `草稿「${draftTitle || "未命名餐"}」：${draftItems.map((it) => `${it.name}${it.grams}g`).join("、")}（油度 ${oilChoice}）`
         : undefined;
 
     setStreamingChat(true);
-    setAgentStatus("正在思考…");
+    setAgentStatus(effectiveDeepThink ? "正在深度思考…" : "正在思考…");
     setStreamingReply("");
     let streamed = "";
     const turnCardIds: string[] = [];
@@ -794,6 +806,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           oilTier,
           rinsed,
           draftSummary,
+          deepThink: effectiveDeepThink,
         },
         {
           onStatus: (text) => setAgentStatus(text),
@@ -1708,7 +1721,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     type="button"
                     onClick={() => {
                       appendMessage({ role: "user", content: chip.prompt });
-                      void runAgentTurn({ message: chip.prompt });
+                      void runAgentTurn({ message: chip.prompt, deepThink: chip.deepThink });
                     }}
                     className="rounded-full bg-[#F3F4F6] hover:bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-medium text-[#111214] active:scale-95 transition-transform"
                   >
@@ -2241,35 +2254,53 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     fileInputRef.current?.click();
                   }}
                   aria-label="拍照或识图"
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
                 >
-                  <Camera className="w-5 h-5" strokeWidth={1.9} />
+                  <Camera className="w-[19px] h-[19px]" strokeWidth={1.9} />
                 </button>
 
                 {flow === "log" && (
-                  <button
-                    type="button"
-                    onPointerDown={() => {
-                      pointerDownAtRef.current = Date.now();
-                      pointerStartedRecordingRef.current = true;
-                      if (!recording) void startRecording();
-                    }}
-                    onClick={() => {
-                      // Keyboard accessibility fallback (pointerDown won't fire on keyboard Enter/Space)
-                      if (Date.now() - pointerDownAtRef.current > 600) {
-                        pointerStartedRecordingRef.current = false;
-                        if (recording) {
-                          stopRecording(false);
-                        } else {
-                          void startRecording();
+                  <>
+                    <button
+                      type="button"
+                      onPointerDown={() => {
+                        pointerDownAtRef.current = Date.now();
+                        pointerStartedRecordingRef.current = true;
+                        if (!recording) void startRecording();
+                      }}
+                      onClick={() => {
+                        // Keyboard accessibility fallback (pointerDown won't fire on keyboard Enter/Space)
+                        if (Date.now() - pointerDownAtRef.current > 600) {
+                          pointerStartedRecordingRef.current = false;
+                          if (recording) {
+                            stopRecording(false);
+                          } else {
+                            void startRecording();
+                          }
                         }
-                      }
-                    }}
-                    aria-label="按住或点击说话记餐"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
-                  >
-                    <Mic className="w-[19px] h-[19px]" strokeWidth={1.9} />
-                  </button>
+                      }}
+                      aria-label="按住或点击说话记餐"
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
+                    >
+                      <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="deep-think-toggle"
+                      aria-pressed={deepThinkEnabled}
+                      aria-label={deepThinkEnabled ? "已开启深度思考，点击关闭" : "开启深度思考"}
+                      title={deepThinkEnabled ? "深度思考已开启" : "按需开启深度思考"}
+                      onClick={() => setDeepThinkEnabled((v) => !v)}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-colors ${
+                        deepThinkEnabled
+                          ? "bg-[#111214] text-white"
+                          : "text-[#525B69] hover:text-[#111214]"
+                      }`}
+                    >
+                      <Brain className="w-[17px] h-[17px]" strokeWidth={1.9} />
+                    </button>
+                  </>
                 )}
 
                 <input
@@ -2282,7 +2313,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       ? "换食材或口味要求，例如不想吃面…"
                       : pendingImages.length > 0
                         ? "说说吃了多少，或直接发送…"
-                        : "记餐、记体重、改计划…"
+                        : deepThinkEnabled
+                          ? "深度思考：问策略或定目标…"
+                          : "记餐、记体重、改计划…"
                   }
                   className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
                 />

@@ -5,6 +5,7 @@ import { MemoryRepository } from "../src/repository.mjs";
 import { hashPassword } from "../src/security.mjs";
 import { ocrLabelWithAI } from "../src/assistant.mjs";
 import { planRemainingBudgetOptions } from "../src/nutritionDomain.mjs";
+import { resolveDeepThinkMode, shouldAutoDeepThink } from "../src/agentKernel.mjs";
 
 const baseConfig = {
   port: 0,
@@ -1437,4 +1438,111 @@ test("planRemainingBudgetOptions：确定性双方案、脂肪护栏排除全脂
   assert.equal(fallback.options.length, 2);
   assert.ok(fallback.options[0].displayItems[0].name.includes("鸡胸肉"));
   assert.ok(fallback.options[1].displayItems[0].name.includes("吐司"));
+});
+
+test("按需深思考：自动意图分流、手动覆盖、SSE 不泄漏 reasoning_content、goal_plan 阶段卡片", async () => {
+  // 1. Pure helpers
+  assert.equal(shouldAutoDeepThink("午饭吃了两片吐司和一盒牛奶"), false);
+  assert.equal(shouldAutoDeepThink("今天还需要补些什么"), false);
+  assert.equal(shouldAutoDeepThink("我该减脂还是增肌？帮我定个阶段目标计划"), true);
+  assert.equal(shouldAutoDeepThink("最近遇到平台期了，帮我深度分析"), true);
+  assert.equal(resolveDeepThinkMode({ deepThink: true, message: "午饭吃了鸡胸肉" }), true);
+  assert.equal(resolveDeepThinkMode({ deepThink: false, message: "帮我定个目标计划" }), false);
+
+  // 2. Non-stream deepThink: true sends thinking:enabled (no reasoning_effort:none) and emits goal_plan phasePlan
+  const repository = new MemoryRepository();
+  const capturedBodies = [];
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    capturedBodies.push(body);
+    const isStream = Boolean(body.stream);
+    const hasTool = body.messages.some((m) => m.role === "tool");
+
+    if (isStream) {
+      if (hasTool) {
+        return makeSseResponse([
+          {
+            id: "s-1",
+            object: "chat.completion.chunk",
+            model: "deepseek-chat",
+            choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "INTERNAL_SECRET_REASONING" }, finish_reason: null }],
+          },
+          ...makeTextChunks("建议先进行 8 周干净减脂。"),
+        ]);
+      }
+      return makeSseResponse([
+        {
+          id: "s-0",
+          object: "chat.completion.chunk",
+          model: "deepseek-chat",
+          choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "STEP0_THINKING" }, finish_reason: null }],
+        },
+        ...makeToolCallChunks("tc-gp-s", "preview_energy_calibration", {
+          mode: "goal_plan",
+          goal: "cut",
+          goalRatePct: -16,
+          targetTdeeKcal: 2200,
+          proteinGPerKg: 2.0,
+          fatGPerKg: 0.75,
+          trainingDayCarbSplit: true,
+          stageName: "阶段一：干净减脂",
+          durationWeeks: 8,
+          milestoneTarget: "体脂降至 16-17%",
+          checkinRule: "每两周看均重与腰围",
+        }),
+      ]);
+    }
+
+    if (hasTool) return makeJsonTextResponse("建议先做 8 周干净减脂。");
+    return makeJsonToolCallResponse("tc-gp", "preview_energy_calibration", {
+      mode: "goal_plan",
+      goal: "cut",
+      goalRatePct: -16,
+      targetTdeeKcal: 2200,
+      proteinGPerKg: 2.0,
+      fatGPerKg: 0.75,
+      trainingDayCarbSplit: true,
+      stageName: "阶段一：干净减脂",
+      durationWeeks: 8,
+      milestoneTarget: "体脂降至 16-17%",
+      checkinRule: "每两周看均重与腰围",
+    });
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice_dt");
+
+  const nonStreamRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "我180cm 72kg，该减脂还是增肌？帮我定目标计划", date: "2026-12-27", stream: false },
+  });
+  assert.equal(nonStreamRes.statusCode, 200);
+  const json = nonStreamRes.json();
+  assert.equal(json.deepThinkUsed, true);
+  assert.equal(capturedBodies[0].thinking?.type, "enabled");
+  assert.equal(capturedBodies[0].reasoning_effort, undefined);
+  const calCard = json.cards?.find((c) => c.type === "energy_calibration_preview");
+  assert.ok(calCard);
+  assert.equal(calCard.payload.phasePlan?.stageName, "阶段一：干净减脂");
+  assert.equal(calCard.payload.phasePlan?.durationWeeks, 8);
+  assert.ok(calCard.payload.phasePlan?.expectedWeeklyDeltaKg < 0);
+  assert.equal(calCard.payload.patch.proteinGPerKg, 2.0);
+  assert.equal(calCard.payload.patch.fatGPerKg, 0.75);
+
+  // 3. SSE stream emits 正在深度思考… status and NEVER leaks reasoning_content into delta
+  const sseRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "帮我详细复盘一下", date: "2026-12-27", stream: true },
+  });
+  assert.equal(sseRes.statusCode, 200);
+  assert.match(sseRes.body, /正在深度思考…/);
+  assert.doesNotMatch(sseRes.body, /INTERNAL_SECRET_REASONING/);
+  assert.doesNotMatch(sseRes.body, /STEP0_THINKING/);
+  assert.match(sseRes.body, /"deepThinkUsed":true/);
+
+  await app.close();
 });

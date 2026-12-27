@@ -5,6 +5,7 @@ import { DEFAULT_AI_TIMEOUT_MS } from "./config.mjs";
 import {
   DAY_TYPES,
   FOOD_STATES,
+  KCAL_PER_KG_BODY_MASS,
   MEAL_SLOTS,
   POROSITY_CLASSES,
   WEIGHT_BASES,
@@ -16,6 +17,7 @@ import {
   normalizeGoal,
   normalizeOilSelection,
   planRemainingBudgetOptions,
+  round2,
   sumMealItems,
   verifyGb28050Label,
   verifyMealItem,
@@ -53,6 +55,19 @@ const TOOL_STATUS_LABELS = Object.freeze({
   query_user_context: "正在读取你的个人记录…",
   suggest_memory_update: "正在整理饮食记忆更新建议…",
 });
+
+const AUTO_DEEP_THINK_RE =
+  /(深度思考|深度分析|详细复盘|仔细分析|帮我定(?:个|一套)?(?:目标|阶段|减脂|增肌|重组)?计划|制定(?:目标|阶段|减脂|增肌|重组)计划|往减脂还是(?:往)?增肌|减脂还是增肌|该减脂还是增肌|体态评估|体态分析|平台期|为什么体重(?:不动|没降|涨了|降不下来)|两周复盘|阶段复盘|身体重组(?:方案|计划|规划))/;
+
+export function shouldAutoDeepThink(message) {
+  return AUTO_DEEP_THINK_RE.test(String(message || "").trim());
+}
+
+export function resolveDeepThinkMode({ deepThink, message } = {}) {
+  if (deepThink === true) return true;
+  if (deepThink === false) return false;
+  return shouldAutoDeepThink(message);
+}
 
 const SERVING_UNITS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"];
 
@@ -209,6 +224,9 @@ function buildCardFallbackReply(card) {
     case "profile_update_preview":
       return "已测算新档案的每日热量与蛋白目标对比，确认后生效。";
     case "energy_calibration_preview":
+      if (card.payload?.phasePlan?.stageName) {
+        return `已为你生成「${card.payload.phasePlan.stageName}」目标计划卡（约 ${card.payload?.afterTargets?.kcal ?? "—"} kcal/日，周期 ${card.payload.phasePlan.durationWeeks} 周），核对或微调后确认即可启用。`;
+      }
       return `已为你测算新能量基准（${card.payload?.breakdown?.nextTdeeKcal ?? "—"} kcal/日），核对或微调后确认即可生效。`;
     case "template_save_preview":
       return `已整理常吃模板「${card.payload?.name || "模板"}」，确认后保存。`;
@@ -394,12 +412,14 @@ export async function runMealMeterAgent({
   fetchImpl = fetch,
   signal,
   stream = true,
+  deepThink = undefined,
   onDelta = null,
   onStatus = null,
 }) {
   const cleanBaseURL = String(baseURL || "https://api.deepseek.com/v1").replace(/\/+$/, "");
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
   const safeSlot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "lunch";
+  const useDeepThink = resolveDeepThinkMode({ deepThink, message });
 
   const imageList = Array.isArray(images) && images.length > 0
     ? images.slice(0, 4)
@@ -414,8 +434,9 @@ export async function runMealMeterAgent({
     fetch: fetchImpl,
     transformRequestBody: (body) => ({
       ...body,
-      reasoning_effort: "none",
-      thinking: { type: "disabled" },
+      ...(useDeepThink
+        ? { thinking: { type: "enabled" } }
+        : { reasoning_effort: "none", thinking: { type: "disabled" } }),
     }),
   });
   const languageModel = provider.chatModel(model);
@@ -1675,9 +1696,11 @@ export async function runMealMeterAgent({
 
     preview_energy_calibration: tool({
       description:
-        "当用户质疑每日热量过高/过低、吃不下/饿得慌、提供日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量想重定热量基准，或要求复盘体重与饮食动态校准 TDEE 基准时调用。采用分解式代谢公式（NEAT 步数 + ACSM 抗阻训练 × 0.72 补偿）与 US Navy 围度体脂估算生成「能量基准校准确认卡」（绝不直接写库）。",
+        "当用户询问「我该减脂还是增肌 / 帮我定目标计划 / 制定阶段方案」，或质疑每日热量过高/过低、吃不下/饿得慌、提供日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量想重定热量基准，或要求复盘体重与饮食动态校准 TDEE 基准时调用。采用分解式代谢公式（NEAT 步数 + ACSM 抗阻训练 × 0.72 补偿）与 US Navy 围度体脂估算生成「阶段目标计划 / 能量基准校准确认卡」（绝不直接写库）。",
       inputSchema: z.object({
-        mode: z.enum(["lifestyle_interview", "trend_calibration", "manual_tdee"]).default("lifestyle_interview"),
+        mode: z
+          .enum(["lifestyle_interview", "trend_calibration", "manual_tdee", "goal_plan"])
+          .default("lifestyle_interview"),
         dailySteps: z.number().int().min(500).max(40000).optional(),
         neatBand: z.enum(ACTIVITY_LEVELS).optional(),
         trainingSessionsPerWeek: z.number().min(0).max(14).optional(),
@@ -1692,6 +1715,12 @@ export async function runMealMeterAgent({
         goal: z.enum(["cut", "maintain", "gain"]).optional(),
         goalRatePct: z.number().min(-25).max(15).optional(),
         trainingDayCarbSplit: z.boolean().optional(),
+        proteinGPerKg: z.number().min(1.4).max(2.6).optional().describe("建议蛋白系数 g/kg，减脂/身体重组常用 1.8-2.2"),
+        fatGPerKg: z.number().min(0.6).max(1.2).optional().describe("建议健康脂肪系数 g/kg，减脂常用 0.7-0.8"),
+        stageName: z.string().max(40).optional().describe("阶段定位名称，如 阶段一：干净减脂 / 身体重组期 / 精益增肌期"),
+        durationWeeks: z.number().int().min(2).max(24).optional().describe("建议执行周期（周），如 8 或 10"),
+        milestoneTarget: z.string().max(80).optional().describe("阶段可量化目标，如 体脂降至 16-17% 或腰围减少 3-4cm"),
+        checkinRule: z.string().max(120).optional().describe("复核与调整信号，如 每两周看 20 日均重与晨起腰围，周均降幅 0.35-0.55kg"),
         rationale: z.string().max(240).optional(),
       }),
       execute: async (args) => {
@@ -1776,6 +1805,12 @@ export async function runMealMeterAgent({
         if (args.neatBand || args.dailySteps) {
           patch.activityLevel = decomposed.resolvedNeatBand;
         }
+        if (args.proteinGPerKg !== undefined) {
+          patch.proteinGPerKg = round1(args.proteinGPerKg);
+        }
+        if (args.fatGPerKg !== undefined) {
+          patch.fatGPerKg = round2(args.fatGPerKg);
+        }
 
         const beforeTargets = calculateDailyTargets(profile, {
           dayType: todayContext.dayType,
@@ -1799,6 +1834,34 @@ export async function runMealMeterAgent({
           trainingDaysPerWeek: afterTrainingDays,
         });
 
+        // Wishnofsky (1958) / Hall (2008) 7700 kcal per kg body-mass equivalent
+        const expectedWeeklyDeltaKg = round2(
+          ((afterTargets.baseKcal - nextTdeeKcal) * 7) / KCAL_PER_KG_BODY_MASS,
+        );
+        const hasPhaseFields =
+          args.mode === "goal_plan" ||
+          Boolean(args.stageName || args.durationWeeks || args.milestoneTarget || args.checkinRule);
+        const defaultStageName =
+          afterProfile.goal === "cut"
+            ? "阶段一：干净减脂"
+            : afterProfile.goal === "gain"
+              ? "阶段一：精益增肌"
+              : "阶段一：身体重组";
+        const resolvedMethodLabel = hasPhaseFields
+          ? args.stageName?.trim() || defaultStageName
+          : methodLabel;
+        const phasePlan = hasPhaseFields
+          ? {
+              stageName: args.stageName?.trim() || defaultStageName,
+              durationWeeks: args.durationWeeks ?? 8,
+              expectedWeeklyDeltaKg,
+              milestoneTarget: args.milestoneTarget?.trim() || null,
+              checkinRule:
+                args.checkinRule?.trim() ||
+                "每 14 天对比 20 日均重与晨起腰围，趋势连续两周偏离再微调 100 kcal。",
+            }
+          : null;
+
         const breakdown = {
           ...decomposed,
           nextTdeeKcal,
@@ -1810,10 +1873,11 @@ export async function runMealMeterAgent({
         };
 
         const payload = {
-          methodLabel,
+          methodLabel: resolvedMethodLabel,
           rationale: args.rationale ? args.rationale.trim() : null,
           insufficientTrendData,
           trendSkipReason,
+          phasePlan,
           patch,
           afterProfile: {
             sex: afterProfile.sex,
@@ -1838,7 +1902,8 @@ export async function runMealMeterAgent({
         pushCard({ type: "energy_calibration_preview", payload });
         return {
           status: "preview_ready",
-          methodLabel,
+          methodLabel: resolvedMethodLabel,
+          phasePlan,
           nextTdeeKcal,
           beforeTargets,
           afterTargets,
@@ -2020,7 +2085,9 @@ ${nextWeekBlock}
 10. 附近找高蛋白好店：调 \`search_nearby_places\`；去完某家店记录实测菜品到好店白名单：调 \`preview_save_place_dish\`。
 11. 单纯修改身高/体重/体脂/年龄/性别/目标（不含日常步数、腰颈围、过往饭量或觉得热量不准）：调 \`preview_profile_update\`。
 12. 存为常吃模板：调 \`preview_save_template\`（来自今日已记餐食时务必传 \`fromMealId\` 保留多食材明细）；补录/修改/删除扫码食物库单份规格或食品：调 \`preview_team_food_update\` / \`preview_team_food_delete\`；长期偏好：调 \`suggest_memory_update\`。
-13. 能量定标 / 体感纠偏 / 周期趋势校准：当用户质疑今日/每日热量过高或过低、吃不下/饿得慌、口述日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量（如「平时吃 2000 左右不胖不瘦」「我把热量基准改成 2200」）、或要求复盘体重饮食校准热量基准时，务必调用 \`preview_energy_calibration\` 生成「能量基准校准确认卡」（绝不空手拒绝出卡；若信息不全，先结合本周排班与保守坐班档出初版校准卡，并提示可在卡上直接 ±50 微调或补充步数/腰围）。
+13. 协助定目标与阶段计划 / 能量定标 / 体感纠偏 / 周期趋势校准：
+   - 当用户询问「我该减脂还是增肌 / 帮我定目标计划 / 180cm 72kg 肉多怎么规划」时，先基于身高、体重、体脂、作息与训练给出明确方向判断（减脂 / 身体重组 / 精益增肌）、预期周速率与双周复核信号；并务必调用 \`preview_energy_calibration\`（传 \`mode: "goal_plan"\` 及 \`goal\`、\`goalRatePct\`、\`proteinGPerKg\`、\`fatGPerKg\`、\`trainingDayCarbSplit\`、\`stageName\`、\`durationWeeks\`、\`milestoneTarget\`、\`checkinRule\`）。若用户同时说了具体周练几天（如周一三五练），同轮一并调 \`preview_weekly_plan\`；若缺腰围或训练频率，先基于现有档案出初版阶段计划卡，再补问 1–2 个关键问题。
+   - 当用户质疑今日/每日热量过高或过低、吃不下/饿得慌、口述日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量（如「平时吃 2000 左右不胖不瘦」「我把热量基准改成 2200」）、或要求复盘体重饮食校准热量基准时，同样调用 \`preview_energy_calibration\` 生成确认卡（绝不空手拒绝出卡；若信息不全，先结合本周排班与保守坐班档出初版校准卡，并提示可在卡上直接 ±50 微调或补充步数/腰围）。
 14. 余量补餐推荐 vs 实际记餐严格区分：当用户询问「今天还需要补些什么 / 晚上吃什么凑余量 / 从已录入食品或扫码食物库里推荐怎么补齐剩余热量或蛋白」时，务必调用 \`preview_budget_recommendation\` 让后端营养引擎按生理上限与真实单份规格生成确定性 1–2 套补餐方案卡（绝不要用 \`preview_meal_log\` 随意拼凑或拆分份量）；回复中用简短文字转述卡片里的准确数值即可，严禁擅自改动数字。只有当用户明确报出已经吃下或决定要记的具体食物与份量时，才调用 \`preview_meal_log\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
@@ -2055,19 +2122,26 @@ ${nextWeekBlock}
 
   let replyText = "";
   if (stream) {
+    let reasoningNotified = false;
     const res = await agent.stream({
       messages,
       abortSignal: signal,
       timeout: timeoutMs,
     });
     for await (const part of res.stream) {
-      if (part.type === "text-delta") {
+      if (part.type === "reasoning-start" || part.type === "reasoning-delta") {
+        if (!reasoningNotified) {
+          reasoningNotified = true;
+          if (onStatus) await onStatus("正在深度思考…");
+        }
+      } else if (part.type === "text-delta") {
         const chunk = part.text ?? part.textDelta ?? "";
         if (chunk) {
           replyText += chunk;
           if (onDelta) await onDelta(chunk);
         }
       } else if (part.type === "tool-call") {
+        reasoningNotified = false;
         toolTrace.push(part.toolName);
         const statusText = TOOL_STATUS_LABELS[part.toolName];
         if (statusText && onStatus) await onStatus(statusText);
@@ -2166,7 +2240,7 @@ ${nextWeekBlock}
 
   const lastCard = emittedCards[emittedCards.length - 1] ?? null;
   const trimmedReply = replyText.trim();
-  const meta = { retriedWithRequired, usedRemediationFallback };
+  const meta = { retriedWithRequired, usedRemediationFallback, deepThinkUsed: useDeepThink };
   if (!trimmedReply) {
     const fallback = buildCardFallbackReply(lastCard);
     if (stream && onDelta) await onDelta(fallback);

@@ -437,6 +437,54 @@ try {
   await demoPage.screenshot({ path: path.join(OUT_DIR, "09-budget-recommendation.png") });
   console.log("STATE_9_BUDGET_RECOMMENDATION:", JSON.stringify(m9));
 
+  // State 10: On-demand deep-think toggle + AI goal phase plan card + Profile entry
+  const toggleBtn = demoPage.getByTestId("deep-think-toggle");
+  const initialPressed = await toggleBtn.getAttribute("aria-pressed");
+  check(initialPressed === "false", `state 10 expected deep-think initially false, got ${initialPressed}`);
+  await toggleBtn.click();
+  check((await toggleBtn.getAttribute("aria-pressed")) === "true", "state 10 toggle failed to turn true");
+  await demoPage
+    .getByPlaceholder(/深度思考|记餐、记体重、改计划/)
+    .fill("我180cm 72kg 感觉肚子肉多，该减脂还是增肌？帮我定个阶段目标计划");
+  await demoPage.getByRole("button", { name: "发送", exact: true }).click();
+  await demoPage.waitForSelector('[data-testid="goal-phase-plan-box"]');
+  await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await demoPage.waitForTimeout(300);
+  const m10Card = await demoPage.evaluate(() => {
+    const btn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "确认启用该阶段计划"
+    );
+    const form = document.querySelector("form");
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      hasPhaseBox: Boolean(document.querySelector('[data-testid="goal-phase-plan-box"]')),
+      hasConfirmBtn: Boolean(btn),
+      clearancePx:
+        btn && form
+          ? Math.round(form.getBoundingClientRect().top - btn.getBoundingClientRect().bottom)
+          : -1,
+    };
+  });
+  check(m10Card.scrollW <= 390, `state 10 card overflow: ${m10Card.scrollW}`);
+  check(m10Card.hasPhaseBox && m10Card.hasConfirmBtn, "state 10 missing phase plan box or confirm button");
+  check(
+    m10Card.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+    `state 10 bottom clearance too small: ${m10Card.clearancePx}px`
+  );
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "10-goal-plan-deep-think.png") });
+
+  await demoPage.goto(`${BASE_URL}/#/profile`, { waitUntil: "networkidle" });
+  await demoPage.waitForSelector('[data-testid="profile-ai-goal-plan-btn"]');
+  await demoPage.waitForTimeout(250);
+  const m10Profile = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    hasGoalBtn: Boolean(document.querySelector('[data-testid="profile-ai-goal-plan-btn"]')),
+  }));
+  check(m10Profile.scrollW <= 390, `state 10b profile overflow: ${m10Profile.scrollW}`);
+  check(m10Profile.hasGoalBtn, "state 10b missing AI goal plan entry button");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "10b-profile-goal-entry.png") });
+  console.log("STATE_10_DEEP_THINK_GOAL_PLAN:", JSON.stringify({ card: m10Card, profile: m10Profile }));
+
   await demoCtx.close();
 
   console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));

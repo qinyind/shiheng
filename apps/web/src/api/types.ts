@@ -541,6 +541,13 @@ export type AssistantChatCardEvent =
         rationale?: string | null;
         insufficientTrendData?: boolean;
         trendSkipReason?: string | null;
+        phasePlan?: {
+          stageName: string;
+          durationWeeks: number;
+          expectedWeeklyDeltaKg: number;
+          milestoneTarget?: string | null;
+          checkinRule?: string | null;
+        } | null;
         patch: Partial<UserProfileFields>;
         afterProfile: Partial<UserProfileFields>;
         beforeTargets: MacroTotals & { tdeeKcal?: number; goalRatePct?: number };

@@ -3,7 +3,7 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
 import { FifoConcurrencyQueue } from "./aiQueue.mjs";
-import { runMealMeterAgent } from "./agentKernel.mjs";
+import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
 import {
   AudioFallbackError,
@@ -3047,6 +3047,13 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
     const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
     const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
+    const deepThink =
+      fields.deepThink === true || fields.deepThink === "true"
+        ? true
+        : fields.deepThink === false || fields.deepThink === "false"
+          ? false
+          : undefined;
+    const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
     const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
     const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
     const userCoords =
@@ -3249,6 +3256,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           fetchImpl,
           signal: controller.signal,
           stream: false,
+          deepThink,
         });
         const allCards = Array.isArray(result.cards) && result.cards.length > 0
           ? result.cards
@@ -3258,6 +3266,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         request.log.info({
           event: "agent_turn_summary",
           stream: false,
+          deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
           toolCalls: result.toolCalls,
           cardTypes: allCards.map((c) => c.type),
           retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
@@ -3280,6 +3289,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           card: result.card,
           cards: allCards,
           toolCalls: result.toolCalls,
+          deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
           quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
         };
       } catch (error) {
@@ -3326,6 +3336,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     try {
       await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+      if (predictedDeepThink) {
+        writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
+      }
       const result = await runMealMeterAgent({
         message,
         images,
@@ -3359,6 +3372,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         fetchImpl,
         signal: controller.signal,
         stream: true,
+        deepThink,
         onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
         onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
       });
@@ -3370,6 +3384,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       request.log.info({
         event: "agent_turn_summary",
         stream: true,
+        deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
         toolCalls: result.toolCalls,
         cardTypes: allCards.map((c) => c.type),
         retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
@@ -3392,6 +3407,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       writeSseEvent(reply.raw, "done", {
         messageId: saved.id,
         toolCalls: result.toolCalls,
+        deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
         quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
       });
     } catch (error) {
