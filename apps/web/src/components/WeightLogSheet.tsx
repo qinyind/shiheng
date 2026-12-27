@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Drawer } from "vaul";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 
@@ -8,12 +8,35 @@ interface WeightLogSheetProps {
   defaultWeightKg?: number;
 }
 
-export function WeightLogSheet({ defaultWeightKg = 72.4 }: WeightLogSheetProps) {
+export function WeightLogSheet({ defaultWeightKg }: WeightLogSheetProps) {
   const { weightSheetOpen, setWeightSheetOpen, api, selectedDate, showToast } = useApp();
   const queryClient = useQueryClient();
 
-  const [weight, setWeight] = useState(String(defaultWeightKg));
+  const { data: trend } = useQuery({
+    queryKey: ["trend", 20],
+    queryFn: () => api.getTrend(20),
+    enabled: weightSheetOpen,
+  });
+
+  const { data: profile } = useQuery({
+    queryKey: ["profile"],
+    queryFn: () => api.getProfile(),
+    enabled: weightSheetOpen,
+  });
+
+  const resolvedDefaultWeight =
+    defaultWeightKg ?? trend?.latestWeightKg ?? profile?.profile.weightKg ?? 70;
+
+  const [weight, setWeight] = useState(String(resolvedDefaultWeight));
   const [bodyFat, setBodyFat] = useState("");
+
+  useEffect(() => {
+    if (!weightSheetOpen) return;
+    if (Number.isFinite(resolvedDefaultWeight)) {
+      setWeight(String(resolvedDefaultWeight));
+    }
+    setBodyFat("");
+  }, [weightSheetOpen, resolvedDefaultWeight]);
 
   const mutation = useMutation({
     mutationFn: () =>

@@ -40,11 +40,16 @@ export function ProfilePage() {
   });
 
   // Profile edit form state
-  const [displayName, setDisplayName] = useState("陈默");
+  const [displayName, setDisplayName] = useState("");
+  const [sex, setSex] = useState<"male" | "female">("male");
+  const [age, setAge] = useState("28");
+  const [activityLevel, setActivityLevel] = useState<
+    "sedentary" | "light" | "moderate" | "active" | "very_active"
+  >("moderate");
   const [goal, setGoal] = useState<GoalType>("cut");
   const [heightCm, setHeightCm] = useState("180");
   const [weightKg, setWeightKg] = useState("72.4");
-  const [bodyFatPct, setBodyFatPct] = useState("16.5");
+  const [bodyFatPct, setBodyFatPct] = useState("");
   const [bmrFormula, setBmrFormula] = useState<BmrFormula>("mifflin_st_jeor");
 
   // Safety floor edit state
@@ -54,6 +59,9 @@ export function ProfilePage() {
   const openProfileEditor = () => {
     if (profileData) {
       setDisplayName(profileData.profile.displayName);
+      setSex(profileData.profile.sex);
+      setAge(String(profileData.profile.age));
+      setActivityLevel(profileData.profile.activityLevel);
       setGoal(profileData.profile.goal);
       setHeightCm(String(profileData.profile.heightCm));
       setWeightKg(String(profileData.profile.weightKg));
@@ -236,8 +244,14 @@ export function ProfilePage() {
                 iOS 快捷指令 · 点此配置链接
               </span>
             </div>
-            <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857] shrink-0">
-              {profileData?.webhookConnected === false ? "去配置" : "已连接"}
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold shrink-0 ${
+                Boolean(profileData?.webhookConnected)
+                  ? "bg-[#ECFDF5] text-[#047857]"
+                  : "bg-[#F3F4F6] text-[#525B69]"
+              }`}
+            >
+              {Boolean(profileData?.webhookConnected) ? "已连接" : "去配置"}
             </span>
           </button>
 
@@ -331,9 +345,9 @@ export function ProfilePage() {
           <Drawer.Overlay className="fixed inset-0 z-50 bg-[#111214]/25 backdrop-blur-[3px]" />
           <Drawer.Content
             aria-describedby={undefined}
-            className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] rounded-t-[32px] bg-white px-5 pt-3 pb-8 safe-pb sheet-shadow flex flex-col gap-4 outline-none"
+            className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[32px] bg-white px-5 pt-3 pb-8 safe-pb sheet-shadow flex flex-col gap-4 outline-none"
           >
-            <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto" />
+            <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto shrink-0" />
             <div className="flex items-center justify-between">
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 编辑个人资料
@@ -352,10 +366,13 @@ export function ProfilePage() {
               onSubmit={(e) => {
                 e.preventDefault();
                 updateProfileMutation.mutate({
-                  displayName: displayName.trim() || "陈默",
+                  displayName: displayName.trim() || profileData?.profile.displayName || "我",
+                  sex,
+                  age: Math.max(14, Math.min(95, Math.round(Number(age) || 28))),
+                  activityLevel,
                   goal,
                   heightCm: Number(heightCm) || 180,
-                  weightKg: Number(weightKg) || 72.4,
+                  weightKg: Number(weightKg) || 72,
                   bodyFatPct: bodyFatPct.trim() ? Number(bodyFatPct) : null,
                   bmrFormula,
                 });
@@ -371,6 +388,43 @@ export function ProfilePage() {
                   className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[14px] font-semibold text-[#111214] outline-none"
                 />
               </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <span className="text-[12px] font-semibold text-[#525B69]">性别</span>
+                  <div className="grid grid-cols-2 gap-1 rounded-2xl bg-[#F3F4F6] p-1 h-[44px]">
+                    {(
+                      [
+                        { id: "male", label: "男" },
+                        { id: "female", label: "女" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSex(opt.id)}
+                        className={`rounded-xl text-[13px] font-semibold ${
+                          sex === opt.id ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[12px] font-semibold text-[#525B69]">年龄</span>
+                  <input
+                    type="number"
+                    min="14"
+                    max="95"
+                    value={age}
+                    onChange={(e) => setAge(e.target.value)}
+                    className="h-[44px] rounded-2xl bg-[#F3F4F6] px-4 text-[14px] font-bold text-[#111214] tabular-nums outline-none"
+                  />
+                </label>
+              </div>
 
               <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
                 {(["cut", "maintain", "gain"] as GoalType[]).map((g) => (
@@ -419,6 +473,25 @@ export function ProfilePage() {
                   />
                 </label>
               </div>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[12px] font-semibold text-[#525B69]">日常活动水平</span>
+                <select
+                  value={activityLevel}
+                  onChange={(e) =>
+                    setActivityLevel(
+                      e.target.value as "sedentary" | "light" | "moderate" | "active" | "very_active"
+                    )
+                  }
+                  className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
+                >
+                  <option value="sedentary">久坐办公（日常走动较少）</option>
+                  <option value="light">轻度活动（每周运动 1-2 次）</option>
+                  <option value="moderate">中度活动（每周运动 3-4 次）</option>
+                  <option value="active">活跃运动（每周运动 5-6 次）</option>
+                  <option value="very_active">高强度训练 / 体力劳动</option>
+                </select>
+              </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-[12px] font-semibold text-[#525B69]">冷启动代谢估算方式</span>

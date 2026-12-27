@@ -41,8 +41,13 @@ import {
   type OilUiChoice,
 } from "../lib/nutritionCalc";
 import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
-import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
+import {
+  formatMealSlotLabel,
+  formatNumber,
+  inferCurrentMealSlot,
+} from "../lib/format";
 import type {
+  AssistantChatCardEvent,
   DayType,
   DecideMode,
   DecideResponse,
@@ -51,6 +56,18 @@ import type {
   PlanCommandPreviewResponse,
   ScheduleEventType,
 } from "../api/types";
+
+interface ChatTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  photoUrl?: string | null;
+  createdAt?: string;
+}
+
+interface AssistantPageProps {
+  isActive?: boolean;
+}
 
 const OIL_SEGMENTS: Array<{ id: OilUiChoice; label: string }> = [
   { id: "light", label: "少油" },
@@ -105,7 +122,7 @@ const INITIAL_DRAFT_ITEMS: EditableDraftItem[] = [
   },
 ];
 
-export function AssistantPage() {
+export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const { api, mode, navigate, selectedDate, assistantIntent, showToast } = useApp();
   const queryClient = useQueryClient();
   const isDemo = mode === "demo";
@@ -118,15 +135,27 @@ export function AssistantPage() {
   const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode>("dish");
   const [compressing, setCompressing] = useState(false);
 
-  // Log flow state（仅 demo 模式预填演示草稿，live 模式默认干净空引导态避免误写入真库）
-  const [userPrompt, setUserPrompt] = useState(
-    isDemo ? "食堂青椒肉丝盖饭，米饭剩了三分之一，菜偏油" : ""
+  // 多轮对话消息流（仅 demo 模式预填演示问答与草稿，live 模式从服务端历史回填）
+  const [messages, setMessages] = useState<ChatTurn[]>(() =>
+    isDemo
+      ? [
+          {
+            id: "demo-user-init",
+            role: "user",
+            content: "食堂青椒肉丝盖饭，米饭剩了三分之一，菜偏油",
+            photoUrl: "/demo/cafeteria_stirfry_rice.jpg",
+          },
+          {
+            id: "demo-assistant-init",
+            role: "assistant",
+            content: "已按你的常用碗量估算好午饭，确认烹调油后即可入账。",
+          },
+        ]
+      : []
   );
+  const [streamingReply, setStreamingReply] = useState("");
   const [userPhoto, setUserPhoto] = useState<string | null>(
     isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
-  );
-  const [aiReply, setAiReply] = useState(
-    isDemo ? "已按你的常用碗量估算好午饭，确认烹调油后即可入账。" : ""
   );
   const [draftTitle, setDraftTitle] = useState(isDemo ? "青椒肉丝饭" : "");
   const [mealSlot, setMealSlot] = useState<MealSlot>(isDemo ? "lunch" : inferCurrentMealSlot());
@@ -149,6 +178,9 @@ export function AssistantPage() {
   const [streamingChat, setStreamingChat] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
+  const hydratedHistoryRef = useRef(false);
+  const lastIntentNonceRef = useRef(0);
+  const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
   // Hold-to-talk audio recording state (direct 16kHz PCM WAV capture on iOS PWA)
   const [recording, setRecording] = useState(false);
@@ -181,8 +213,135 @@ export function AssistantPage() {
     queryFn: () => api.getToday(selectedDate),
   });
 
-  // React to launch intents from Today / QuickLogSheet
+  const { data: historyData } = useQuery({
+    queryKey: ["assistant-history"],
+    queryFn: () => api.getAssistantHistory(20),
+    enabled: !isDemo,
+    staleTime: 60_000,
+  });
+
+  const appendMessage = (turn: Omit<ChatTurn, "id">) => {
+    const id = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setMessages((prev) => [...prev, { ...turn, id }]);
+  };
+
+  const applyCardPayload = (
+    card: AssistantChatCardEvent,
+    options?: { updateReply?: boolean }
+  ) => {
+    if (card.type === "meal_log_preview") {
+      applyParsedPreview(card.payload, options);
+    } else if (card.type === "weekly_plan_preview") {
+      setOcrResult(null);
+      setDraftItems([]);
+      setPlanCommandPreview(card.payload);
+    } else if (card.type === "meal_edit_preview") {
+      const p = card.payload;
+      if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
+        const nextTier =
+          p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
+            ? p.oilTier
+            : mapOilChoiceToDomain(oilChoice).oilTier;
+        const nextRinsed =
+          typeof p.rinsed === "boolean"
+            ? p.rinsed
+            : mapOilChoiceToDomain(oilChoice).rinsed;
+        setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
+      }
+      if (Array.isArray(p.items) && p.items.length > 0) {
+        setDraftItems(
+          (p.items as Array<Record<string, unknown>>).map((it, idx) => {
+            const g = Number(it.grams ?? 100);
+            const kcal = Number(it.kcal ?? 0);
+            const prot = Number(it.proteinG ?? 0);
+            const carbs = Number(it.carbsG ?? 0);
+            const fat = Number(it.fatG ?? 0);
+            const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
+              kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
+              proteinG: g > 0 ? Number(((prot / g) * 100).toFixed(1)) : 0,
+              carbsG: g > 0 ? Number(((carbs / g) * 100).toFixed(1)) : 0,
+              fatG: g > 0 ? Number(((fat / g) * 100).toFixed(1)) : 0,
+            };
+            return {
+              id: String(it.id || `agent-item-${idx}`),
+              name: String(it.name || "食材"),
+              grams: g,
+              state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
+              weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
+              ediblePct: Number(it.ediblePct ?? 100),
+              yieldFactor: Number(it.yieldFactor ?? 1),
+              porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
+              basePer100g: base,
+              sourceLabel: typeof it.source === "string" ? it.source : undefined,
+            };
+          })
+        );
+      } else {
+        const targetName = String(p.patchItemName || "");
+        const nextGrams = Number(p.grams || 0);
+        if (targetName && nextGrams > 0) {
+          setDraftItems((prev) =>
+            prev.map((it) =>
+              it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
+            )
+          );
+        }
+      }
+    } else if (card.type === "memory_suggestion") {
+      const pref = String(
+        card.payload.proposedSummaryText ||
+          card.payload.summaryText ||
+          card.payload.preferences ||
+          ""
+      );
+      if (pref) setMemorySuggestion(pref);
+    }
+  };
+
+  // Hydrate multi-turn conversation history once in live mode
   useEffect(() => {
+    if (isDemo || hydratedHistoryRef.current || !historyData) return;
+    hydratedHistoryRef.current = true;
+    if (historyData.length === 0) return;
+
+    setMessages(
+      historyData.map((h) => ({
+        id: h.id,
+        role: h.role,
+        content: h.content,
+        createdAt: h.createdAt,
+      }))
+    );
+
+    const lastWithCard = [...historyData]
+      .reverse()
+      .find((h) => h.role === "assistant" && h.cardPayload);
+    if (
+      lastWithCard?.cardPayload &&
+      draftItems.length === 0 &&
+      !planCommandPreview &&
+      !ocrResult &&
+      !memorySuggestion
+    ) {
+      if (
+        lastWithCard.cardPayload.type === "meal_log_preview" ||
+        lastWithCard.cardPayload.type === "weekly_plan_preview" ||
+        lastWithCard.cardPayload.type === "memory_suggestion"
+      ) {
+        applyCardPayload(lastWithCard.cardPayload, { updateReply: false });
+      }
+    }
+  }, [isDemo, historyData]);
+
+  // React to launch intents from Today / QuickLogSheet without re-triggering on tab return
+  useEffect(() => {
+    if (!isActive) return;
+    if (assistantIntent.nonce > 0 && assistantIntent.nonce === lastIntentNonceRef.current) {
+      return;
+    }
+    if (assistantIntent.nonce > 0) {
+      lastIntentNonceRef.current = assistantIntent.nonce;
+    }
     setFlow(assistantIntent.tab);
     if (assistantIntent.decideMode) {
       setDecideMode(assistantIntent.decideMode);
@@ -195,7 +354,13 @@ export function AssistantPage() {
       setPendingUploadMode(assistantIntent.autoPickPhotoMode);
       setPhotoMenuOpen(true);
     }
-  }, [assistantIntent]);
+  }, [assistantIntent, isActive]);
+
+  // Scroll latest turn into view when active
+  useEffect(() => {
+    if (!isActive || flow !== "log") return;
+    bottomAnchorRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
+  }, [messages.length, streamingReply, isActive, flow]);
 
   // Fetch initial Decide recommendation when entering decide flow or switching mode
   const decideMutation = useMutation({
@@ -271,8 +436,8 @@ export function AssistantPage() {
     setDraftTitle(preview.title);
     setMealSlot(preview.mealSlot);
     setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
-    if (options?.updateReply !== false) {
-      setAiReply(preview.summary);
+    if (options?.updateReply !== false && preview.summary) {
+      appendMessage({ role: "assistant", content: preview.summary });
     }
     if (preview.provenanceNote) {
       setProvenanceNote(preview.provenanceNote);
@@ -344,7 +509,10 @@ export function AssistantPage() {
       setOcrResult(null);
       setDraftItems([]);
       setPlanCommandPreview(res.preview);
-      setAiReply(res.preview.summary || "已为你生成本周排班预览，确认后点击应用即可生效。");
+      appendMessage({
+        role: "assistant",
+        content: res.preview.summary || "已为你生成本周排班预览，确认后点击应用即可生效。",
+      });
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "生成周计划预览失败，请重试", "amber");
@@ -372,11 +540,37 @@ export function AssistantPage() {
       void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
       setPlanCommandPreview(null);
       setAudioTranscript(null);
-      setAiReply(`已为你更新本周 ${res.updatedDays.length} 天的排班计划，今日额度已同步刷新。`);
+      appendMessage({
+        role: "assistant",
+        content: `已为你更新本周 ${res.updatedDays.length} 天的排班计划，今日额度已同步刷新。`,
+      });
       showToast(`已应用 ${res.updatedDays.length} 项本周排班`, "success");
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "应用本周排班失败", "amber");
+    },
+  });
+
+  const clearHistoryMutation = useMutation({
+    mutationFn: () => api.clearAssistantHistory(),
+    onSuccess: () => {
+      setMessages([]);
+      setStreamingReply("");
+      setAgentStatus(null);
+      setUserPhoto(null);
+      setDraftTitle("");
+      setDraftItems([]);
+      setOcrResult(null);
+      setPlanCommandPreview(null);
+      setMemorySuggestion(null);
+      setAudioTranscript(null);
+      setProvenanceNote("");
+      setShowProvenance(false);
+      queryClient.setQueryData(["assistant-history"], []);
+      showToast("已开启新对话");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "清空对话失败", "amber");
     },
   });
 
@@ -389,7 +583,8 @@ export function AssistantPage() {
 
     setStreamingChat(true);
     setAgentStatus("正在思考…");
-    setAiReply("");
+    setStreamingReply("");
+    let streamed = "";
     try {
       await api.streamAssistantAgent(
         {
@@ -405,86 +600,32 @@ export function AssistantPage() {
           onStatus: (text) => setAgentStatus(text),
           onDelta: (chunk) => {
             setAgentStatus(null);
-            setAiReply((prev) => prev + chunk);
+            streamed += chunk;
+            setStreamingReply(streamed);
           },
           onCard: (card) => {
-            if (card.type === "meal_log_preview") {
-              applyParsedPreview(card.payload, { updateReply: false });
-            } else if (card.type === "weekly_plan_preview") {
-              setOcrResult(null);
-              setDraftItems([]);
-              setPlanCommandPreview(card.payload);
-            } else if (card.type === "meal_edit_preview") {
-              const p = card.payload;
-              if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
-                const nextTier =
-                  p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
-                    ? p.oilTier
-                    : mapOilChoiceToDomain(oilChoice).oilTier;
-                const nextRinsed =
-                  typeof p.rinsed === "boolean"
-                    ? p.rinsed
-                    : mapOilChoiceToDomain(oilChoice).rinsed;
-                setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
-              }
-              if (Array.isArray(p.items) && p.items.length > 0) {
-                setDraftItems(
-                  (p.items as Array<Record<string, unknown>>).map((it, idx) => {
-                    const g = Number(it.grams ?? 100);
-                    const kcal = Number(it.kcal ?? 0);
-                    const prot = Number(it.proteinG ?? 0);
-                    const carbs = Number(it.carbsG ?? 0);
-                    const fat = Number(it.fatG ?? 0);
-                    const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
-                      kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
-                      proteinG: g > 0 ? Number(((prot / g) * 100).toFixed(1)) : 0,
-                      carbsG: g > 0 ? Number(((carbs / g) * 100).toFixed(1)) : 0,
-                      fatG: g > 0 ? Number(((fat / g) * 100).toFixed(1)) : 0,
-                    };
-                    return {
-                      id: String(it.id || `agent-item-${idx}`),
-                      name: String(it.name || "食材"),
-                      grams: g,
-                      state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
-                      weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
-                      ediblePct: Number(it.ediblePct ?? 100),
-                      yieldFactor: Number(it.yieldFactor ?? 1),
-                      porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
-                      basePer100g: base,
-                      sourceLabel: typeof it.source === "string" ? it.source : undefined,
-                    };
-                  })
-                );
-              } else {
-                const targetName = String(p.patchItemName || "");
-                const nextGrams = Number(p.grams || 0);
-                if (targetName && nextGrams > 0) {
-                  setDraftItems((prev) =>
-                    prev.map((it) =>
-                      it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
-                    )
-                  );
-                }
-              }
-            } else if (card.type === "memory_suggestion") {
-              const pref = String(
-                card.payload.proposedSummaryText ||
-                  card.payload.summaryText ||
-                  card.payload.preferences ||
-                  ""
-              );
-              if (pref) setMemorySuggestion(pref);
-            }
+            applyCardPayload(card, { updateReply: false });
           },
           onDone: () => {
             setAgentStatus(null);
             setStreamingChat(false);
+            if (streamed.trim()) {
+              appendMessage({ role: "assistant", content: streamed.trim() });
+            }
+            setStreamingReply("");
+            if (!isDemo) {
+              void queryClient.invalidateQueries({ queryKey: ["assistant-history"] });
+            }
           },
         }
       );
     } catch (err) {
       setAgentStatus(null);
       setStreamingChat(false);
+      if (streamed.trim()) {
+        appendMessage({ role: "assistant", content: streamed.trim() });
+      }
+      setStreamingReply("");
       showToast(err instanceof Error ? err.message : "助手暂时不可用，请重试", "amber");
     }
   };
@@ -499,8 +640,8 @@ export function AssistantPage() {
         return;
       }
       setUserPhoto(null);
-      setUserPrompt(text);
       setAudioTranscript(text);
+      appendMessage({ role: "user", content: text });
       void runAgentTurn({ message: text });
     },
     onError: (err) => {
@@ -603,11 +744,12 @@ export function AssistantPage() {
     mutationFn: (payload: { image?: File | null; productName?: string }) => api.ocrLabel(payload),
     onSuccess: (res) => {
       setOcrResult(res.preview);
-      setAiReply(
-        res.preview.convertedFromKj
+      appendMessage({
+        role: "assistant",
+        content: res.preview.convertedFromKj
           ? "已识别营养成分表并自动将千焦换算为千卡，核对无误即可收录。"
-          : "已识别包装营养成分表，核对无误即可收录至食物库。"
-      );
+          : "已识别包装营养成分表，核对无误即可收录至食物库。",
+      });
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "营养表识别失败", "amber");
@@ -733,14 +875,22 @@ export function AssistantPage() {
         decideMutation.mutate({ mode: decideMode, image: compressed.file });
       } else if (pendingUploadMode === "label_ocr") {
         setUserPhoto(compressed.previewUrl);
-        setUserPrompt("识别这张包装营养成分表并换算成每 100g 热量");
+        appendMessage({
+          role: "user",
+          content: "识别这张包装营养成分表并换算成每 100g 热量",
+          photoUrl: compressed.previewUrl,
+        });
         ocrMutation.mutate({ image: compressed.file });
       } else {
         setUserPhoto(compressed.previewUrl);
         const prompt = inputText.trim() || "帮我识别这顿饭的食材克重与烹调油";
-        setUserPrompt(prompt);
         setAudioTranscript(null);
         setInputText("");
+        appendMessage({
+          role: "user",
+          content: prompt,
+          photoUrl: compressed.previewUrl,
+        });
         void runAgentTurn({ message: prompt, image: compressed.file });
       }
     } catch (err) {
@@ -766,7 +916,7 @@ export function AssistantPage() {
     // 统一交由 Vercel AI SDK ToolLoopAgent 内核自主决定工具调用与回复
     setUserPhoto(null);
     setAudioTranscript(null);
-    setUserPrompt(text);
+    appendMessage({ role: "user", content: text });
     await runAgentTurn({ message: text });
   };
 
@@ -843,12 +993,28 @@ export function AssistantPage() {
               </button>
             </div>
 
-            {flow === "log" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                <span>已载入记忆</span>
-              </span>
-            )}
+            {flow === "log" &&
+              (messages.length > 0 ||
+              draftItems.length > 0 ||
+              planCommandPreview ||
+              ocrResult ||
+              memorySuggestion ? (
+                <button
+                  type="button"
+                  disabled={clearHistoryMutation.isPending || streamingChat}
+                  onClick={() => clearHistoryMutation.mutate()}
+                  aria-label="开启新对话"
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[11px] font-semibold text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" strokeWidth={2.2} />
+                  <span>新对话</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                  <span>已载入记忆</span>
+                </span>
+              ))}
           </div>
         </div>
 
@@ -934,34 +1100,46 @@ export function AssistantPage() {
 
       {flow === "log" ? (
         <>
-          {/* Right-aligned User Message with Photo Thumbnail */}
-          {(userPrompt || userPhoto) && (
-            <div className="flex justify-end">
-              <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
-                {userPhoto && (
-                  <img
-                    src={userPhoto}
-                    alt="已上传餐食照片"
-                    className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
-                  />
-                )}
-                <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
-                  {userPrompt}
-                </p>
-              </div>
+          {/* Multi-turn scrollable conversation thread */}
+          {messages.length > 0 && (
+            <div className="flex flex-col gap-3" data-testid="assistant-messages">
+              {messages.map((turn) =>
+                turn.role === "user" ? (
+                  <div key={turn.id} className="flex justify-end">
+                    <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
+                      {turn.photoUrl && (
+                        <img
+                          src={turn.photoUrl}
+                          alt="已上传餐食照片"
+                          className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                        />
+                      )}
+                      <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                        {turn.content}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={turn.id} className="px-1">
+                    <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty whitespace-pre-wrap">
+                      {turn.content}
+                    </p>
+                  </div>
+                )
+              )}
             </div>
           )}
 
-          {/* Left-aligned Concise 2-Line AI Reply */}
+          {/* Active streaming / status reply bubble */}
           {(compressing ||
             parseMealMutation.isPending ||
             parseAudioMutation.isPending ||
             planCommandMutation.isPending ||
             ocrMutation.isPending ||
             agentStatus ||
-            aiReply) && (
+            streamingReply) && (
             <div className="px-1">
-              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
+              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty whitespace-pre-wrap">
                 {compressing
                   ? "正在压缩图片并上传识别…"
                   : parseAudioMutation.isPending
@@ -972,7 +1150,7 @@ export function AssistantPage() {
                         ? "正在按你的档案与节奏生成本周排班预览…"
                         : parseMealMutation.isPending || ocrMutation.isPending
                           ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                          : aiReply}
+                          : streamingReply}
                 {streamingChat && (
                   <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
                 )}
@@ -1088,7 +1266,7 @@ export function AssistantPage() {
                       disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
                         const next = audioTranscript.trim();
-                        setUserPrompt(next);
+                        appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
@@ -1245,7 +1423,7 @@ export function AssistantPage() {
                       disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
                         const next = audioTranscript.trim();
-                        setUserPrompt(next);
+                        appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
@@ -1448,6 +1626,7 @@ export function AssistantPage() {
               </div>
             </section>
           )}
+          <div ref={bottomAnchorRef} />
         </>
       ) : (
         /* Flow 2: 此刻吃什么 (Decide) */

@@ -263,7 +263,7 @@ export interface UserProfileFields {
   heightCm: number;
   weightKg: number;
   bodyFatPct: number | null;
-  activityLevel: "sedentary" | "light" | "moderate" | "active";
+  activityLevel: "sedentary" | "light" | "moderate" | "active" | "very_active";
   goal: GoalType;
   goalRatePct: number;
   bmrFormula: BmrFormula;
@@ -432,6 +432,15 @@ export type AssistantChatCardEvent =
       type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";
       payload: Record<string, unknown>;
     };
+
+export interface AssistantHistoryItem {
+  id: string;
+  role: "user" | "assistant";
+  mode: string;
+  content: string;
+  cardPayload: AssistantChatCardEvent | null;
+  createdAt: string;
+}
 
 // ============================================================
 // Phase 2 Types: Aligned 1:1 with #45 /api/v1 Contract

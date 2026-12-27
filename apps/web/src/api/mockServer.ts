@@ -5,6 +5,7 @@ import type {
   ActiveRemediation,
   AiStatusResponse,
   AssistantChatCardEvent,
+  AssistantHistoryItem,
   AuthUser,
   CookingMode,
   DayStatus,
@@ -125,6 +126,7 @@ class DemoBackendStore {
 
   private webhookToken = DEMO_USER.webhookToken;
   private webhookConnected = true;
+  private assistantHistory: AssistantHistoryItem[] = [];
 
   private memory: UserMemory = {
     summaryText:
@@ -2485,6 +2487,31 @@ class DemoBackendStore {
     handlers.onDone?.();
   }
 
+  getAssistantHistory(limit = 20): AssistantHistoryItem[] {
+    return this.assistantHistory.slice(-limit).map((item) => ({ ...item }));
+  }
+
+  clearAssistantHistory(): { ok: boolean; deleted: number } {
+    const deleted = this.assistantHistory.length;
+    this.assistantHistory = [];
+    return { ok: true, deleted };
+  }
+
+  private pushAssistantTurn(
+    role: "user" | "assistant",
+    content: string,
+    cardPayload: AssistantChatCardEvent | null = null
+  ) {
+    this.assistantHistory.push({
+      id: `demo-turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role,
+      mode: "agent",
+      content,
+      cardPayload,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
   async runAssistantAgent(
     input: {
       message?: string;
@@ -2502,6 +2529,7 @@ class DemoBackendStore {
     }
   ): Promise<void> {
     const text = String(input.message || "").trim();
+    this.pushAssistantTurn("user", text || "（上传餐食照片）");
     const looksLikePlan =
       /(周计划|本周计划|这周计划|下周计划|排班|练铁|力训|出差|聚餐报备|聚餐留|挪到周|制定.{0,6}计划)/.test(
         text
@@ -2517,7 +2545,9 @@ class DemoBackendStore {
       handlers.onStatus?.("正在按安全底线排定本周计划…");
       await new Promise((r) => setTimeout(r, 20));
       const res = this.parsePlanCommand(text, input.date);
-      handlers.onCard?.({ type: "weekly_plan_preview", payload: res.preview });
+      const card: AssistantChatCardEvent = { type: "weekly_plan_preview", payload: res.preview };
+      this.pushAssistantTurn("assistant", res.preview.summary, card);
+      handlers.onCard?.(card);
       handlers.onDelta(res.preview.summary);
       handlers.onDone?.();
       return;
@@ -2527,19 +2557,37 @@ class DemoBackendStore {
       handlers.onStatus?.("正在核验食材与烹调油…");
       await new Promise((r) => setTimeout(r, 20));
       const res = this.parseMeal(text || "识别照片餐食", input.oilTier ?? "normal", input.rinsed ?? false);
-      handlers.onCard?.({ type: "meal_log_preview", payload: res.preview });
+      const card: AssistantChatCardEvent = { type: "meal_log_preview", payload: res.preview };
+      this.pushAssistantTurn("assistant", res.preview.summary, card);
+      handlers.onCard?.(card);
       handlers.onDelta(res.preview.summary);
       handlers.onDone?.();
       return;
     }
 
     if (looksLikeEdit || looksLikeMemory) {
-      await this.streamChat(text, handlers);
+      let acc = "";
+      let emitted: AssistantChatCardEvent | null = null;
+      await this.streamChat(text, {
+        onDelta: (chunk) => {
+          acc += chunk;
+          handlers.onDelta(chunk);
+        },
+        onCard: (card) => {
+          emitted = card;
+          handlers.onCard?.(card);
+        },
+        onDone: () => {
+          this.pushAssistantTurn("assistant", acc, emitted);
+          handlers.onDone?.();
+        },
+      });
       return;
     }
 
     const reply =
       "一杯纯黑咖啡只有约 2–5 kcal，不加糖奶可以不用计入；如果想稳住体态，今天优先把蛋白质吃够，剩下的热量灵活安排就行。";
+    this.pushAssistantTurn("assistant", reply);
     for (const chunk of reply.match(/.{1,8}/g) ?? [reply]) {
       await new Promise((r) => setTimeout(r, 15));
       handlers.onDelta(chunk);

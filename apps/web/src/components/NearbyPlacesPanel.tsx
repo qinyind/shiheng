@@ -17,13 +17,11 @@ const BUDGET_PILLS: Array<{ label: string; value: number | undefined }> = [
 const DEMO_COORDS = { lat: 31.2304, lng: 121.4737 };
 
 export function NearbyPlacesPanel() {
-  const { api, mode, selectedDate, navigate, showToast } = useApp();
+  const { api, mode, selectedDate, nearbyCoords, setNearbyCoords, navigate, showToast } = useApp();
   const queryClient = useQueryClient();
   const isDemo = mode === "demo";
 
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
-    isDemo ? DEMO_COORDS : null
-  );
+  const coords = nearbyCoords ?? (isDemo ? DEMO_COORDS : null);
   const [locating, setLocating] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [budgetCny, setBudgetCny] = useState<number | undefined>(undefined);
@@ -56,14 +54,14 @@ export function NearbyPlacesPanel() {
   });
 
   useEffect(() => {
-    if (isDemo && !coords) {
-      setCoords(DEMO_COORDS);
+    if (isDemo && !nearbyCoords) {
+      setNearbyCoords(DEMO_COORDS);
     }
-  }, [isDemo, coords]);
+  }, [isDemo, nearbyCoords, setNearbyCoords]);
 
   const requestCurrentLocation = () => {
     if (isDemo) {
-      setCoords(DEMO_COORDS);
+      setNearbyCoords(DEMO_COORDS);
       setGeoNotice(null);
       showToast("已使用演示定位刷新周边好店");
       void refetchNearby();
@@ -86,7 +84,7 @@ export function NearbyPlacesPanel() {
         };
         const sameCoords =
           coords !== null && coords.lat === nextCoords.lat && coords.lng === nextCoords.lng;
-        setCoords(nextCoords);
+        setNearbyCoords(nextCoords);
         if (sameCoords) {
           void refetchNearby();
         }

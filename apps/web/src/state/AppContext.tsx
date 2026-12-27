@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createApiClient, getStoredAuth, persistAuth, type ApiMode, type MealMeterApi } from "../api/client";
 import type { AuthUser, DecideMode } from "../api/types";
@@ -6,6 +6,53 @@ import { demoStore } from "../api/mockServer";
 import { getTodayIsoDate } from "../lib/format";
 
 export type AppRoute = "today" | "assistant" | "trend" | "recovery" | "profile" | "plan";
+
+export interface NearbyCoords {
+  lat: number;
+  lng: number;
+}
+
+const NEARBY_COORDS_KEY = "meal_meter_v2_nearby_coords";
+const NEARBY_COORDS_TTL_MS = 30 * 60 * 1000;
+
+function readStoredNearbyCoords(): NearbyCoords | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(NEARBY_COORDS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { lat?: number; lng?: number; savedAt?: number };
+    if (
+      typeof parsed.lat !== "number" ||
+      typeof parsed.lng !== "number" ||
+      typeof parsed.savedAt !== "number"
+    ) {
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > NEARBY_COORDS_TTL_MS) {
+      window.sessionStorage.removeItem(NEARBY_COORDS_KEY);
+      return null;
+    }
+    return { lat: parsed.lat, lng: parsed.lng };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredNearbyCoords(coords: NearbyCoords | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!coords) {
+      window.sessionStorage.removeItem(NEARBY_COORDS_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      NEARBY_COORDS_KEY,
+      JSON.stringify({ lat: coords.lat, lng: coords.lng, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface AssistantLaunchIntent {
   tab: "log" | "decide";
@@ -25,8 +72,11 @@ interface ToastMessage {
 interface AppContextValue {
   route: AppRoute;
   navigate: (next: AppRoute) => void;
+  todayDate: string;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
+  nearbyCoords: NearbyCoords | null;
+  setNearbyCoords: (coords: NearbyCoords | null) => void;
   token: string | null;
   mode: ApiMode;
   user: AuthUser | null;
@@ -79,7 +129,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     initialAuth.mode === "demo" && initialAuth.token ? demoStore.me().user : null
   );
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
+  const [todayDate, setTodayDate] = useState<string>(getTodayIsoDate);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate);
+  const [nearbyCoords, setNearbyCoordsState] = useState<NearbyCoords | null>(readStoredNearbyCoords);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [foodSearchOpen, setFoodSearchOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -94,6 +146,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const sessionRef = useRef({ token, mode });
   sessionRef.current = { token, mode };
+  const lastTodayRef = useRef(todayDate);
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -101,6 +156,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => createApiClient(() => sessionRef.current),
     []
   );
+
+  const setNearbyCoords = useCallback((coords: NearbyCoords | null) => {
+    setNearbyCoordsState(coords);
+    writeStoredNearbyCoords(coords);
+  }, []);
+
+  // Midnight rollover when iOS PWA resumes next morning
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncDayRollover = () => {
+      if (document.visibilityState === "hidden") return;
+      const freshToday = getTodayIsoDate();
+      const prevToday = lastTodayRef.current;
+      if (freshToday !== prevToday) {
+        lastTodayRef.current = freshToday;
+        setTodayDate(freshToday);
+        if (selectedDateRef.current === prevToday) {
+          setSelectedDate(freshToday);
+        }
+        void queryClient.invalidateQueries({ queryKey: ["today"] });
+        void queryClient.invalidateQueries({ queryKey: ["trend"] });
+        void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      }
+    };
+    document.addEventListener("visibilitychange", syncDayRollover);
+    window.addEventListener("focus", syncDayRollover);
+    return () => {
+      document.removeEventListener("visibilitychange", syncDayRollover);
+      window.removeEventListener("focus", syncDayRollover);
+    };
+  }, [queryClient]);
+
+  // Sync route on browser back/forward or iOS edge-swipe hashchange
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHashChange = () => {
+      setRoute(resolveInitialRoute());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "default") => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -113,7 +209,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
     if (typeof window !== "undefined") {
-      window.location.hash = next === "today" ? "" : `#/${next}`;
+      const targetHash = next === "today" ? "" : `#/${next}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     }
   }, []);
@@ -137,12 +236,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToken(res.token);
       setMode("live");
       setUser(res.user);
+      setNearbyCoords(null);
       sessionRef.current = { token: res.token, mode: "live" };
       persistAuth(res.token, "live");
       queryClient.clear();
       navigate("today");
     },
-    [api, navigate, queryClient]
+    [api, navigate, queryClient, setNearbyCoords]
   );
 
   const enterDemoMode = useCallback(() => {
@@ -150,29 +250,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToken(res.token);
     setMode("demo");
     setUser(res.user);
+    setNearbyCoords(null);
     sessionRef.current = { token: res.token, mode: "demo" };
     persistAuth(res.token, "demo");
     queryClient.clear();
     navigate("today");
-  }, [navigate, queryClient]);
+  }, [navigate, queryClient, setNearbyCoords]);
 
   const signOut = useCallback(async () => {
     await api.logout();
     setToken(null);
     setUser(null);
     setMode("live");
+    setNearbyCoords(null);
     sessionRef.current = { token: null, mode: "live" };
     persistAuth(null, "live");
     queryClient.clear();
     setRoute("today");
-  }, [api, queryClient]);
+    if (typeof window !== "undefined" && window.location.hash !== "") {
+      window.location.hash = "";
+    }
+  }, [api, queryClient, setNearbyCoords]);
 
   const value = useMemo<AppContextValue>(
     () => ({
       route,
       navigate,
+      todayDate,
       selectedDate,
       setSelectedDate,
+      nearbyCoords,
+      setNearbyCoords,
       token,
       mode,
       user,
@@ -200,7 +308,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [
       route,
       navigate,
+      todayDate,
       selectedDate,
+      nearbyCoords,
+      setNearbyCoords,
       token,
       mode,
       user,

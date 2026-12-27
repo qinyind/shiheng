@@ -191,6 +191,25 @@ export function TemplatesSheet() {
                 <div className="rounded-[22px] bg-white p-6 text-center text-[13px] text-[#525B69]">
                   加载中…
                 </div>
+              ) : templates.length === 0 ? (
+                <div className="rounded-[24px] bg-white p-6 diffuse-shadow flex flex-col items-center text-center gap-3">
+                  <span className="w-11 h-11 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]">
+                    <Bookmark className="w-5 h-5" />
+                  </span>
+                  <div className="flex flex-col gap-1">
+                    <div className="text-[15px] font-bold text-[#111214]">还没有常吃模板</div>
+                    <p className="text-[12px] leading-relaxed text-[#525B69]">
+                      常吃搭配可存为模板一键快记，也可以在已记餐次详情里点击「存为常吃模板」。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCreating(true)}
+                    className="h-[42px] px-5 rounded-full bg-[#111214] text-white text-[13px] font-semibold active:scale-95 transition-transform"
+                  >
+                    新建第一个模板
+                  </button>
+                </div>
               ) : (
                 templates.map((tpl) => (
                   <div

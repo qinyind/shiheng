@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { AppProvider, useApp } from "./state/AppContext";
 import { LoginPage } from "./pages/LoginPage";
 import { TodayPage } from "./pages/TodayPage";
@@ -11,24 +12,29 @@ import { FoodSearchSheet } from "./components/FoodSearchSheet";
 import { TemplatesSheet } from "./components/TemplatesSheet";
 import { ScannedFoodsSheet } from "./components/ScannedFoodsSheet";
 import { SavedPlacesSheet } from "./components/SavedPlacesSheet";
+import { WeightLogSheet } from "./components/WeightLogSheet";
 import { Toast } from "./components/Toast";
 
-function AppShell() {
-  const { token, route } = useApp();
+function AuthenticatedShell() {
+  const { route } = useApp();
+  const [assistantVisited, setAssistantVisited] = useState(route === "assistant");
 
-  if (!token) {
-    return (
-      <>
-        <LoginPage />
-        <Toast />
-      </>
-    );
-  }
+  useEffect(() => {
+    if (route === "assistant") setAssistantVisited(true);
+  }, [route]);
 
   return (
     <div className="min-h-dvh w-full bg-[#F3F4F6]">
       {route === "today" && <TodayPage />}
-      {route === "assistant" && <AssistantPage />}
+      {assistantVisited && (
+        <div
+          hidden={route !== "assistant"}
+          style={route === "assistant" ? undefined : { display: "none" }}
+          aria-hidden={route !== "assistant"}
+        >
+          <AssistantPage isActive={route === "assistant"} />
+        </div>
+      )}
       {route === "trend" && <TrendPage />}
       {route === "recovery" && <RecoveryPage />}
       {route === "profile" && <ProfilePage />}
@@ -40,9 +46,25 @@ function AppShell() {
       <TemplatesSheet />
       <ScannedFoodsSheet />
       <SavedPlacesSheet />
+      <WeightLogSheet />
       <Toast />
     </div>
   );
+}
+
+function AppShell() {
+  const { token } = useApp();
+
+  if (!token) {
+    return (
+      <>
+        <LoginPage />
+        <Toast />
+      </>
+    );
+  }
+
+  return <AuthenticatedShell />;
 }
 
 export function App() {

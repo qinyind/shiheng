@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Check, MapPin, ScanBarcode, Sparkles, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
-import { WeightLogSheet } from "../components/WeightLogSheet";
 import { formatNumber, formatSigned, parseMemorySummary, serializeMemorySummary } from "../lib/format";
 import type { TrendPoint, WeeklyInsightsResponse } from "../api/types";
 
@@ -189,12 +188,13 @@ export function TrendPage() {
     [memory?.summaryText]
   );
   const chart = useMemo(() => buildSmoothSvgChart(trend?.series ?? []), [trend?.series]);
-  const avatarChar = (profile?.profile.displayName || user?.displayName || "陈").slice(0, 1);
+  const avatarChar = (profile?.profile.displayName || user?.displayName || "我").slice(0, 1);
 
   const startEditingMemory = () => {
-    setUtensils(parsedMemory.utensils);
-    setStaples(parsedMemory.staples);
-    setPreferences(parsedMemory.preferences);
+    const clean = (v: string) => (v === "未填写" ? "" : v);
+    setUtensils(clean(parsedMemory.utensils));
+    setStaples(clean(parsedMemory.staples));
+    setPreferences(clean(parsedMemory.preferences));
     setEditingMemory(true);
   };
 
@@ -517,7 +517,8 @@ export function TrendPage() {
                 type="text"
                 value={utensils}
                 onChange={(e) => setUtensils(e.target.value)}
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] outline-none"
+                placeholder="例如：家用小碗装满约 150g 熟米饭"
+                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -526,7 +527,8 @@ export function TrendPage() {
                 type="text"
                 value={staples}
                 onChange={(e) => setStaples(e.target.value)}
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] outline-none"
+                placeholder="例如：鸡胸肉、全麦吐司、无糖豆浆"
+                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -535,7 +537,8 @@ export function TrendPage() {
                 type="text"
                 value={preferences}
                 onChange={(e) => setPreferences(e.target.value)}
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] outline-none"
+                placeholder="例如：外食偏爱少油、不吃香菜"
+                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <button
@@ -623,7 +626,6 @@ export function TrendPage() {
       </section>
 
       <FloatingNav activeTab="trend" />
-      <WeightLogSheet defaultWeightKg={trend?.latestWeightKg ?? profile?.profile.weightKg ?? 70} />
     </div>
   );
 }

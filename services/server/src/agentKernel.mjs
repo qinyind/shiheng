@@ -20,6 +20,8 @@ import {
 } from "./phase2Domain.mjs";
 import { extractAssistantCard } from "./assistant.mjs";
 
+const CN_WEEKDAYS = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
 const TOOL_STATUS_LABELS = Object.freeze({
   preview_meal_log: "正在核验食材与烹调油…",
   preview_weekly_plan: "正在按安全底线排定本周计划…",
@@ -281,7 +283,7 @@ export async function runMealMeterAgent({
 
     preview_weekly_plan: tool({
       description:
-        "当用户要求制定本周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。程序会自动执行 IOC 安全底线校验并生成待确认的周排班对比卡（绝不直接写库）。",
+        "当用户要求制定本周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。planDate 必须严格核对上方「本周 7 天现状」对照表中的中文星期（例如用户说「周五聚餐」必须填标有（周五）的那一天日期，绝对不可错填成今日或周日）。程序会自动执行 IOC 安全底线校验并生成待确认的周排班对比卡（绝不直接写库）。",
       inputSchema: z.object({
         summary: z.string().min(1).max(140).describe("一句人话排班思路或改动总结"),
         changes: z
@@ -447,16 +449,17 @@ export async function runMealMeterAgent({
   const weekLines = (weekContext?.days || [])
     .map(
       (d) =>
-        `${d.planDate}（周${d.weekday}）：${d.dayType === "training" ? "力训日" : "休息日"} / ${d.eventType}${d.bufferKcal ? ` 蓄水${d.bufferKcal}` : ""}${d.note ? `（${d.note}）` : ""}`,
+        `${d.planDate}（${CN_WEEKDAYS[d.weekday] || `周${d.weekday}`}）：${d.dayType === "training" ? "力训日" : "休息日"} / ${d.eventType}${d.bufferKcal ? ` 蓄水${d.bufferKcal}` : ""}${d.note ? `（${d.note}）` : ""}`,
     )
     .join("\n");
 
+  const todayWeekdayLabel = CN_WEEKDAYS[getIsoWeekday(todayContext.date)] || "";
   const instructions = `你是「食衡」内置饮食与训练营养助手。语气自然、简洁、克制、有科学依据。
 【安全红线】你没有任何直接写入数据库的权限；所有记餐、改账、周排班与饮食记忆更新都必须通过对应工具生成预览卡片，由用户点击确认后才会生效。回复中不要声称“已帮你保存/已写入/已修改好”，应说“已生成预览，核对确认后即可生效”。
 
 【用户档案与今日实时上下文】
 - 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
-- 今日：${todayContext.date}（${todayContext.dayType === "training" ? "力训日" : "休息日"}），目标 ${todayContext.targets.kcal} kcal，已吃 ${todayContext.consumed.kcal} kcal，剩余 ${todayContext.remaining.kcal} kcal（蛋白剩 ${todayContext.remaining.proteinG}g / 碳水剩 ${todayContext.remaining.carbsG}g / 脂肪剩 ${todayContext.remaining.fatG}g）
+- 今日：${todayContext.date}（${todayWeekdayLabel}，${todayContext.dayType === "training" ? "力训日" : "休息日"}），目标 ${todayContext.targets.kcal} kcal，已吃 ${todayContext.consumed.kcal} kcal，剩余 ${todayContext.remaining.kcal} kcal（蛋白剩 ${todayContext.remaining.proteinG}g / 碳水剩 ${todayContext.remaining.carbsG}g / 脂肪剩 ${todayContext.remaining.fatG}g）
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
 - 个人饮食记忆：${userMemory || "（空）"}
 ${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}
@@ -466,7 +469,7 @@ ${weekLines}
 【工具使用准则】
 1. 营养/减脂/增肌/身体重组/进度/饮水/咖啡等普通提问：直接用 2-4 句简洁人话回答（需要历史数据时先调 \`query_user_context\`），绝对不要强行调用 \`preview_meal_log\`。
 2. 描述实际吃下/喝下的具体食物或上传餐食图片：必须调用 \`preview_meal_log\`（准确拆解基础食材与生熟 state），工具返回后用 1 句简短话总结并提醒用户核对确认。
-3. 制定/调整周计划、一三五练铁、聚餐蓄水、出差挪期：必须调用 \`preview_weekly_plan\`（日期严格取自上方本周 7 天 \`YYYY-MM-DD\`），开放式请求请主动给出间隔科学的训练/休息分配与简短备注，工具返回后用 1-2 句说明思路并提示确认应用。
+3. 制定/调整周计划、一三五练铁、聚餐蓄水、出差挪期：必须调用 \`preview_weekly_plan\`，planDate 必须严格核对上方「本周 7 天现状」对照表中的中文星期（例如用户说「周五聚餐」必须填标有（周五）的那一天日期，绝对不可错填成今日或周日），开放式请求请主动给出间隔科学的训练/休息分配与简短备注，工具返回后用 1-2 句说明思路并提示确认应用。
 4. 口语微调当前草稿（如“改成少油”“过水”“米饭改120克”）：调用 \`preview_meal_edit\`。
 5. 要求长期记住某个习惯/餐具/份量：调用 \`suggest_memory_update\`。`;
 

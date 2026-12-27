@@ -6,6 +6,7 @@ import { demoStore } from "./mockServer";
 import type {
   AiStatusResponse,
   AssistantChatCardEvent,
+  AssistantHistoryItem,
   AuthUser,
   CookingMode,
   DayStatus,
@@ -991,6 +992,24 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       } finally {
         clearTimeout(timer);
       }
+    },
+
+    async getAssistantHistory(limit = 20): Promise<AssistantHistoryItem[]> {
+      if (isDemo()) return demoStore.getAssistantHistory(limit);
+      const res = await requestJson<
+        { messages?: AssistantHistoryItem[] } | AssistantHistoryItem[]
+      >(`/assistant/history?limit=${encodeURIComponent(String(limit))}`, {
+        token: token(),
+      });
+      return Array.isArray(res) ? res : res.messages ?? [];
+    },
+
+    async clearAssistantHistory(): Promise<{ ok: boolean; deleted?: number }> {
+      if (isDemo()) return demoStore.clearAssistantHistory();
+      return requestJson<{ ok: boolean; deleted?: number }>("/assistant/history", {
+        method: "DELETE",
+        token: token(),
+      });
     },
 
     async streamAssistantAgent(

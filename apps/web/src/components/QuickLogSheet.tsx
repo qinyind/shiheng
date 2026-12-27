@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Camera, ChevronRight, Mic, ScanBarcode, Search, Utensils, X } from "lucide-react";
+import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, Search, Utensils, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { formatNumber } from "../lib/format";
 
@@ -11,6 +11,7 @@ export function QuickLogSheet() {
     setQuickLogOpen,
     setFoodSearchOpen,
     setTemplatesOpen,
+    setWeightSheetOpen,
     openAssistant,
     navigate,
     selectedDate,
@@ -220,6 +221,26 @@ export function QuickLogSheet() {
               </div>
               <div className="flex items-center gap-1.5 text-[#525B69]">
                 <span className="text-[12px] font-medium">生熟精准算</span>
+                <ChevronRight className="w-4 h-4" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleOpenChange(false);
+                setWeightSheetOpen(true);
+              }}
+              className="w-full rounded-2xl px-2 py-3 flex items-center justify-between text-left active:bg-[#F3F4F6] transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-8 h-8 rounded-full bg-[#ECFDF5] flex items-center justify-center text-[#047857]">
+                  <Scale className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <span className="text-[14px] font-semibold text-[#111214]">记录今早体重</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[#525B69]">
+                <span className="text-[12px] font-medium">同步 20 日趋势线</span>
                 <ChevronRight className="w-4 h-4" />
               </div>
             </button>

@@ -3053,6 +3053,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     }
   });
 
+  app.get("/api/v1/assistant/history", async (request) => {
+    const rawLimit = Number(request.query?.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.round(rawLimit))) : 20;
+    const messages = await repository.listRecentConversations(request.identity.userID, limit);
+    return { messages };
+  });
+
+  app.delete("/api/v1/assistant/history", async (request) => {
+    const deleted = await repository.clearConversations(request.identity.userID);
+    return { ok: true, deleted };
+  });
+
   app.get("/api/v1/insights/weekly", async (request, reply) => {
     const rawDate = request.query?.date ? String(request.query.date) : undefined;
     if (rawDate && !isValidIsoDate(rawDate)) {

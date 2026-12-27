@@ -1,17 +1,38 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
 import { MealDetailSheet } from "../components/MealDetailSheet";
 import { formatChineseMonthDay, formatNumber, formatTimeHm } from "../lib/format";
+import { formatLocalIsoDate, parseIsoDateLocal } from "../lib/weekUtils";
 import type { MealRecord } from "../api/types";
 
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const dt = parseIsoDateLocal(isoDate);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalIsoDate(dt);
+}
+
 export function TodayPage() {
-  const { api, selectedDate, navigate, openAssistant, setQuickLogOpen, user, showToast } = useApp();
+  const {
+    api,
+    todayDate,
+    selectedDate,
+    setSelectedDate,
+    navigate,
+    openAssistant,
+    setQuickLogOpen,
+    user,
+    showToast,
+  } = useApp();
   const queryClient = useQueryClient();
   const [selectedMeal, setSelectedMeal] = useState<MealRecord | null>(null);
+
+  const isToday = selectedDate === todayDate;
+  const isYesterday = selectedDate === shiftIsoDate(todayDate, -1);
+  const canGoNext = selectedDate < todayDate;
 
   const { data: today, isLoading } = useQuery({
     queryKey: ["today", selectedDate],
@@ -33,7 +54,7 @@ export function TodayPage() {
       showToast(
         updated.dayType === "training"
           ? "已切换为力训日，已提高碳水配额"
-          : "已切换为休息日，已调整今日预算"
+          : "已切换为休息日，已调整当日预算"
       );
     },
   });
@@ -42,26 +63,62 @@ export function TodayPage() {
   const isTraining = (today?.dayType ?? "training") === "training";
   const remainingKcal = today?.remaining.kcal ?? 0;
   const overBudget = Boolean(today) && remainingKcal < 0;
+  const dayLabel = isToday ? "今天" : isYesterday ? "昨天" : formatChineseMonthDay(selectedDate);
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
-      {/* 1. Ultra-clean minimal top bar */}
-      <header className="flex items-center justify-between pt-1 pb-1">
-        <div className="flex items-baseline gap-2.5">
-          <h1 className="text-[28px] font-extrabold tracking-tight text-[#111214] leading-none">
-            今天
-          </h1>
-          <span className="text-[13px] font-medium text-[#525B69] tabular-nums">
-            {formatChineseMonthDay(selectedDate)}
-          </span>
+      {/* 1. Ultra-clean minimal top bar with date stepper */}
+      <header className="flex items-center justify-between gap-2 pt-1 pb-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
+            aria-label="前一天"
+            className="w-7 h-7 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+          >
+            <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+          </button>
+
+          <div className="flex flex-col items-center justify-center leading-tight px-0.5 min-w-[56px]">
+            <h1
+              className={`${
+                isToday || isYesterday ? "text-[22px]" : "text-[18px]"
+              } font-extrabold tracking-tight text-[#111214] leading-none whitespace-nowrap`}
+            >
+              {dayLabel}
+            </h1>
+            {isToday ? (
+              <span className="mt-1 text-[10px] font-medium text-[#525B69] tabular-nums leading-none whitespace-nowrap">
+                {formatChineseMonthDay(selectedDate)}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayDate)}
+                className="mt-1 rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white leading-none active:scale-95 transition-transform whitespace-nowrap"
+              >
+                回今天
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={!canGoNext}
+            onClick={() => setSelectedDate(shiftIsoDate(selectedDate, 1))}
+            aria-label="后一天"
+            className="w-7 h-7 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center text-[#525B69] active:scale-95 transition-transform disabled:opacity-35 shrink-0"
+          >
+            <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+          </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => navigate("plan")}
             aria-label="周计划"
-            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0"
+            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0 whitespace-nowrap"
           >
             <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
             <span>周计划</span>
@@ -72,7 +129,7 @@ export function TodayPage() {
             disabled={toggleDayTypeMutation.isPending}
             onClick={() => toggleDayTypeMutation.mutate()}
             aria-label="切换力训日或休息日"
-            className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0"
+            className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0 whitespace-nowrap"
           >
             {isTraining ? (
               <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
@@ -98,7 +155,13 @@ export function TodayPage() {
         <div className="rounded-[28px] bg-white p-6 diffuse-shadow flex items-center justify-between gap-3">
           <div className="flex flex-col gap-1.5 min-w-0">
             <span className="text-[12px] font-medium text-[#525B69] tracking-wide">
-              {overBudget ? "今日超出预算" : "今日剩余热量"}
+              {overBudget
+                ? isToday
+                  ? "今日超出预算"
+                  : "当日超出预算"
+                : isToday
+                  ? "今日剩余热量"
+                  : "当日剩余热量"}
             </span>
             <div className="flex items-baseline gap-1.5">
               <span
@@ -243,7 +306,9 @@ export function TodayPage() {
 
         {/* Section Label */}
         <div className="flex items-center justify-between px-1 pt-1">
-          <span className="text-[13px] font-semibold text-[#525B69]">今日已记</span>
+          <span className="text-[13px] font-semibold text-[#525B69]">
+            {isToday ? "今日已记" : "当日已记"}
+          </span>
           <span className="text-[12px] font-medium text-[#525B69] tabular-nums">
             {today?.meals.length ?? 0} 餐
           </span>
@@ -259,9 +324,11 @@ export function TodayPage() {
             <span className="w-11 h-11 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]">
               <Utensils className="w-5 h-5" />
             </span>
-            <span className="text-[15px] font-bold text-[#111214]">还没有记录今天的餐食</span>
+            <span className="text-[15px] font-bold text-[#111214]">
+              {isToday ? "还没有记录今天的餐食" : "这一天还没有记录餐食"}
+            </span>
             <span className="text-[12px] font-medium text-[#525B69]">
-              点右下角 + 拍照、说一句或复用昨天的午饭
+              {isToday ? "点右下角 + 拍照、说一句或复用昨天的午饭" : "点右下角 + 补记这一天的餐食"}
             </span>
           </button>
         ) : (

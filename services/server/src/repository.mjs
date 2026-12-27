@@ -1388,6 +1388,14 @@ export class PostgresRepository {
     }));
   }
 
+  async clearConversations(userID) {
+    const rows = await this.db
+      .delete(aiConversations)
+      .where(eq(aiConversations.userId, userID))
+      .returning({ id: aiConversations.id });
+    return rows.length;
+  }
+
   async getAnalysis(userID, kind, inputHash) {
     const rows = await this.db
       .select({ result: foodAnalyses.result })
@@ -2448,6 +2456,12 @@ export class MemoryRepository {
   async listRecentConversations(userID, limit = 20) {
     const list = this.conversations.get(userID) || [];
     return list.slice(-limit).map((item) => structuredClone(item));
+  }
+
+  async clearConversations(userID) {
+    const prev = this.conversations.get(userID) || [];
+    this.conversations.delete(userID);
+    return prev.length;
   }
 
   async getAnalysis(userID, kind, inputHash) {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { persistAuth } from "../api/client";
 import { App } from "../App";
 
 function renderApp() {
@@ -20,6 +21,7 @@ function renderApp() {
 describe("Meal Meter v2 Phase 2 Flows", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.location.hash = "";
   });
 
@@ -801,5 +803,175 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     expect(toastPill?.className).toContain("max-w-full");
     expect(toastPill?.className).toContain("min-w-0");
     expect(toastPill?.className).toContain("overflow-hidden");
+  });
+});
+
+describe("UX Continuity Fixes (10-item batch)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.location.hash = "";
+    persistAuth("demo-token", "demo");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps assistant conversation and preview state across Today <-> Assistant tab switches", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+
+    const input = screen.getByPlaceholderText(/说说吃了什么/);
+    await user.type(input, "早起喝黑咖啡算热量吗？");
+    await user.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/一杯纯黑咖啡只有约 2–5 kcal/)).toBeInTheDocument()
+    );
+
+    // Switch away to Today and back to Assistant
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "助手" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("早起喝黑咖啡算热量吗？")).toBeInTheDocument()
+    );
+    expect(screen.getByText(/一杯纯黑咖啡只有约 2–5 kcal/)).toBeInTheDocument();
+  });
+
+  it("switches Today date backwards to 昨天 and jumps back via 回今天", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    const nextBtn = screen.getByRole("button", { name: "后一天" });
+    expect(nextBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "前一天" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "昨天" })).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "回今天" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "回今天" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+  });
+
+  it("recalculates MealDetailSheet kcal live when oil tier changes and exposes 存为常吃模板", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByText("青椒肉丝饭")).toBeInTheDocument());
+    await user.click(screen.getByText("青椒肉丝饭"));
+
+    await waitFor(() => expect(screen.getByTestId("meal-detail-total-kcal")).toBeInTheDocument());
+    const initialKcal = Number(screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""));
+
+    await user.click(screen.getByRole("button", { name: "少油" }));
+    const lightKcal = Number(screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""));
+    expect(lightKcal).toBeLessThan(initialKcal);
+    expect(screen.getByRole("button", { name: "存为常吃模板" })).toBeInTheDocument();
+  });
+
+  it("strips literal 未填写 when editing empty memory in TrendPage and shows 去配置 for disconnected webhook", async () => {
+    window.localStorage.clear();
+    persistAuth("live-token", "live");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/memory")) {
+        return new Response(JSON.stringify({ summaryText: "", updatedAt: "" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "测试用户",
+              sex: "male",
+              age: 28,
+              heightCm: 180,
+              weightKg: 72,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: true,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.7,
+            },
+            safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
+            webhookToken: "tok",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/trend")) {
+        return new Response(
+          JSON.stringify({
+            days: 20,
+            series: [],
+            latestWeightKg: 72,
+            latestEmaKg: null,
+            weeklyDeltaKg: null,
+            syncedToday: false,
+            fluctuation: null,
+            calibration: {
+              status: "cold_start",
+              statusNote: "观察中",
+              nextAdjustLabel: "待累计",
+              estimatedTdeeKcal: null,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/reminders")) {
+        return new Response(
+          JSON.stringify({
+            rule: { enabled: false, maxPerDay: 2, lunchTime: "12:30", dinnerTime: "19:30", skipIfLogged: true },
+            vapidPublicKey: "",
+            pushSubscribed: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/ai/status")) {
+        return new Response(
+          JSON.stringify({ configured: true, dailyLimit: 100, remaining: 99 }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    window.location.hash = "#/trend";
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "趋势" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    const inputs = screen.getAllByRole("textbox");
+    inputs.forEach((el) => {
+      expect((el as HTMLInputElement).value).toBe("");
+    });
+
+    // Navigate to Profile via avatar button
+    await user.click(screen.getByRole("button", { name: "个人主页" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument());
+    const badge = screen.getByText("去配置");
+    expect(badge.className).toContain("bg-[#F3F4F6]");
+    expect(badge.className).not.toContain("bg-[#ECFDF5]");
   });
 });

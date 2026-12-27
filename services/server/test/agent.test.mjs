@@ -338,3 +338,78 @@ test("POST /api/v1/assistant/parse-meal 非食物空食材返回 422 NO_INGREDIE
   assert.equal(res.json().code, "NO_INGREDIENTS_FOUND");
   await app.close();
 });
+
+test("GET/DELETE /api/v1/assistant/history 严格按 user_id 隔离读写与清空", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+  const bob = await createAuthedUser(app, repository, "bob");
+
+  await repository.saveConversationTurn(alice.user.id, { role: "user", mode: "agent", content: "Alice 午餐吃了什么" });
+  await repository.saveConversationTurn(alice.user.id, { role: "assistant", mode: "agent", content: "Alice 回答" });
+  await repository.saveConversationTurn(bob.user.id, { role: "user", mode: "agent", content: "Bob 私密提问" });
+
+  const aliceGet = await app.inject({ method: "GET", url: "/api/v1/assistant/history?limit=10", headers: alice.headers });
+  assert.equal(aliceGet.statusCode, 200);
+  assert.equal(aliceGet.json().messages.length, 2);
+  assert.equal(aliceGet.json().messages[0].content, "Alice 午餐吃了什么");
+
+  const delRes = await app.inject({ method: "DELETE", url: "/api/v1/assistant/history", headers: alice.headers });
+  assert.equal(delRes.statusCode, 200);
+  assert.equal(delRes.json().ok, true);
+  assert.equal(delRes.json().deleted, 2);
+
+  const aliceAfter = await app.inject({ method: "GET", url: "/api/v1/assistant/history", headers: alice.headers });
+  assert.equal(aliceAfter.json().messages.length, 0);
+
+  const bobAfter = await app.inject({ method: "GET", url: "/api/v1/assistant/history", headers: bob.headers });
+  assert.equal(bobAfter.json().messages.length, 1);
+  assert.equal(bobAfter.json().messages[0].content, "Bob 私密提问");
+
+  await app.close();
+});
+
+test("PUT /api/v1/profile 支持 sex/age/activityLevel 并重算代谢护栏", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const res = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: { sex: "female", age: 30, heightCm: 165, weightKg: 58, activityLevel: "very_active" },
+  });
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.equal(body.profile.sex, "female");
+  assert.equal(body.profile.age, 30);
+  assert.equal(body.profile.activityLevel, "very_active");
+  assert.equal(body.webhookConnected, false);
+  await app.close();
+});
+
+test("agentKernel 系统提示包含准确中文星期日期对照（2026-12-25 为周五）", async () => {
+  const repository = new MemoryRepository();
+  let capturedSystem = "";
+  const fetchImpl = async (_url, opts) => {
+    const reqBody = JSON.parse(opts.body);
+    const sysMsg = reqBody.messages.find((m) => m.role === "system");
+    capturedSystem = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+    return makeJsonTextResponse("好的，周五是 2026-12-25。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "周五是哪天？", date: "2026-12-27", stream: false },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.match(capturedSystem, /2026-12-25（周五）/);
+  assert.match(capturedSystem, /2026-12-27（周日/);
+  await app.close();
+});

@@ -1,15 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Minus, Plus, Trash2, X } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronUp, Minus, Plus, Trash2, X } from "lucide-react";
 import type { MealItemRecord, MealRecord, MealSlot } from "../api/types";
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber } from "../lib/format";
 import {
+  calculateDraftNutrition,
   formatFoodStateLabel,
+  formatOilNote,
+  KCAL_PER_GRAM_FAT,
   mapDomainOilToChoice,
   mapOilChoiceToDomain,
+  OIL_BASE_RATE,
+  OIL_TIER_MULTIPLIER,
+  RINSED_OIL_MULTIPLIER,
+  type EditableDraftItem,
   type OilUiChoice,
+  type PorosityClass,
 } from "../lib/nutritionCalc";
 
 interface MealDetailSheetProps {
@@ -25,6 +33,76 @@ const OIL_OPTIONS: Array<{ id: OilUiChoice; label: string }> = [
   { id: "rinsed", label: "过水" },
 ];
 
+function inferPorosity(item: MealItemRecord): PorosityClass {
+  if (item.porosityClass) return item.porosityClass;
+  if (item.state === "cooked_stirfried" || item.state === "cooked_fried") {
+    return "medium";
+  }
+  return "none";
+}
+
+function toEditableItem(item: MealItemRecord, meal: MealRecord): EditableDraftItem {
+  const safeGrams = Math.max(1, item.grams);
+  const edibleGrams =
+    item.weightBasis === "as_purchased" ? (safeGrams * item.ediblePct) / 100 : safeGrams;
+  const safeEdible = Math.max(1, edibleGrams);
+  const yieldFactor = item.yieldFactor && item.yieldFactor > 0 ? item.yieldFactor : 1;
+  const porosityClass = inferPorosity(item);
+
+  if (item.basePer100g) {
+    return {
+      id: item.id,
+      name: item.name,
+      grams: item.grams,
+      state: item.state,
+      weightBasis: item.weightBasis,
+      ediblePct: item.ediblePct,
+      yieldFactor,
+      porosityClass,
+      basePer100g: {
+        kcal: item.basePer100g.kcal,
+        proteinG: item.basePer100g.proteinG,
+        carbsG: item.basePer100g.carbsG,
+        fatG: item.basePer100g.fatG,
+      },
+      sourceLabel: item.source,
+    };
+  }
+
+  const initialOilTier = item.oilTier ?? meal.oilTier;
+  const initialRinsed = item.rinsed ?? meal.rinsed;
+  const initialMultiplier =
+    OIL_TIER_MULTIPLIER[initialOilTier] * (initialRinsed ? RINSED_OIL_MULTIPLIER : 1);
+  const estimatedInitialOilG =
+    typeof item.absorbedOilG === "number" && Number.isFinite(item.absorbedOilG)
+      ? item.absorbedOilG
+      : porosityClass === "none"
+        ? 0
+        : (safeEdible / yieldFactor) * OIL_BASE_RATE[porosityClass] * initialMultiplier;
+
+  const baseFat = Math.max(0, item.fatG - estimatedInitialOilG);
+  const baseKcal = Math.max(0, item.kcal - estimatedInitialOilG * KCAL_PER_GRAM_FAT);
+  const per100Scale = 100 / safeEdible;
+
+  return {
+    id: item.id,
+    name: item.name,
+    grams: item.grams,
+    state: item.state,
+    weightBasis: item.weightBasis,
+    ediblePct: item.ediblePct,
+    yieldFactor,
+    porosityClass,
+    basePer100g: {
+      kcal: baseKcal * per100Scale,
+      proteinG: item.proteinG * per100Scale,
+      carbsG: item.carbsG * per100Scale,
+      fatG: baseFat * per100Scale,
+    },
+    sourceLabel: item.source,
+  };
+}
+
 export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
   const { api, selectedDate, showToast } = useApp();
   const queryClient = useQueryClient();
@@ -32,7 +110,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
   const [title, setTitle] = useState("");
   const [mealSlot, setMealSlot] = useState<MealSlot>("lunch");
   const [oilChoice, setOilChoice] = useState<OilUiChoice>("normal");
-  const [items, setItems] = useState<MealItemRecord[]>([]);
+  const [draftItems, setDraftItems] = useState<EditableDraftItem[]>([]);
   const [showProvenance, setShowProvenance] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -41,10 +119,35 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
     setTitle(meal.title);
     setMealSlot(meal.mealSlot);
     setOilChoice(mapDomainOilToChoice(meal.oilTier, meal.rinsed));
-    setItems(meal.items.map((item) => ({ ...item })));
+    setDraftItems(meal.items.map((item) => toEditableItem(item, meal)));
     setShowProvenance(false);
     setConfirmDelete(false);
   }, [meal]);
+
+  const computed = useMemo(
+    () => calculateDraftNutrition(draftItems, oilChoice),
+    [draftItems, oilChoice]
+  );
+
+  const serializeItems = (): MealItemRecord[] =>
+    computed.items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      grams: item.grams,
+      state: item.state,
+      weightBasis: item.weightBasis,
+      ediblePct: item.ediblePct,
+      yieldFactor: item.yieldFactor,
+      porosityClass: item.porosityClass,
+      rawEquivGrams: item.rawEquivG,
+      absorbedOilG: item.absorbedOilG,
+      kcal: item.kcal,
+      proteinG: item.proteinG,
+      carbsG: item.carbsG,
+      fatG: item.fatG,
+      basePer100g: item.basePer100g,
+      source: item.sourceLabel,
+    }));
 
   const updateMutation = useMutation({
     mutationFn: () => {
@@ -55,7 +158,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
         mealSlot,
         oilTier,
         rinsed,
-        items,
+        items: serializeItems(),
       });
     },
     onSuccess: () => {
@@ -65,6 +168,31 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "保存失败", "amber");
+    },
+  });
+
+  const saveTemplateMutation = useMutation({
+    mutationFn: () => {
+      if (!meal) throw new Error("无选中餐次");
+      const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+      return api.createTemplate({
+        name: title.trim() || meal.title,
+        mealSlot,
+        oilTier,
+        rinsed,
+        kcal: computed.totalKcal,
+        proteinG: computed.proteinG,
+        carbsG: computed.carbsG,
+        fatG: computed.fatG,
+        items: serializeItems(),
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["templates"] });
+      showToast("已存为常吃模板", "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "保存模板失败", "amber");
     },
   });
 
@@ -81,33 +209,12 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
   });
 
   const adjustItemGrams = (id: string, delta: number) => {
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const oldGrams = Math.max(1, item.grams);
-        const nextGrams = Math.max(10, Math.round(item.grams + delta));
-        const ratio = nextGrams / oldGrams;
-        return {
-          ...item,
-          grams: nextGrams,
-          kcal: Math.round(item.kcal * ratio),
-          proteinG: Number((item.proteinG * ratio).toFixed(1)),
-          carbsG: Number((item.carbsG * ratio).toFixed(1)),
-          fatG: Number((item.fatG * ratio).toFixed(1)),
-        };
-      })
+    setDraftItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, grams: Math.max(10, Math.round(item.grams + delta)) } : item
+      )
     );
   };
-
-  const totals = items.reduce(
-    (acc, item) => ({
-      kcal: acc.kcal + Math.round(item.kcal),
-      proteinG: acc.proteinG + item.proteinG,
-      carbsG: acc.carbsG + item.carbsG,
-      fatG: acc.fatG + item.fatG,
-    }),
-    { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }
-  );
 
   return (
     <Drawer.Root open={Boolean(meal)} onOpenChange={(open) => !open && onClose()}>
@@ -160,24 +267,27 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             </div>
           </div>
 
-          {/* Totals bar */}
+          {/* Live Totals bar */}
           <div className="rounded-[22px] bg-[#F7F8FA] p-4 flex items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-1">
-              <span className="text-[26px] font-extrabold text-[#111214] tabular-nums leading-none">
-                {formatNumber(totals.kcal)}
+              <span
+                data-testid="meal-detail-total-kcal"
+                className="text-[26px] font-extrabold text-[#111214] tabular-nums leading-none"
+              >
+                {formatNumber(computed.totalKcal)}
               </span>
               <span className="text-[12px] font-semibold text-[#525B69]">kcal</span>
             </div>
             <div className="flex items-center gap-2.5 text-[12px] font-medium text-[#525B69] tabular-nums">
-              <span>蛋白 {Math.round(totals.proteinG)}g</span>
-              <span>碳水 {Math.round(totals.carbsG)}g</span>
-              <span>脂肪 {Math.round(totals.fatG)}g</span>
+              <span>蛋白 {computed.proteinG}g</span>
+              <span>碳水 {computed.carbsG}g</span>
+              <span>脂肪 {computed.fatG}g</span>
             </div>
           </div>
 
           {/* Editable Items */}
           <div className="flex flex-col gap-2.5">
-            {items.map((item) => (
+            {computed.items.map((item) => (
               <div
                 key={item.id}
                 className="flex items-center justify-between gap-2 py-1.5"
@@ -213,27 +323,35 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             ))}
           </div>
 
-          {/* 4-Way Oil Selector */}
-          <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
-            {OIL_OPTIONS.map((opt) => {
-              const active = oilChoice === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setOilChoice(opt.id)}
-                  className={`rounded-xl py-2 text-[12px] transition-colors ${
-                    active
-                      ? opt.id === "heavy"
-                        ? "bg-[#FEF3C7] text-[#B45309] font-bold"
-                        : "bg-white text-[#111214] font-bold shadow-sm"
-                      : "text-[#525B69] font-semibold"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+          {/* 4-Way Oil Selector with Live Recalculation Note */}
+          <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+              {OIL_OPTIONS.map((opt) => {
+                const active = oilChoice === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setOilChoice(opt.id)}
+                    className={`rounded-xl py-2 text-[12px] transition-colors ${
+                      active
+                        ? opt.id === "heavy"
+                          ? "bg-[#FEF3C7] text-[#B45309] font-bold"
+                          : "bg-white text-[#111214] font-bold shadow-sm"
+                        : "text-[#525B69] font-semibold"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span
+              data-testid="meal-detail-oil-note"
+              className="text-[12px] font-medium text-[#525B69] tabular-nums px-1"
+            >
+              {formatOilNote(oilChoice, computed.absorbedOilG, computed.oilKcal)}
+            </span>
           </div>
 
           {/* Collapsible Provenance */}
@@ -248,11 +366,11 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             </button>
             {showProvenance && (
               <div className="mt-1.5 rounded-2xl bg-[#F3F4F6] p-3 text-[12px] leading-relaxed text-[#525B69] tabular-nums space-y-1">
-                {items.map((item) => (
+                {computed.items.map((item) => (
                   <div key={item.id}>
                     {item.name}：{formatFoodStateLabel(item.state)} {item.grams}g
-                    {item.rawEquivGrams ? `（折生重约 ${item.rawEquivGrams}g）` : ""}
-                    {item.source ? ` · ${item.source}` : ""}
+                    {item.rawEquivG ? `（折生重约 ${item.rawEquivG}g）` : ""}
+                    {item.sourceLabel ? ` · ${item.sourceLabel}` : ""}
                   </div>
                 ))}
               </div>
@@ -268,6 +386,16 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
               className="w-full h-[50px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               {updateMutation.isPending ? "保存中…" : "保存修改"}
+            </button>
+
+            <button
+              type="button"
+              disabled={saveTemplateMutation.isPending}
+              onClick={() => saveTemplateMutation.mutate()}
+              className="w-full h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform disabled:opacity-50"
+            >
+              <Bookmark className="w-4 h-4" />
+              <span>{saveTemplateMutation.isPending ? "保存中…" : "存为常吃模板"}</span>
             </button>
 
             {!confirmDelete ? (
