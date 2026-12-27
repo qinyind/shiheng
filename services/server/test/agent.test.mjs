@@ -1104,9 +1104,9 @@ test("个人扫码食物库 team_foods：系统提示透传、空关键词检索
   await app.close();
 });
 
-test("线上会话回归：OCR 勺重交叉校验、口语预览卡防伪造重试、team_foods 优先于旧实拍 OCR", async () => {
-  // 1. OCR scoop weight cross-check: servingUnit="勺" + servingSizeG=25 + hallucinated servingUnitG=5 -> 25
-  const ocrResult = await ocrLabelWithAI({
+test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览卡防伪造重试、team_foods 优先于旧实拍 OCR", async () => {
+  // 1a. Explicit mini-scoop (servingUnit="勺", servingSizeG=25, servingUnitG=5) must be preserved as 5
+  const ocrExplicit = await ocrLabelWithAI({
     imageBuffer: null,
     apiKey: "sk-test",
     model: "vision-test",
@@ -1114,7 +1114,7 @@ test("线上会话回归：OCR 勺重交叉校验、口语预览卡防伪造重�
     fetchImpl: async () =>
       new Response(
         JSON.stringify({
-          id: "ocr-scoop",
+          id: "ocr-scoop-explicit",
           choices: [{
             index: 0,
             message: {
@@ -1140,8 +1140,46 @@ test("线上会话回归：OCR 勺重交叉校验、口语预览卡防伪造重�
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
-  assert.equal(ocrResult.servingUnit, "勺");
-  assert.equal(ocrResult.servingUnitG, 25);
+  assert.equal(ocrExplicit.servingUnit, "勺");
+  assert.equal(ocrExplicit.servingUnitG, 5);
+
+  // 1b. Missing servingUnitG falls back cleanly to explicit label servingSizeG=25
+  const ocrFallback = await ocrLabelWithAI({
+    imageBuffer: null,
+    apiKey: "sk-test",
+    model: "vision-test",
+    baseURL: "https://llm.test/v1",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          id: "ocr-scoop-fallback",
+          choices: [{
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                name: "乳清蛋白粉",
+                brand: "京东京造",
+                basis: "per_serving",
+                servingSizeG: 25,
+                energyValue: 400.5,
+                energyUnit: "kJ",
+                proteinG: 19.8,
+                carbsG: 1.8,
+                fatG: 0.9,
+                servingUnit: "勺",
+                servingUnitG: null,
+                netContentG: 600,
+              }),
+            },
+            finish_reason: "stop",
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+  assert.equal(ocrFallback.servingUnit, "勺");
+  assert.equal(ocrFallback.servingUnitG, 25);
 
   // 2. Colloquial false card claim ("我先给你一版预览卡") triggers toolChoice="required" retry
   const repository = new MemoryRepository();
