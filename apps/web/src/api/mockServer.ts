@@ -36,6 +36,7 @@ import type {
   RemindersResponse,
   ScheduleEventType,
   TodayResponse,
+  TranscribeAudioResponse,
   TrendPoint,
   TrendResponse,
   UserMemory,
@@ -2422,6 +2423,7 @@ class DemoBackendStore {
     const transcript = "中午吃了 180 克去皮烤鸡腿肉，配一碗 180 克熟米饭和一份清炒西兰花";
     const parsed = this.parseMeal(transcript, "light", false);
     return {
+      intent: "meal",
       transcript,
       durationSec,
       preview: {
@@ -2431,6 +2433,18 @@ class DemoBackendStore {
       },
       cached: false,
       quota: parsed.quota,
+    };
+  }
+
+  transcribeAudio(durationSec: number): TranscribeAudioResponse {
+    return {
+      transcript: "周三出差挪到周四，周五聚餐留 350 大卡",
+      durationSec,
+      quota: {
+        dailyLimit: this.aiDailyLimit,
+        usedToday: this.aiUsedToday,
+        remaining: Math.max(0, this.aiDailyLimit - this.aiUsedToday),
+      },
     };
   }
 

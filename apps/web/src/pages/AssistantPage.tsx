@@ -28,6 +28,11 @@ import {
   transcodeBlobToWav16k,
 } from "../lib/audioRecorder";
 import {
+  getChineseWeekdayLabel,
+  getWeekStartIsoDate,
+  isWeeklyPlanIntent,
+} from "../lib/weekUtils";
+import {
   calculateDraftNutrition,
   formatFoodStateLabel,
   formatOilNote,
@@ -38,7 +43,15 @@ import {
 } from "../lib/nutritionCalc";
 import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
 import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
-import type { DecideMode, DecideResponse, MealSlot, OcrLabelResponse } from "../api/types";
+import type {
+  DayType,
+  DecideMode,
+  DecideResponse,
+  MealSlot,
+  OcrLabelResponse,
+  PlanCommandPreviewResponse,
+  ScheduleEventType,
+} from "../api/types";
 
 const OIL_SEGMENTS: Array<{ id: OilUiChoice; label: string }> = [
   { id: "light", label: "少油" },
@@ -130,8 +143,12 @@ export function AssistantPage() {
       : ""
   );
   const [ocrResult, setOcrResult] = useState<OcrLabelResponse["preview"] | null>(null);
+  const [planCommandPreview, setPlanCommandPreview] = useState<
+    PlanCommandPreviewResponse["preview"] | null
+  >(null);
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
   const [streamingChat, setStreamingChat] = useState(false);
+  const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
 
   // Hold-to-talk audio recording state
   const [recording, setRecording] = useState(false);
@@ -254,6 +271,7 @@ export function AssistantPage() {
     }>;
   }) => {
     setOcrResult(null);
+    setPlanCommandPreview(null);
     setDraftTitle(preview.title);
     setMealSlot(preview.mealSlot);
     setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
@@ -321,6 +339,49 @@ export function AssistantPage() {
     },
   });
 
+  const planCommandMutation = useMutation({
+    mutationFn: (command: string) =>
+      api.parsePlanCommand({ command, startDate: weekStartDate }),
+    onSuccess: (res) => {
+      setOcrResult(null);
+      setDraftItems([]);
+      setPlanCommandPreview(res.preview);
+      setAiReply(res.preview.summary || "已为你生成本周排班预览，确认后点击应用即可生效。");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "生成周计划预览失败，请重试", "amber");
+    },
+  });
+
+  const applyPlanCommandMutation = useMutation({
+    mutationFn: () => {
+      if (!planCommandPreview || planCommandPreview.changes.length === 0) {
+        throw new Error("没有可应用的排班变更");
+      }
+      return api.batchUpdateWeeklyPlan({
+        startDate: weekStartDate,
+        days: planCommandPreview.changes.map((c) => ({
+          planDate: c.planDate,
+          dayType: c.after.dayType,
+          eventType: c.after.eventType,
+          bufferKcal: c.after.bufferKcal,
+          note: c.after.note ?? null,
+        })),
+      });
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData(["weekly-plan", weekStartDate], res.week);
+      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      setPlanCommandPreview(null);
+      setAudioTranscript(null);
+      setAiReply(`已为你更新本周 ${res.updatedDays.length} 天的排班计划，今日额度已同步刷新。`);
+      showToast(`已应用 ${res.updatedDays.length} 项本周排班`, "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "应用本周排班失败", "amber");
+    },
+  });
+
   const parseAudioMutation = useMutation({
     mutationFn: (payload: { blob: Blob; mimeType?: string; durationSec: number }) => {
       const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
@@ -337,7 +398,13 @@ export function AssistantPage() {
       setUserPhoto(null);
       setUserPrompt(res.transcript);
       setAudioTranscript(res.transcript);
-      applyParsedPreview(res.preview);
+      if (res.intent === "plan_command" || (!res.preview && isWeeklyPlanIntent(res.transcript))) {
+        planCommandMutation.mutate(res.transcript);
+        return;
+      }
+      if (res.preview) {
+        applyParsedPreview(res.preview);
+      }
     },
     onError: (err) => {
       if (err instanceof ApiError && (err.fallback === "dictation" || err.status === 422)) {
@@ -623,6 +690,14 @@ export function AssistantPage() {
       return;
     }
 
+    if (isWeeklyPlanIntent(text)) {
+      setUserPhoto(null);
+      setAudioTranscript(null);
+      setUserPrompt(text);
+      planCommandMutation.mutate(text);
+      return;
+    }
+
     // 口语修改现有确认卡（SSE 流式） vs 拆解新一餐
     const isEditIntent =
       text.includes("改") ||
@@ -901,6 +976,7 @@ export function AssistantPage() {
           {(compressing ||
             parseMealMutation.isPending ||
             parseAudioMutation.isPending ||
+            planCommandMutation.isPending ||
             ocrMutation.isPending ||
             aiReply) && (
             <div className="px-1">
@@ -908,10 +984,12 @@ export function AssistantPage() {
                 {compressing
                   ? "正在压缩图片并上传识别…"
                   : parseAudioMutation.isPending
-                    ? "正在听写语音并拆解食材与油量…"
-                    : parseMealMutation.isPending || ocrMutation.isPending
-                      ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                      : aiReply}
+                    ? "正在听写语音并拆解意图与食材…"
+                    : planCommandMutation.isPending
+                      ? "正在按你的档案与节奏生成本周排班预览…"
+                      : parseMealMutation.isPending || ocrMutation.isPending
+                        ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                        : aiReply}
                 {streamingChat && (
                   <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
                 )}
@@ -1007,12 +1085,134 @@ export function AssistantPage() {
                 </button>
               )}
             </section>
+          ) : planCommandPreview ? (
+            <section
+              data-testid="assistant-plan-command-preview"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4"
+            >
+              {audioTranscript !== null && (
+                <div className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#525B69] flex items-center gap-1">
+                      <Mic className="w-3 h-3 text-[#10B981]" />
+                      语音听写原文（可改字重排）
+                    </span>
+                    <button
+                      type="button"
+                      disabled={planCommandMutation.isPending || !audioTranscript.trim()}
+                      onClick={() => {
+                        setUserPrompt(audioTranscript.trim());
+                        planCommandMutation.mutate(audioTranscript.trim());
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>改字重排</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={audioTranscript}
+                    onChange={(e) => setAudioTranscript(e.target.value)}
+                    aria-label="语音听写排班原文"
+                    className="w-full rounded-xl bg-white px-3 py-2 text-[13px] font-medium text-[#111214] outline-none resize-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[17px] font-bold text-[#111214]">确认本周排班计划</h2>
+                <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857] tabular-nums">
+                  {planCommandPreview.changes.length} 项变更
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {planCommandPreview.changes.map((c) => {
+                  const fmtTag = (dt: DayType, ev: ScheduleEventType, buf: number) => {
+                    if (ev === "feast") return buf > 0 ? `聚餐留 ${buf} kcal` : "聚餐日";
+                    if (ev === "travel") return "出差外勤";
+                    return dt === "training" ? "力训日" : "休息日";
+                  };
+                  return (
+                    <div
+                      key={c.planDate}
+                      className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[13px] font-bold text-[#111214]">
+                          {getChineseWeekdayLabel(c.planDate)}
+                        </span>
+                        {c.after.note && (
+                          <span className="text-[11px] text-[#525B69] truncate">
+                            {c.after.note}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[12px] font-semibold shrink-0">
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[#525B69]">
+                          {fmtTag(c.before.dayType, c.before.eventType, c.before.bufferKcal)}
+                        </span>
+                        <span className="text-[#8E96A3]">›</span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 ${
+                            c.after.eventType === "feast"
+                              ? "bg-[#FFFBEB] text-[#B45309]"
+                              : "bg-[#111214] text-white"
+                          }`}
+                        >
+                          {fmtTag(c.after.dayType, c.after.eventType, c.after.bufferKcal)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {planCommandPreview.warnings.length > 0 && (
+                <div className="rounded-2xl bg-[#FFFBEB] px-3.5 py-2.5 text-[12px] font-medium text-[#B45309] leading-relaxed">
+                  {planCommandPreview.warnings.join("；")}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={
+                    applyPlanCommandMutation.isPending || planCommandPreview.changes.length === 0
+                  }
+                  onClick={() => applyPlanCommandMutation.mutate()}
+                  className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  {applyPlanCommandMutation.isPending ? "正在写入周计划…" : "确认应用本周排班"}
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("plan")}
+                    className="h-[42px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
+                  >
+                    去周计划细调
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanCommandPreview(null);
+                      setAudioTranscript(null);
+                    }}
+                    className="h-[42px] rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            </section>
           ) : draftItems.length === 0 ? (
             <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-[18px] font-bold text-[#111214]">拍一拍或说一句记这顿</h2>
                 <p className="text-[13px] leading-relaxed text-[#525B69]">
-                  拍照拆解饭菜克重与烹调油，或拍摄包装营养成分表自动换算，核对确认后再记入今日。
+                  拍照拆解饭菜克重与烹调油，口述记餐，或直接说「帮我制定这周计划」生成本周排班，确认后再落库。
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1495,7 +1695,7 @@ export function AssistantPage() {
                 placeholder={
                   flow === "decide"
                     ? "换食材或口味要求，例如不想吃面…"
-                    : "说说吃了什么，或直接改克重…"
+                    : "说说吃了什么、改克重，或排本周计划…"
                 }
                 className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
               />

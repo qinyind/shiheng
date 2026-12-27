@@ -700,10 +700,17 @@ export interface WeeklyInsightsResponse {
 // ============================================================
 
 export interface ParseAudioResponse {
+  intent?: "meal" | "plan_command";
   transcript: string;
   durationSec?: number | null;
-  preview: ParseMealResponse["preview"];
+  preview: ParseMealResponse["preview"] | null;
   cached?: boolean;
+  quota?: AiQuota;
+}
+
+export interface TranscribeAudioResponse {
+  transcript: string;
+  durationSec?: number | null;
   quota?: AiQuota;
 }
 

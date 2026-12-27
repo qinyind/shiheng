@@ -15,6 +15,7 @@ import {
   parseMealWithAI,
   parsePlanCommandWithAI,
   runAssistantChat,
+  transcribeAudioWithAI,
 } from "./assistant.mjs";
 import {
   DEFAULT_AI_MAX_CONCURRENT,
@@ -1662,9 +1663,59 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     });
     if (!outcome.ok) return;
     return {
+      intent: outcome.result.intent || "meal",
       transcript: outcome.result.transcript,
       durationSec: outcome.result.durationSec,
       preview: outcome.result.preview,
+      quota: outcome.quota,
+    };
+  });
+
+  app.post("/api/v1/assistant/transcribe-audio", {
+    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+  }, async (request, reply) => {
+    const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+    if (!audioBuffer || audioBuffer.length === 0) {
+      return reply.code(400).send({ error: "请上传有效音频文件" });
+    }
+    let durationSec = null;
+    if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+      const parsedDuration = Number(fields.durationSec);
+      if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
+        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+      }
+      durationSec = round1(parsedDuration);
+    }
+
+    if (!config.aiKey) {
+      return reply.code(422).send({
+        error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+        fallback: "dictation",
+      });
+    }
+
+    const outcome = await runQueuedAiTask({
+      request,
+      reply,
+      kind: "transcribe_audio",
+      inputHash: null,
+      taskFn: ({ signal }) =>
+        transcribeAudioWithAI({
+          audioBuffer,
+          audioMime,
+          durationSec,
+          apiKey: config.aiKey,
+          model: config.aiModel,
+          baseURL: config.aiBaseURL,
+          timeoutMs: aiTimeoutMs,
+          fetchImpl,
+          signal,
+        }),
+    });
+    if (!outcome.ok) return;
+    return {
+      transcript: outcome.result.transcript,
+      durationSec: outcome.result.durationSec,
       quota: outcome.quota,
     };
   });
@@ -2254,6 +2305,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             command,
             weekStartDate: week.weekStartDate,
             existingDays: week.days,
+            profile,
             apiKey: config.aiKey,
             model: config.aiModel,
             baseURL: config.aiBaseURL,

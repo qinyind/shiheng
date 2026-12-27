@@ -492,6 +492,33 @@ test("DeepSeek 原生 ASR 两步语音解析：/v1/tools/asr 转写 WAV 后串�
   assert.equal(mp4Res.statusCode, 422);
   assert.equal(mp4Res.json().fallback, "dictation");
 
+  // 4) Standalone /transcribe-audio (used by PlanPage mic) returns transcript directly without calling chat completion
+  asrText = "这周一三五力训，周五聚餐留350大卡";
+  const callsBeforeTranscribe = seenCalls.length;
+  const transcribeRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpWav.headers },
+    payload: mpWav.payload,
+  });
+  assert.equal(transcribeRes.statusCode, 200);
+  assert.equal(transcribeRes.json().transcript, asrText);
+  assert.equal(seenCalls.length - callsBeforeTranscribe, 1);
+
+  // 5) Spoken weekly plan inside /parse-audio returns intent="plan_command" instead of failing meal extraction
+  const callsBeforePlanVoice = seenCalls.length;
+  const planVoiceRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-audio",
+    headers: { ...alice.headers, ...mpWav.headers },
+    payload: mpWav.payload,
+  });
+  assert.equal(planVoiceRes.statusCode, 200);
+  assert.equal(planVoiceRes.json().intent, "plan_command");
+  assert.equal(planVoiceRes.json().transcript, asrText);
+  assert.equal(planVoiceRes.json().preview, null);
+  assert.equal(seenCalls.length - callsBeforePlanVoice, 1);
+
   await app.close();
 });
 

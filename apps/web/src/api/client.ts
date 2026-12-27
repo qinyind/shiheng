@@ -38,6 +38,7 @@ import type {
   SafetyFloors,
   ScheduleEventType,
   TodayResponse,
+  TranscribeAudioResponse,
   TrendResponse,
   UserMemory,
   UserProfileFields,
@@ -874,6 +875,25 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       if (input.oilTier) formData.append("oilTier", input.oilTier);
       if (typeof input.rinsed === "boolean") formData.append("rinsed", String(input.rinsed));
       return requestJson<ParseAudioResponse>("/assistant/parse-audio", {
+        method: "POST",
+        formData,
+        token: token(),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
+      });
+    },
+
+    async transcribeAudio(input: {
+      blob: Blob;
+      mimeType?: string;
+      durationSec: number;
+    }): Promise<TranscribeAudioResponse> {
+      if (isDemo()) return demoStore.transcribeAudio(input.durationSec);
+      const formData = buildAudioFormData({
+        blob: input.blob,
+        mimeType: input.mimeType,
+        durationSec: input.durationSec,
+      });
+      return requestJson<TranscribeAudioResponse>("/assistant/transcribe-audio", {
         method: "POST",
         formData,
         token: token(),

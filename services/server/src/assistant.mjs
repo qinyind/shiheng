@@ -592,6 +592,19 @@ function isDeepSeekUpstream(baseURL = "", model = "") {
   return /(^|[./])deepseek\.com(\/|$)/i.test(urlStr) || /^deepseek($|[-_/])/i.test(modelStr);
 }
 
+export function isWeeklyPlanIntent(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return false;
+  if (/(周计划|本周计划|这周计划|下周计划|排班|制定.{0,6}计划|安排.{0,6}(?:计划|排班|训练)|一周[二三四五六七2-7]练|聚餐报备|聚餐蓄水|挪到周|挪到星期|改到周|改到星期|调到周|调到星期)/.test(text)) {
+    return true;
+  }
+  const hasWeekRef = /(周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|一三五|二四六|这周|本周|下周|一周[二三四五六七2-7]练)/.test(text);
+  const hasScheduleKind = /(力训|练铁|力量训练|训练日|休息日|出差|外勤|聚餐|蓄水|预留|计划|排班)/.test(text);
+  const looksLikePastMealLog = /(吃了|喝了|早饭|早餐|午饭|午餐|晚饭|晚餐|加餐|克|g\b|斤|碗|个)/.test(text) &&
+    !/(排班|计划|报备|蓄水|预留|力训|练铁|训练日|休息日|出差)/.test(text);
+  return hasWeekRef && hasScheduleKind && !looksLikePastMealLog;
+}
+
 /**
  * Call DeepSeek native ASR endpoint (`POST <baseURL>/tools/asr`).
  * Accepts 16-bit PCM WAV (8/16/22.05/24/32/44.1/48 kHz) or Ogg Opus up to 8 MiB / 120s.
@@ -641,6 +654,94 @@ async function transcribeWithDeepSeekAsr({
   };
 }
 
+export async function transcribeAudioWithAI({
+  audioBuffer,
+  audioMime = "audio/wav",
+  durationSec = null,
+  apiKey,
+  model,
+  baseURL,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  fetchImpl = fetch,
+  signal,
+}) {
+  if (!apiKey) {
+    throw new AudioFallbackError("当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写");
+  }
+
+  if (isDeepSeekUpstream(baseURL, model)) {
+    let asrResult;
+    try {
+      asrResult = await transcribeWithDeepSeekAsr({
+        audioBuffer,
+        audioMime,
+        apiKey,
+        baseURL,
+        timeoutMs,
+        fetchImpl,
+        signal,
+      });
+    } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) throw error;
+      if (error instanceof AudioFallbackError) throw error;
+      throw new AudioFallbackError();
+    }
+    if (!asrResult.transcript) {
+      throw new AudioFallbackError("没有听清你说话的内容，请靠近麦克风重试或改用文字输入");
+    }
+    const resolvedDurationSec = durationSec != null
+      ? round1(durationSec)
+      : asrResult.durationMs != null
+        ? round1(asrResult.durationMs / 1000)
+        : null;
+    return {
+      transcript: asrResult.transcript,
+      durationSec: resolvedDurationSec,
+    };
+  }
+
+  const format = resolveAudioFormat(audioMime);
+  let text = "";
+  try {
+    text = await callChatCompletion({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "请准确转写这段语音的原文，只输出转写文本，不要任何解释或标点修饰。" },
+            {
+              type: "input_audio",
+              input_audio: {
+                data: audioBuffer.toString("base64"),
+                format,
+              },
+            },
+          ],
+        },
+      ],
+      apiKey,
+      model,
+      baseURL,
+      timeoutMs,
+      maxTokens: 600,
+      fetchImpl,
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError" || signal?.aborted) throw error;
+    throw new AudioFallbackError();
+  }
+
+  const transcript = String(text || "").trim().replace(/^["「『]+|["」』]+$/g, "").slice(0, 1000);
+  if (!transcript) {
+    throw new AudioFallbackError("没有听清你说话的内容，请靠近麦克风重试或改用文字输入");
+  }
+  return {
+    transcript,
+    durationSec: durationSec != null ? round1(durationSec) : null,
+  };
+}
+
 export async function parseAudioWithAI({
   audioBuffer,
   audioMime = "audio/webm",
@@ -687,6 +788,21 @@ export async function parseAudioWithAI({
       throw new AudioFallbackError("没有听清你说的餐食内容，请靠近麦克风重试或改用文字输入");
     }
 
+    const resolvedDurationSec = durationSec != null
+      ? round1(durationSec)
+      : asrResult.durationMs != null
+        ? round1(asrResult.durationMs / 1000)
+        : null;
+
+    if (isWeeklyPlanIntent(asrResult.transcript)) {
+      return {
+        intent: "plan_command",
+        transcript: asrResult.transcript,
+        durationSec: resolvedDurationSec,
+        preview: null,
+      };
+    }
+
     const preview = await parseMealWithAI({
       description: asrResult.transcript,
       mealSlot: safeSlot,
@@ -703,13 +819,8 @@ export async function parseAudioWithAI({
       signal,
     });
 
-    const resolvedDurationSec = durationSec != null
-      ? round1(durationSec)
-      : asrResult.durationMs != null
-        ? round1(asrResult.durationMs / 1000)
-        : null;
-
     return {
+      intent: "meal",
       transcript: asrResult.transcript,
       durationSec: resolvedDurationSec,
       preview: {
@@ -1029,6 +1140,7 @@ export async function parsePlanCommandWithAI({
   command,
   weekStartDate,
   existingDays,
+  profile = null,
   apiKey,
   model,
   baseURL,
@@ -1055,15 +1167,24 @@ export async function parsePlanCommandWithAI({
     .map((d) => `${d.planDate}（周${d.weekday}）：dayType=${d.dayType}, eventType=${d.eventType}, bufferKcal=${d.bufferKcal}, note=${d.note || "无"}`)
     .join("\n");
 
-  const prompt = `你是食衡周排班解析器。将用户自然语言排班指令转换为结构化变更列表（只生成预览，不写库）。
-【本周 7 天现状（周起始 ${weekStartDate}）】
+  const profileLine = profile
+    ? `\n【用户档案】身高 ${profile.heightCm ?? 175} cm、体重 ${profile.weightKg ?? 70} kg、目标 ${profile.goal ?? "cut"}、建议每周训练 ${profile.trainingDaysPerWeek ?? 3} 天。\n`
+    : "";
+
+  const prompt = `你是食衡周排班规划师。将用户的自然语言排班或计划制定请求转换为结构化周排班变更列表（只生成预览，不直接写库）。
+${profileLine}【本周 7 天现状（周起始 ${weekStartDate}）】
 ${weekLines}
 
 【用户指令】${command}
 
+要求：
+1. 若用户指定了具体星期改动（如挪动出差、某日聚餐、一三五力训），严格按指令更新对应日期。
+2. 若用户提出开放式周计划制定请求（如「帮我制定这周计划」「安排这周训练和休息」），请结合用户档案主动给出科学的 7 天力训/休息间隔排班（避免连续多天高负荷，可在 note 简短标明如「上肢力训」「下肢力训」「全身力训」「主动恢复」），且只输出与现状不同的日期（或整周合理安排）。
+3. 聚餐报备时可给出温和蓄水建议 bufferKcal（通常 300-350，最终由服务端 IOC 红线校验）。
+
 只返回一个 JSON 对象（无 Markdown 代码块）：
 {
-  "summary": "一句人话改动总结（<=80字）",
+  "summary": "一句人话排班思路或改动总结（<=80字）",
   "changes": [
     { "planDate": "YYYY-MM-DD", "dayType": "training"|"rest", "eventType": "normal"|"feast"|"travel", "bufferKcal": 0, "note": "" }
   ]

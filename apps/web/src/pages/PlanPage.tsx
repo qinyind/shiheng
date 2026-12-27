@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -9,12 +9,23 @@ import {
   ChevronRight,
   ChevronUp,
   Dumbbell,
+  Mic,
   Moon,
   ShoppingBag,
   Sparkles,
+  Square,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 import { useApp } from "../state/AppContext";
+import { ApiError } from "../api/client";
+import {
+  detectSupportedAudioMimeType,
+  formatRecordingClock,
+  isAudioRecordingSupported,
+  MAX_AUDIO_DURATION_SEC,
+  transcodeBlobToWav16k,
+} from "../lib/audioRecorder";
 import { formatChineseMonthDay, formatMealSlotLabel, formatNumber } from "../lib/format";
 import {
   getChineseWeekdayLabel,
@@ -82,11 +93,23 @@ export function PlanPage() {
   const [editNote, setEditNote] = useState<string>("");
   const [showSafetyDetail, setShowSafetyDetail] = useState(false);
 
-  // Natural language command state
+  // Natural language command & voice state
   const [commandInput, setCommandInput] = useState("");
   const [commandPreview, setCommandPreview] = useState<
     PlanCommandPreviewResponse["preview"] | null
   >(null);
+  const [recording, setRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const commandInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingStartMsRef = useRef<number>(0);
+  const recordingDurationRef = useRef<number>(1);
+  const recordingCancelledRef = useRef<boolean>(false);
+  const pointerDownAtRef = useRef<number>(0);
+  const pointerStartedRecordingRef = useRef<boolean>(false);
 
   // Recipe & Grocery state
   const [daysCount, setDaysCount] = useState<number>(5);
@@ -179,6 +202,141 @@ export function PlanPage() {
       showToast(err instanceof Error ? err.message : "解析排班指令失败", "amber");
     },
   });
+
+  const transcribePlanMutation = useMutation({
+    mutationFn: (payload: { blob: Blob; mimeType?: string; durationSec: number }) =>
+      api.transcribeAudio(payload),
+    onSuccess: (res) => {
+      const text = res.transcript.trim();
+      if (!text) {
+        showToast("没有听清排班指令，请靠近麦克风重试", "amber");
+        return;
+      }
+      setCommandInput(text);
+      commandMutation.mutate(text);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && (err.fallback === "dictation" || err.status === 422)) {
+        commandInputRef.current?.focus();
+        showToast(err.message || "已切回文字输入，可直接用键盘语音听写", "amber");
+        return;
+      }
+      showToast(err instanceof Error ? err.message : "语音转写失败，请重试", "amber");
+    },
+  });
+
+  const cleanupRecordingHandles = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  const stopRecording = (cancel = false) => {
+    recordingCancelledRef.current = cancel;
+    const elapsed = Math.max(
+      1,
+      Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+    );
+    recordingDurationRef.current = elapsed;
+    setRecording(false);
+    setRecordingSec(0);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      cleanupRecordingHandles();
+    }
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const handleWindowPointerUp = () => {
+      if (!pointerStartedRecordingRef.current) return;
+      pointerStartedRecordingRef.current = false;
+      if (Date.now() - pointerDownAtRef.current >= 450) {
+        stopRecording(false);
+      }
+    };
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    return () => window.removeEventListener("pointerup", handleWindowPointerUp);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => cleanupRecordingHandles();
+  }, []);
+
+  const startRecording = async () => {
+    if (recording || transcribePlanMutation.isPending || commandMutation.isPending) return;
+    if (!isAudioRecordingSupported()) {
+      commandInputRef.current?.focus();
+      showToast("当前环境暂不支持录音，可直接用键盘语音听写", "amber");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = detectSupportedAudioMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recordingCancelledRef.current = false;
+      recordingStartMsRef.current = Date.now();
+      setRecordingSec(0);
+      setRecording(true);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const cancelled = recordingCancelledRef.current;
+        const mime = recorder.mimeType || preferredMime || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        const durationSec = recordingDurationRef.current;
+        cleanupRecordingHandles();
+        if (!cancelled && blob.size > 0) {
+          void (async () => {
+            const prepared = await transcodeBlobToWav16k(blob, mime);
+            transcribePlanMutation.mutate({
+              blob: prepared.blob,
+              mimeType: prepared.mimeType,
+              durationSec,
+            });
+          })();
+        }
+      };
+
+      recorder.start();
+      recordingTimerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - recordingStartMsRef.current) / 1000);
+        if (secs >= MAX_AUDIO_DURATION_SEC) {
+          stopRecording(false);
+        } else {
+          setRecordingSec(secs);
+        }
+      }, 250);
+    } catch {
+      cleanupRecordingHandles();
+      setRecording(false);
+      commandInputRef.current?.focus();
+      showToast("未能开启麦克风，可直接用键盘语音听写", "amber");
+    }
+  };
 
   const applyCommandMutation = useMutation({
     mutationFn: () => {
@@ -622,32 +780,96 @@ export function PlanPage() {
             </section>
           )}
 
-          {/* 4. Natural-Language Weekly Command Pill */}
+          {/* 4. Natural-Language Weekly Command Pill (Text + Voice ASR) */}
           <section className="flex flex-col gap-3">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (commandInput.trim()) commandMutation.mutate(commandInput.trim());
-              }}
-              className="rounded-full bg-white pl-4 pr-1.5 h-[52px] diffuse-shadow flex items-center gap-2.5"
-            >
-              <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
-              <input
-                type="text"
-                value={commandInput}
-                onChange={(e) => setCommandInput(e.target.value)}
-                placeholder="一句话改排班：周三出差挪到周四，周五聚餐留600大卡"
-                className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
-              />
-              <button
-                type="submit"
-                disabled={commandMutation.isPending || !commandInput.trim()}
-                aria-label="解析排班指令"
-                className="w-9 h-9 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
+            {recording ? (
+              <div
+                data-testid="plan-voice-recording-bar"
+                className="rounded-full bg-white pl-2.5 pr-1.5 h-[52px] diffuse-shadow flex items-center justify-between gap-2.5"
               >
-                <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </form>
+                <button
+                  type="button"
+                  onClick={() => stopRecording(true)}
+                  aria-label="取消排班录音"
+                  className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
+                  <span className="flex items-center gap-1" aria-hidden="true">
+                    <span className="w-1 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
+                    <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                    <span className="w-1 h-3 rounded-full bg-[#10B981] animate-pulse" />
+                    <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#111214] tabular-nums">
+                    {formatRecordingClock(recordingSec)} / 00:30
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => stopRecording(false)}
+                  aria-label="完成排班录音并识别"
+                  className="h-9 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                >
+                  <Square className="w-3 h-3 fill-white" />
+                  <span>识别</span>
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (commandInput.trim()) commandMutation.mutate(commandInput.trim());
+                }}
+                className="rounded-full bg-white pl-3.5 pr-1.5 h-[52px] diffuse-shadow flex items-center gap-1.5"
+              >
+                <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
+                <input
+                  ref={commandInputRef}
+                  type="text"
+                  value={commandInput}
+                  onChange={(e) => setCommandInput(e.target.value)}
+                  placeholder={
+                    transcribePlanMutation.isPending
+                      ? "正在听写语音并解析排班…"
+                      : "一句话改排班或说：一三五力训、周五聚餐"
+                  }
+                  className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
+                />
+                <button
+                  type="button"
+                  disabled={transcribePlanMutation.isPending || commandMutation.isPending}
+                  onPointerDown={() => {
+                    pointerDownAtRef.current = Date.now();
+                    pointerStartedRecordingRef.current = true;
+                    if (!recording) void startRecording();
+                  }}
+                  onClick={() => {
+                    if (Date.now() - pointerDownAtRef.current > 600) {
+                      pointerStartedRecordingRef.current = false;
+                      if (recording) {
+                        stopRecording(false);
+                      } else {
+                        void startRecording();
+                      }
+                    }
+                  }}
+                  aria-label="语音输入排班指令"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none disabled:opacity-40"
+                >
+                  <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                </button>
+                <button
+                  type="submit"
+                  disabled={commandMutation.isPending || transcribePlanMutation.isPending || !commandInput.trim()}
+                  aria-label="解析排班指令"
+                  className="w-9 h-9 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
+                >
+                  <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
+                </button>
+              </form>
+            )}
 
             {/* Borderless Pure-White Schedule Diff Preview Confirmation Card */}
             {commandPreview && (

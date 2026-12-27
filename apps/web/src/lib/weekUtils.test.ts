@@ -4,6 +4,7 @@ import {
   getChineseWeekdayShort,
   getWeekDates,
   getWeekStartIsoDate,
+  isWeeklyPlanIntent,
   previewSafePreFeastBuffer,
 } from "./weekUtils";
 
@@ -38,5 +39,15 @@ describe("weekUtils", () => {
     expect(formatDistanceLabel(320)).toBe("320m");
     expect(formatDistanceLabel(1450)).toBe("1.5km");
     expect(formatDistanceLabel(null)).toBe("附近");
+  });
+
+  it("distinguishes weekly planning intent from normal meal logging", () => {
+    expect(isWeeklyPlanIntent("帮我制定这周计划")).toBe(true);
+    expect(isWeeklyPlanIntent("这周一三五练铁，周五晚上聚餐")).toBe(true);
+    expect(isWeeklyPlanIntent("周三出差挪到周四，周五聚餐留600大卡")).toBe(true);
+    expect(isWeeklyPlanIntent("一周四练怎么排")).toBe(true);
+    expect(isWeeklyPlanIntent("午饭吃了180克鸡胸肉和米饭")).toBe(false);
+    expect(isWeeklyPlanIntent("周五聚餐吃了火锅和毛肚")).toBe(false);
+    expect(isWeeklyPlanIntent("把米饭改成120克")).toBe(false);
   });
 });

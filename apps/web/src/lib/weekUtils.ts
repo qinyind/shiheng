@@ -107,3 +107,29 @@ export function previewSafePreFeastBuffer(input: {
     notice,
   };
 }
+
+/**
+ * 确定性判断自然语言/语音转写是否属于「制定或调整周计划/排班」意图，
+ * 与服务端 assistant.mjs 保持一致，避免把「午饭吃了鸡胸肉」「周五聚餐吃了火锅」误判为排班。
+ */
+export function isWeeklyPlanIntent(rawText: string): boolean {
+  const text = String(rawText || "").trim();
+  if (!text) return false;
+  if (
+    /(周计划|本周计划|这周计划|下周计划|排班|制定.{0,6}计划|安排.{0,6}(?:计划|排班|训练)|一周[二三四五六七2-7]练|聚餐报备|聚餐蓄水|挪到周|挪到星期|改到周|改到星期|调到周|调到星期)/.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  const hasWeekRef =
+    /(周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|一三五|二四六|这周|本周|下周|一周[二三四五六七2-7]练)/.test(
+      text
+    );
+  const hasScheduleKind =
+    /(力训|练铁|力量训练|训练日|休息日|出差|外勤|聚餐|蓄水|预留|计划|排班)/.test(text);
+  const looksLikePastMealLog =
+    /(吃了|喝了|早饭|早餐|午饭|午餐|晚饭|晚餐|加餐|克|g\b|斤|碗|个)/.test(text) &&
+    !/(排班|计划|报备|蓄水|预留|力训|练铁|训练日|休息日|出差)/.test(text);
+  return hasWeekRef && hasScheduleKind && !looksLikePastMealLog;
+}
