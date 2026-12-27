@@ -1,4 +1,4 @@
-import { ToolLoopAgent, isStepCount, tool } from "ai";
+import { ToolLoopAgent, generateText, isStepCount, tool } from "ai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { z } from "zod";
 import { DEFAULT_AI_TIMEOUT_MS } from "./config.mjs";
@@ -1141,6 +1141,23 @@ export async function runMealMeterAgent({
           .join("\n")}\n`
       : "";
 
+  const historyLines = recentHistory
+    .filter((h) => {
+      if (!h || (h.role !== "user" && h.role !== "assistant")) return false;
+      const txt = String(h.content || "").trim();
+      return Boolean(txt) && !txt.startsWith("[实拍营养表]");
+    })
+    .slice(-8)
+    .map((h) => {
+      const roleLabel = h.role === "user" ? "用户" : "助手";
+      const snippet = String(h.content).replace(/\s+/g, " ").trim().slice(0, 320);
+      return `- ${roleLabel}：${snippet}`;
+    });
+  const historyBlock =
+    historyLines.length > 0
+      ? `\n【近期对话背景（仅供参考；严禁模仿历史文本直接答复，本轮任何操作仍必须真实调用对应 tool 才能生成卡片）】\n${historyLines.join("\n")}\n`
+      : "";
+
   const todayWeekdayLabel = CN_WEEKDAYS[getIsoWeekday(todayContext.date)] || "";
   const instructions = `你是「食衡」的 AI 主操作中枢。产品定位以 AI 深度驱动为核心，用户的日常操作都可以直接通过你触发对应工具生成确认卡完成——绝不要让用户“自己去某页面手动填”，能用工具就主动调工具。
 【安全红线】你没有任何直接写入数据库的权限；所有写操作都必须通过对应工具生成预览确认卡，由用户点击确认后才会生效。回复中不要声称“已帮你保存/已写入/已修改好”，应说“已生成预览卡，核对确认后即可生效”。
@@ -1152,7 +1169,7 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}
+${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
@@ -1174,13 +1191,7 @@ ${nextWeekBlock}
 12. 存为常吃模板：调 \`preview_save_template\`；要求长期记住饮食习惯：调 \`suggest_memory_update\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
-  const messages = recentHistory
-    .filter((h) => h && (h.role === "user" || h.role === "assistant") && String(h.content || "").trim())
-    .slice(-10)
-    .map((h) => ({
-      role: h.role,
-      content: String(h.content).slice(0, 1200),
-    }));
+  const messages = [];
 
   const userText =
     String(message || "").trim() ||
@@ -1252,6 +1263,36 @@ ${nextWeekBlock}
     const extracted = extractAssistantCard(replyText);
     replyText = extracted.cleanText;
     if (extracted.card) pushCard(extracted.card);
+  }
+
+  // Universal anti-hallucination guard: if model claimed a card/engine ran with zero tool calls, retry once with toolChoice="required"
+  const FALSE_CARD_CLAIM_RE =
+    /(已生成.{0,14}(?:预览卡|选择卡|确认卡|对比卡|推荐卡|收录卡)|已调用.{0,12}(?:引擎|工具)|已启动.{0,12}引擎|核对(?:无误)?后(?:点击)?确认即可|确认后即可(?:生效|记入|应用)|核对确认后即可)/;
+  if (emittedCards.length === 0 && toolTrace.length === 0 && FALSE_CARD_CLAIM_RE.test(replyText)) {
+    try {
+      const retryRes = await generateText({
+        model: languageModel,
+        system: instructions,
+        tools,
+        toolChoice: "required",
+        messages: [
+          ...messages,
+          { role: "assistant", content: replyText.slice(0, 800) },
+          {
+            role: "user",
+            content:
+              "系统纠偏：你刚才只回复了纯文字，并未调用任何 tool，导致前端没有生成任何卡片或按钮。请立刻调用最匹配的 preview_* 或 search_* 工具并传入完整参数。",
+          },
+        ],
+        abortSignal: signal,
+        timeout: timeoutMs,
+      });
+      for (const tc of retryRes.toolCalls || []) {
+        if (tc?.toolName) toolTrace.push(tc.toolName);
+      }
+    } catch {
+      // Fall through safely to deterministic remediation guard / original reply
+    }
   }
 
   // Deterministic safety net: prevent LLM from hallucinating remediation A/B/C text without emitting the card

@@ -901,3 +901,59 @@ test("AI 深度中枢防幻觉护栏：模型跳过 preview_remediation 空口�
   assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length, 0);
   await app.close();
 });
+
+test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐预览卡时自动以 tool_choice='required' 重试发卡", async () => {
+  const repository = new MemoryRepository();
+  const seenToolChoices = [];
+  let callIndex = 0;
+
+  const fetchImpl = async (_url, opts) => {
+    callIndex += 1;
+    const reqBody = JSON.parse(opts.body);
+    seenToolChoices.push(reqBody.tool_choice ?? null);
+    if (callIndex === 1) {
+      // 确保历史对话不再污染 messages 数组，而是放入 system 背景块
+      const sysMsg = reqBody.messages.find((m) => m.role === "system");
+      assert.match(String(sysMsg?.content || ""), /近期对话背景/);
+      assert.equal(reqBody.messages.filter((m) => m.role === "assistant").length, 0);
+      return makeJsonTextResponse("已生成记餐预览卡，核对确认后即可生效。");
+    }
+    assert.equal(reqBody.tool_choice, "required", "纠偏重试必须携带 tool_choice: 'required'");
+    return makeJsonToolCallResponse("tc_retry_meal", "preview_meal_log", {
+      title: "燕麦配水煮蛋",
+      mealSlot: "breakfast",
+      confidence: "high",
+      summary: "高纤蛋白早餐",
+      ingredients: [
+        { name: "熟鸡蛋", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8 },
+      ],
+    });
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+  await repository.saveConversationTurn(alice.user.id, {
+    role: "assistant",
+    mode: "agent",
+    content: "上一轮回复：已生成预览卡",
+  });
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "早饭吃了两个水煮蛋",
+      date: "2026-12-27",
+      stream: false,
+    },
+  });
+
+  assert.equal(res.statusCode, 200);
+  const json = res.json();
+  assert.equal(json.card?.type, "meal_log_preview");
+  assert.deepEqual(json.toolCalls, ["preview_meal_log"]);
+  assert.equal(seenToolChoices[1], "required");
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  await app.close();
+});
