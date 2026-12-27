@@ -304,4 +304,40 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it("supports manual editing of packaged food serving specs in ScannedFoodsSheet", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("扫码食物库")).toBeInTheDocument());
+    await user.click(screen.getByText("扫码食物库"));
+
+    await waitFor(() => expect(screen.getByText("三元极致 0 脂高钙纯牛奶")).toBeInTheDocument());
+    expect(screen.getByText(/1 盒 = 250g/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "编辑山姆会员店·去皮烤鸡腿肉" }));
+    await waitFor(() => expect(screen.getByText("编辑包装食品")).toBeInTheDocument());
+
+    await user.selectOptions(screen.getByLabelText("计数单位"), "袋");
+    const sizeInput = screen.getByLabelText("每份克重");
+    await user.clear(sizeInput);
+    await user.type(sizeInput, "150");
+    await user.type(screen.getByLabelText("整包净重"), "150");
+
+    expect(screen.getByText(/1 袋（150g）≈ 243 kcal/)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("scanned-food-save-btn"));
+    await waitFor(() => expect(screen.getByText(/1 袋 = 150g ≈ 243 kcal/)).toBeInTheDocument());
+
+    const chickenCard = screen.getByText("山姆会员店·去皮烤鸡腿肉").closest(".rounded-\\[22px\\]");
+    expect(chickenCard).toBeTruthy();
+    const logBtn = chickenCard!.querySelector("button");
+    expect(logBtn).toBeTruthy();
+    await user.click(logBtn!);
+    await waitFor(() => expect(screen.getByRole("button", { name: "2袋" })).toBeInTheDocument());
+  });
 });

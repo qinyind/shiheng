@@ -328,6 +328,41 @@ try {
   await demoPage.screenshot({ path: path.join(OUT_DIR, "05-pending-images.png") });
   console.log("STATE_5_PENDING_IMAGES:", JSON.stringify(m5));
 
+  // State 7: Scanned foods sheet list + manual serving spec edit form
+  await demoPage.goto(`${BASE_URL}/#/`, { waitUntil: "networkidle" });
+  await demoPage.getByRole("heading", { name: "今天" }).waitFor();
+  await demoPage.getByRole("button", { name: "记一笔" }).click();
+  await demoPage.getByText("扫码食物库").waitFor();
+  await demoPage.getByText("扫码食物库").click();
+  await demoPage.getByRole("heading", { name: "扫码食物库" }).waitFor();
+  await demoPage.getByRole("button", { name: "编辑山姆会员店·去皮烤鸡腿肉" }).waitFor();
+  await demoPage.waitForTimeout(250);
+  const m7List = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    hasEditBtn: Boolean(
+      document.querySelector('button[aria-label="编辑山姆会员店·去皮烤鸡腿肉"]')
+    ),
+  }));
+  check(m7List.scrollW <= 390, `state 7 list overflow: ${m7List.scrollW}`);
+  check(m7List.hasEditBtn, "state 7 missing manual edit button");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "07a-scanned-foods-list.png") });
+
+  await demoPage.getByRole("button", { name: "编辑山姆会员店·去皮烤鸡腿肉" }).click();
+  await demoPage.waitForSelector('[data-testid="scanned-food-serving-spec"]');
+  await demoPage.waitForSelector('[data-testid="scanned-food-save-btn"]');
+  await demoPage.waitForTimeout(250);
+  const m7Edit = await demoPage.evaluate(() => {
+    const saveBtn = document.querySelector('[data-testid="scanned-food-save-btn"]');
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      saveBtnBottom: saveBtn ? Math.round(saveBtn.getBoundingClientRect().bottom) : 9999,
+    };
+  });
+  check(m7Edit.scrollW <= 390, `state 7 edit overflow: ${m7Edit.scrollW}`);
+  check(m7Edit.saveBtnBottom <= 884, `state 7 save button clipped below viewport: ${m7Edit.saveBtnBottom}`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "07b-scanned-foods-edit.png") });
+  console.log("STATE_7_SCANNED_FOODS_EDIT:", JSON.stringify({ list: m7List, edit: m7Edit }));
+
   await demoCtx.close();
 
   console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));

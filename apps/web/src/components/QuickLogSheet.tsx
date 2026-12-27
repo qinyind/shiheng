@@ -10,6 +10,7 @@ export function QuickLogSheet() {
     quickLogOpen,
     setQuickLogOpen,
     setFoodSearchOpen,
+    setScannedFoodsOpen,
     setTemplatesOpen,
     setWeightSheetOpen,
     openAssistant,
@@ -60,7 +61,7 @@ export function QuickLogSheet() {
         <Drawer.Overlay className="fixed inset-0 z-50 bg-[#111214]/25 backdrop-blur-[3px]" />
         <Drawer.Content
           aria-describedby={undefined}
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] rounded-t-[32px] bg-white px-5 pt-3 pb-8 safe-pb sheet-shadow flex flex-col gap-5 outline-none"
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[32px] bg-white px-5 pt-3 pb-8 safe-pb sheet-shadow flex flex-col gap-5 outline-none"
         >
           {/* Grab Handle */}
           <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto" />
@@ -223,6 +224,26 @@ export function QuickLogSheet() {
               </div>
               <div className="flex items-center gap-1.5 text-[#525B69]">
                 <span className="text-[12px] font-medium">生熟精准算</span>
+                <ChevronRight className="w-4 h-4" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleOpenChange(false);
+                setScannedFoodsOpen(true);
+              }}
+              className="w-full rounded-2xl px-2 py-3 flex items-center justify-between text-left active:bg-[#F3F4F6] transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#111214]">
+                  <ScanBarcode className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <span className="text-[14px] font-semibold text-[#111214]">扫码食物库</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[#525B69]">
+                <span className="text-[12px] font-medium">包装规格与快记</span>
                 <ChevronRight className="w-4 h-4" />
               </div>
             </button>

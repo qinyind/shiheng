@@ -110,6 +110,7 @@ export function AssistantActionCards({
     onSuccess: ({ entry, food }) => {
       void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
       onMarkApplied(entry.id, entry.historyId);
       showToast(`已收录「${food.name}」至扫码食物库`, "success");
     },
@@ -128,6 +129,7 @@ export function AssistantActionCards({
     }) => api.updateTeamFood(foodId, patch).then((food) => ({ entry, food })),
     onSuccess: ({ entry, food }) => {
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
       void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
       onMarkApplied(entry.id, entry.historyId);
       showToast(`已更新「${food.name}」规格`, "success");
@@ -140,6 +142,7 @@ export function AssistantActionCards({
       api.deleteTeamFood(foodId).then(() => entry),
     onSuccess: (entry) => {
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
       void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
       onMarkApplied(entry.id, entry.historyId);
       showToast("已从扫码食物库删除");

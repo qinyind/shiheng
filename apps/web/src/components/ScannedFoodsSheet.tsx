@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
+import { Camera, Pencil, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { inferCurrentMealSlot } from "../lib/format";
 import type { FoodSearchItem } from "../api/types";
@@ -16,6 +16,7 @@ export function ScannedFoodsSheet() {
 
   const [barcodeInput, setBarcodeInput] = useState("");
   const [adding, setAdding] = useState(false);
+  const [editingFood, setEditingFood] = useState<FoodSearchItem | null>(null);
   const [loggingFoodId, setLoggingFoodId] = useState<string | null>(null);
   const [logGrams, setLogGrams] = useState("100");
   const [name, setName] = useState("");
@@ -23,10 +24,61 @@ export function ScannedFoodsSheet() {
   const [barcode, setBarcode] = useState("");
   const [servingUnit, setServingUnit] = useState("份");
   const [servingSizeG, setServingSizeG] = useState("100");
+  const [packageNetG, setPackageNetG] = useState("");
+  const [servingNote, setServingNote] = useState("");
   const [kcal, setKcal] = useState("120");
   const [proteinG, setProteinG] = useState("22");
   const [carbsG, setCarbsG] = useState("2");
   const [fatG, setFatG] = useState("2.5");
+
+  const resetForm = () => {
+    setAdding(false);
+    setEditingFood(null);
+    setName("");
+    setBrand("");
+    setBarcode("");
+    setServingUnit("份");
+    setServingSizeG("100");
+    setPackageNetG("");
+    setServingNote("");
+    setKcal("120");
+    setProteinG("22");
+    setCarbsG("2");
+    setFatG("2.5");
+  };
+
+  const startAdding = () => {
+    resetForm();
+    setLoggingFoodId(null);
+    setAdding(true);
+  };
+
+  const startEditing = (item: FoodSearchItem) => {
+    setAdding(false);
+    setLoggingFoodId(null);
+    setEditingFood(item);
+    setName(item.name);
+    setBrand(item.brand ?? "");
+    setBarcode(item.barcode ?? "");
+    setServingUnit(item.servingUnit || "份");
+    setServingSizeG(String(item.servingSizeG ?? 100));
+    setPackageNetG(
+      item.packageNetG != null && item.packageNetG > 0 ? String(item.packageNetG) : ""
+    );
+    setServingNote(item.servingNote ?? "");
+    setKcal(String(item.kcalPer100g));
+    setProteinG(String(item.proteinPer100g));
+    setCarbsG(String(item.carbsPer100g));
+    setFatG(String(item.fatPer100g));
+  };
+
+  const handleOpenChange = (open: boolean) => {
+    setScannedFoodsOpen(open);
+    if (!open) {
+      resetForm();
+      setLoggingFoodId(null);
+    }
+  };
 
   const { data: foods = [] } = useQuery({
     queryKey: ["team-foods-list"],
@@ -43,8 +95,8 @@ export function ScannedFoodsSheet() {
       if (found) {
         showToast(`找到「${found.name}」· ${found.kcalPer100g} kcal/100g`, "success");
       } else {
+        startAdding();
         setBarcode(barcodeInput.trim());
-        setAdding(true);
         showToast("库中暂无此条码，可直接建档或拍包装营养表");
       }
     },
@@ -63,6 +115,11 @@ export function ScannedFoodsSheet() {
         porosityClass: "none",
         servingUnit: servingUnit || "份",
         servingSizeG: Math.max(1, Math.min(5000, Number(servingSizeG) || 100)),
+        packageNetG:
+          packageNetG.trim() && Number(packageNetG) > 0
+            ? Math.min(20000, Number(packageNetG))
+            : null,
+        servingNote: servingNote.trim() || null,
         kcalPer100g: Number(kcal) || 0,
         proteinPer100g: Number(proteinG) || 0,
         carbsPer100g: Number(carbsG) || 0,
@@ -70,14 +127,45 @@ export function ScannedFoodsSheet() {
       }),
     onSuccess: (item) => {
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
       void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
-      setAdding(false);
-      setName("");
-      setBrand("");
-      setBarcode("");
-      setServingUnit("份");
-      setServingSizeG("100");
+      resetForm();
       showToast(`已收录「${item.name}」`, "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "收录失败，请核对营养数值", "amber");
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: () => {
+      if (!editingFood) throw new Error("未选择要编辑的食品");
+      return api.updateTeamFood(editingFood.id, {
+        name: name.trim(),
+        brand: brand.trim(),
+        barcode: barcode.trim() || null,
+        servingUnit: servingUnit || "份",
+        servingSizeG: Math.max(1, Math.min(5000, Number(servingSizeG) || 100)),
+        packageNetG:
+          packageNetG.trim() && Number(packageNetG) > 0
+            ? Math.min(20000, Number(packageNetG))
+            : null,
+        servingNote: servingNote.trim() || null,
+        kcalPer100g: Math.max(0, Number(kcal) || 0),
+        proteinPer100g: Math.max(0, Number(proteinG) || 0),
+        carbsPer100g: Math.max(0, Number(carbsG) || 0),
+        fatPer100g: Math.max(0, Number(fatG) || 0),
+      });
+    },
+    onSuccess: (item) => {
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      resetForm();
+      showToast(`已更新「${item.name}」`, "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "保存修改失败", "amber");
     },
   });
 
@@ -85,6 +173,7 @@ export function ScannedFoodsSheet() {
     mutationFn: (id: string) => api.deleteTeamFood(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-count"] });
       void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
       showToast("已删除该扫码食品");
     },
@@ -132,8 +221,19 @@ export function ScannedFoodsSheet() {
     },
   });
 
+  const isFormOpen = adding || editingFood !== null;
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+  const unitOptions = SERVING_UNIT_OPTIONS.includes(
+    servingUnit as (typeof SERVING_UNIT_OPTIONS)[number]
+  )
+    ? SERVING_UNIT_OPTIONS
+    : [servingUnit, ...SERVING_UNIT_OPTIONS];
+  const previewGrams = Math.max(1, Number(servingSizeG) || 100);
+  const previewKcal = Math.round(((Number(kcal) || 0) * previewGrams) / 100);
+  const previewProtein = (((Number(proteinG) || 0) * previewGrams) / 100).toFixed(1);
+
   return (
-    <Drawer.Root open={scannedFoodsOpen} onOpenChange={setScannedFoodsOpen}>
+    <Drawer.Root open={scannedFoodsOpen} onOpenChange={handleOpenChange}>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-[#111214]/25 backdrop-blur-[3px]" />
         <Drawer.Content
@@ -150,7 +250,7 @@ export function ScannedFoodsSheet() {
               <button
                 type="button"
                 onClick={() => {
-                  setScannedFoodsOpen(false);
+                  handleOpenChange(false);
                   openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
                 }}
                 className="rounded-full bg-[#111214] px-3 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1"
@@ -160,7 +260,7 @@ export function ScannedFoodsSheet() {
               </button>
               <button
                 type="button"
-                onClick={() => setScannedFoodsOpen(false)}
+                onClick={() => handleOpenChange(false)}
                 aria-label="关闭扫码食物库"
                 className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
               >
@@ -170,132 +270,187 @@ export function ScannedFoodsSheet() {
           </div>
 
           {/* Barcode Lookup Row */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (barcodeInput.trim()) lookupMutation.mutate(barcodeInput.trim());
-            }}
-            className="rounded-full bg-white pl-4 pr-1.5 h-11 diffuse-shadow flex items-center gap-2 shrink-0"
-          >
-            <ScanBarcode className="w-4 h-4 text-[#525B69] shrink-0" />
-            <input
-              type="text"
-              value={barcodeInput}
-              onChange={(e) => setBarcodeInput(e.target.value)}
-              placeholder="输入 13 位包装条码查询…"
-              className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
-            />
-            <button
-              type="submit"
-              className="h-8 px-3 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center gap-1"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>查询</span>
-            </button>
-          </form>
-
-          {adding ? (
+          {!isFormOpen && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (name.trim()) createMutation.mutate();
+                if (barcodeInput.trim()) lookupMutation.mutate(barcodeInput.trim());
               }}
-              className="rounded-[24px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+              className="rounded-full bg-white pl-4 pr-1.5 h-11 diffuse-shadow flex items-center gap-2 shrink-0"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-[15px] font-bold text-[#111214]">新增常用包装食品</span>
-                <button
-                  type="button"
-                  onClick={() => setAdding(false)}
-                  className="text-[12px] font-semibold text-[#525B69]"
-                >
-                  取消
-                </button>
-              </div>
+              <ScanBarcode className="w-4 h-4 text-[#525B69] shrink-0" />
               <input
                 type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="食品名称，例如：黑椒低温鸡胸肉"
-                className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="输入 13 位包装条码查询…"
+                className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
               />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={brand}
-                  onChange={(e) => setBrand(e.target.value)}
-                  placeholder="品牌（选填）"
-                  className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
-                />
-                <input
-                  type="text"
-                  value={barcode}
-                  onChange={(e) => setBarcode(e.target.value)}
-                  placeholder="条码（选填）"
-                  className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
-                  <span className="text-[#525B69]">计数单位</span>
-                  <select
-                    value={servingUnit}
-                    onChange={(e) => setServingUnit(e.target.value)}
-                    className="bg-transparent font-bold text-[#111214] outline-none"
-                  >
-                    {SERVING_UNIT_OPTIONS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
-                  <span className="text-[#525B69]">每{servingUnit}克重</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5000}
-                    step="0.5"
-                    value={servingSizeG}
-                    onChange={(e) => setServingSizeG(e.target.value)}
-                    className="w-14 bg-transparent text-right font-bold text-[#111214] outline-none tabular-nums"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-4 gap-2 tabular-nums">
-                {[
-                  { label: "热量", val: kcal, set: setKcal },
-                  { label: "蛋白g", val: proteinG, set: setProteinG },
-                  { label: "碳水g", val: carbsG, set: setCarbsG },
-                  { label: "脂肪g", val: fatG, set: setFatG },
-                ].map((f) => (
-                  <label key={f.label} className="rounded-2xl bg-[#F3F4F6] px-2.5 py-2">
-                    <div className="text-[10px] text-[#525B69]">{f.label}</div>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={f.val}
-                      onChange={(e) => f.set(e.target.value)}
-                      className="w-full bg-transparent text-[14px] font-bold text-[#111214] outline-none"
-                    />
-                  </label>
-                ))}
-              </div>
               <button
                 type="submit"
-                disabled={createMutation.isPending}
-                className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                className="h-8 px-3 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center gap-1"
               >
-                {createMutation.isPending ? "保存中…" : "收录至我的食物库"}
+                <Search className="w-3.5 h-3.5" />
+                <span>查询</span>
               </button>
             </form>
+          )}
+
+          {isFormOpen ? (
+            <div className="flex-1 overflow-y-auto pr-0.5 pb-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!name.trim()) return;
+                  if (editingFood) {
+                    updateMutation.mutate();
+                  } else {
+                    createMutation.mutate();
+                  }
+                }}
+                className="rounded-[24px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[15px] font-bold text-[#111214]">
+                    {editingFood ? "编辑包装食品" : "新增常用包装食品"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="text-[12px] font-semibold text-[#525B69]"
+                  >
+                    取消
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  aria-label="食品名称"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="食品名称，例如：黑椒低温鸡胸肉"
+                  className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="品牌（选填）"
+                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                    placeholder="条码（选填）"
+                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
+                  />
+                </div>
+
+                <div
+                  data-testid="scanned-food-serving-spec"
+                  className="rounded-2xl bg-[#F7F8FA] p-3 flex flex-col gap-2"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
+                      <span className="text-[#525B69] shrink-0">计数单位</span>
+                      <select
+                        aria-label="计数单位"
+                        value={servingUnit}
+                        onChange={(e) => setServingUnit(e.target.value)}
+                        className="bg-transparent font-bold text-[#111214] outline-none"
+                      >
+                        {unitOptions.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
+                      <span className="text-[#525B69] shrink-0">每{servingUnit}克重</span>
+                      <span className="flex items-center gap-0.5 shrink-0">
+                        <input
+                          type="number"
+                          aria-label="每份克重"
+                          min={1}
+                          max={5000}
+                          step="0.5"
+                          value={servingSizeG}
+                          onChange={(e) => setServingSizeG(e.target.value)}
+                          className="w-12 bg-transparent text-right font-bold text-[#111214] outline-none tabular-nums"
+                        />
+                        <span className="text-[11px] text-[#525B69]">g</span>
+                      </span>
+                    </label>
+                  </div>
+                  <div className="text-[12px] font-semibold text-[#047857] tabular-nums px-0.5">
+                    1 {servingUnit}（{previewGrams}g）≈ {previewKcal} kcal · 蛋白 {previewProtein}g
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
+                      <span className="text-[#525B69] shrink-0">整包净重</span>
+                      <span className="flex items-center gap-0.5 shrink-0">
+                        <input
+                          type="number"
+                          aria-label="整包净重"
+                          min={1}
+                          max={20000}
+                          step="1"
+                          value={packageNetG}
+                          onChange={(e) => setPackageNetG(e.target.value)}
+                          placeholder="选填"
+                          className="w-12 bg-transparent text-right font-semibold text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+                        />
+                        <span className="text-[11px] text-[#525B69]">g</span>
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="规格备注"
+                      value={servingNote}
+                      onChange={(e) => setServingNote(e.target.value)}
+                      placeholder="备注，如每袋10片"
+                      className="rounded-xl bg-white px-3 py-2 text-[12px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-2 tabular-nums">
+                  {[
+                    { label: "热量", val: kcal, set: setKcal },
+                    { label: "蛋白g", val: proteinG, set: setProteinG },
+                    { label: "碳水g", val: carbsG, set: setCarbsG },
+                    { label: "脂肪g", val: fatG, set: setFatG },
+                  ].map((f) => (
+                    <label key={f.label} className="rounded-2xl bg-[#F3F4F6] px-2.5 py-2">
+                      <div className="text-[10px] text-[#525B69]">{f.label}</div>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={f.val}
+                        onChange={(e) => f.set(e.target.value)}
+                        className="w-full bg-transparent text-[14px] font-bold text-[#111214] outline-none"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="submit"
+                  data-testid="scanned-food-save-btn"
+                  disabled={isSaving}
+                  className="w-full h-[48px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  {isSaving ? "保存中…" : editingFood ? "保存修改" : "收录至我的食物库"}
+                </button>
+              </form>
+            </div>
           ) : (
             <div className="flex-1 overflow-y-auto flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={() => setAdding(true)}
+                onClick={startAdding}
                 className="w-full rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
               >
                 <Plus className="w-4 h-4" />
@@ -319,6 +474,10 @@ export function ScannedFoodsSheet() {
                   const sz = Number(item.servingSizeG) || 100;
                   const unit = item.servingUnit || "份";
                   const hasCustomSpec = Math.abs(sz - 100) > 0.1 || unit !== "份";
+                  const showPackageNet =
+                    item.packageNetG != null &&
+                    item.packageNetG > 0 &&
+                    Math.abs(item.packageNetG - sz) > 0.1;
                   return (
                     <div
                       key={item.id}
@@ -331,9 +490,14 @@ export function ScannedFoodsSheet() {
                             {item.brand ? `${item.brand} · ` : ""}
                             每 100g {Math.round(item.kcalPer100g)} kcal · 蛋白 {item.proteinPer100g}g
                           </div>
-                          {hasCustomSpec && (
+                          {hasCustomSpec ? (
                             <div className="text-[11px] font-semibold text-[#047857] tabular-nums mt-0.5">
                               1 {unit} = {sz}g ≈ {Math.round((item.kcalPer100g * sz) / 100)} kcal
+                              {showPackageNet ? ` · 整包 ${item.packageNetG}g` : ""}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] font-medium text-[#8E96A3] tabular-nums mt-0.5">
+                              1 份 = 100g
                             </div>
                           )}
                         </div>
@@ -348,13 +512,21 @@ export function ScannedFoodsSheet() {
                                 setLogGrams(String(sz));
                               }
                             }}
-                            className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
+                            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
                               isLogging
                                 ? "bg-[#F3F4F6] text-[#525B69]"
                                 : "bg-[#111214] text-white"
                             }`}
                           >
                             {isLogging ? "收起" : "记一笔"}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`编辑${item.name}`}
+                            onClick={() => startEditing(item)}
+                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#111214] active:scale-95 transition-transform"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
