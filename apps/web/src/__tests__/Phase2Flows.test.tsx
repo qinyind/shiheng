@@ -204,8 +204,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     await user.click(screen.getByRole("button", { name: "完成录音并识别" }));
     await waitFor(() => {
       expect(screen.getByTestId("audio-transcript-box")).toBeInTheDocument();
-      expect(screen.getByLabelText("语音听写原文")).toHaveValue(
-        "中午吃了 180 克去皮烤鸡腿肉，配一碗 180 克熟米饭和一份清炒西兰花"
+      expect(screen.getByTestId("assistant-plan-command-preview")).toBeInTheDocument();
+      expect(screen.getByLabelText("语音听写排班原文")).toHaveValue(
+        "周三出差挪到周四，周五聚餐留 350 大卡"
       );
     });
   });
@@ -328,7 +329,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
-      if (url.includes("/api/v1/assistant/parse-audio")) {
+      if (url.includes("/api/v1/assistant/parse-audio") || url.includes("/api/v1/assistant/transcribe-audio")) {
         return new Response(
           JSON.stringify({ error: "当前模型不支持语音输入", fallback: "dictation" }),
           { status: 422, headers: { "Content-Type": "application/json" } }

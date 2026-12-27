@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildAudioFormData,
   detectSupportedAudioMimeType,
@@ -8,8 +8,13 @@ import {
   formatRecordingClock,
   MAX_AUDIO_BYTES,
   MAX_AUDIO_DURATION_SEC,
+  startAudioCapture,
   TARGET_ASR_SAMPLE_RATE,
 } from "./audioRecorder";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("audioRecorder", () => {
   it("prefers audio/mp4 for iOS Safari compatibility and falls back to audio/webm", () => {
@@ -83,5 +88,48 @@ describe("audioRecorder", () => {
     expect(formatRecordingClock(9)).toBe("00:09");
     expect(formatRecordingClock(30)).toBe("00:30");
     expect(formatRecordingClock(99)).toBe("00:30");
+  });
+
+  it("captures direct 16kHz PCM WAV via AudioContext without MediaRecorder (iOS PWA fix)", async () => {
+    const trackStop = vi.fn();
+    const fakeStream = { getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream;
+    type AudioProcessHandler = (ev: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void;
+    const holder: { handler: AudioProcessHandler | null } = { handler: null };
+    const closeSpy = vi.fn().mockResolvedValue(undefined);
+
+    class FakeAudioContext {
+      sampleRate = 48000;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = closeSpy;
+      createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+      createGain = () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() });
+      createScriptProcessor = () => ({
+        set onaudioprocess(fn: AudioProcessHandler | null) {
+          holder.handler = fn;
+        },
+        get onaudioprocess() {
+          return holder.handler;
+        },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      });
+    }
+
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    const handle = startAudioCapture(fakeStream);
+    expect(holder.handler).not.toBeNull();
+    holder.handler?.({
+      inputBuffer: {
+        getChannelData: () => new Float32Array(4800).fill(0.25),
+      },
+    });
+    const out = await handle.stop();
+    expect(out.mimeType).toBe("audio/wav");
+    expect(out.blob.type).toBe("audio/wav");
+    // 4800 @ 48kHz -> 1600 @ 16kHz -> 44 + 3200 = 3244 bytes
+    expect(out.blob.size).toBe(44 + 1600 * 2);
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 });

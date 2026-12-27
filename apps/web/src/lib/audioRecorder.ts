@@ -22,8 +22,181 @@ export const PREFERRED_AUDIO_MIME_TYPES = [
 
 export function isAudioRecordingSupported(): boolean {
   if (typeof window === "undefined") return false;
-  if (typeof MediaRecorder === "undefined") return false;
-  return Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function");
+  const hasGetUserMedia = Boolean(
+    navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function"
+  );
+  if (!hasGetUserMedia) return false;
+  const hasAudioCtx = Boolean(
+    window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  );
+  return hasAudioCtx || typeof MediaRecorder !== "undefined";
+}
+
+export interface AudioCaptureHandle {
+  stop: () => Promise<{ blob: Blob; mimeType: string }>;
+  cancel: () => void;
+}
+
+/**
+ * 通过 Web Audio API 直接采集麦克风单声道浮点 PCM 并编码为 16 kHz 16-bit WAV。
+ * 彻底绕开 iOS Safari / 桌面 PWA 下 MediaRecorder 分段 MP4 解码失败的问题。
+ */
+export function createDirectWavRecorder(stream: MediaStream): AudioCaptureHandle | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  let zeroGain: GainNode | null = null;
+  let closed = false;
+  const chunks: Float32Array[] = [];
+  let totalSamples = 0;
+
+  try {
+    ctx = new AudioCtx();
+    void ctx.resume().catch(() => {});
+    const maxSamples = Math.ceil((MAX_AUDIO_DURATION_SEC + 1) * ctx.sampleRate);
+    source = ctx.createMediaStreamSource(stream);
+    if (typeof ctx.createScriptProcessor !== "function") {
+      void ctx.close().catch(() => {});
+      return null;
+    }
+    processor = ctx.createScriptProcessor(4096, 1, 1);
+    zeroGain = ctx.createGain();
+    zeroGain.gain.value = 0;
+
+    processor.onaudioprocess = (ev) => {
+      if (closed || totalSamples >= maxSamples) return;
+      const inputData = ev.inputBuffer.getChannelData(0);
+      if (!inputData || inputData.length === 0) return;
+      const remain = maxSamples - totalSamples;
+      const copyLen = Math.min(inputData.length, remain);
+      const copy = new Float32Array(copyLen);
+      copy.set(copyLen === inputData.length ? inputData : inputData.subarray(0, copyLen));
+      chunks.push(copy);
+      totalSamples += copyLen;
+    };
+
+    source.connect(processor);
+    processor.connect(zeroGain);
+    zeroGain.connect(ctx.destination);
+  } catch {
+    try {
+      processor?.disconnect();
+      source?.disconnect();
+      zeroGain?.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    if (ctx) void ctx.close().catch(() => {});
+    return null;
+  }
+
+  const teardown = async () => {
+    if (closed) return;
+    closed = true;
+    try {
+      if (processor) processor.onaudioprocess = null;
+      processor?.disconnect();
+      source?.disconnect();
+      zeroGain?.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    stream.getTracks().forEach((track) => track.stop());
+    if (ctx) {
+      await ctx.close().catch(() => {});
+    }
+  };
+
+  return {
+    stop: async () => {
+      const sampleRate = ctx?.sampleRate || TARGET_ASR_SAMPLE_RATE;
+      await teardown();
+      const merged = new Float32Array(totalSamples);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      chunks.length = 0;
+      if (merged.length === 0) {
+        return { blob: new Blob([], { type: "audio/wav" }), mimeType: "audio/wav" };
+      }
+      const mono16k = downsampleMono(merged, sampleRate, TARGET_ASR_SAMPLE_RATE);
+      const wavBlob = encodePcm16Wav(mono16k, TARGET_ASR_SAMPLE_RATE);
+      return { blob: wavBlob, mimeType: "audio/wav" };
+    },
+    cancel: () => {
+      chunks.length = 0;
+      void teardown();
+    },
+  };
+}
+
+/**
+ * 统一录音采集入口：优先 Web Audio 直采 16 kHz PCM WAV（iOS PWA 最佳兼容），
+ * 仅在环境缺少 AudioContext 时回落至 MediaRecorder + transcodeBlobToWav16k。
+ */
+export function startAudioCapture(stream: MediaStream): AudioCaptureHandle {
+  const direct = createDirectWavRecorder(stream);
+  if (direct) return direct;
+
+  const preferredMime = detectSupportedAudioMimeType();
+  const recorder = preferredMime
+    ? new MediaRecorder(stream, { mimeType: preferredMime })
+    : new MediaRecorder(stream);
+  const chunks: BlobPart[] = [];
+  let finished = false;
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+  recorder.start();
+
+  return {
+    stop: () =>
+      new Promise((resolve) => {
+        if (finished) {
+          resolve({ blob: new Blob([], { type: "audio/webm" }), mimeType: "audio/webm" });
+          return;
+        }
+        finished = true;
+        const mime = recorder.mimeType || preferredMime || "audio/webm";
+        recorder.onstop = () => {
+          stream.getTracks().forEach((track) => track.stop());
+          const rawBlob = new Blob(chunks, { type: mime });
+          if (rawBlob.size === 0) {
+            resolve({ blob: rawBlob, mimeType: mime });
+            return;
+          }
+          void transcodeBlobToWav16k(rawBlob, mime).then(resolve);
+        };
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        } else {
+          stream.getTracks().forEach((track) => track.stop());
+          resolve({ blob: new Blob([], { type: mime }), mimeType: mime });
+        }
+      }),
+    cancel: () => {
+      if (finished) return;
+      finished = true;
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+      };
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      } else {
+        stream.getTracks().forEach((track) => track.stop());
+      }
+    },
+  };
 }
 
 export function detectSupportedAudioMimeType(

@@ -2484,6 +2484,68 @@ class DemoBackendStore {
 
     handlers.onDone?.();
   }
+
+  async runAssistantAgent(
+    input: {
+      message?: string;
+      image?: File | null;
+      date?: string;
+      mealSlot?: MealSlot;
+      oilTier?: "light" | "normal" | "heavy";
+      rinsed?: boolean;
+    },
+    handlers: {
+      onStatus?: (text: string) => void;
+      onDelta: (text: string) => void;
+      onCard?: (card: AssistantChatCardEvent) => void;
+      onDone?: () => void;
+    }
+  ): Promise<void> {
+    const text = String(input.message || "").trim();
+    const looksLikePlan =
+      /(周计划|本周计划|这周计划|下周计划|排班|练铁|力训|出差|聚餐报备|聚餐留|挪到周|制定.{0,6}计划)/.test(
+        text
+      );
+    const looksLikeEdit =
+      /(改|少吃|一半|过水|少油|重油|克)/.test(text) && !/(吃了|喝了)/.test(text) && !input.image;
+    const looksLikeMemory = /(记住|常用碗|习惯)/.test(text);
+    const looksLikeMeal =
+      Boolean(input.image) ||
+      /(吃了|喝了|午饭|早饭|晚饭|鸡胸|牛肉|米饭|燕麦|鸡蛋|西兰花|盖饭)/.test(text);
+
+    if (looksLikePlan) {
+      handlers.onStatus?.("正在按安全底线排定本周计划…");
+      await new Promise((r) => setTimeout(r, 20));
+      const res = this.parsePlanCommand(text, input.date);
+      handlers.onCard?.({ type: "weekly_plan_preview", payload: res.preview });
+      handlers.onDelta(res.preview.summary);
+      handlers.onDone?.();
+      return;
+    }
+
+    if (looksLikeMeal) {
+      handlers.onStatus?.("正在核验食材与烹调油…");
+      await new Promise((r) => setTimeout(r, 20));
+      const res = this.parseMeal(text || "识别照片餐食", input.oilTier ?? "normal", input.rinsed ?? false);
+      handlers.onCard?.({ type: "meal_log_preview", payload: res.preview });
+      handlers.onDelta(res.preview.summary);
+      handlers.onDone?.();
+      return;
+    }
+
+    if (looksLikeEdit || looksLikeMemory) {
+      await this.streamChat(text, handlers);
+      return;
+    }
+
+    const reply =
+      "一杯纯黑咖啡只有约 2–5 kcal，不加糖奶可以不用计入；如果想稳住体态，今天优先把蛋白质吃够，剩下的热量灵活安排就行。";
+    for (const chunk of reply.match(/.{1,8}/g) ?? [reply]) {
+      await new Promise((r) => setTimeout(r, 15));
+      handlers.onDelta(chunk);
+    }
+    handlers.onDone?.();
+  }
 }
 
 export const demoStore = new DemoBackendStore();

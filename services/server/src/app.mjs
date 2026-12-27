@@ -3,9 +3,11 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
 import { FifoConcurrencyQueue } from "./aiQueue.mjs";
+import { runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
 import {
   AudioFallbackError,
+  NoMealIngredientsError,
   buildInputHash,
   decideMealWithAI,
   enrichNearbyPlacesWithAI,
@@ -607,7 +609,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             return { statusCode: 503, body: { error: "AI 助手繁忙，请稍后重试" } };
           }
           if (error instanceof AudioFallbackError || error?.fallback === "dictation") {
+            request.log.warn({ kind, reason: error.message }, "Audio fallback triggered");
             return { statusCode: 422, body: { error: error.message, fallback: "dictation" } };
+          }
+          if (error instanceof NoMealIngredientsError || error?.code === "NO_INGREDIENTS_FOUND") {
+            return { statusCode: 422, body: { error: error.message, code: "NO_INGREDIENTS_FOUND" } };
           }
           if (error?.name === "AbortError" || controller.signal.aborted) {
             return { statusCode: 499, body: { error: "请求已取消" } };
@@ -2790,12 +2796,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   // Phase 2: Cross-Week Hidden Pattern Insights & Low-Pressure Weekly Review
   // -------------------------------------------------------------------------
 
-  app.get("/api/v1/insights/weekly", async (request, reply) => {
-    const rawDate = request.query?.date ? String(request.query.date) : undefined;
-    if (rawDate && !isValidIsoDate(rawDate)) {
-      return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
-    }
-    const userID = request.identity.userID;
+  async function buildWeeklyInsightsResponse(userID, rawDate) {
     const profile = await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
@@ -2844,6 +2845,220 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       patternAnalysis,
       summaryLines,
     };
+  }
+
+  app.post("/api/v1/assistant/agent", {
+    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+  }, async (request, reply) => {
+    const { fields, imageBuffer, imageMime } = await readMultipartOrJson(request);
+    const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
+    if (!message && !imageBuffer) {
+      return reply.code(400).send({ error: "请输入你想说的话或上传餐食照片" });
+    }
+    if (message.length > 2000) {
+      return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
+    }
+
+    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+    if (aiEndpoint.visionUnsupported) {
+      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+    }
+    if (!aiEndpoint.apiKey) {
+      return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
+    }
+
+    const userID = request.identity.userID;
+    const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+    const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+    const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+    const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
+    const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
+    const wantsStream =
+      fields.stream !== false &&
+      fields.stream !== "false" &&
+      (fields.stream === true ||
+        fields.stream === "true" ||
+        String(request.headers.accept || "").includes("text/event-stream") ||
+        fields.stream === undefined);
+
+    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory] = await Promise.all([
+      repository.getProfile(userID),
+      buildTodayResponse(userID, requestedDate),
+      buildTrendResponse(userID, 20),
+      repository.getMemory(userID),
+      mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
+      repository.listRecentConversations(userID, 8),
+    ]);
+    const weekContext = await buildWeeklyPlanResponse(userID, getMondayOfWeek(todayContext.date));
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const contextLoaders = {
+      listSavedPlaces: () => repository.listSavedPlaces(userID),
+      listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
+      getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
+    };
+
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    };
+    reply.raw.on("close", onClose);
+    request.raw.on("aborted", onClose);
+
+    const userTurnContent = message || "（上传餐食照片）";
+
+    if (!wantsStream) {
+      let releaseSlot = null;
+      try {
+        releaseSlot = await aiQueue.acquire(controller.signal);
+        const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+        if (!quota.allowed) {
+          return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+        }
+        await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+        const result = await runMealMeterAgent({
+          message,
+          imageBuffer,
+          imageMime,
+          mealSlot,
+          oilTier: oil.oilTier,
+          rinsed: oil.rinsed,
+          draftSummary,
+          profile,
+          todayContext,
+          trendContext,
+          weekContext,
+          userMemory: memory.summaryText,
+          targetMeal,
+          recentHistory,
+          userID,
+          repository,
+          contextLoaders,
+          apiKey: aiEndpoint.apiKey,
+          model: aiEndpoint.model,
+          baseURL: aiEndpoint.baseURL,
+          timeoutMs: aiTimeoutMs,
+          fetchImpl,
+          signal: controller.signal,
+          stream: false,
+        });
+        const saved = await repository.saveConversationTurn(userID, {
+          role: "assistant",
+          mode: "agent",
+          content: result.reply,
+          cardPayload: result.card,
+        });
+        return {
+          messageId: saved.id,
+          reply: result.reply,
+          card: result.card,
+          toolCalls: result.toolCalls,
+          quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+        };
+      } catch (error) {
+        if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+        if (error?.name === "AbortError" || controller.signal.aborted) {
+          return reply.code(499).send({ error: "请求已取消" });
+        }
+        request.log.error(error);
+        return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
+      } finally {
+        releaseSlot?.();
+        reply.raw.off("close", onClose);
+        request.raw.off("aborted", onClose);
+      }
+    }
+
+    let releaseSlot = null;
+    let quota = null;
+    try {
+      releaseSlot = await aiQueue.acquire(controller.signal);
+      quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+      if (!quota.allowed) {
+        releaseSlot();
+        releaseSlot = null;
+        return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+      }
+    } catch (error) {
+      releaseSlot?.();
+      reply.raw.off("close", onClose);
+      request.raw.off("aborted", onClose);
+      if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+      return reply.code(499).send({ error: "请求已取消" });
+    }
+
+    reply.hijack();
+    const headers = {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    };
+    if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
+    reply.raw.writeHead(200, headers);
+
+    try {
+      await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+      const result = await runMealMeterAgent({
+        message,
+        imageBuffer,
+        imageMime,
+        mealSlot,
+        oilTier: oil.oilTier,
+        rinsed: oil.rinsed,
+        draftSummary,
+        profile,
+        todayContext,
+        trendContext,
+        weekContext,
+        userMemory: memory.summaryText,
+        targetMeal,
+        recentHistory,
+        userID,
+        repository,
+        contextLoaders,
+        apiKey: aiEndpoint.apiKey,
+        model: aiEndpoint.model,
+        baseURL: aiEndpoint.baseURL,
+        timeoutMs: aiTimeoutMs,
+        fetchImpl,
+        signal: controller.signal,
+        stream: true,
+        onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
+        onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
+      });
+      if (result.card) {
+        writeSseEvent(reply.raw, "card", result.card);
+      }
+      const saved = await repository.saveConversationTurn(userID, {
+        role: "assistant",
+        mode: "agent",
+        content: result.reply,
+        cardPayload: result.card,
+      });
+      writeSseEvent(reply.raw, "done", {
+        messageId: saved.id,
+        toolCalls: result.toolCalls,
+        quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        request.log.error(error);
+        writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
+      }
+    } finally {
+      releaseSlot?.();
+      reply.raw.off("close", onClose);
+      request.raw.off("aborted", onClose);
+      if (!reply.raw.writableEnded) reply.raw.end();
+    }
+  });
+
+  app.get("/api/v1/insights/weekly", async (request, reply) => {
+    const rawDate = request.query?.date ? String(request.query.date) : undefined;
+    if (rawDate && !isValidIsoDate(rawDate)) {
+      return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+    }
+    return buildWeeklyInsightsResponse(request.identity.userID, rawDate);
   });
 
   app.post("/api/v1/insights/dismiss", async (request, reply) => {

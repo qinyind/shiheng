@@ -1,0 +1,340 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildApp } from "../src/app.mjs";
+import { MemoryRepository } from "../src/repository.mjs";
+import { hashPassword } from "../src/security.mjs";
+
+const baseConfig = {
+  port: 0,
+  databaseURL: "",
+  appOrigin: "https://meal.test",
+  corsOrigin: "https://meal.test",
+  trustProxy: false,
+  aiBaseURL: "https://llm.test/v1",
+  aiKey: "sk-agent-test",
+  aiModel: "deepseek-chat",
+  aiVisionBaseURL: "",
+  aiVisionKey: "",
+  aiVisionModel: "",
+  amapApiKey: "",
+  amapMaxQps: 2,
+  amapCacheTtlHours: 24,
+  aiTimeoutMs: 10000,
+  aiDailyLimit: 100,
+  aiMaxConcurrent: 4,
+  aiMaxQueue: 16,
+  vapidPublicKey: "",
+  vapidPrivateKey: "",
+  vapidSubject: "mailto:test@meal.test",
+  defaultTimezone: "Asia/Shanghai",
+};
+
+function makeSseResponse(chunks) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+      }
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+function makeTextChunks(text) {
+  return [
+    {
+      id: "chatcmpl-1",
+      object: "chat.completion.chunk",
+      model: "deepseek-chat",
+      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
+    },
+    {
+      id: "chatcmpl-1",
+      object: "chat.completion.chunk",
+      model: "deepseek-chat",
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    },
+  ];
+}
+
+function makeToolCallChunks(toolCallId, name, argsObj) {
+  return [
+    {
+      id: "chatcmpl-tc",
+      object: "chat.completion.chunk",
+      model: "deepseek-chat",
+      choices: [{
+        index: 0,
+        delta: {
+          role: "assistant",
+          tool_calls: [{
+            index: 0,
+            id: toolCallId,
+            type: "function",
+            function: { name, arguments: JSON.stringify(argsObj) },
+          }],
+        },
+        finish_reason: null,
+      }],
+    },
+    {
+      id: "chatcmpl-tc",
+      object: "chat.completion.chunk",
+      model: "deepseek-chat",
+      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+    },
+  ];
+}
+
+function makeJsonTextResponse(text) {
+  return new Response(
+    JSON.stringify({
+      id: "chatcmpl-json-1",
+      object: "chat.completion",
+      model: "deepseek-chat",
+      choices: [{
+        index: 0,
+        message: { role: "assistant", content: text },
+        finish_reason: "stop",
+      }],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+function makeJsonToolCallResponse(toolCallId, name, argsObj) {
+  return new Response(
+    JSON.stringify({
+      id: "chatcmpl-json-tc",
+      object: "chat.completion",
+      model: "deepseek-chat",
+      choices: [{
+        index: 0,
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: toolCallId,
+            type: "function",
+            function: { name, arguments: JSON.stringify(argsObj) },
+          }],
+        },
+        finish_reason: "tool_calls",
+      }],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+async function createAuthedUser(app, repository, username = "alice") {
+  const passwordHash = await hashPassword("Pass123456!");
+  const user = await repository.createUser({ username, passwordHash, displayName: username });
+  const login = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { username, password: "Pass123456!" },
+  });
+  const { token } = login.json();
+  return { user, headers: { authorization: `Bearer ${token}` } };
+}
+
+test("Vercel AI SDK ToolLoopAgent：普通营养问答直接流式回复，零误报 502、零写库", async () => {
+  const repository = new MemoryRepository();
+  const seenBodies = [];
+  const fetchImpl = async (_url, opts) => {
+    seenBodies.push(JSON.parse(opts.body));
+    return makeSseResponse(makeTextChunks("黑咖啡几乎不含热量（约 2–5 kcal），不加糖奶无需记账。"));
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: { ...alice.headers, accept: "text/event-stream" },
+    payload: { message: "早起喝黑咖啡算热量吗？" },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.match(res.headers["content-type"], /text\/event-stream/);
+  assert.match(res.body, /event: delta/);
+  assert.match(res.body, /黑咖啡几乎不含热量/);
+  assert.match(res.body, /event: done/);
+  assert.ok(seenBodies[0].tools?.length >= 5, "应向模型暴露受控工具集");
+  assert.equal(seenBodies[0].reasoning_effort, "none");
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  await app.close();
+});
+
+test("Vercel AI SDK ToolLoopAgent：记餐描述触发 preview_meal_log 工具并输出确定性校验卡（不写库）", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  const fetchImpl = async () => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      return makeSseResponse(
+        makeToolCallChunks("call_meal_1", "preview_meal_log", {
+          title: "水煮鸡胸配米饭",
+          mealSlot: "lunch",
+          confidence: "high",
+          summary: "高蛋白低脂午餐",
+          ingredients: [
+            { name: "熟鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 180, porosityClass: "dense", kcal: 282, proteinG: 55.8, carbsG: 0.9, fatG: 5.8 },
+            { name: "熟米饭", state: "cooked_steamed", weightBasis: "edible", grams: 160, porosityClass: "none", kcal: 186, proteinG: 4.2, carbsG: 41.4, fatG: 0.5 },
+          ],
+        }),
+      );
+    }
+    return makeSseResponse(makeTextChunks("已为你生成午餐预览卡，核对克重和油度后点确认即可记入。"));
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: { ...alice.headers, accept: "text/event-stream" },
+    payload: { message: "午饭吃了180克水煮鸡胸肉和160克米饭", date: "2026-12-27" },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /event: status/);
+  assert.match(res.body, /event: card/);
+  assert.match(res.body, /"type":"meal_log_preview"/);
+  assert.match(res.body, /水煮鸡胸配米饭/);
+  assert.match(res.body, /event: done/);
+  assert.equal(callIndex, 2);
+  // Strict red line: ZERO direct writes to meal_logs
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  await app.close();
+});
+
+test("Vercel AI SDK ToolLoopAgent：周计划指令触发 preview_weekly_plan 并执行 IOC 350 kcal 安全封顶（不写库）", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  const fetchImpl = async () => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      return makeJsonToolCallResponse("call_plan_1", "preview_weekly_plan", {
+        summary: "一三五力训，周五晚聚餐温和预留缓冲",
+        changes: [
+          { planDate: "2026-12-21", dayType: "training", eventType: "normal", bufferKcal: 0, note: "上肢力训" },
+          { planDate: "2026-12-25", dayType: "training", eventType: "feast", bufferKcal: 600, note: "团队聚餐" },
+        ],
+      });
+    }
+    return makeJsonTextResponse("已排好本周计划并守住安全蓄水底线，确认后应用生效。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: { sex: "male", age: 28, heightCm: 180, weightKg: 72, activityLevel: "moderate", goal: "maintain" },
+  });
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "帮我制定这周计划，一三五力训，周五晚聚餐留600大卡",
+      date: "2026-12-27",
+      stream: false,
+    },
+  });
+
+  assert.equal(res.statusCode, 200);
+  const json = res.json();
+  assert.equal(json.card?.type, "weekly_plan_preview");
+  const friChange = json.card.payload.changes.find((c) => c.planDate === "2026-12-25");
+  assert.ok(friChange, "应包含周五聚餐变更");
+  assert.ok(friChange.after.bufferKcal <= 350, `应按 IOC 红线封顶 <= 350 kcal，实际 ${friChange.after.bufferKcal}`);
+  assert.ok(json.card.payload.warnings.length >= 1, "应附带安全封顶提示");
+  // Strict red line: ZERO direct writes to weekly_schedules
+  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length, 0);
+  await app.close();
+});
+
+test("Vercel AI SDK ToolLoopAgent：query_user_context 只读工具严格按 user_id 隔离读取个人好店", async () => {
+  const repository = new MemoryRepository();
+  const aliceApp = await buildApp({
+    config: baseConfig,
+    repository,
+    fetchImpl: async (_url, opts) => {
+      const reqBody = JSON.parse(opts.body);
+      const hasToolMsg = reqBody.messages.some((m) => m.role === "tool");
+      if (!hasToolMsg) {
+        return makeJsonToolCallResponse("call_ctx_1", "query_user_context", { scope: "saved_places" });
+      }
+      const toolMsg = reqBody.messages.find((m) => m.role === "tool");
+      const contentStr = typeof toolMsg.content === "string" ? toolMsg.content : JSON.stringify(toolMsg.content);
+      assert.match(contentStr, /Alice常去潮汕牛肉/);
+      assert.doesNotMatch(contentStr, /Bob私密餐厅/);
+      return makeJsonTextResponse("你常去的「Alice常去潮汕牛肉」最适合今晚补蛋白。");
+    },
+    logger: false,
+  });
+
+  const alice = await createAuthedUser(aliceApp, repository, "alice");
+  const bob = await createAuthedUser(aliceApp, repository, "bob");
+  await repository.upsertSavedPlace(alice.user.id, { poiId: "POI_ALICE", name: "Alice常去潮汕牛肉", category: "火锅", avgCostCny: 72 });
+  await repository.upsertSavedPlace(bob.user.id, { poiId: "POI_BOB", name: "Bob私密餐厅", category: "日料", avgCostCny: 120 });
+
+  const res = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "我存了哪些常去好店？", stream: false },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.match(res.json().reply, /Alice常去潮汕牛肉/);
+  assert.deepEqual(res.json().toolCalls, ["query_user_context"]);
+  await aliceApp.close();
+});
+
+test("POST /api/v1/assistant/parse-meal 非食物空食材返回 422 NO_INGREDIENTS_FOUND 而非 502", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "非食物咨询",
+              confidence: "low",
+              summary: "未包含具体食材",
+              ingredients: [],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "我180cm 72kg 应该减脂还是重组" },
+  });
+
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.json().code, "NO_INGREDIENTS_FOUND");
+  await app.close();
+});

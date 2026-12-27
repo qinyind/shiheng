@@ -33,6 +33,15 @@ export class AudioFallbackError extends Error {
   }
 }
 
+export class NoMealIngredientsError extends Error {
+  constructor(message = "这句话里未识别到具体食物，已切换对话模式为你解答") {
+    super(message);
+    this.name = "NoMealIngredientsError";
+    this.statusCode = 422;
+    this.code = "NO_INGREDIENTS_FOUND";
+  }
+}
+
 export function buildInputHash(kind, parts) {
   const hash = createHash("sha256").update(`v2:${kind}\0`);
   for (const part of parts) {
@@ -201,7 +210,7 @@ ${memoryBlock}
   const parsed = parseJsonObject(text);
   const rawIngredients = Array.isArray(parsed.ingredients) ? parsed.ingredients.slice(0, 20) : [];
   if (rawIngredients.length === 0) {
-    throw new Error("AI 未拆解出有效食材");
+    throw new NoMealIngredientsError();
   }
 
   const verifiedItems = [];
@@ -236,7 +245,7 @@ ${memoryBlock}
   }
 
   if (verifiedItems.length === 0) {
-    throw new Error("AI 返回的食材格式无效");
+    throw new NoMealIngredientsError();
   }
 
   const totals = sumMealItems(verifiedItems);
@@ -427,7 +436,7 @@ ${userMemory ? `用户个人饮食记忆：${userMemory.slice(0, 300)}\n` : ""}
 // 4. Conversational Assistant Chat with SSE Streaming (Zero Direct DB Writes!)
 // ---------------------------------------------------------------------------
 
-function extractAssistantCard(fullText) {
+export function extractAssistantCard(fullText) {
   const match = fullText.match(/<CARD_JSON>([\s\S]*?)<\/CARD_JSON>/i);
   if (!match) return { cleanText: fullText.trim(), card: null };
   const cleanText = fullText.replace(match[0], "").trim();

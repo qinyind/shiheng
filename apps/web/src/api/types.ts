@@ -419,10 +419,19 @@ export interface DecideResponse {
   quota: AiQuota;
 }
 
-export interface AssistantChatCardEvent {
-  type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";
-  payload: Record<string, unknown>;
-}
+export type AssistantChatCardEvent =
+  | {
+      type: "meal_log_preview";
+      payload: ParseMealResponse["preview"];
+    }
+  | {
+      type: "weekly_plan_preview";
+      payload: PlanCommandPreviewResponse["preview"];
+    }
+  | {
+      type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";
+      payload: Record<string, unknown>;
+    };
 
 // ============================================================
 // Phase 2 Types: Aligned 1:1 with #45 /api/v1 Contract

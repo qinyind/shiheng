@@ -55,11 +55,13 @@ const STORAGE_MODE_KEY = "meal_meter_v2_mode";
 export class ApiError extends Error {
   status: number;
   fallback?: string;
-  constructor(message: string, status = 500, fallback?: string) {
+  code?: string;
+  constructor(message: string, status = 500, fallback?: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fallback = fallback;
+    this.code = code;
   }
 }
 
@@ -120,20 +122,25 @@ async function requestJson<T>(
     if (!res.ok) {
       let msg = `请求失败 (${res.status})`;
       let fallback: string | undefined;
+      let code: string | undefined;
       try {
         const errBody = (await res.json()) as {
           error?: string;
           message?: string;
           fallback?: string;
+          code?: string;
         };
         msg = errBody.error || errBody.message || msg;
         if (typeof errBody.fallback === "string") {
           fallback = errBody.fallback;
         }
+        if (typeof errBody.code === "string") {
+          code = errBody.code;
+        }
       } catch {
         // ignore non-json error body
       }
-      throw new ApiError(msg, res.status, fallback);
+      throw new ApiError(msg, res.status, fallback, code);
     }
 
     if (res.status === 204) return undefined as T;
@@ -981,6 +988,152 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
           }
         }
         handlers.onDone?.();
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async streamAssistantAgent(
+      input: {
+        message?: string;
+        image?: File | null;
+        date?: string;
+        mealSlot?: MealSlot;
+        oilTier?: OilTier;
+        rinsed?: boolean;
+        mealId?: string;
+        draftSummary?: string;
+      },
+      handlers: {
+        onStatus?: (text: string) => void;
+        onDelta: (text: string) => void;
+        onCard?: (card: AssistantChatCardEvent) => void;
+        onDone?: () => void;
+      }
+    ): Promise<void> {
+      if (isDemo()) {
+        await demoStore.runAssistantAgent(input, handlers);
+        return;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
+      try {
+        const headers: Record<string, string> = {
+          Accept: "text/event-stream",
+        };
+        const currentToken = token();
+        if (currentToken) headers.Authorization = `Bearer ${currentToken}`;
+
+        let body: BodyInit;
+        if (input.image) {
+          const form = new FormData();
+          form.append("image", input.image, input.image.name || "meal.jpg");
+          if (input.message) form.append("message", input.message);
+          if (input.date) form.append("date", input.date);
+          if (input.mealSlot) form.append("mealSlot", input.mealSlot);
+          if (input.oilTier) form.append("oilTier", input.oilTier);
+          if (typeof input.rinsed === "boolean") form.append("rinsed", String(input.rinsed));
+          if (input.mealId) form.append("mealId", input.mealId);
+          if (input.draftSummary) form.append("draftSummary", input.draftSummary);
+          form.append("stream", "true");
+          body = form;
+        } else {
+          headers["Content-Type"] = "application/json";
+          body = JSON.stringify({
+            message: input.message ?? "",
+            date: input.date,
+            mealSlot: input.mealSlot,
+            oilTier: input.oilTier,
+            rinsed: input.rinsed,
+            mealId: input.mealId,
+            draftSummary: input.draftSummary,
+            stream: true,
+          });
+        }
+
+        const res = await fetch("/api/v1/assistant/agent", {
+          method: "POST",
+          headers,
+          body,
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          let errMsg = `助手请求失败 (${res.status})`;
+          let errCode: string | undefined;
+          try {
+            const errBody = (await res.json()) as { error?: string; message?: string; code?: string };
+            errMsg = errBody.error || errBody.message || errMsg;
+            if (typeof errBody.code === "string") errCode = errBody.code;
+          } catch {
+            // ignore non-json error body
+          }
+          throw new ApiError(errMsg, res.status, undefined, errCode);
+        }
+
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("text/event-stream") || !res.body) {
+          const json = (await res.json()) as {
+            reply?: string;
+            card?: AssistantChatCardEvent | null;
+          };
+          if (json.reply) handlers.onDelta(json.reply);
+          if (json.card && handlers.onCard) handlers.onCard(json.card);
+          handlers.onDone?.();
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let doneCalled = false;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            const lines = frame.split("\n");
+            let dataStr = "";
+            let currentEvent = "delta";
+            for (const line of lines) {
+              if (line.startsWith("event:")) {
+                currentEvent = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataStr += line.slice(5).trim();
+              }
+            }
+            if (!dataStr) continue;
+            try {
+              const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+              if (currentEvent === "status" && typeof parsed.text === "string") {
+                handlers.onStatus?.(parsed.text);
+              } else if (currentEvent === "delta" && typeof parsed.text === "string") {
+                handlers.onDelta(parsed.text);
+              } else if (currentEvent === "card" && handlers.onCard) {
+                handlers.onCard(parsed as unknown as AssistantChatCardEvent);
+              } else if (currentEvent === "error") {
+                throw new ApiError(String(parsed.error || "助手服务异常"), 502);
+              } else if (currentEvent === "done") {
+                doneCalled = true;
+                handlers.onDone?.();
+              }
+            } catch (e) {
+              if (e instanceof ApiError) throw e;
+            }
+          }
+        }
+        if (!doneCalled) handlers.onDone?.();
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          throw new ApiError("请求超时（超过 65 秒），请稍后重试", 408);
+        }
+        throw new ApiError("无法连接服务，请检查网络后重试", 0);
       } finally {
         clearTimeout(timer);
       }

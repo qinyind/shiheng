@@ -21,16 +21,15 @@ import { useApp } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import { NearbyPlacesPanel } from "../components/NearbyPlacesPanel";
 import {
-  detectSupportedAudioMimeType,
   formatRecordingClock,
   isAudioRecordingSupported,
   MAX_AUDIO_DURATION_SEC,
-  transcodeBlobToWav16k,
+  startAudioCapture,
+  type AudioCaptureHandle,
 } from "../lib/audioRecorder";
 import {
   getChineseWeekdayLabel,
   getWeekStartIsoDate,
-  isWeeklyPlanIntent,
 } from "../lib/weekUtils";
 import {
   calculateDraftNutrition,
@@ -148,22 +147,19 @@ export function AssistantPage() {
   >(null);
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
   const [streamingChat, setStreamingChat] = useState(false);
+  const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
 
-  // Hold-to-talk audio recording state
+  // Hold-to-talk audio recording state (direct 16kHz PCM WAV capture on iOS PWA)
   const [recording, setRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [audioTranscript, setAudioTranscript] = useState<string | null>(null);
   const [dictationNoticeText, setDictationNoticeText] = useState(
     "轻点下方输入框，直接用手机输入法语音听写即可拆解"
   );
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const audioCaptureRef = useRef<AudioCaptureHandle | null>(null);
   const recordingStartMsRef = useRef<number>(0);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const recordingCancelledRef = useRef<boolean>(false);
-  const recordingDurationRef = useRef<number>(1);
   const pointerDownAtRef = useRef<number>(0);
   const pointerStartedRecordingRef = useRef<boolean>(false);
 
@@ -269,13 +265,15 @@ export function AssistantPage() {
       source?: string;
       verificationNotes?: string[];
     }>;
-  }) => {
+  }, options?: { updateReply?: boolean }) => {
     setOcrResult(null);
     setPlanCommandPreview(null);
     setDraftTitle(preview.title);
     setMealSlot(preview.mealSlot);
     setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
-    setAiReply(preview.summary);
+    if (options?.updateReply !== false) {
+      setAiReply(preview.summary);
+    }
     if (preview.provenanceNote) {
       setProvenanceNote(preview.provenanceNote);
     } else {
@@ -382,29 +380,128 @@ export function AssistantPage() {
     },
   });
 
+  const runAgentTurn = async (payload: { message?: string; image?: File | null }) => {
+    const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+    const draftSummary =
+      draftItems.length > 0
+        ? `草稿「${draftTitle || "未命名餐"}」：${draftItems.map((it) => `${it.name}${it.grams}g`).join("、")}（油度 ${oilChoice}）`
+        : undefined;
+
+    setStreamingChat(true);
+    setAgentStatus("正在思考…");
+    setAiReply("");
+    try {
+      await api.streamAssistantAgent(
+        {
+          message: payload.message,
+          image: payload.image,
+          date: selectedDate,
+          mealSlot,
+          oilTier,
+          rinsed,
+          draftSummary,
+        },
+        {
+          onStatus: (text) => setAgentStatus(text),
+          onDelta: (chunk) => {
+            setAgentStatus(null);
+            setAiReply((prev) => prev + chunk);
+          },
+          onCard: (card) => {
+            if (card.type === "meal_log_preview") {
+              applyParsedPreview(card.payload, { updateReply: false });
+            } else if (card.type === "weekly_plan_preview") {
+              setOcrResult(null);
+              setDraftItems([]);
+              setPlanCommandPreview(card.payload);
+            } else if (card.type === "meal_edit_preview") {
+              const p = card.payload;
+              if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
+                const nextTier =
+                  p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
+                    ? p.oilTier
+                    : mapOilChoiceToDomain(oilChoice).oilTier;
+                const nextRinsed =
+                  typeof p.rinsed === "boolean"
+                    ? p.rinsed
+                    : mapOilChoiceToDomain(oilChoice).rinsed;
+                setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
+              }
+              if (Array.isArray(p.items) && p.items.length > 0) {
+                setDraftItems(
+                  (p.items as Array<Record<string, unknown>>).map((it, idx) => {
+                    const g = Number(it.grams ?? 100);
+                    const kcal = Number(it.kcal ?? 0);
+                    const prot = Number(it.proteinG ?? 0);
+                    const carbs = Number(it.carbsG ?? 0);
+                    const fat = Number(it.fatG ?? 0);
+                    const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
+                      kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
+                      proteinG: g > 0 ? Number(((prot / g) * 100).toFixed(1)) : 0,
+                      carbsG: g > 0 ? Number(((carbs / g) * 100).toFixed(1)) : 0,
+                      fatG: g > 0 ? Number(((fat / g) * 100).toFixed(1)) : 0,
+                    };
+                    return {
+                      id: String(it.id || `agent-item-${idx}`),
+                      name: String(it.name || "食材"),
+                      grams: g,
+                      state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
+                      weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
+                      ediblePct: Number(it.ediblePct ?? 100),
+                      yieldFactor: Number(it.yieldFactor ?? 1),
+                      porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
+                      basePer100g: base,
+                      sourceLabel: typeof it.source === "string" ? it.source : undefined,
+                    };
+                  })
+                );
+              } else {
+                const targetName = String(p.patchItemName || "");
+                const nextGrams = Number(p.grams || 0);
+                if (targetName && nextGrams > 0) {
+                  setDraftItems((prev) =>
+                    prev.map((it) =>
+                      it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
+                    )
+                  );
+                }
+              }
+            } else if (card.type === "memory_suggestion") {
+              const pref = String(
+                card.payload.proposedSummaryText ||
+                  card.payload.summaryText ||
+                  card.payload.preferences ||
+                  ""
+              );
+              if (pref) setMemorySuggestion(pref);
+            }
+          },
+          onDone: () => {
+            setAgentStatus(null);
+            setStreamingChat(false);
+          },
+        }
+      );
+    } catch (err) {
+      setAgentStatus(null);
+      setStreamingChat(false);
+      showToast(err instanceof Error ? err.message : "助手暂时不可用，请重试", "amber");
+    }
+  };
+
   const parseAudioMutation = useMutation({
-    mutationFn: (payload: { blob: Blob; mimeType?: string; durationSec: number }) => {
-      const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
-      return api.parseAudio({
-        blob: payload.blob,
-        mimeType: payload.mimeType,
-        durationSec: payload.durationSec,
-        mealSlot,
-        oilTier,
-        rinsed,
-      });
-    },
+    mutationFn: (payload: { blob: Blob; mimeType?: string; durationSec: number }) =>
+      api.transcribeAudio(payload),
     onSuccess: (res) => {
-      setUserPhoto(null);
-      setUserPrompt(res.transcript);
-      setAudioTranscript(res.transcript);
-      if (res.intent === "plan_command" || (!res.preview && isWeeklyPlanIntent(res.transcript))) {
-        planCommandMutation.mutate(res.transcript);
+      const text = res.transcript.trim();
+      if (!text) {
+        triggerDictationFallback("没有听清你说话的内容，请重试或改用键盘语音听写");
         return;
       }
-      if (res.preview) {
-        applyParsedPreview(res.preview);
-      }
+      setUserPhoto(null);
+      setUserPrompt(text);
+      setAudioTranscript(text);
+      void runAgentTurn({ message: text });
     },
     onError: (err) => {
       if (err instanceof ApiError && (err.fallback === "dictation" || err.status === 422)) {
@@ -420,11 +517,10 @@ export function AssistantPage() {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
+    if (audioCaptureRef.current) {
+      audioCaptureRef.current.cancel();
+      audioCaptureRef.current = null;
     }
-    mediaRecorderRef.current = null;
   };
 
   useEffect(() => {
@@ -434,7 +530,7 @@ export function AssistantPage() {
       pointerStartedRecordingRef.current = false;
       const heldMs = Date.now() - pointerDownAtRef.current;
       if (heldMs >= 450) {
-        stopRecording(false);
+        void stopRecording(false);
       }
     };
     window.addEventListener("pointerup", handleWindowPointerUp);
@@ -445,24 +541,31 @@ export function AssistantPage() {
     return () => cleanupRecordingHandles();
   }, []);
 
-  const stopRecording = (cancel = false) => {
-    recordingCancelledRef.current = cancel;
+  const stopRecording = async (cancel = false) => {
     const elapsed = Math.max(
       1,
       Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
     );
-    recordingDurationRef.current = elapsed;
     setRecording(false);
     setRecordingSec(0);
     if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      recorder.stop();
-    } else {
-      cleanupRecordingHandles();
+    const handle = audioCaptureRef.current;
+    audioCaptureRef.current = null;
+    if (!handle) return;
+    if (cancel) {
+      handle.cancel();
+      return;
+    }
+    const captured = await handle.stop();
+    if (captured.blob.size > 0) {
+      parseAudioMutation.mutate({
+        blob: captured.blob,
+        mimeType: captured.mimeType,
+        durationSec: elapsed,
+      });
     }
   };
 
@@ -474,49 +577,17 @@ export function AssistantPage() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime = detectSupportedAudioMimeType();
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-      audioChunksRef.current = [];
-      recordingCancelledRef.current = false;
+      const handle = startAudioCapture(stream);
+      audioCaptureRef.current = handle;
       recordingStartMsRef.current = Date.now();
       setRecordingSec(0);
       setRecording(true);
       setDictationBanner(false);
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const cancelled = recordingCancelledRef.current;
-        const mime = recorder.mimeType || preferredMime || "audio/webm";
-        const blob = new Blob(audioChunksRef.current, { type: mime });
-        const durationSec = recordingDurationRef.current;
-        cleanupRecordingHandles();
-        if (!cancelled && blob.size > 0) {
-          void (async () => {
-            const prepared = await transcodeBlobToWav16k(blob, mime);
-            parseAudioMutation.mutate({
-              blob: prepared.blob,
-              mimeType: prepared.mimeType,
-              durationSec,
-            });
-          })();
-        }
-      };
-
-      recorder.start();
       recordingTimerRef.current = setInterval(() => {
         const secs = Math.floor((Date.now() - recordingStartMsRef.current) / 1000);
         if (secs >= MAX_AUDIO_DURATION_SEC) {
-          stopRecording(false);
+          void stopRecording(false);
         } else {
           setRecordingSec(secs);
         }
@@ -666,9 +737,11 @@ export function AssistantPage() {
         ocrMutation.mutate({ image: compressed.file });
       } else {
         setUserPhoto(compressed.previewUrl);
-        setUserPrompt(inputText.trim() || "帮我识别这顿饭的食材克重与烹调油");
-        parseMealMutation.mutate({ image: compressed.file, description: inputText.trim() || undefined });
+        const prompt = inputText.trim() || "帮我识别这顿饭的食材克重与烹调油";
+        setUserPrompt(prompt);
+        setAudioTranscript(null);
         setInputText("");
+        void runAgentTurn({ message: prompt, image: compressed.file });
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "图片处理失败", "amber");
@@ -690,104 +763,11 @@ export function AssistantPage() {
       return;
     }
 
-    if (isWeeklyPlanIntent(text)) {
-      setUserPhoto(null);
-      setAudioTranscript(null);
-      setUserPrompt(text);
-      planCommandMutation.mutate(text);
-      return;
-    }
-
-    // 口语修改现有确认卡（SSE 流式） vs 拆解新一餐
-    const isEditIntent =
-      text.includes("改") ||
-      text.includes("少吃") ||
-      text.includes("一半") ||
-      text.includes("记住") ||
-      text.includes("克");
-
+    // 统一交由 Vercel AI SDK ToolLoopAgent 内核自主决定工具调用与回复
+    setUserPhoto(null);
+    setAudioTranscript(null);
     setUserPrompt(text);
-    if (isEditIntent) {
-      setStreamingChat(true);
-      setAiReply("");
-      try {
-        await api.streamAssistantChat(
-          { message: text, date: selectedDate },
-          {
-            onDelta: (chunk) => setAiReply((prev) => prev + chunk),
-            onCard: (card) => {
-              if (card.type === "meal_edit_preview") {
-                const payload = card.payload;
-                if (typeof payload.oilTier === "string" || typeof payload.rinsed === "boolean") {
-                  const nextTier =
-                    payload.oilTier === "light" || payload.oilTier === "normal" || payload.oilTier === "heavy"
-                      ? payload.oilTier
-                      : mapOilChoiceToDomain(oilChoice).oilTier;
-                  const nextRinsed =
-                    typeof payload.rinsed === "boolean"
-                      ? payload.rinsed
-                      : mapOilChoiceToDomain(oilChoice).rinsed;
-                  setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
-                }
-                if (Array.isArray(payload.items) && payload.items.length > 0) {
-                  setDraftItems(
-                    (payload.items as Array<Record<string, unknown>>).map((it, idx) => {
-                      const g = Number(it.grams ?? 100);
-                      const kcal = Number(it.kcal ?? 0);
-                      const p = Number(it.proteinG ?? 0);
-                      const c = Number(it.carbsG ?? 0);
-                      const f = Number(it.fatG ?? 0);
-                      const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
-                        kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
-                        proteinG: g > 0 ? Number(((p / g) * 100).toFixed(1)) : 0,
-                        carbsG: g > 0 ? Number(((c / g) * 100).toFixed(1)) : 0,
-                        fatG: g > 0 ? Number(((f / g) * 100).toFixed(1)) : 0,
-                      };
-                      return {
-                        id: String(it.id || `sse-item-${idx}`),
-                        name: String(it.name || "食材"),
-                        grams: g,
-                        state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
-                        weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
-                        ediblePct: Number(it.ediblePct ?? 100),
-                        yieldFactor: Number(it.yieldFactor ?? 1),
-                        porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
-                        basePer100g: base,
-                        sourceLabel: typeof it.source === "string" ? it.source : undefined,
-                      };
-                    })
-                  );
-                } else {
-                  const targetName = String(payload.patchItemName || "");
-                  const nextGrams = Number(payload.grams || 0);
-                  if (targetName && nextGrams > 0) {
-                    setDraftItems((prev) =>
-                      prev.map((it) =>
-                        it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
-                      )
-                    );
-                  }
-                }
-              } else if (card.type === "memory_suggestion") {
-                const pref = String(
-                  card.payload.proposedSummaryText ||
-                    card.payload.summaryText ||
-                    card.payload.preferences ||
-                    ""
-                );
-                if (pref) setMemorySuggestion(pref);
-              }
-            },
-            onDone: () => setStreamingChat(false),
-          }
-        );
-      } catch (err) {
-        setStreamingChat(false);
-        showToast(err instanceof Error ? err.message : "口语修改失败", "amber");
-      }
-    } else {
-      parseMealMutation.mutate({ description: text });
-    }
+    await runAgentTurn({ message: text });
   };
 
   const updateItemGrams = (id: string, nextGrams: number) => {
@@ -978,18 +958,21 @@ export function AssistantPage() {
             parseAudioMutation.isPending ||
             planCommandMutation.isPending ||
             ocrMutation.isPending ||
+            agentStatus ||
             aiReply) && (
             <div className="px-1">
               <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty">
                 {compressing
                   ? "正在压缩图片并上传识别…"
                   : parseAudioMutation.isPending
-                    ? "正在听写语音并拆解意图与食材…"
-                    : planCommandMutation.isPending
-                      ? "正在按你的档案与节奏生成本周排班预览…"
-                      : parseMealMutation.isPending || ocrMutation.isPending
-                        ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                        : aiReply}
+                    ? "正在听写语音…"
+                    : agentStatus
+                      ? agentStatus
+                      : planCommandMutation.isPending
+                        ? "正在按你的档案与节奏生成本周排班预览…"
+                        : parseMealMutation.isPending || ocrMutation.isPending
+                          ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                          : aiReply}
                 {streamingChat && (
                   <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
                 )}
@@ -1091,7 +1074,10 @@ export function AssistantPage() {
               className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4"
             >
               {audioTranscript !== null && (
-                <div className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2">
+                <div
+                  data-testid="audio-transcript-box"
+                  className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold text-[#525B69] flex items-center gap-1">
                       <Mic className="w-3 h-3 text-[#10B981]" />
@@ -1099,10 +1085,11 @@ export function AssistantPage() {
                     </span>
                     <button
                       type="button"
-                      disabled={planCommandMutation.isPending || !audioTranscript.trim()}
+                      disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
-                        setUserPrompt(audioTranscript.trim());
-                        planCommandMutation.mutate(audioTranscript.trim());
+                        const next = audioTranscript.trim();
+                        setUserPrompt(next);
+                        void runAgentTurn({ message: next });
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
                     >
@@ -1255,10 +1242,11 @@ export function AssistantPage() {
                     </span>
                     <button
                       type="button"
-                      disabled={parseMealMutation.isPending || !audioTranscript.trim()}
+                      disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
-                        setUserPrompt(audioTranscript.trim());
-                        parseMealMutation.mutate({ description: audioTranscript.trim() });
+                        const next = audioTranscript.trim();
+                        setUserPrompt(next);
+                        void runAgentTurn({ message: next });
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
                     >

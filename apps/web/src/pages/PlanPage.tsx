@@ -20,11 +20,11 @@ import {
 import { useApp } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import {
-  detectSupportedAudioMimeType,
   formatRecordingClock,
   isAudioRecordingSupported,
   MAX_AUDIO_DURATION_SEC,
-  transcodeBlobToWav16k,
+  startAudioCapture,
+  type AudioCaptureHandle,
 } from "../lib/audioRecorder";
 import { formatChineseMonthDay, formatMealSlotLabel, formatNumber } from "../lib/format";
 import {
@@ -101,13 +101,9 @@ export function PlanPage() {
   const [recording, setRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const commandInputRef = useRef<HTMLInputElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<BlobPart[]>([]);
+  const audioCaptureRef = useRef<AudioCaptureHandle | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordingStartMsRef = useRef<number>(0);
-  const recordingDurationRef = useRef<number>(1);
-  const recordingCancelledRef = useRef<boolean>(false);
   const pointerDownAtRef = useRef<number>(0);
   const pointerStartedRecordingRef = useRef<boolean>(false);
 
@@ -230,31 +226,37 @@ export function PlanPage() {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
+    if (audioCaptureRef.current) {
+      audioCaptureRef.current.cancel();
+      audioCaptureRef.current = null;
     }
-    mediaRecorderRef.current = null;
   };
 
-  const stopRecording = (cancel = false) => {
-    recordingCancelledRef.current = cancel;
+  const stopRecording = async (cancel = false) => {
     const elapsed = Math.max(
       1,
       Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
     );
-    recordingDurationRef.current = elapsed;
     setRecording(false);
     setRecordingSec(0);
     if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      recorder.stop();
-    } else {
-      cleanupRecordingHandles();
+    const handle = audioCaptureRef.current;
+    audioCaptureRef.current = null;
+    if (!handle) return;
+    if (cancel) {
+      handle.cancel();
+      return;
+    }
+    const captured = await handle.stop();
+    if (captured.blob.size > 0) {
+      transcribePlanMutation.mutate({
+        blob: captured.blob,
+        mimeType: captured.mimeType,
+        durationSec: elapsed,
+      });
     }
   };
 
@@ -264,7 +266,7 @@ export function PlanPage() {
       if (!pointerStartedRecordingRef.current) return;
       pointerStartedRecordingRef.current = false;
       if (Date.now() - pointerDownAtRef.current >= 450) {
-        stopRecording(false);
+        void stopRecording(false);
       }
     };
     window.addEventListener("pointerup", handleWindowPointerUp);
@@ -284,48 +286,16 @@ export function PlanPage() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime = detectSupportedAudioMimeType();
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-      audioChunksRef.current = [];
-      recordingCancelledRef.current = false;
+      const handle = startAudioCapture(stream);
+      audioCaptureRef.current = handle;
       recordingStartMsRef.current = Date.now();
       setRecordingSec(0);
       setRecording(true);
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const cancelled = recordingCancelledRef.current;
-        const mime = recorder.mimeType || preferredMime || "audio/webm";
-        const blob = new Blob(audioChunksRef.current, { type: mime });
-        const durationSec = recordingDurationRef.current;
-        cleanupRecordingHandles();
-        if (!cancelled && blob.size > 0) {
-          void (async () => {
-            const prepared = await transcodeBlobToWav16k(blob, mime);
-            transcribePlanMutation.mutate({
-              blob: prepared.blob,
-              mimeType: prepared.mimeType,
-              durationSec,
-            });
-          })();
-        }
-      };
-
-      recorder.start();
       recordingTimerRef.current = setInterval(() => {
         const secs = Math.floor((Date.now() - recordingStartMsRef.current) / 1000);
         if (secs >= MAX_AUDIO_DURATION_SEC) {
-          stopRecording(false);
+          void stopRecording(false);
         } else {
           setRecordingSec(secs);
         }
