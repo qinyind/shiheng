@@ -26,7 +26,9 @@ export const DEFAULT_AI_TIMEOUT_MS = 55_000;
 export const DEFAULT_AI_MAX_CONCURRENT = 4;
 export const DEFAULT_AI_MAX_QUEUE = 16;
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MiB binary multipart limit
-export const MAX_AUDIO_UPLOAD_BYTES = 512 * 1024; // 512 KiB voice memo upload limit
+// Authoritative PCM WAV sizing: 30s * 16,000 Hz * 2 bytes/sample = 960,000 B + 44 B header.
+// 2 MiB accommodates full 30s 16 kHz mono/stereo WAV or Ogg Opus well below DeepSeek ASR 8 MiB and multipart 3 MiB caps.
+export const MAX_AUDIO_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_AUDIO_DURATION_SEC = 30;
 // AMap personal developer quota guard: personal free tier hard limit is 3 QPS -> default 2 QPS
 export const DEFAULT_AMAP_MAX_QPS = 2;
@@ -35,8 +37,9 @@ export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
 export function isTextOnlyModelName(modelName) {
   const name = String(modelName || "").trim().toLowerCase();
   if (!name) return false;
-  if (/(vl|vision|omni|multimodal)/i.test(name)) return false;
-  return /^deepseek($|[-_/])/i.test(name) || /deepseek-(chat|reasoner|v[23]|r1)/i.test(name);
+  // DeepSeek V4 (deepseek-chat / deepseek-flash / deepseek-v4-*) and explicit multimodal models support vision natively.
+  if (/(vl|vision|omni|multimodal|v4|flash)/i.test(name)) return false;
+  return /deepseek-(reasoner|v[23]|r1)/i.test(name);
 }
 
 /**

@@ -135,7 +135,7 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
   };
 
   const app1 = await buildApp({
-    config: { ...baseConfig, aiModel: "deepseek-chat", aiBaseURL: "https://api.deepseek.com/v1", aiKey: "sk-ds" },
+    config: { ...baseConfig, aiModel: "deepseek-v3", aiBaseURL: "https://api.deepseek.com/v1", aiKey: "sk-ds" },
     repository: repo1,
     fetchImpl: fetch1,
     logger: false,
@@ -251,9 +251,55 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
   const status2 = await app2.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice2.headers });
   assert.equal(status2.json().visionConfigured, true);
   await app2.close();
+
+  // 3) DeepSeek V4 primary (deepseek-chat / deepseek-flash) natively supports vision without separate AI_VISION_*
+  const dsV4Cfg = {
+    ...baseConfig,
+    aiBaseURL: "https://api.deepseek.com/v1",
+    aiKey: "sk-ds-v4",
+    aiModel: "deepseek-chat",
+  };
+  const v4Endpoint = resolveAiEndpoint(dsV4Cfg, { hasImage: true });
+  assert.equal(v4Endpoint.visionUnsupported, false);
+  assert.equal(v4Endpoint.model, "deepseek-chat");
+
+  const repo3 = new MemoryRepository();
+  const v4Calls = [];
+  const fetch3 = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    v4Calls.push({ url, model: body.model });
+    return new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "煎鸡胸肉",
+              confidence: "high",
+              summary: "DeepSeek V4 视觉识别完成",
+              ingredients: [{ name: "熟鸡胸肉", state: "cooked_panfried", weightBasis: "edible", grams: 150, porosityClass: "dense", kcal: 248, proteinG: 45, carbsG: 1, fatG: 7 }],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const app3 = await buildApp({ config: dsV4Cfg, repository: repo3, fetchImpl: fetch3, logger: false });
+  const alice3 = await createAuthedUser(app3, repo3);
+  const v4Img = await app3.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: { ...alice3.headers, ...imgMp2.headers },
+    payload: imgMp2.payload,
+  });
+  assert.equal(v4Img.statusCode, 200);
+  assert.equal(v4Calls[0].model, "deepseek-chat");
+  const status3 = await app3.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice3.headers });
+  assert.equal(status3.json().visionConfigured, true);
+  await app3.close();
 });
 
-test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡、512KB/30s 上限校验、不支持时优雅 422 fallback='dictation'", async () => {
+test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡、2MB/30s 上限校验、不支持时优雅 422 fallback='dictation'", async () => {
   const repository = new MemoryRepository();
   let mode = "ok";
   const fetchImpl = async (_url, opts) => {
@@ -320,10 +366,10 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   });
   assert.equal(tooLongRes.statusCode, 400);
 
-  // 3) >512KB rejected with 413
+  // 3) >2MB rejected with 413
   const mpTooBig = buildMultipartPayload({
     fields: { durationSec: "10" },
-    file: { field: "audio", filename: "big.webm", mime: "audio/webm", buffer: Buffer.alloc(512 * 1024 + 128, 9) },
+    file: { field: "audio", filename: "big.wav", mime: "audio/wav", buffer: Buffer.alloc(2 * 1024 * 1024 + 128, 9) },
   });
   const tooBigRes = await app.inject({
     method: "POST",
@@ -347,6 +393,104 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   });
   assert.equal(fallbackRes.statusCode, 422);
   assert.equal(fallbackRes.json().fallback, "dictation");
+
+  await app.close();
+});
+
+test("DeepSeek 原生 ASR 两步语音解析：/v1/tools/asr 转写 WAV 后串接营养核验，空录音/不支持格式优雅 422 降级", async () => {
+  const repository = new MemoryRepository();
+  const seenCalls = [];
+  let asrText = "午饭吃了180克水煮鸡胸肉和160克熟米饭";
+  const fetchImpl = async (url, opts) => {
+    seenCalls.push({ url, method: opts.method, auth: opts.headers?.Authorization || opts.headers?.authorization });
+    if (String(url).endsWith("/tools/asr")) {
+      assert.ok(opts.body instanceof FormData, "DeepSeek ASR 必须以 multipart FormData 上传 file");
+      const file = opts.body.get("file");
+      assert.ok(file, "FormData 必须含 file 字段");
+      return new Response(
+        JSON.stringify({ request_id: "asr-req-1", text: asrText, duration_ms: 4200 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    const req = JSON.parse(opts.body);
+    assert.match(req.messages[0].content, /180克水煮鸡胸肉/);
+    return new Response(
+      JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: "水煮鸡胸配米饭",
+              confidence: "high",
+              summary: "已通过 DeepSeek ASR 转写并拆解营养",
+              ingredients: [
+                { name: "熟鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 180, porosityClass: "dense", kcal: 282, proteinG: 55.8, carbsG: 0.9, fatG: 5.8 },
+                { name: "熟米饭", state: "cooked_steamed", weightBasis: "edible", grams: 160, porosityClass: "none", kcal: 186, proteinG: 4.2, carbsG: 41.4, fatG: 0.5 },
+              ],
+            }),
+          },
+        }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const app = await buildApp({
+    config: {
+      ...baseConfig,
+      aiBaseURL: "https://api.deepseek.com/v1",
+      aiKey: "sk-ds-asr",
+      aiModel: "deepseek-chat",
+    },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository);
+
+  // 1) Valid WAV upload -> /tools/asr -> /chat/completions -> 200
+  const mpWav = buildMultipartPayload({
+    fields: { mealSlot: "lunch" },
+    file: { field: "audio", filename: "meal.wav", mime: "audio/wav", buffer: Buffer.alloc(4096, 1) },
+  });
+  const okRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-audio",
+    headers: { ...alice.headers, ...mpWav.headers },
+    payload: mpWav.payload,
+  });
+  assert.equal(okRes.statusCode, 200);
+  const okJson = okRes.json();
+  assert.equal(okJson.transcript, asrText);
+  assert.equal(okJson.durationSec, 4.2);
+  assert.equal(okJson.preview.items.length, 2);
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[0].url, "https://api.deepseek.com/v1/tools/asr");
+  assert.equal(seenCalls[1].url, "https://api.deepseek.com/v1/chat/completions");
+
+  // 2) Silent recording (empty transcript) -> 422 fallback: 'dictation'
+  asrText = "";
+  const silentRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-audio",
+    headers: { ...alice.headers, ...mpWav.headers },
+    payload: mpWav.payload,
+  });
+  assert.equal(silentRes.statusCode, 422);
+  assert.equal(silentRes.json().fallback, "dictation");
+
+  // 3) Unsupported container (mp4 without client WAV transcode) -> 422 fallback: 'dictation'
+  const mpRawMp4 = buildMultipartPayload({
+    fields: { mealSlot: "dinner" },
+    file: { field: "audio", filename: "raw.m4a", mime: "audio/mp4", buffer: Buffer.alloc(1024, 2) },
+  });
+  const mp4Res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-audio",
+    headers: { ...alice.headers, ...mpRawMp4.headers },
+    payload: mpRawMp4.payload,
+  });
+  assert.equal(mp4Res.statusCode, 422);
+  assert.equal(mp4Res.json().fallback, "dictation");
 
   await app.close();
 });

@@ -25,6 +25,7 @@ import {
   formatRecordingClock,
   isAudioRecordingSupported,
   MAX_AUDIO_DURATION_SEC,
+  transcodeBlobToWav16k,
 } from "../lib/audioRecorder";
 import {
   calculateDraftNutrition,
@@ -433,7 +434,14 @@ export function AssistantPage() {
         const durationSec = recordingDurationRef.current;
         cleanupRecordingHandles();
         if (!cancelled && blob.size > 0) {
-          parseAudioMutation.mutate({ blob, mimeType: mime, durationSec });
+          void (async () => {
+            const prepared = await transcodeBlobToWav16k(blob, mime);
+            parseAudioMutation.mutate({
+              blob: prepared.blob,
+              mimeType: prepared.mimeType,
+              durationSec,
+            });
+          })();
         }
       };
 
@@ -1473,7 +1481,7 @@ export function AssistantPage() {
                     }
                   }}
                   aria-label="按住或点击说话记餐"
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
                 >
                   <Mic className="w-[19px] h-[19px]" strokeWidth={1.9} />
                 </button>

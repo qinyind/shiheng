@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildAudioFormData,
   detectSupportedAudioMimeType,
+  downsampleMono,
+  encodePcm16Wav,
+  encodePcm16WavBuffer,
   formatRecordingClock,
   MAX_AUDIO_BYTES,
   MAX_AUDIO_DURATION_SEC,
+  TARGET_ASR_SAMPLE_RATE,
 } from "./audioRecorder";
 
 describe("audioRecorder", () => {
@@ -18,7 +22,44 @@ describe("audioRecorder", () => {
     expect(detectSupportedAudioMimeType(() => false)).toBeNull();
   });
 
-  it("builds valid FormData within 512KB / 30s limits and rejects oversized blobs", () => {
+  it("downsamples 48kHz mono Float32 PCM cleanly to 16kHz and encodes valid RIFF/WAVE PCM16", () => {
+    const src = new Float32Array(480); // 10ms @ 48kHz
+    for (let i = 0; i < src.length; i++) {
+      src[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5;
+    }
+    const mono16k = downsampleMono(src, 48000, TARGET_ASR_SAMPLE_RATE);
+    expect(mono16k.length).toBe(160);
+
+    const wavBuf = encodePcm16WavBuffer(mono16k, TARGET_ASR_SAMPLE_RATE);
+    const wav = encodePcm16Wav(mono16k, TARGET_ASR_SAMPLE_RATE);
+    expect(wav.type).toBe("audio/wav");
+    expect(wav.size).toBe(44 + mono16k.length * 2);
+
+    const bytes = new Uint8Array(wavBuf);
+    const view = new DataView(wavBuf);
+    const ascii = (offset: number, len: number) =>
+      String.fromCharCode(...bytes.slice(offset, offset + len));
+    expect(ascii(0, 4)).toBe("RIFF");
+    expect(ascii(8, 4)).toBe("WAVE");
+    expect(ascii(12, 4)).toBe("fmt ");
+    expect(ascii(36, 4)).toBe("data");
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(16000);
+    expect(view.getUint16(34, true)).toBe(16); // 16-bit
+    expect(view.getUint32(40, true)).toBe(mono16k.length * 2);
+  });
+
+  it("builds valid FormData for wav/m4a within 2MB / 30s limits and rejects oversized blobs", () => {
+    const wavBlob = new Blob([new Uint8Array(2048)], { type: "audio/wav" });
+    const wavForm = buildAudioFormData({
+      blob: wavBlob,
+      mimeType: "audio/wav",
+      durationSec: 12,
+      mealSlot: "dinner",
+    });
+    expect((wavForm.get("audio") as File).name.endsWith(".wav")).toBe(true);
+
     const smallBlob = new Blob([new Uint8Array(1024)], { type: "audio/mp4" });
     const form = buildAudioFormData({
       blob: smallBlob,
@@ -31,10 +72,10 @@ describe("audioRecorder", () => {
     const audioFile = form.get("audio") as File;
     expect(audioFile.name.endsWith(".m4a")).toBe(true);
 
-    const hugeBlob = new Blob([new Uint8Array(MAX_AUDIO_BYTES + 1)], { type: "audio/webm" });
+    const hugeBlob = new Blob([new Uint8Array(MAX_AUDIO_BYTES + 1)], { type: "audio/wav" });
     expect(() =>
-      buildAudioFormData({ blob: hugeBlob, mimeType: "audio/webm", durationSec: 12 })
-    ).toThrow(/512KB/);
+      buildAudioFormData({ blob: hugeBlob, mimeType: "audio/wav", durationSec: 12 })
+    ).toThrow(/2MB/);
   });
 
   it("formats recording clock cleanly", () => {

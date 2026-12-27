@@ -223,7 +223,7 @@ async function readAudioMultipart(request) {
         totalBytes += chunk.length;
         if (totalBytes > MAX_AUDIO_UPLOAD_BYTES) {
           part.file.resume();
-          const err = new Error("音频文件不能超过 512KB");
+          const err = new Error("音频文件不能超过 2MB");
           err.statusCode = 413;
           throw err;
         }
@@ -1348,11 +1348,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
   }, async (request) => {
     const stats = aiQueue.stats;
-    const visionConfigured = Boolean(
-      String(config.aiVisionModel || "").trim() ||
-      String(config.aiVisionBaseURL || "").trim() ||
-      String(config.aiVisionKey || "").trim(),
-    );
+    const visionEndpoint = resolveAiEndpoint(config, { hasImage: true });
+    const visionConfigured = Boolean(visionEndpoint.apiKey) && !visionEndpoint.visionUnsupported;
     const amapConfigured = Boolean(amap.configured);
     if (!config.aiKey) {
       return {

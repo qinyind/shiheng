@@ -586,6 +586,61 @@ function resolveAudioFormat(audioMime) {
   return "webm";
 }
 
+function isDeepSeekUpstream(baseURL = "", model = "") {
+  const urlStr = String(baseURL || "").trim();
+  const modelStr = String(model || "").trim();
+  return /(^|[./])deepseek\.com(\/|$)/i.test(urlStr) || /^deepseek($|[-_/])/i.test(modelStr);
+}
+
+/**
+ * Call DeepSeek native ASR endpoint (`POST <baseURL>/tools/asr`).
+ * Accepts 16-bit PCM WAV (8/16/22.05/24/32/44.1/48 kHz) or Ogg Opus up to 8 MiB / 120s.
+ */
+async function transcribeWithDeepSeekAsr({
+  audioBuffer,
+  audioMime = "audio/wav",
+  apiKey,
+  baseURL,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  fetchImpl = fetch,
+  signal,
+}) {
+  const cleanBase = String(baseURL || "https://api.deepseek.com/v1").replace(/\/+$/, "");
+  const lowerMime = String(audioMime || "").split(";")[0].trim().toLowerCase();
+  const isOgg = lowerMime === "audio/ogg";
+  const isWav = lowerMime === "audio/wav" || lowerMime === "audio/wave" || lowerMime === "audio/x-wav";
+  if (!isWav && !isOgg) {
+    throw new AudioFallbackError("当前音频格式暂不支持云端转写，请重试或使用键盘语音听写");
+  }
+  const uploadMime = isOgg ? "audio/ogg" : "audio/wav";
+  const filename = isOgg ? "voice.ogg" : "voice.wav";
+
+  const form = new FormData();
+  form.append("file", new Blob([audioBuffer], { type: uploadMime }), filename);
+
+  const response = await fetchImpl(`${cleanBase}/tools/asr`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: form,
+    signal: composeSignal(signal, timeoutMs),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`DeepSeek ASR 请求失败 (${response.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  const transcript = String(data?.text || "").trim().slice(0, 1000);
+  const durationMs = Number(data?.duration_ms);
+  return {
+    transcript,
+    durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : null,
+  };
+}
+
 export async function parseAudioWithAI({
   audioBuffer,
   audioMime = "audio/webm",
@@ -608,6 +663,62 @@ export async function parseAudioWithAI({
   }
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
   const safeSlot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "lunch";
+
+  // DeepSeek native 2-step pipeline: POST /v1/tools/asr -> parseMealWithAI (deterministic DB + Atwater verification)
+  if (isDeepSeekUpstream(baseURL, model)) {
+    let asrResult;
+    try {
+      asrResult = await transcribeWithDeepSeekAsr({
+        audioBuffer,
+        audioMime,
+        apiKey,
+        baseURL,
+        timeoutMs,
+        fetchImpl,
+        signal,
+      });
+    } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) throw error;
+      if (error instanceof AudioFallbackError) throw error;
+      throw new AudioFallbackError();
+    }
+
+    if (!asrResult.transcript) {
+      throw new AudioFallbackError("没有听清你说的餐食内容，请靠近麦克风重试或改用文字输入");
+    }
+
+    const preview = await parseMealWithAI({
+      description: asrResult.transcript,
+      mealSlot: safeSlot,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+      userMemory,
+      userID,
+      repository,
+      apiKey,
+      model,
+      baseURL,
+      timeoutMs,
+      fetchImpl,
+      signal,
+    });
+
+    const resolvedDurationSec = durationSec != null
+      ? round1(durationSec)
+      : asrResult.durationMs != null
+        ? round1(asrResult.durationMs / 1000)
+        : null;
+
+    return {
+      transcript: asrResult.transcript,
+      durationSec: resolvedDurationSec,
+      preview: {
+        ...preview,
+        mealSlot: safeSlot,
+      },
+    };
+  }
+
   const format = resolveAudioFormat(audioMime);
   const memoryBlock = userMemory
     ? `\n【用户个人饮食记忆（估算份量与偏好时必须参考）】\n${userMemory.slice(0, 300)}\n`
