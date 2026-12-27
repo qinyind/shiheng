@@ -320,7 +320,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const pushActionCard = (
     card: AssistantChatCardEvent,
     options?: { historyId?: string | null; keySuffix?: string }
-  ) => {
+  ): string => {
     const id = options?.historyId
       ? `${options.historyId}-${card.type}${options.keySuffix ?? ""}`
       : `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -328,38 +328,43 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       if (options?.historyId && prev.some((e) => e.id === id)) return prev;
       return [...prev, { id, historyId: options?.historyId ?? null, card, status: "pending" }];
     });
+    return id;
   };
 
   const applyCardPayload = (
     card: AssistantChatCardEvent,
     options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string }
-  ) => {
+  ): string[] => {
     if (card.type === "card_bundle" && Array.isArray(card.cards)) {
+      const collected: string[] = [];
       card.cards.forEach((sub, idx) => {
-        applyCardPayload(sub, {
-          updateReply: options?.updateReply,
-          historyId: options?.historyId,
-          keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
-        });
+        collected.push(
+          ...applyCardPayload(sub, {
+            updateReply: options?.updateReply,
+            historyId: options?.historyId,
+            keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
+          })
+        );
       });
-      return;
+      return collected;
     }
 
     if (card.type === "meal_log_preview") {
       setActiveCardHistoryId(options?.historyId ?? null);
       applyParsedPreview(card.payload, options);
+      return [];
     } else if (card.type === "weekly_plan_preview") {
       if (!Array.isArray(card.payload?.changes) || card.payload.changes.length === 0) {
-        return;
+        return [];
       }
       setActiveCardHistoryId(options?.historyId ?? null);
       setDraftItems([]);
       setPlanCommandPreview(card.payload);
+      return [];
     } else if (card.type === "meal_edit_preview") {
       const p = card.payload;
       if (p.mode === "saved_meal") {
-        pushActionCard(card, options);
-        return;
+        return [pushActionCard(card, options)];
       }
       if (typeof p.logDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.logDate)) {
         setDraftLogDate(p.logDate);
@@ -455,8 +460,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       card.type === "team_food_delete_preview" ||
       card.type === "place_dish_save_preview"
     ) {
-      pushActionCard(card, options);
+      return [pushActionCard(card, options)];
     }
+    return [];
   };
 
   // Hydrate multi-turn conversation history once in live mode
@@ -772,6 +778,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     setAgentStatus("正在思考…");
     setStreamingReply("");
     let streamed = "";
+    const turnCardIds: string[] = [];
+    let turnHasInlineCard = false;
     try {
       await api.streamAssistantAgent(
         {
@@ -794,11 +802,41 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             setStreamingReply(streamed);
           },
           onCard: (card) => {
-            applyCardPayload(card, { updateReply: false });
+            const addedIds = applyCardPayload(card, { updateReply: false });
+            turnCardIds.push(...addedIds);
+            if (
+              card.type === "meal_log_preview" ||
+              card.type === "weekly_plan_preview" ||
+              card.type === "memory_suggestion"
+            ) {
+              turnHasInlineCard = true;
+            } else if (
+              card.type === "card_bundle" &&
+              Array.isArray(card.cards) &&
+              card.cards.some(
+                (sub) =>
+                  sub.type === "meal_log_preview" ||
+                  sub.type === "weekly_plan_preview" ||
+                  sub.type === "memory_suggestion"
+              )
+            ) {
+              turnHasInlineCard = true;
+            }
           },
-          onDone: () => {
+          onDone: (meta) => {
             setAgentStatus(null);
             setStreamingChat(false);
+            if (meta?.messageId) {
+              if (turnCardIds.length > 0) {
+                const idSet = new Set(turnCardIds);
+                setActionCards((prev) =>
+                  prev.map((e) => (idSet.has(e.id) ? { ...e, historyId: meta.messageId! } : e))
+                );
+              }
+              if (turnHasInlineCard) {
+                setActiveCardHistoryId(meta.messageId);
+              }
+            }
             if (streamed.trim()) {
               appendMessage({ role: "assistant", content: streamed.trim() });
             }
@@ -950,7 +988,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     mutationFn: (payload: { image?: File | null; productName?: string }) => api.ocrLabel(payload),
     onSuccess: (res) => {
       const p = res.preview;
-      pushActionCard({ type: "food_label_preview", payload: p });
+      pushActionCard(
+        { type: "food_label_preview", payload: p },
+        { historyId: res.messageId ?? null }
+      );
       const netNote = p.netContentG ? `，净含量约 ${p.netContentG}g/ml` : "";
       const kjNote = p.convertedFromKj ? "，已自动将千焦换算为千卡" : "";
       appendMessage({
@@ -1223,7 +1264,13 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         : null);
 
   return (
-    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-[calc(176px+env(safe-area-inset-bottom))] flex flex-col gap-4">
+    <div
+      className={`relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pb-[calc(176px+env(safe-area-inset-bottom))] flex flex-col gap-4 ${
+        flow === "decide"
+          ? "pt-[calc(env(safe-area-inset-top)+124px)]"
+          : "pt-[calc(env(safe-area-inset-top)+72px)]"
+      }`}
+    >
       {/* Hidden native camera/gallery file input (multi-image enabled) */}
       <input
         ref={fileInputRef}
@@ -1234,8 +1281,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         onChange={(e) => void handleFileSelected(e)}
       />
 
-      {/* 1. Minimal Header */}
-      <header className="flex flex-col gap-3 pt-1">
+      {/* 1. Fixed Frosted Top Header (keeps 新对话 & 返回今日 reachable at any scroll depth) */}
+      <header className="fixed top-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-[430px] px-5 pt-[calc(env(safe-area-inset-top)+14px)] pb-3 bg-[#F3F4F6]/92 backdrop-blur-xl flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <button

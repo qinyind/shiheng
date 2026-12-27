@@ -978,7 +978,7 @@ export function createApiClient(
       handlers: {
         onDelta: (text: string) => void;
         onCard?: (card: AssistantChatCardEvent) => void;
-        onDone?: () => void;
+        onDone?: (meta?: { messageId?: string }) => void;
       }
     ): Promise<void> {
       if (isDemo()) {
@@ -1097,7 +1097,7 @@ export function createApiClient(
         onStatus?: (text: string) => void;
         onDelta: (text: string) => void;
         onCard?: (card: AssistantChatCardEvent) => void;
-        onDone?: () => void;
+        onDone?: (meta?: { messageId?: string }) => void;
       }
     ): Promise<void> {
       if (isDemo()) {
@@ -1182,6 +1182,7 @@ export function createApiClient(
         const contentType = res.headers.get("content-type") || "";
         if (!contentType.includes("text/event-stream") || !res.body) {
           const json = (await res.json()) as {
+            messageId?: string;
             reply?: string;
             card?: AssistantChatCardEvent | null;
             cards?: AssistantChatCardEvent[];
@@ -1192,7 +1193,7 @@ export function createApiClient(
           } else if (json.card && handlers.onCard) {
             handlers.onCard(json.card);
           }
-          handlers.onDone?.();
+          handlers.onDone?.({ messageId: typeof json.messageId === "string" ? json.messageId : undefined });
           return;
         }
 
@@ -1232,7 +1233,9 @@ export function createApiClient(
                 throw new ApiError(String(parsed.error || "助手服务异常"), 502);
               } else if (currentEvent === "done") {
                 doneCalled = true;
-                handlers.onDone?.();
+                handlers.onDone?.({
+                  messageId: typeof parsed.messageId === "string" ? parsed.messageId : undefined,
+                });
               }
             } catch (e) {
               if (e instanceof ApiError) throw e;

@@ -590,6 +590,45 @@ export async function runMealMeterAgent({
           const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : undefined;
           const grams = Math.max(1, Number(raw.grams) || 100);
 
+          // Always prefer saved team_foods (user's canonical library with editable specs) over stale OCR history
+          const matchedTeamFood = findMatchingTeamFood(
+            liveTeamFoods,
+            raw.name,
+            raw.labelName,
+            Boolean(raw.fromScannedLabel || raw.labelName || userMessageMentionsLibrary),
+          );
+          if (matchedTeamFood) {
+            const matchedState = FOOD_STATES.includes(matchedTeamFood.state)
+              ? matchedTeamFood.state
+              : "ready_to_eat";
+            const verified = verifyMealItem({
+              rawItem: {
+                name: raw.name,
+                state: matchedState,
+                weightBasis,
+                grams,
+                porosityClass: porosityClass || matchedTeamFood.porosityClass || "none",
+                aiKcal: Number(raw.kcal) || 0,
+                aiProteinG: Number(raw.proteinG) || 0,
+                aiCarbsG: Number(raw.carbsG) || 0,
+                aiFatG: Number(raw.fatG) || 0,
+              },
+              matchedFood: { ...matchedTeamFood, state: matchedState },
+              rawFoodFallback: null,
+              yieldFactor: null,
+              oilTier: normalizedOil.oilTier,
+              rinsed: normalizedOil.rinsed,
+            });
+            verified.source = "扫码食物库";
+            const tfDesc = `${matchedTeamFood.brand ? `${matchedTeamFood.brand} ` : ""}${matchedTeamFood.name}`;
+            verified.verificationNotes = [
+              `命中你的扫码食物库「${tfDesc}」每 100g 精确换算`,
+              ...(verified.verificationNotes || []),
+            ];
+            verifiedItems.push(verified);
+            continue;
+          }
+
           const matchedLabel =
             raw.fromScannedLabel || raw.labelName
               ? findMatchingScannedLabel(liveScannedLabels, raw.name, raw.labelName)
@@ -625,44 +664,6 @@ export async function runMealMeterAgent({
             const labelDesc = `${matchedLabel.brand ? `${matchedLabel.brand} ` : ""}${matchedLabel.name}`;
             verified.verificationNotes = [
               `按实拍营养表「${labelDesc}」每 100g 精确换算`,
-              ...(verified.verificationNotes || []),
-            ];
-            verifiedItems.push(verified);
-            continue;
-          }
-
-          const matchedTeamFood = findMatchingTeamFood(
-            liveTeamFoods,
-            raw.name,
-            raw.labelName,
-            Boolean(raw.fromScannedLabel || raw.labelName || userMessageMentionsLibrary),
-          );
-          if (matchedTeamFood) {
-            const matchedState = FOOD_STATES.includes(matchedTeamFood.state)
-              ? matchedTeamFood.state
-              : "ready_to_eat";
-            const verified = verifyMealItem({
-              rawItem: {
-                name: raw.name,
-                state: matchedState,
-                weightBasis,
-                grams,
-                porosityClass: porosityClass || matchedTeamFood.porosityClass || "none",
-                aiKcal: Number(raw.kcal) || 0,
-                aiProteinG: Number(raw.proteinG) || 0,
-                aiCarbsG: Number(raw.carbsG) || 0,
-                aiFatG: Number(raw.fatG) || 0,
-              },
-              matchedFood: { ...matchedTeamFood, state: matchedState },
-              rawFoodFallback: null,
-              yieldFactor: null,
-              oilTier: normalizedOil.oilTier,
-              rinsed: normalizedOil.rinsed,
-            });
-            verified.source = "扫码食物库";
-            const tfDesc = `${matchedTeamFood.brand ? `${matchedTeamFood.brand} ` : ""}${matchedTeamFood.name}`;
-            verified.verificationNotes = [
-              `命中你的扫码食物库「${tfDesc}」每 100g 精确换算`,
               ...(verified.verificationNotes || []),
             ];
             verifiedItems.push(verified);
@@ -1796,9 +1797,12 @@ export async function runMealMeterAgent({
     ? `\n【下周 7 天现状（周起始 ${nextWeekContext.weekStartDate}）】\n${formatWeekLines(nextWeekContext.days)}\n`
     : "";
 
+  const unsavedScannedLabels = liveScannedLabels.filter(
+    (lbl) => !findMatchingTeamFood(liveTeamFoods, lbl.name, `${lbl.brand || ""} ${lbl.name}`, false),
+  );
   const scannedLabelsBlock =
-    liveScannedLabels.length > 0
-      ? `\n【用户刚刚实拍识别的包装营养成分表（按拍摄顺序，最高优先级）】\n${liveScannedLabels
+    unsavedScannedLabels.length > 0
+      ? `\n【用户刚刚实拍识别的包装营养成分表（按拍摄顺序，仅用于尚未收录进扫码食物库的新包装）】\n${unsavedScannedLabels
           .map(
             (lbl, idx) =>
               `${idx + 1}. ${lbl.brand ? `${lbl.brand} ` : ""}${lbl.name}：每 100g 热量 ${Math.round(lbl.per100g?.kcal || 0)} kcal / 蛋白 ${lbl.per100g?.proteinG ?? 0}g / 碳水 ${lbl.per100g?.carbsG ?? 0}g / 脂肪 ${lbl.per100g?.fatG ?? 0}g${
@@ -1929,6 +1933,7 @@ ${nextWeekBlock}
 11. 单纯修改身高/体重/体脂/年龄/性别/目标（不含日常步数、腰颈围、过往饭量或觉得热量不准）：调 \`preview_profile_update\`。
 12. 存为常吃模板：调 \`preview_save_template\`（来自今日已记餐食时务必传 \`fromMealId\` 保留多食材明细）；补录/修改/删除扫码食物库单份规格或食品：调 \`preview_team_food_update\` / \`preview_team_food_delete\`；长期偏好：调 \`suggest_memory_update\`。
 13. 能量定标 / 体感纠偏 / 周期趋势校准：当用户质疑今日/每日热量过高或过低、吃不下/饿得慌、口述日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量（如「平时吃 2000 左右不胖不瘦」「我把热量基准改成 2200」）、或要求复盘体重饮食校准热量基准时，务必调用 \`preview_energy_calibration\` 生成「能量基准校准确认卡」（绝不空手拒绝出卡；若信息不全，先结合本周排班与保守坐班档出初版校准卡，并提示可在卡上直接 ±50 微调或补充步数/腰围）。
+14. 从已录入食品补齐今日余量：当用户要求从「已录入食品 / 扫码食物库 / 常吃模板」里挑选推荐如何补齐剩余热量或蛋白时，务必综合全部低脂高蛋白条目按真实单份规格给出贴近缺口的合理组合（绝不要只给 10g 等敷衍份量）；若回复中提及生成预览卡，必须真实调用 \`preview_meal_log\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];
@@ -2007,7 +2012,7 @@ ${nextWeekBlock}
 
   // Universal anti-hallucination guard: if model claimed a card/engine ran with zero tool calls, retry once with toolChoice="required"
   const FALSE_CARD_CLAIM_RE =
-    /(已生成.{0,14}(?:预览卡|选择卡|确认卡|对比卡|推荐卡|收录卡)|已调用.{0,12}(?:引擎|工具)|已启动.{0,12}引擎|核对(?:无误)?后(?:点击)?确认即可|确认后即可(?:生效|记入|应用)|核对确认后即可)/;
+    /(?:已生成|先给你|给你|为你(?:准备|整理|生成|出)|出一版|准备了|整理了).{0,14}(?:预览卡|选择卡|确认卡|对比卡|推荐卡|收录卡|校准卡)|已调用.{0,12}(?:引擎|工具)|已启动.{0,12}引擎|核对(?:无误)?后(?:点击)?确认即可|确认后即可(?:生效|记入|应用)|核对确认后即可/;
   if (emittedCards.length === 0 && toolTrace.length === 0 && FALSE_CARD_CLAIM_RE.test(replyText)) {
     try {
       retriedWithRequired = true;

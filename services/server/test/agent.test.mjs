@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { buildApp } from "../src/app.mjs";
 import { MemoryRepository } from "../src/repository.mjs";
 import { hashPassword } from "../src/security.mjs";
+import { ocrLabelWithAI } from "../src/assistant.mjs";
 
 const baseConfig = {
   port: 0,
@@ -1099,6 +1100,128 @@ test("个人扫码食物库 team_foods：系统提示透传、空关键词检索
   assert.equal(synRes.statusCode, 200);
   assert.equal(synRes.json().foods[0]?.name, "酵母蛋白全麦吐司");
   assert.equal(synRes.json().foods[0]?.tier, 0);
+
+  await app.close();
+});
+
+test("线上会话回归：OCR 勺重交叉校验、口语预览卡防伪造重试、team_foods 优先于旧实拍 OCR", async () => {
+  // 1. OCR scoop weight cross-check: servingUnit="勺" + servingSizeG=25 + hallucinated servingUnitG=5 -> 25
+  const ocrResult = await ocrLabelWithAI({
+    imageBuffer: null,
+    apiKey: "sk-test",
+    model: "vision-test",
+    baseURL: "https://llm.test/v1",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          id: "ocr-scoop",
+          choices: [{
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                name: "乳清蛋白粉",
+                brand: "京东京造",
+                basis: "per_serving",
+                servingSizeG: 25,
+                energyValue: 400.5,
+                energyUnit: "kJ",
+                proteinG: 19.8,
+                carbsG: 1.8,
+                fatG: 0.9,
+                servingUnit: "勺",
+                servingUnitG: 5,
+                netContentG: 600,
+              }),
+            },
+            finish_reason: "stop",
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+  assert.equal(ocrResult.servingUnit, "勺");
+  assert.equal(ocrResult.servingUnitG, 25);
+
+  // 2. Colloquial false card claim ("我先给你一版预览卡") triggers toolChoice="required" retry
+  const repository = new MemoryRepository();
+  let callCount = 0;
+  let retrySawRequired = false;
+  const fetchRetry = async (_url, opts) => {
+    callCount += 1;
+    const body = JSON.parse(opts.body);
+    if (callCount === 1) {
+      return makeJsonTextResponse("我先给你一版预览卡，按常见的 2 勺出。");
+    }
+    if (body.tool_choice === "required") retrySawRequired = true;
+    const hasTool = body.messages.some((m) => m.role === "tool");
+    if (hasTool) return makeJsonTextResponse("已补齐预览卡。");
+    return makeJsonToolCallResponse("tc-r1", "preview_meal_log", {
+      title: "补蛋白粉",
+      mealSlot: "snack",
+      confidence: "high",
+      summary: "用已收录蛋白粉补齐蛋白缺口",
+      oilTier: "normal",
+      rinsed: false,
+      ingredients: [
+        {
+          name: "乳清蛋白粉",
+          grams: 50,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          porosityClass: "none",
+          kcal: 191,
+          proteinG: 39.5,
+          carbsG: 3.6,
+          fatG: 1.8,
+          fromScannedLabel: true,
+        },
+      ],
+    });
+  };
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl: fetchRetry, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // Seed canonical team_foods (382.9 / 79.1) + stale OCR conversation (rounded 383 / 79)
+  await repository.createTeamFood(alice.user.id, {
+    name: "乳清蛋白粉",
+    brand: "京东京造",
+    state: "ready_to_eat",
+    servingUnit: "勺",
+    servingSizeG: 25,
+    kcalPer100g: 382.9,
+    proteinPer100g: 79.1,
+    carbsPer100g: 7.3,
+    fatPer100g: 3.6,
+  });
+  await repository.saveConversationTurn(alice.user.id, {
+    role: "assistant",
+    mode: "ocr_label",
+    content: "[实拍营养表] 京东京造 乳清蛋白粉",
+    cardPayload: {
+      type: "food_label_preview",
+      payload: {
+        name: "乳清蛋白粉",
+        brand: "京东京造",
+        per100g: { kcal: 399, proteinG: 70, carbsG: 10, fatG: 8 },
+      },
+    },
+  });
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "今天的余量已录入食品中选择", date: "2026-12-27", stream: false },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(retrySawRequired, true, "口语「我先给你一版预览卡」必须触发 toolChoice='required' 重试");
+  const mealCard = res.json().cards?.find((c) => c.type === "meal_log_preview");
+  assert.ok(mealCard, "重试后必须真实生成 meal_log_preview 卡片");
+  const whey = mealCard.payload.items[0];
+  assert.equal(whey.source, "扫码食物库", "已收录 team_foods 必须优先于旧 OCR 历史记录");
+  assert.equal(whey.foodTier, 0);
+  assert.ok(Math.abs(whey.kcal - 191.5) <= 1, `应按 team_foods 382.9 kcal/100g 算 50g ≈ 191.5，实际 ${whey.kcal}`);
 
   await app.close();
 });

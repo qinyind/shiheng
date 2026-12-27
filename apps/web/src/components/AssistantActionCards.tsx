@@ -76,9 +76,11 @@ export function AssistantActionCards({
     const inferredSize =
       p.servingUnitG && p.servingUnitG > 0
         ? String(p.servingUnitG)
-        : inferredUnit !== "片" && p.netContentG && p.netContentG <= 1000
-          ? String(p.netContentG)
-          : "";
+        : p.servingSizeG && p.servingSizeG >= 10 && Math.abs(p.servingSizeG - 100) > 0.1
+          ? String(p.servingSizeG)
+          : inferredUnit !== "片" && p.netContentG && p.netContentG <= 1000
+            ? String(p.netContentG)
+            : "";
     return { unit: inferredUnit, sizeG: inferredSize };
   };
 

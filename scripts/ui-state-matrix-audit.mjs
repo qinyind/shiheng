@@ -169,6 +169,8 @@ try {
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
       const cancelBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "取消");
+      const newChatBtn = document.querySelector('button[aria-label="开启新对话"]');
+      const newChatRect = newChatBtn ? newChatBtn.getBoundingClientRect() : null;
       const form = document.querySelector("form");
       const cancelBottom = cancelBtn ? Math.round(cancelBtn.getBoundingClientRect().bottom) : 9999;
       const composerTop = form ? Math.round(form.getBoundingClientRect().top) : 0;
@@ -178,6 +180,7 @@ try {
         strongCount: document.querySelectorAll('[data-testid="assistant-messages"] strong').length,
         clearancePx: composerTop - cancelBottom,
         welcomeCardHidden: !document.body.innerText.includes("一句话或几张图搞定全站"),
+        newChatPinnedTop: Boolean(newChatRect && newChatRect.top >= 0 && newChatRect.bottom <= 100),
       };
     });
     check(m.scrollW <= 390, `state 3 markdown_draft overflow: ${m.scrollW}`);
@@ -185,6 +188,7 @@ try {
     check(m.strongCount >= 2, `state 3 expected >=2 <strong> nodes, got ${m.strongCount}`);
     check(m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 3 bottom clearance too small: ${m.clearancePx}px`);
     check(m.welcomeCardHidden, "state 3 welcome card leaked mid-chat");
+    check(m.newChatPinnedTop, "state 3 开启新对话 button not pinned at top while scrolled");
     await page.screenshot({ path: path.join(OUT_DIR, "03-markdown-draft.png") });
     console.log("STATE_3_MARKDOWN_DRAFT:", JSON.stringify(m));
     await ctx.close();

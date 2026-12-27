@@ -317,7 +317,7 @@ export async function ocrLabelWithAI({
 }
 注意：
 - servingUnit：常见食用计数单位，仅取 "片" | "盒" | "瓶" | "袋" | "个" | "根" | "勺" | "杯" | "罐" | "份" 之一，看不出则填 null。
-- servingUnitG：单个食用单位的净重数字（g 或 ml），例如单盒 250ml 牛奶填 250 / servingUnit="盒"；整袋吐司 400g 且明确写 8 片则填 50 / servingUnit="片"；若只看到多片装整袋净含量（如 400g）但未知片数，请将 400 填入 netContentG，而 servingUnitG 必须填 null（绝不要把整袋吐司当成 1 片！）。
+- servingUnitG：单个食用单位的净重数字（g 或 ml），例如单盒 250ml 牛奶填 250 / servingUnit="盒"；整袋吐司 400g 且明确写 8 片则填 50 / servingUnit="片"；蛋白粉/代餐粉/冲调粉的 1 勺必须按营养表标明的每份克重（通常 20–40g），绝不要误填 5g 家用茶匙！若只看到多片装整袋净含量（如 400g）但未知片数，请将 400 填入 netContentG，而 servingUnitG 必须填 null（绝不要把整袋吐司当成 1 片！）。
 - netContentG / netContentNote：整包装净含量数字与文字说明，不可见则填 null 与空字符串。
 ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签补充文本：${rawText}\n` : ""}`;
 
@@ -350,10 +350,25 @@ ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签
   const rawUnit = String(extracted.servingUnit || "").trim();
   const servingUnit = allowedUnits.includes(rawUnit) ? rawUnit : null;
   const parsedUnitG = Number(extracted.servingUnitG);
-  const servingUnitG =
+  let servingUnitG =
     Number.isFinite(parsedUnitG) && parsedUnitG > 0 && parsedUnitG <= 5000
       ? Math.round(parsedUnitG * 10) / 10
       : null;
+  // Cross-check single-unit measures (e.g. protein powder scoop) against explicit label servingSizeG
+  const SINGLE_UNIT_MEASURES = new Set(["勺", "袋", "瓶", "盒", "杯", "罐"]);
+  const labelServingG = Number(verified.servingSizeG);
+  if (
+    servingUnit &&
+    SINGLE_UNIT_MEASURES.has(servingUnit) &&
+    Number.isFinite(labelServingG) &&
+    labelServingG >= 10 &&
+    labelServingG <= 1000 &&
+    Math.abs(labelServingG - 100) > 0.1
+  ) {
+    if (!servingUnitG || servingUnitG < labelServingG * 0.5) {
+      servingUnitG = Math.round(labelServingG * 10) / 10;
+    }
+  }
   const parsedNet = Number(extracted.netContentG);
   const netContentG = Number.isFinite(parsedNet) && parsedNet > 0 && parsedNet <= 20000
     ? Math.round(parsedNet)

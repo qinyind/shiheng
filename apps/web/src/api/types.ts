@@ -381,6 +381,7 @@ export interface ParseMealResponse {
 }
 
 export interface OcrLabelResponse {
+  messageId?: string;
   preview: {
     name: string;
     brand?: string;

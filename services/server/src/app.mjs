@@ -1706,13 +1706,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
       : "";
     const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
-    await repository.saveConversationTurn(request.identity.userID, {
+    const saved = await repository.saveConversationTurn(request.identity.userID, {
       role: "assistant",
       mode: "ocr_label",
       content: ocrSummary,
       cardPayload: { type: "food_label_preview", payload: p },
     });
-    return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
+    return {
+      preview: outcome.result,
+      cached: outcome.cached,
+      quota: outcome.quota,
+      messageId: saved.id,
+    };
   });
 
   app.post("/api/v1/assistant/decide", {
