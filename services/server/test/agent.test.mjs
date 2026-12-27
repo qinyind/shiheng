@@ -957,3 +957,148 @@ test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐�
   assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
   await app.close();
 });
+
+test("个人扫码食物库 team_foods：系统提示透传、空关键词检索、scope=team_foods、品牌/同义词搜索与跨 state 精确记餐", async () => {
+  const repository = new MemoryRepository();
+  let capturedSystem = "";
+  let toolOutputs = [];
+
+  const fetchImpl = async (_url, opts) => {
+    const reqBody = JSON.parse(opts.body);
+    const sysMsg = reqBody.messages.find((m) => m.role === "system");
+    if (sysMsg) capturedSystem = String(sysMsg.content || "");
+    const userMsgs = reqBody.messages.filter((m) => m.role === "user");
+    const lastUserText = JSON.stringify(userMsgs[userMsgs.length - 1] ?? {});
+    const toolMsgs = reqBody.messages.filter((m) => m.role === "tool");
+    if (toolMsgs.length > 0) {
+      toolOutputs.push(JSON.stringify(toolMsgs));
+      return makeJsonTextResponse("已核对扫码食物库并生成对应结果。");
+    }
+    if (lastUserText.includes("lookup空搜")) {
+      return makeJsonToolCallResponse("tc_lk_empty", "lookup_food_and_templates", { query: "" });
+    }
+    if (lastUserText.includes("ctx查库")) {
+      return makeJsonToolCallResponse("tc_ctx_tf", "query_user_context", { scope: "team_foods" });
+    }
+    if (lastUserText.includes("吃吐司")) {
+      return makeJsonToolCallResponse("tc_meal_tf", "preview_meal_log", {
+        title: "吐司配纯牛乳",
+        mealSlot: "breakfast",
+        confidence: "high",
+        summary: "扫码食物库精确计算",
+        ingredients: [
+          {
+            name: "酵母蛋白全麦吐司",
+            state: "cooked_baked",
+            weightBasis: "edible",
+            grams: 50,
+            porosityClass: "none",
+            kcal: 120,
+            proteinG: 5,
+            carbsG: 20,
+            fatG: 1,
+          },
+          {
+            name: "牛奶",
+            labelName: "伊利 全脂灭菌纯牛乳",
+            state: "ready_to_eat",
+            weightBasis: "edible",
+            grams: 250,
+            porosityClass: "none",
+            kcal: 160,
+            proteinG: 8,
+            carbsG: 12,
+            fatG: 9,
+          },
+        ],
+      });
+    }
+    return makeJsonTextResponse("ok");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  await repository.createTeamFood(alice.user.id, {
+    name: "全脂灭菌纯牛乳",
+    brand: "伊利",
+    state: "ready_to_eat",
+    kcalPer100g: 74.6,
+    proteinPer100g: 3.6,
+    carbsPer100g: 5.2,
+    fatPer100g: 4.4,
+  });
+  await repository.createTeamFood(alice.user.id, {
+    name: "酵母蛋白全麦吐司",
+    brand: "BCPARK 碧翠园",
+    state: "ready_to_eat",
+    kcalPer100g: 257.6,
+    proteinPer100g: 15.6,
+    carbsPer100g: 38.2,
+    fatPer100g: 1.8,
+  });
+
+  // 1. lookup_food_and_templates with empty query still returns both teamFoods & system prompt includes them
+  const lkRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "lookup空搜", date: "2026-12-27", stream: false },
+  });
+  assert.equal(lkRes.statusCode, 200);
+  assert.match(capturedSystem, /全脂灭菌纯牛乳/);
+  assert.match(capturedSystem, /酵母蛋白全麦吐司/);
+  assert.match(toolOutputs[0], /全脂灭菌纯牛乳/);
+  assert.match(toolOutputs[0], /酵母蛋白全麦吐司/);
+
+  // 2. query_user_context(scope="team_foods") returns both items
+  toolOutputs = [];
+  const ctxRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "ctx查库", date: "2026-12-27", stream: false },
+  });
+  assert.equal(ctxRes.statusCode, 200);
+  assert.match(toolOutputs[0], /伊利/);
+  assert.match(toolOutputs[0], /BCPARK 碧翠园/);
+
+  // 3. preview_meal_log locks onto team_foods even when state differs (cooked_baked vs ready_to_eat)
+  const mealRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "吃吐司", date: "2026-12-27", stream: false },
+  });
+  assert.equal(mealRes.statusCode, 200);
+  const mealCard = mealRes.json().card;
+  assert.equal(mealCard?.type, "meal_log_preview");
+  const toastItem = mealCard.payload.items.find((i) => i.name.includes("吐司"));
+  const milkItem = mealCard.payload.items.find((i) => i.name.includes("牛奶"));
+  assert.equal(toastItem.source, "扫码食物库");
+  assert.equal(milkItem.source, "扫码食物库");
+  assert.ok(Math.abs(toastItem.kcal - 128.8) <= 1, `50g 吐司应约 128.8 kcal，实际 ${toastItem.kcal}`);
+  assert.ok(Math.abs(milkItem.kcal - 186.5) <= 1, `250g 纯牛乳应约 186.5 kcal，实际 ${milkItem.kcal}`);
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+
+  // 4. GET /api/v1/foods/search matches brand ("伊利") and synonym ("面包" -> 吐司) with Tier 0 first
+  const brandRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=%E4%BC%8A%E5%88%A9",
+    headers: alice.headers,
+  });
+  assert.equal(brandRes.statusCode, 200);
+  assert.equal(brandRes.json().foods[0]?.name, "全脂灭菌纯牛乳");
+  assert.equal(brandRes.json().foods[0]?.tier, 0);
+
+  const synRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=%E9%9D%A2%E5%8C%85",
+    headers: alice.headers,
+  });
+  assert.equal(synRes.statusCode, 200);
+  assert.equal(synRes.json().foods[0]?.name, "酵母蛋白全麦吐司");
+  assert.equal(synRes.json().foods[0]?.tier, 0);
+
+  await app.close();
+});

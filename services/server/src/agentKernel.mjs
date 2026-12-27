@@ -56,6 +56,24 @@ function normalizeLabelKey(str) {
     .replace(/[\s（）()【】[\]·,，.。]/g, "");
 }
 
+const PACKAGED_SYNONYM_GROUPS = [
+  ["牛奶", "牛乳", "鲜奶", "纯奶"],
+  ["面包", "吐司", "欧包", "贝果"],
+  ["酸奶", "发酵乳", "风味乳"],
+  ["豆浆", "豆奶"],
+  ["蛋白粉", "乳清"],
+  ["鸡胸", "鸡胸肉"],
+];
+
+function matchBySynonymGroup(a, b) {
+  for (const group of PACKAGED_SYNONYM_GROUPS) {
+    if (group.some((kw) => a.includes(kw)) && group.some((kw) => b.includes(kw))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function findMatchingScannedLabel(labels, rawName, labelName) {
   if (!Array.isArray(labels) || labels.length === 0) return null;
   const targets = [labelName, rawName].map(normalizeLabelKey).filter((s) => s.length >= 2);
@@ -70,10 +88,44 @@ function findMatchingScannedLabel(labels, rawName, labelName) {
       if (t === lblName || t === lblFull || lblFull.includes(t) || t.includes(lblName)) {
         return lbl;
       }
-      // Generic keyword overlap for milk / bread / yogurt references
-      for (const kw of ["牛奶", "鲜奶", "酸奶", "面包", "吐司", "欧包", "豆浆", "蛋白粉", "鸡胸"]) {
-        if (t.includes(kw) && lblFull.includes(kw)) {
-          return lbl;
+      if (matchBySynonymGroup(t, lblFull)) {
+        return lbl;
+      }
+    }
+  }
+  return null;
+}
+
+function findMatchingTeamFood(teamFoods, rawName, labelName, allowSynonym = false) {
+  if (!Array.isArray(teamFoods) || teamFoods.length === 0) return null;
+  const targets = [labelName, rawName].map(normalizeLabelKey).filter((s) => s.length >= 2);
+  if (targets.length === 0) return null;
+
+  // First pass: exact / substring match against name or brand+name (ignoring food state)
+  for (const food of teamFoods) {
+    const nameNorm = normalizeLabelKey(food.name || "");
+    const fullNorm = normalizeLabelKey(`${food.brand || ""}${food.name || ""}`);
+    if (!nameNorm) continue;
+    for (const t of targets) {
+      if (
+        t === nameNorm ||
+        t === fullNorm ||
+        fullNorm.includes(t) ||
+        t.includes(nameNorm)
+      ) {
+        return food;
+      }
+    }
+  }
+
+  // Second pass: synonym group match (e.g. 面包 <-> 吐司, 牛奶 <-> 牛乳) when caller implies packaged/library lookup
+  if (allowSynonym) {
+    for (const food of teamFoods) {
+      const fullNorm = normalizeLabelKey(`${food.brand || ""}${food.name || ""}`);
+      if (!fullNorm) continue;
+      for (const t of targets) {
+        if (matchBySynonymGroup(t, fullNorm)) {
+          return food;
         }
       }
     }
@@ -270,6 +322,7 @@ export async function runMealMeterAgent({
   weekContext,
   nextWeekContext = null,
   scannedLabels = [],
+  teamFoods = [],
   userCoords = null,
   userMemory = "",
   targetMeal = null,
@@ -315,6 +368,8 @@ export async function runMealMeterAgent({
     if (card) emittedCards.push(card);
   };
   const liveScannedLabels = Array.isArray(scannedLabels) ? [...scannedLabels] : [];
+  const liveTeamFoods = Array.isArray(teamFoods) ? [...teamFoods] : [];
+  const userMessageMentionsLibrary = /(扫码库|食物库|库里|已收录|刚才|这个|那款)/.test(String(message || ""));
   const toolTrace = [];
 
   const ingredientSchema = z.object({
@@ -341,18 +396,51 @@ export async function runMealMeterAgent({
   const tools = {
     lookup_food_and_templates: tool({
       description:
-        "只读检索用户的扫码食物库、权威食物库、常吃模板与昨天餐食。当用户说「跟昨天午饭一样」「用我的常吃模板」「查一下扫码库里某食品热量」时优先调用。",
+        "只读检索用户的扫码食物库（teamFoods）、权威食物库、常吃模板与昨天餐食。当用户问「扫码食物库里面有什么」「跟昨天午饭一样」「用我的常吃模板」「查一下扫码库里某食品热量」时优先调用；不传关键词也会返回完整个人扫码食物库。",
       inputSchema: z.object({
-        query: z.string().max(80).optional().describe("食材/品牌搜索关键词"),
+        query: z.string().max(80).optional().describe("食材/品牌搜索关键词（查看全部扫码库时留空）"),
         includeTemplates: z.boolean().default(true),
         includeYesterdayMeals: z.boolean().default(true),
       }),
       execute: async ({ query = "", includeTemplates = true, includeYesterdayMeals = true }) => {
         const result = {};
-        if (query.trim() && (contextLoaders.searchFoods || repository?.searchFoods)) {
+        const formatTeamFood = (f) => ({
+          id: f.id,
+          name: f.name,
+          brand: f.brand || null,
+          tier: 0,
+          state: f.state,
+          kcalPer100g: f.kcalPer100g,
+          proteinPer100g: f.proteinPer100g,
+          carbsPer100g: f.carbsPer100g,
+          fatPer100g: f.fatPer100g,
+        });
+        const allTeamFoods = contextLoaders.listTeamFoods
+          ? await contextLoaders.listTeamFoods()
+          : repository?.listTeamFoods
+            ? await repository.listTeamFoods(userID)
+            : liveTeamFoods;
+        const cleanQuery = String(query || "").trim();
+        const normQuery = normalizeLabelKey(cleanQuery);
+        const filteredTeamFoods = normQuery
+          ? (allTeamFoods || []).filter((f) => {
+              const fullNorm = normalizeLabelKey(`${f.brand || ""}${f.name || ""}`);
+              return (
+                fullNorm.includes(normQuery) ||
+                normQuery.includes(normalizeLabelKey(f.name || "")) ||
+                matchBySynonymGroup(normQuery, fullNorm)
+              );
+            })
+          : allTeamFoods || [];
+        // Even if query didn't match by keyword, expose full personal library so model never calls a non-empty library empty
+        const shownTeamFoods = filteredTeamFoods.length > 0 ? filteredTeamFoods : allTeamFoods || [];
+        result.teamFoodsCount = (allTeamFoods || []).length;
+        result.teamFoods = shownTeamFoods.slice(0, 30).map(formatTeamFood);
+
+        if (cleanQuery && (contextLoaders.searchFoods || repository?.searchFoods)) {
           const foods = contextLoaders.searchFoods
-            ? await contextLoaders.searchFoods({ q: query.trim(), limit: 8 })
-            : await repository.searchFoods(userID, { q: query.trim(), limit: 8 });
+            ? await contextLoaders.searchFoods({ q: cleanQuery, limit: 8 })
+            : await repository.searchFoods(userID, { q: cleanQuery, limit: 8 });
           result.foods = (foods || []).slice(0, 8).map((f) => ({
             id: f.id,
             name: f.name,
@@ -510,6 +598,44 @@ export async function runMealMeterAgent({
               : raw.labelName || raw.name;
             verified.verificationNotes = [
               `按实拍营养表「${labelDesc}」每 100g 精确换算`,
+              ...(verified.verificationNotes || []),
+            ];
+            verifiedItems.push(verified);
+            continue;
+          }
+
+          const matchedTeamFood = findMatchingTeamFood(
+            liveTeamFoods,
+            raw.name,
+            raw.labelName,
+            Boolean(raw.fromScannedLabel || raw.labelName || userMessageMentionsLibrary),
+          );
+          if (matchedTeamFood) {
+            const matchedState = FOOD_STATES.includes(matchedTeamFood.state)
+              ? matchedTeamFood.state
+              : "ready_to_eat";
+            const verified = verifyMealItem({
+              rawItem: {
+                name: raw.name,
+                state: matchedState,
+                weightBasis,
+                grams,
+                porosityClass: porosityClass || matchedTeamFood.porosityClass || "none",
+                aiKcal: Number(raw.kcal) || 0,
+                aiProteinG: Number(raw.proteinG) || 0,
+                aiCarbsG: Number(raw.carbsG) || 0,
+                aiFatG: Number(raw.fatG) || 0,
+              },
+              matchedFood: { ...matchedTeamFood, state: matchedState },
+              rawFoodFallback: null,
+              yieldFactor: null,
+              oilTier: normalizedOil.oilTier,
+              rinsed: normalizedOil.rinsed,
+            });
+            verified.source = "扫码食物库";
+            const tfDesc = `${matchedTeamFood.brand ? `${matchedTeamFood.brand} ` : ""}${matchedTeamFood.name}`;
+            verified.verificationNotes = [
+              `命中你的扫码食物库「${tfDesc}」每 100g 精确换算`,
               ...(verified.verificationNotes || []),
             ];
             verifiedItems.push(verified);
@@ -996,9 +1122,9 @@ export async function runMealMeterAgent({
 
     query_user_context: tool({
       description:
-        "只读查询用户个人数据（本周/下周排班、常去好店、近 7 天餐食记录含 ID、本周弹性达标与跨周洞察、常吃模板）。",
+        "只读查询用户个人数据（本周/下周排班、常去好店、近 7 天餐食记录含 ID、本周弹性达标与跨周洞察、常吃模板、个人扫码食物库 team_foods）。",
       inputSchema: z.object({
-        scope: z.enum(["weekly_plan", "saved_places", "recent_meals", "weekly_insights", "templates"]),
+        scope: z.enum(["weekly_plan", "saved_places", "recent_meals", "weekly_insights", "templates", "team_foods"]),
       }),
       execute: async ({ scope }) => {
         if (scope === "weekly_plan") {
@@ -1074,6 +1200,26 @@ export async function runMealMeterAgent({
             })),
           };
         }
+        if (scope === "team_foods") {
+          const list = contextLoaders.listTeamFoods
+            ? await contextLoaders.listTeamFoods()
+            : repository?.listTeamFoods
+              ? await repository.listTeamFoods(userID)
+              : liveTeamFoods;
+          return {
+            count: (list || []).length,
+            teamFoods: (list || []).slice(0, 30).map((f) => ({
+              id: f.id,
+              name: f.name,
+              brand: f.brand || null,
+              state: f.state,
+              kcalPer100g: f.kcalPer100g,
+              proteinPer100g: f.proteinPer100g,
+              carbsPer100g: f.carbsPer100g,
+              fatPer100g: f.fatPer100g,
+            })),
+          };
+        }
         if (scope === "weekly_insights") {
           if (!contextLoaders.getWeeklyInsights) {
             return { available: false, reason: "insights loader unavailable" };
@@ -1141,6 +1287,17 @@ export async function runMealMeterAgent({
           .join("\n")}\n`
       : "";
 
+  const teamFoodsBlock =
+    liveTeamFoods.length > 0
+      ? `\n【用户的扫码食物库（已收录的个人包装食品，共 ${liveTeamFoods.length} 项，最高优先级匹配）】\n${liveTeamFoods
+          .slice(0, 30)
+          .map(
+            (f, idx) =>
+              `${idx + 1}. ${f.brand ? `${f.brand} · ` : ""}${f.name}：每 100g 热量 ${f.kcalPer100g} kcal / 蛋白 ${f.proteinPer100g}g / 碳水 ${f.carbsPer100g}g / 脂肪 ${f.fatPer100g}g`,
+          )
+          .join("\n")}\n`
+      : `\n【用户的扫码食物库】\n（暂无已收录的扫码食物）\n`;
+
   const historyLines = recentHistory
     .filter((h) => {
       if (!h || (h.role !== "user" && h.role !== "assistant")) return false;
@@ -1169,7 +1326,7 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${historyBlock}
+${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
@@ -1179,8 +1336,8 @@ ${nextWeekBlock}
    - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（连发多张就调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\`（并将对应食材的 \`fromScannedLabel\` 设为 \`true\`）即可，无需重复调用 \`preview_food_label\`；
    - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
    - 若既发了营养表又说了吃了多少，同一轮先调 \`preview_food_label\` 再调 \`preview_meal_log\`，并把对应食材的 \`fromScannedLabel\` 设为 \`true\`。
-3. 用户提到「这个面包」「这瓶牛奶」「刚才拍的」：必须严格使用上方【用户刚刚实拍识别的包装营养成分表】每 100g 数值按克重/毫升换算，把 \`fromScannedLabel\` 设为 \`true\`，回复里明确点名「已按刚拍的XX标签计算」。
-4. 用户提到「跟昨天一样」「用常吃模板」「查扫码库」：先调 \`lookup_food_and_templates\`。
+3. 用户提到「这个面包」「这瓶牛奶」「刚才拍的」「扫码库里的吐司/牛奶」：优先使用上方【用户刚刚实拍识别的包装营养成分表】或【用户的扫码食物库】里的精确品名与每 100g 数值按克重/毫升换算（如「酵母蛋白全麦吐司」、「全脂灭菌纯牛乳」），把 \`labelName\` 填为库内完整品名，回复里明确点名「已按刚拍的XX标签/扫码食物库里的XX计算」。
+4. 用户问「扫码食物库里面有什么/不是有吗」，或提到「跟昨天一样」「用常吃模板」：直接依据上方【用户的扫码食物库】回答，并可调 \`lookup_food_and_templates\` 或 \`query_user_context(scope: "team_foods")\` 核实完整清单，绝不可把非空的扫码食物库说成空的。
 5. 改/删已记餐食：先调 \`query_user_context(recent_meals)\` 找到准确的 UUID，再调 \`preview_meal_edit(mealId)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。
 7. 聚餐/火锅/外卖吃超了、超标或问接下来几天怎么恢复/补救：第一动作必须直接调用 \`preview_remediation\`（从用户话里提取超标大卡数填入 \`excessKcal\`），绝不口头编造 A/B/C 方案或手算三日扣减。

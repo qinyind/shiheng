@@ -2939,13 +2939,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         String(request.headers.accept || "").includes("text/event-stream") ||
         fields.stream === undefined);
 
-    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory] = await Promise.all([
+    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods] = await Promise.all([
       repository.getProfile(userID),
       buildTodayResponse(userID, requestedDate),
       buildTrendResponse(userID, 20),
       repository.getMemory(userID),
       mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
       repository.listRecentConversations(userID, 12),
+      repository.listTeamFoods(userID),
     ]);
     const thisMonday = getMondayOfWeek(todayContext.date);
     const [weekContext, nextWeekContext] = await Promise.all([
@@ -2966,6 +2967,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       listSavedPlaces: () => repository.listSavedPlaces(userID),
       listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
       listTemplates: () => repository.listTemplates(userID),
+      listTeamFoods: () => repository.listTeamFoods(userID),
       searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
       getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
       generateWeeklyRecipes: ({ week, daysCount, budgetCny, cookingMode, dislikes }) =>
@@ -3102,6 +3104,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           weekContext,
           nextWeekContext,
           scannedLabels,
+          teamFoods,
           userCoords,
           userMemory: memory.summaryText,
           targetMeal,
@@ -3195,6 +3198,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         weekContext,
         nextWeekContext,
         scannedLabels,
+        teamFoods,
         userCoords,
         userMemory: memory.summaryText,
         targetMeal,

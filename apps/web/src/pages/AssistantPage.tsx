@@ -1576,7 +1576,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </div>
               </div>
             </section>
-          ) : draftItems.length === 0 && actionCards.length === 0 ? (
+          ) : messages.length === 0 && draftItems.length === 0 && actionCards.length === 0 && !streamingChat && !streamingReply ? (
             <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-[18px] font-bold text-[#111214]">一句话或几张图搞定全站</h2>
@@ -2053,7 +2053,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
       {/* Single Floating Frosted-White Chat Composer Capsule with Safe-Area Fade Guard */}
       {!(flow === "decide" && decideMode === "nearby") && (
-        <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 pt-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] z-40 bg-gradient-to-t from-[#F3F4F6] via-[#F3F4F6]/94 to-transparent pointer-events-none flex flex-col gap-2">
+        <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 pt-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] z-40 bg-gradient-to-t from-[#F3F4F6] from-55% via-[#F3F4F6]/96 via-80% to-transparent pointer-events-none flex flex-col gap-2">
           {flow === "log" && pendingImages.length > 0 && (
             <div
               data-testid="pending-images-tray"

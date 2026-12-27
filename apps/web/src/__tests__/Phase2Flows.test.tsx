@@ -1024,10 +1024,11 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
     await user.click(screen.getByRole("button", { name: "确认记入昨天晚饭" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "昨天" })).toBeInTheDocument());
 
-    // Returning to Assistant should show the draft card CLEARED (no accidental double log!)
+    // Returning to Assistant after confirming shows draft cleared and confirmation message (welcome card stays hidden mid-conversation)
     await user.click(screen.getByRole("button", { name: "助手" }));
-    await waitFor(() => expect(screen.getByText("一句话或几张图搞定全站")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/已记入晚饭/)).toBeInTheDocument());
     expect(screen.queryByTestId("draft-total-kcal")).not.toBeInTheDocument();
+    expect(screen.queryByText("一句话或几张图搞定全站")).not.toBeInTheDocument();
   });
 
   it("combines multiple ingredients in FoodSearchSheet basket into a single meal", async () => {

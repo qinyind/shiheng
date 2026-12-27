@@ -105,21 +105,52 @@ function normalizeFoodMatchText(text) {
     .replace(/[\s()（）\-_,.，。]/g, "");
 }
 
+const PACKAGED_SYNONYM_GROUPS = [
+  ["牛奶", "牛乳", "鲜奶", "纯奶"],
+  ["面包", "吐司", "欧包", "贝果"],
+  ["酸奶", "发酵乳", "风味乳"],
+  ["豆浆", "豆奶"],
+  ["蛋白粉", "乳清"],
+  ["鸡胸", "鸡胸肉"],
+];
+
 function scoreFoodCandidate(candidate, normalizedQuery) {
   if (!normalizedQuery) return 10;
   const nameNorm = normalizeFoodMatchText(candidate.name);
+  const brandNorm = normalizeFoodMatchText(candidate.brand || "");
+  const fullNorm = `${brandNorm}${nameNorm}`;
   const aliases = Array.isArray(candidate.aliases) ? candidate.aliases : [];
-  if (nameNorm === normalizedQuery) return 100;
+  if (nameNorm === normalizedQuery || fullNorm === normalizedQuery) return 100;
   if (aliases.some((alias) => normalizeFoodMatchText(alias) === normalizedQuery)) return 95;
-  if (nameNorm.startsWith(normalizedQuery) || normalizedQuery.startsWith(nameNorm)) return 80;
-  if (nameNorm.includes(normalizedQuery) || normalizedQuery.includes(nameNorm)) return 65;
+  if (
+    nameNorm.startsWith(normalizedQuery) ||
+    normalizedQuery.startsWith(nameNorm) ||
+    (brandNorm && (brandNorm === normalizedQuery || fullNorm.startsWith(normalizedQuery)))
+  ) {
+    return 80;
+  }
+  if (
+    nameNorm.includes(normalizedQuery) ||
+    normalizedQuery.includes(nameNorm) ||
+    fullNorm.includes(normalizedQuery)
+  ) {
+    return 65;
+  }
   if (aliases.some((alias) => {
     const a = normalizeFoodMatchText(alias);
     return a.includes(normalizedQuery) || normalizedQuery.includes(a);
   })) return 55;
+  for (const group of PACKAGED_SYNONYM_GROUPS) {
+    if (
+      group.some((kw) => normalizedQuery.includes(kw)) &&
+      group.some((kw) => fullNorm.includes(kw))
+    ) {
+      return 50;
+    }
+  }
   let hits = 0;
   for (const ch of new Set(normalizedQuery)) {
-    if (nameNorm.includes(ch)) hits += 1;
+    if (fullNorm.includes(ch)) hits += 1;
   }
   const ratio = hits / Math.max(new Set(normalizedQuery).size, 1);
   return ratio >= 0.5 ? Math.round(ratio * 45) : 0;
