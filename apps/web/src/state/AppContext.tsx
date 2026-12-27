@@ -4,6 +4,7 @@ import { createApiClient, getStoredAuth, persistAuth, type ApiMode, type MealMet
 import type { AuthUser, DecideMode } from "../api/types";
 import { demoStore } from "../api/mockServer";
 import { getTodayIsoDate } from "../lib/format";
+import { getWeekStartIsoDate } from "../lib/weekUtils";
 
 export type AppRoute = "today" | "assistant" | "trend" | "recovery" | "profile" | "plan";
 
@@ -75,6 +76,8 @@ interface AppContextValue {
   todayDate: string;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
+  planWeekStart: string;
+  setPlanWeekStart: (weekStart: string) => void;
   nearbyCoords: NearbyCoords | null;
   setNearbyCoords: (coords: NearbyCoords | null) => void;
   token: string | null;
@@ -131,6 +134,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
   const [todayDate, setTodayDate] = useState<string>(getTodayIsoDate);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate);
+  const [planWeekStart, setPlanWeekStart] = useState<string>(() =>
+    getWeekStartIsoDate(getTodayIsoDate())
+  );
   const [nearbyCoords, setNearbyCoordsState] = useState<NearbyCoords | null>(readStoredNearbyCoords);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [foodSearchOpen, setFoodSearchOpen] = useState(false);
@@ -149,18 +155,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const lastTodayRef = useRef(todayDate);
   const selectedDateRef = useRef(selectedDate);
   selectedDateRef.current = selectedDate;
+  const planWeekStartRef = useRef(planWeekStart);
+  planWeekStartRef.current = planWeekStart;
+  const unauthorizedGuardRef = useRef(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const api = useMemo(
-    () => createApiClient(() => sessionRef.current),
-    []
-  );
+  const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "default") => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 2800);
+  }, []);
 
   const setNearbyCoords = useCallback((coords: NearbyCoords | null) => {
     setNearbyCoordsState(coords);
     writeStoredNearbyCoords(coords);
   }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    if (unauthorizedGuardRef.current || !sessionRef.current.token || sessionRef.current.mode === "demo") {
+      return;
+    }
+    unauthorizedGuardRef.current = true;
+    setToken(null);
+    setUser(null);
+    setMode("live");
+    setNearbyCoords(null);
+    sessionRef.current = { token: null, mode: "live" };
+    persistAuth(null, "live");
+    queryClient.clear();
+    setRoute("today");
+    if (typeof window !== "undefined" && window.location.hash !== "") {
+      window.location.hash = "";
+    }
+    showToast("登录已失效，请重新登录", "amber");
+  }, [queryClient, setNearbyCoords, showToast]);
+
+  const api = useMemo(
+    () =>
+      createApiClient(() => sessionRef.current, {
+        onUnauthorized: handleUnauthorized,
+      }),
+    [handleUnauthorized]
+  );
 
   // Midnight rollover when iOS PWA resumes next morning
   useEffect(() => {
@@ -174,6 +213,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTodayDate(freshToday);
         if (selectedDateRef.current === prevToday) {
           setSelectedDate(freshToday);
+        }
+        if (planWeekStartRef.current === getWeekStartIsoDate(prevToday)) {
+          setPlanWeekStart(getWeekStartIsoDate(freshToday));
         }
         void queryClient.invalidateQueries({ queryKey: ["today"] });
         void queryClient.invalidateQueries({ queryKey: ["trend"] });
@@ -196,14 +238,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
-
-  const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "default") => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), text, tone });
-    toastTimerRef.current = setTimeout(() => {
-      setToast(null);
-    }, 2800);
   }, []);
 
   const navigate = useCallback((next: AppRoute) => {
@@ -233,6 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         password,
         deviceName: typeof navigator !== "undefined" ? navigator.platform || "Web PWA" : "Web PWA",
       });
+      unauthorizedGuardRef.current = false;
       setToken(res.token);
       setMode("live");
       setUser(res.user);
@@ -247,6 +282,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const enterDemoMode = useCallback(() => {
     const res = demoStore.login("chenmo");
+    unauthorizedGuardRef.current = false;
     setToken(res.token);
     setMode("demo");
     setUser(res.user);
@@ -259,6 +295,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     await api.logout();
+    unauthorizedGuardRef.current = false;
     setToken(null);
     setUser(null);
     setMode("live");
@@ -279,6 +316,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todayDate,
       selectedDate,
       setSelectedDate,
+      planWeekStart,
+      setPlanWeekStart,
       nearbyCoords,
       setNearbyCoords,
       token,
@@ -310,6 +349,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigate,
       todayDate,
       selectedDate,
+      planWeekStart,
       nearbyCoords,
       setNearbyCoords,
       token,

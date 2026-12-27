@@ -413,3 +413,125 @@ test("agentKernel 系统提示包含准确中文星期日期对照（2026-12-25 
   assert.match(capturedSystem, /2026-12-27（周日/);
   await app.close();
 });
+
+test("跨周排班预览：周日规划下周（含跨年 2027-01）正确归属 2026-12-28 周且不写库", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  const fetchImpl = async (_url, opts) => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      const reqBody = JSON.parse(opts.body);
+      const sysMsg = reqBody.messages.find((m) => m.role === "system");
+      const sysText = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+      assert.match(sysText, /下周 7 天现状/);
+      assert.match(sysText, /2026-12-28（周一）/);
+      assert.match(sysText, /2027-01-03（周日）/);
+      return makeJsonToolCallResponse("call_next_wk", "preview_weekly_plan", {
+        summary: "已规划下周力训、出差与周末外出",
+        changes: [
+          { planDate: "2026-12-28", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力量训练" },
+          { planDate: "2026-12-29", dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差" },
+          { planDate: "2026-12-30", dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差" },
+          { planDate: "2026-12-31", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力量训练" },
+          { planDate: "2027-01-02", dayType: "rest", eventType: "feast", bufferKcal: 300, note: "出去玩" },
+        ],
+      });
+    }
+    return makeJsonTextResponse("已生成下周排班预览，确认后即可应用生效。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "下周一准备立训，周二，周三应该要出差，周四的话可以周五，周六周日的话应该都是出去玩",
+      date: "2026-12-27",
+      stream: false,
+    },
+  });
+
+  assert.equal(res.statusCode, 200);
+  const json = res.json();
+  assert.equal(json.card?.type, "weekly_plan_preview");
+  assert.equal(json.card.payload.weekStartDate, "2026-12-28");
+  assert.ok(json.card.payload.changes.length >= 4);
+  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-28", "2027-01-03")).length, 0);
+  await app.close();
+});
+
+test("preview_weekly_plan 变更数为 0 时拒发空预览卡（card === null）", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  const fetchImpl = async () => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      return makeJsonToolCallResponse("call_empty_wk", "preview_weekly_plan", {
+        summary: "测试越界日期",
+        changes: [
+          { planDate: "2029-05-01", dayType: "training", eventType: "normal", bufferKcal: 0, note: "无效日期" },
+        ],
+      });
+    }
+    return makeJsonTextResponse("日期超出本周与下周范围，请重新确认日期。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "排 2029 年五一计划", date: "2026-12-27", stream: false },
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().card, null);
+  await app.close();
+});
+
+test("POST /api/v1/meals 过滤临时 blob: 图片地址并保留合法 JPEG 缩略图 Data URL", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const blobRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-27",
+      mealSlot: "lunch",
+      title: "测试裂图过滤",
+      oilTier: "light",
+      rinsed: false,
+      photoUrl: "blob:https://meal.test/abc-123",
+      items: [{ name: "鸡胸肉", grams: 150, state: "cooked_boiled", kcal: 240, proteinG: 45, carbsG: 0, fatG: 5 }],
+    },
+  });
+  assert.equal(blobRes.statusCode, 201);
+  assert.equal(blobRes.json().meal.photoUrl, null);
+
+  const thumb = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+  const thumbRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-27",
+      mealSlot: "dinner",
+      title: "测试缩略图保留",
+      oilTier: "light",
+      rinsed: false,
+      photoUrl: thumb,
+      items: [{ name: "牛肉", grams: 120, state: "cooked_boiled", kcal: 220, proteinG: 30, carbsG: 0, fatG: 10 }],
+    },
+  });
+  assert.equal(thumbRes.statusCode, 201);
+  assert.equal(thumbRes.json().meal.photoUrl, thumb);
+  await app.close();
+});

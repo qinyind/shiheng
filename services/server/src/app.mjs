@@ -241,6 +241,19 @@ async function readAudioMultipart(request) {
   return { fields, audioBuffer, audioMime };
 }
 
+function sanitizePhotoUrl(raw) {
+  if (!raw) return null;
+  const val = String(raw).trim();
+  if (!val || val.startsWith("blob:")) return null;
+  if (/^data:image\/(jpeg|png|webp);base64,/.test(val)) {
+    return val.length <= 32768 ? val : null;
+  }
+  if (/^(https?:\/\/|\/)/.test(val)) {
+    return val.slice(0, 2048);
+  }
+  return null;
+}
+
 function writeSseEvent(rawResponse, event, data) {
   if (rawResponse.writableEnded || rawResponse.destroyed) return;
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -912,7 +925,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       carbsG: totals.carbsG,
       fatG: totals.fatG,
       note: String(body.note || "").trim().slice(0, 300),
-      photoUrl: body.photoUrl ? String(body.photoUrl).slice(0, 2048) : null,
+      photoUrl: sanitizePhotoUrl(body.photoUrl),
       items,
     });
     return reply.code(201).send({ meal });
@@ -959,7 +972,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       carbsG: totals.carbsG,
       fatG: totals.fatG,
       note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 300) : existing.note,
-      photoUrl: body.photoUrl !== undefined ? (body.photoUrl ? String(body.photoUrl).slice(0, 2048) : null) : existing.photoUrl,
+      photoUrl: body.photoUrl !== undefined ? sanitizePhotoUrl(body.photoUrl) : existing.photoUrl,
       ...(nextItems ? { items: nextItems } : {}),
     });
     return { meal: updated };
@@ -2292,11 +2305,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     }
 
     const userID = request.identity.userID;
-    const [week, profile] = await Promise.all([
-      buildWeeklyPlanResponse(userID, rawStart),
-      repository.getProfile(userID),
-    ]);
+    const profile = await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const todayDate = formatDateInTimeZone(new Date(), tz);
+    const thisMonday = getMondayOfWeek(todayDate);
+    const resolvedStart =
+      (!rawStart || rawStart === thisMonday) && /下周/.test(command)
+        ? addDays(thisMonday, 7)
+        : rawStart;
+    const week = await buildWeeklyPlanResponse(userID, resolvedStart);
 
     let parsedResult;
     let quota;
@@ -2889,7 +2906,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
       repository.listRecentConversations(userID, 8),
     ]);
-    const weekContext = await buildWeeklyPlanResponse(userID, getMondayOfWeek(todayContext.date));
+    const thisMonday = getMondayOfWeek(todayContext.date);
+    const [weekContext, nextWeekContext] = await Promise.all([
+      buildWeeklyPlanResponse(userID, thisMonday),
+      buildWeeklyPlanResponse(userID, addDays(thisMonday, 7)),
+    ]);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const contextLoaders = {
       listSavedPlaces: () => repository.listSavedPlaces(userID),
@@ -2927,6 +2948,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           todayContext,
           trendContext,
           weekContext,
+          nextWeekContext,
           userMemory: memory.summaryText,
           targetMeal,
           recentHistory,
@@ -3010,6 +3032,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         todayContext,
         trendContext,
         weekContext,
+        nextWeekContext,
         userMemory: memory.summaryText,
         targetMeal,
         recentHistory,

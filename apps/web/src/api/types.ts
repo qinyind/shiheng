@@ -351,6 +351,7 @@ export interface RemediationPreviewResponse {
 export interface ParseMealResponse {
   preview: {
     title: string;
+    logDate?: string;
     mealSlot: MealSlot;
     oilTier: OilTier;
     rinsed: boolean;

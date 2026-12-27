@@ -21,6 +21,7 @@ export function QuickLogSheet() {
 
   const queryClient = useQueryClient();
   const [cameraChooser, setCameraChooser] = useState(false);
+  const [yesterdayPhotoBroken, setYesterdayPhotoBroken] = useState(false);
 
   const { data: today } = useQuery({
     queryKey: ["today", selectedDate],
@@ -152,10 +153,11 @@ export function QuickLogSheet() {
           {yesterdayLunch && (
             <div className="rounded-[20px] bg-[#F7F8FA] p-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                {yesterdayLunch.photoUrl ? (
+                {yesterdayLunch.photoUrl && !yesterdayPhotoBroken ? (
                   <img
                     src={yesterdayLunch.photoUrl}
                     alt={yesterdayLunch.title}
+                    onError={() => setYesterdayPhotoBroken(true)}
                     className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
                   />
                 ) : (

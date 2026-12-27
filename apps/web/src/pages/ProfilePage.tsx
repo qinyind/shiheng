@@ -375,6 +375,7 @@ export function ProfilePage() {
                   weightKg: Number(weightKg) || 72,
                   bodyFatPct: bodyFatPct.trim() ? Number(bodyFatPct) : null,
                   bmrFormula,
+                  onboardingCompleted: true,
                 });
               }}
               className="flex flex-col gap-3.5"

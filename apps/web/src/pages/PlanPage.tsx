@@ -28,10 +28,12 @@ import {
 } from "../lib/audioRecorder";
 import { formatChineseMonthDay, formatMealSlotLabel, formatNumber } from "../lib/format";
 import {
+  formatLocalIsoDate,
   getChineseWeekdayLabel,
   getChineseWeekdayShort,
   getDayOfMonth,
   getWeekStartIsoDate,
+  parseIsoDateLocal,
   previewSafePreFeastBuffer,
 } from "../lib/weekUtils";
 import type {
@@ -41,8 +43,25 @@ import type {
   GroceryItem,
   MealPlanRecord,
   PlanCommandPreviewResponse,
+  RecipeDayMeal,
   ScheduleEventType,
 } from "../api/types";
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const dt = parseIsoDateLocal(isoDate);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalIsoDate(dt);
+}
+
+function formatWeekRangeLabel(weekStartIso: string, currentMondayIso: string): string {
+  const endIso = shiftIsoDate(weekStartIso, 6);
+  const shortMd = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+  const range = `${shortMd(weekStartIso)}–${shortMd(endIso)}`;
+  if (weekStartIso === currentMondayIso) return `本周 · ${range}`;
+  if (weekStartIso === shiftIsoDate(currentMondayIso, 7)) return `下周 · ${range}`;
+  if (weekStartIso === shiftIsoDate(currentMondayIso, -7)) return `上周 · ${range}`;
+  return range;
+}
 
 const BUFFER_PRESETS = [250, 350, 500, 600] as const;
 
@@ -79,12 +98,30 @@ function formatEventTag(dayType: DayType, eventType: ScheduleEventType, bufferKc
 }
 
 export function PlanPage() {
-  const { api, mode, selectedDate, navigate, showToast } = useApp();
+  const { api, mode, todayDate, selectedDate, planWeekStart, setPlanWeekStart, navigate, showToast } =
+    useApp();
   const queryClient = useQueryClient();
 
-  const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
+  const currentMonday = useMemo(() => getWeekStartIsoDate(todayDate), [todayDate]);
+  const weekStartDate = planWeekStart || currentMonday;
+  const isCurrentWeek = weekStartDate === currentMonday;
   const [activeTab, setActiveTab] = useState<"schedule" | "recipes">("schedule");
-  const [selectedPlanDate, setSelectedPlanDate] = useState<string>(selectedDate);
+  const [selectedPlanDate, setSelectedPlanDate] = useState<string>(() => {
+    const end = shiftIsoDate(weekStartDate, 6);
+    return selectedDate >= weekStartDate && selectedDate <= end ? selectedDate : weekStartDate;
+  });
+  const [copyingPrevWeek, setCopyingPrevWeek] = useState(false);
+
+  // Sync selected date & clear unsaved drafts when browsing another week
+  useEffect(() => {
+    const end = shiftIsoDate(weekStartDate, 6);
+    setSelectedPlanDate((prev) => {
+      if (prev >= weekStartDate && prev <= end) return prev;
+      return todayDate >= weekStartDate && todayDate <= end ? todayDate : weekStartDate;
+    });
+    setDraftMealPlan(null);
+    setCommandPreview(null);
+  }, [weekStartDate, todayDate]);
 
   // Selected day editable form state
   const [editDayType, setEditDayType] = useState<DayType>("training");
@@ -314,7 +351,7 @@ export function PlanPage() {
         throw new Error("没有可应用的排班变更");
       }
       return api.batchUpdateWeeklyPlan({
-        startDate: weekStartDate,
+        startDate: commandPreview.weekStartDate || weekStartDate,
         days: commandPreview.changes.map((c) => ({
           planDate: c.planDate,
           dayType: c.after.dayType,
@@ -325,8 +362,13 @@ export function PlanPage() {
       });
     },
     onSuccess: (res) => {
-      queryClient.setQueryData(["weekly-plan", weekStartDate], res.week);
-      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      const targetStart = commandPreview?.weekStartDate || res.week.weekStartDate || weekStartDate;
+      queryClient.setQueryData(["weekly-plan", targetStart], res.week);
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      if (targetStart !== weekStartDate) {
+        setPlanWeekStart(targetStart);
+      }
       setCommandPreview(null);
       showToast(`已应用 ${res.updatedDays.length} 项排班调整`, "success");
     },
@@ -334,6 +376,99 @@ export function PlanPage() {
       showToast(err instanceof Error ? err.message : "应用排班失败", "amber");
     },
   });
+
+  const logRecipeMealMutation = useMutation({
+    mutationFn: ({ planDate, meal }: { planDate: string; meal: RecipeDayMeal }) =>
+      api.createMeal({
+        date: planDate,
+        mealSlot: meal.mealSlot,
+        title: meal.title,
+        oilTier: "light",
+        rinsed: false,
+        items: [
+          {
+            id: `recipe-${Date.now()}`,
+            name: meal.title,
+            grams:
+              meal.ingredients.reduce(
+                (sum, ing) => sum + (Number(ing.edibleGrams ?? ing.rawGrams) || 0),
+                0
+              ) || 350,
+            state: "cooked_boiled",
+            weightBasis: "edible",
+            ediblePct: 100,
+            kcal: Math.round(meal.kcal),
+            proteinG: Number(meal.proteinG),
+            carbsG: Number(meal.carbsG),
+            fatG: Number(meal.fatG),
+            source: "周食谱",
+          },
+        ],
+      }),
+    onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: ["today", created.logDate] });
+      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      showToast(`已记入「${created.title}」`, "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "记入失败", "amber");
+    },
+  });
+
+  const handleCopyPreviousWeek = async () => {
+    if (!weekPlan || copyingPrevWeek) return;
+    setCopyingPrevWeek(true);
+    try {
+      const prevWeek = await api.getWeeklyPlan(shiftIsoDate(weekStartDate, -7));
+      const changes = weekPlan.days
+        .map((curr, idx) => {
+          const prev = prevWeek.days[idx];
+          if (!prev) return null;
+          const before = {
+            dayType: curr.dayType,
+            eventType: curr.eventType,
+            bufferKcal: curr.bufferKcal,
+            note: curr.note ?? "",
+          };
+          const after = {
+            dayType: prev.dayType,
+            eventType: prev.eventType,
+            bufferKcal: prev.eventType === "feast" ? prev.bufferKcal : 0,
+            note: prev.note ?? "",
+          };
+          const changed =
+            before.dayType !== after.dayType ||
+            before.eventType !== after.eventType ||
+            before.bufferKcal !== after.bufferKcal ||
+            before.note !== after.note;
+          if (!changed) return null;
+          return {
+            planDate: curr.planDate,
+            weekday: curr.weekday,
+            before,
+            after,
+            preFeastBuffer: null,
+            safetyNotice: null,
+          };
+        })
+        .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+      if (changes.length === 0) {
+        showToast("当前周排班已与上周一致");
+        return;
+      }
+      setCommandPreview({
+        weekStartDate,
+        summary: `已从上周复制 ${changes.length} 项排班预览，确认后应用生效。`,
+        changes,
+        warnings: [],
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "读取上周排班失败", "amber");
+    } finally {
+      setCopyingPrevWeek(false);
+    }
+  };
 
   const generateRecipesMutation = useMutation({
     mutationFn: () => {
@@ -489,6 +624,42 @@ export function PlanPage() {
         </div>
       </header>
 
+      {/* Week Range Switcher (supports browsing/planning last week, this week, next week) */}
+      <div className="rounded-full bg-white px-2 py-1.5 diffuse-shadow flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-label="上一周"
+          onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, -7))}
+          className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+        >
+          <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+        </button>
+
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[13px] font-bold text-[#111214] tabular-nums whitespace-nowrap">
+            {formatWeekRangeLabel(weekStartDate, currentMonday)}
+          </span>
+          {!isCurrentWeek && (
+            <button
+              type="button"
+              onClick={() => setPlanWeekStart(currentMonday)}
+              className="rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap active:scale-95 transition-transform"
+            >
+              回本周
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          aria-label="下一周"
+          onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, 7))}
+          className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+        >
+          <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+        </button>
+      </div>
+
       {activeTab === "schedule" ? (
         <>
           {/* 2. 7-Day Horizontal Schedule Strip */}
@@ -541,24 +712,34 @@ export function PlanPage() {
                   })}
             </div>
 
-            {/* Quiet inline dot legend */}
-            <div className="flex items-center justify-center gap-4 text-[11px] font-medium text-[#525B69] pt-0.5">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                力训
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#CBD5E1]" />
-                休息
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-                聚餐
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
-                出差
-              </span>
+            {/* Quiet inline dot legend + copy previous week */}
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#525B69] pt-0.5">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                  力训
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#CBD5E1]" />
+                  休息
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                  聚餐
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                  出差
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={copyingPrevWeek || isLoading}
+                onClick={() => void handleCopyPreviousWeek()}
+                className="rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#111214] whitespace-nowrap active:scale-95 transition-transform disabled:opacity-50"
+              >
+                {copyingPrevWeek ? "读取中…" : "沿用上周排班"}
+              </button>
             </div>
           </section>
 
@@ -848,7 +1029,11 @@ export function PlanPage() {
                 className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[16px] font-bold text-[#111214]">确认本周排班调整</h3>
+                  <h3 className="text-[16px] font-bold text-[#111214]">
+                    {commandPreview.weekStartDate === shiftIsoDate(currentMonday, 7)
+                      ? "确认下周排班调整"
+                      : "确认本周排班调整"}
+                  </h3>
                   <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857] tabular-nums">
                     {commandPreview.changes.length} 项变更
                   </span>
@@ -1054,7 +1239,24 @@ export function PlanPage() {
                           {formatNumber(meal.kcal)} kcal · 蛋白 {Math.round(meal.proteinG)}g
                         </span>
                       </div>
-                      <div className="text-[14px] font-bold text-[#111214]">{meal.title}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[14px] font-bold text-[#111214] min-w-0 truncate">
+                          {meal.title}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={logRecipeMealMutation.isPending}
+                          onClick={() =>
+                            logRecipeMealMutation.mutate({
+                              planDate: currentMealPlan.days[activeRecipeDayIdx].planDate,
+                              meal,
+                            })
+                          }
+                          className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                        >
+                          照着记一笔
+                        </button>
+                      </div>
                       {meal.ingredients.length > 0 && (
                         <div className="text-[12px] text-[#525B69] tabular-nums">
                           {meal.ingredients

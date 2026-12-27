@@ -21,6 +21,7 @@ export function TodayPage() {
     todayDate,
     selectedDate,
     setSelectedDate,
+    setPlanWeekStart,
     navigate,
     openAssistant,
     setQuickLogOpen,
@@ -29,6 +30,7 @@ export function TodayPage() {
   } = useApp();
   const queryClient = useQueryClient();
   const [selectedMeal, setSelectedMeal] = useState<MealRecord | null>(null);
+  const [brokenPhotoIds, setBrokenPhotoIds] = useState<Set<string>>(() => new Set());
 
   const isToday = selectedDate === todayDate;
   const isYesterday = selectedDate === shiftIsoDate(todayDate, -1);
@@ -203,6 +205,33 @@ export function TodayPage() {
           />
         </div>
 
+        {/* Pre-Feast Daytime Quota Strip (when today has feast buffer) */}
+        {today?.schedule?.eventType === "feast" && today.schedule.preFeastBuffer && (
+          <button
+            type="button"
+            onClick={() => {
+              const dt = parseIsoDateLocal(selectedDate);
+              const dow = dt.getDay();
+              dt.setDate(dt.getDate() + (dow === 0 ? -6 : 1 - dow));
+              setPlanWeekStart(formatLocalIsoDate(dt));
+              navigate("plan");
+            }}
+            className="w-full rounded-[22px] bg-[#FEF7EC] px-4 py-3 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+          >
+            <div className="min-w-0 flex flex-col gap-0.5">
+              <span className="text-[13px] font-bold text-[#92400E]">
+                今晚聚餐 · 已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
+              </span>
+              <span className="text-[12px] font-medium text-[#78350F] tabular-nums">
+                早饭约 {today.schedule.preFeastBuffer.breakfastTargetKcal} · 午饭约{" "}
+                {today.schedule.preFeastBuffer.lunchTargetKcal}，留{" "}
+                {formatNumber(today.schedule.preFeastBuffer.dinnerBudgetKcal)} kcal 给晚宴
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#92400E] shrink-0" />
+          </button>
+        )}
+
         {/* 3-Column Macro Bento Mini-Cards */}
         <div className="grid grid-cols-3 gap-3">
           {/* Protein */}
@@ -340,10 +369,17 @@ export function TodayPage() {
                 onClick={() => setSelectedMeal(meal)}
                 className="w-full rounded-[24px] bg-white p-3.5 diffuse-shadow flex items-center gap-3.5 text-left active:scale-[0.99] transition-transform"
               >
-                {meal.photoUrl ? (
+                {meal.photoUrl && !brokenPhotoIds.has(meal.id) ? (
                   <img
                     src={meal.photoUrl}
                     alt={meal.title}
+                    onError={() =>
+                      setBrokenPhotoIds((prev) => {
+                        const next = new Set(prev);
+                        next.add(meal.id);
+                        return next;
+                      })
+                    }
                     className="w-16 h-16 rounded-[18px] object-cover shrink-0 bg-[#E5E7EB]"
                   />
                 ) : (

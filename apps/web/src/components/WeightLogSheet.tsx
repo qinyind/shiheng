@@ -25,7 +25,7 @@ export function WeightLogSheet({ defaultWeightKg }: WeightLogSheetProps) {
   });
 
   const resolvedDefaultWeight =
-    defaultWeightKg ?? trend?.latestWeightKg ?? profile?.profile.weightKg ?? 70;
+    defaultWeightKg ?? trend?.latestWeightKg ?? profile?.profile?.weightKg ?? 70;
 
   const [weight, setWeight] = useState(String(resolvedDefaultWeight));
   const [bodyFat, setBodyFat] = useState("");

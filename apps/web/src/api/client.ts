@@ -93,6 +93,7 @@ async function requestJson<T>(
     formData?: FormData;
     token?: string | null;
     timeoutMs?: number;
+    onUnauthorized?: () => void;
   } = {}
 ): Promise<T> {
   const controller = new AbortController();
@@ -121,6 +122,9 @@ async function requestJson<T>(
     });
 
     if (!res.ok) {
+      if (res.status === 401 && options.token) {
+        options.onUnauthorized?.();
+      }
       let msg = `请求失败 (${res.status})`;
       let fallback: string | undefined;
       let code: string | undefined;
@@ -190,19 +194,27 @@ function normalizeDecideRecommendations(recs: unknown[]): DecideRecommendation[]
   });
 }
 
-export function createApiClient(getSession: () => { token: string | null; mode: ApiMode }) {
+export function createApiClient(
+  getSession: () => { token: string | null; mode: ApiMode },
+  hooks?: { onUnauthorized?: () => void }
+) {
   const isDemo = () => getSession().mode === "demo";
   const token = () => getSession().token;
+  const onUnauthorized = () => hooks?.onUnauthorized?.();
+  const req = <T,>(
+    path: string,
+    opts: Omit<Parameters<typeof requestJson<T>>[1], "onUnauthorized"> = {}
+  ) => requestJson<T>(path, { ...opts, onUnauthorized });
 
   return {
     async login(payload: { username: string; password: string; deviceName?: string }): Promise<LoginResponse> {
-      return requestJson<LoginResponse>("/auth/login", { method: "POST", body: payload });
+      return req<LoginResponse>("/auth/login", { method: "POST", body: payload });
     },
 
     async logout(): Promise<void> {
       if (isDemo()) return;
       try {
-        await requestJson("/auth/logout", { method: "POST", token: token() });
+        await req("/auth/logout", { method: "POST", token: token() });
       } catch {
         // ignore network error on logout
       }
@@ -210,12 +222,12 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async me(): Promise<{ user: AuthUser }> {
       if (isDemo()) return demoStore.me();
-      return requestJson<{ user: AuthUser }>("/auth/me", { token: token() });
+      return req<{ user: AuthUser }>("/auth/me", { token: token() });
     },
 
     async getToday(date: string): Promise<TodayResponse> {
       if (isDemo()) return demoStore.getToday(date);
-      return requestJson<TodayResponse>(`/today?date=${encodeURIComponent(date)}`, {
+      return req<TodayResponse>(`/today?date=${encodeURIComponent(date)}`, {
         token: token(),
       });
     },
@@ -225,7 +237,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       payload: { dayType?: DayType; dayStatus?: DayStatus; note?: string }
     ): Promise<TodayResponse> {
       if (isDemo()) return demoStore.setDayStatus(payload);
-      return requestJson<TodayResponse>(`/days/${encodeURIComponent(date)}/status`, {
+      return req<TodayResponse>(`/days/${encodeURIComponent(date)}/status`, {
         method: "POST",
         body: payload,
         token: token(),
@@ -242,7 +254,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       items: MealItemRecord[];
     }): Promise<MealRecord> {
       if (isDemo()) return demoStore.createMeal(payload);
-      const res = await requestJson<{ meal?: MealRecord } | MealRecord>("/meals", {
+      const res = await req<{ meal?: MealRecord } | MealRecord>("/meals", {
         method: "POST",
         body: { ...payload, logDate: payload.date },
         token: token(),
@@ -261,7 +273,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       }
     ): Promise<MealRecord> {
       if (isDemo()) return demoStore.updateMeal(id, patch);
-      const res = await requestJson<{ meal?: MealRecord } | MealRecord>(
+      const res = await req<{ meal?: MealRecord } | MealRecord>(
         `/meals/${encodeURIComponent(id)}`,
         {
           method: "PATCH",
@@ -274,7 +286,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async deleteMeal(id: string): Promise<{ ok: boolean }> {
       if (isDemo()) return demoStore.deleteMeal(id);
-      return requestJson<{ ok: boolean }>(`/meals/${encodeURIComponent(id)}`, {
+      return req<{ ok: boolean }>(`/meals/${encodeURIComponent(id)}`, {
         method: "DELETE",
         token: token(),
       });
@@ -282,7 +294,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async repeatYesterday(payload?: { date?: string; mealSlot?: MealSlot }): Promise<MealRecord> {
       if (isDemo()) return demoStore.repeatYesterday();
-      const res = await requestJson<{ meals?: MealRecord[]; meal?: MealRecord } | MealRecord>(
+      const res = await req<{ meals?: MealRecord[]; meal?: MealRecord } | MealRecord>(
         "/meals/repeat-yesterday",
         {
           method: "POST",
@@ -300,7 +312,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
       if (state && state !== "all") params.set("state", state);
-      const res = await requestJson<{ foods?: FoodSearchItem[]; items?: FoodSearchItem[] } | FoodSearchItem[]>(
+      const res = await req<{ foods?: FoodSearchItem[]; items?: FoodSearchItem[] } | FoodSearchItem[]>(
         `/foods/search?${params.toString()}`,
         { token: token() }
       );
@@ -311,7 +323,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     async getFoodByBarcode(code: string): Promise<FoodSearchItem | null> {
       if (isDemo()) return demoStore.findByBarcode(code);
       try {
-        const res = await requestJson<{ food?: FoodSearchItem; item?: FoodSearchItem } | FoodSearchItem>(
+        const res = await req<{ food?: FoodSearchItem; item?: FoodSearchItem } | FoodSearchItem>(
           `/foods/barcode/${encodeURIComponent(code.trim())}`,
           { token: token() }
         );
@@ -328,7 +340,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       input: Omit<FoodSearchItem, "id" | "tier" | "source">
     ): Promise<FoodSearchItem> {
       if (isDemo()) return demoStore.addTeamFood(input);
-      const res = await requestJson<{ food?: FoodSearchItem } | FoodSearchItem>("/foods/team", {
+      const res = await req<{ food?: FoodSearchItem } | FoodSearchItem>("/foods/team", {
         method: "POST",
         body: input,
         token: token(),
@@ -338,7 +350,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getTemplates(): Promise<MealTemplate[]> {
       if (isDemo()) return demoStore.getTemplates();
-      const res = await requestJson<{ templates?: MealTemplate[] } | MealTemplate[]>("/templates", {
+      const res = await req<{ templates?: MealTemplate[] } | MealTemplate[]>("/templates", {
         token: token(),
       });
       return Array.isArray(res) ? res : res.templates ?? [];
@@ -346,7 +358,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async createTemplate(input: Omit<MealTemplate, "id">): Promise<MealTemplate> {
       if (isDemo()) return demoStore.createTemplate(input);
-      const res = await requestJson<{ template?: MealTemplate } | MealTemplate>("/templates", {
+      const res = await req<{ template?: MealTemplate } | MealTemplate>("/templates", {
         method: "POST",
         body: input,
         token: token(),
@@ -356,7 +368,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async applyTemplate(id: string, date?: string): Promise<MealRecord> {
       if (isDemo()) return demoStore.applyTemplate(id);
-      const res = await requestJson<{ meal?: MealRecord } | MealRecord>(
+      const res = await req<{ meal?: MealRecord } | MealRecord>(
         `/templates/${encodeURIComponent(id)}/apply`,
         {
           method: "POST",
@@ -369,12 +381,12 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getTrend(days = 20): Promise<TrendResponse> {
       if (isDemo()) return demoStore.getTrend(days);
-      return requestJson<TrendResponse>(`/trend?days=${days}`, { token: token() });
+      return req<TrendResponse>(`/trend?days=${days}`, { token: token() });
     },
 
     async logWeight(payload: { weightKg: number; date?: string; bodyFatPct?: number }): Promise<TrendResponse> {
       if (isDemo()) return demoStore.logWeight(payload.weightKg, payload.date);
-      await requestJson("/weights", {
+      await req("/weights", {
         method: "POST",
         body: { ...payload, logDate: payload.date },
         token: token(),
@@ -384,12 +396,12 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getMemory(): Promise<UserMemory> {
       if (isDemo()) return demoStore.getMemory();
-      return requestJson<UserMemory>("/memory", { token: token() });
+      return req<UserMemory>("/memory", { token: token() });
     },
 
     async updateMemory(patch: { summaryText: string }): Promise<UserMemory> {
       if (isDemo()) return demoStore.updateMemory(patch);
-      return requestJson<UserMemory>("/memory", {
+      return req<UserMemory>("/memory", {
         method: "PUT",
         body: patch,
         token: token(),
@@ -398,12 +410,12 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getProfile(): Promise<ProfileResponse> {
       if (isDemo()) return demoStore.getProfile();
-      return requestJson<ProfileResponse>("/profile", { token: token() });
+      return req<ProfileResponse>("/profile", { token: token() });
     },
 
     async updateProfile(patch: Partial<UserProfileFields>): Promise<ProfileResponse> {
       if (isDemo()) return demoStore.updateProfile(patch);
-      return requestJson<ProfileResponse>("/profile", {
+      return req<ProfileResponse>("/profile", {
         method: "PUT",
         body: patch,
         token: token(),
@@ -412,7 +424,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async rotateWebhookToken(): Promise<{ webhookToken: string }> {
       if (isDemo()) return demoStore.rotateWebhookToken();
-      return requestJson<{ webhookToken: string }>("/profile/webhook-token/rotate", {
+      return req<{ webhookToken: string }>("/profile/webhook-token/rotate", {
         method: "POST",
         token: token(),
       });
@@ -420,7 +432,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getReminders(): Promise<RemindersResponse> {
       if (isDemo()) return demoStore.getReminders();
-      return requestJson<RemindersResponse>("/reminders", { token: token() });
+      return req<RemindersResponse>("/reminders", { token: token() });
     },
 
     async updateReminders(patch: {
@@ -431,7 +443,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       skipIfLogged?: boolean;
     }): Promise<RemindersResponse> {
       if (isDemo()) return demoStore.updateReminders(patch);
-      const res = await requestJson<{ rule?: RemindersResponse["rule"] } & Partial<RemindersResponse>>(
+      const res = await req<{ rule?: RemindersResponse["rule"] } & Partial<RemindersResponse>>(
         "/reminders",
         {
           method: "PUT",
@@ -455,7 +467,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async subscribePush(subscription: SerializedPushSubscription): Promise<{ ok: boolean }> {
       if (isDemo()) return demoStore.subscribePush();
-      return requestJson<{ ok: boolean }>("/push/subscribe", {
+      return req<{ ok: boolean }>("/push/subscribe", {
         method: "POST",
         body: { subscription },
         token: token(),
@@ -464,12 +476,12 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getAiStatus(): Promise<AiStatusResponse> {
       if (isDemo()) return demoStore.getAiStatus();
-      return requestJson<AiStatusResponse>("/ai/status", { token: token() });
+      return req<AiStatusResponse>("/ai/status", { token: token() });
     },
 
     async clearAiCache(): Promise<{ ok: boolean; analysesCleared?: number }> {
       if (isDemo()) return demoStore.clearAiCache();
-      return requestJson<{ ok: boolean; analysesCleared?: number }>("/ai/cache", {
+      return req<{ ok: boolean; analysesCleared?: number }>("/ai/cache", {
         method: "DELETE",
         token: token(),
       });
@@ -477,7 +489,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async exportData(): Promise<unknown> {
       if (isDemo()) return demoStore.exportData();
-      return requestJson<unknown>("/export", { token: token() });
+      return req<unknown>("/export", { token: token() });
     },
 
     async previewRemediation(payload?: {
@@ -487,7 +499,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       spreadDays?: number;
     }): Promise<RemediationPreviewResponse> {
       if (isDemo()) return demoStore.previewRemediation(payload?.excessKcal, payload?.spreadDays);
-      return requestJson<RemediationPreviewResponse>("/remediation/preview", {
+      return req<RemediationPreviewResponse>("/remediation/preview", {
         method: "POST",
         body: payload ?? {},
         token: token(),
@@ -501,7 +513,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       spreadDays?: number;
     }): Promise<{ ok?: boolean; plan?: unknown }> {
       if (isDemo()) return demoStore.applyRemediation(payload.optionCode, payload.excessKcal, payload.spreadDays);
-      return requestJson<{ plan?: unknown }>("/remediation/apply", {
+      return req<{ plan?: unknown }>("/remediation/apply", {
         method: "POST",
         body: payload,
         token: token(),
@@ -526,14 +538,14 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
           oilTier: input.oilTier,
           rinsed: input.rinsed,
         });
-        return requestJson<ParseMealResponse>("/assistant/parse-meal", {
+        return req<ParseMealResponse>("/assistant/parse-meal", {
           method: "POST",
           formData,
           token: token(),
           timeoutMs: API_REQUEST_TIMEOUT_MS,
         });
       }
-      return requestJson<ParseMealResponse>("/assistant/parse-meal", {
+      return req<ParseMealResponse>("/assistant/parse-meal", {
         method: "POST",
         body: {
           description: input.description,
@@ -558,14 +570,14 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
           barcode: input.barcode,
           productName: input.productName,
         });
-        return requestJson<OcrLabelResponse>("/assistant/ocr-label", {
+        return req<OcrLabelResponse>("/assistant/ocr-label", {
           method: "POST",
           formData,
           token: token(),
           timeoutMs: API_REQUEST_TIMEOUT_MS,
         });
       }
-      return requestJson<OcrLabelResponse>("/assistant/ocr-label", {
+      return req<OcrLabelResponse>("/assistant/ocr-label", {
         method: "POST",
         body: { barcode: input.barcode, productName: input.productName },
         token: token(),
@@ -581,7 +593,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     }): Promise<DecideResponse> {
       if (isDemo()) return demoStore.decide(input.mode, input.prompt);
       const raw = input.image
-        ? await requestJson<DecideResponse>("/assistant/decide", {
+        ? await req<DecideResponse>("/assistant/decide", {
             method: "POST",
             formData: buildMultipartFormData({
               image: input.image,
@@ -592,7 +604,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
             token: token(),
             timeoutMs: API_REQUEST_TIMEOUT_MS,
           })
-        : await requestJson<DecideResponse>("/assistant/decide", {
+        : await req<DecideResponse>("/assistant/decide", {
             method: "POST",
             body: { mode: input.mode, prompt: input.prompt, date: input.date },
             token: token(),
@@ -611,7 +623,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     async getWeeklyPlan(startDate?: string): Promise<WeeklyPlanResponse> {
       if (isDemo()) return demoStore.getWeeklyPlan(startDate);
       const query = startDate ? `?startDate=${encodeURIComponent(startDate)}` : "";
-      return requestJson<WeeklyPlanResponse>(`/plan/week${query}`, { token: token() });
+      return req<WeeklyPlanResponse>(`/plan/week${query}`, { token: token() });
     },
 
     async updateWeeklyPlanDay(payload: {
@@ -622,7 +634,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       note?: string | null;
     }): Promise<{ day: WeeklyScheduleDay; safetyFloors: SafetyFloors; today?: TodayResponse }> {
       if (isDemo()) return demoStore.updateWeeklyPlanDay(payload);
-      return requestJson<{ day: WeeklyScheduleDay; safetyFloors: SafetyFloors; today?: TodayResponse }>(
+      return req<{ day: WeeklyScheduleDay; safetyFloors: SafetyFloors; today?: TodayResponse }>(
         "/plan/week/day",
         {
           method: "PUT",
@@ -643,7 +655,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       }>;
     }): Promise<{ updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse }> {
       if (isDemo()) return demoStore.batchUpdateWeeklyPlan(payload);
-      return requestJson<{ updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse }>(
+      return req<{ updatedDays: WeeklyScheduleDay[]; week: WeeklyPlanResponse }>(
         "/plan/week/batch",
         {
           method: "PUT",
@@ -658,7 +670,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       startDate?: string;
     }): Promise<PlanCommandPreviewResponse> {
       if (isDemo()) return demoStore.parsePlanCommand(payload.command, payload.startDate);
-      return requestJson<PlanCommandPreviewResponse>("/assistant/plan-command", {
+      return req<PlanCommandPreviewResponse>("/assistant/plan-command", {
         method: "POST",
         body: payload,
         token: token(),
@@ -675,7 +687,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       includeStaples?: boolean;
     }): Promise<GenerateRecipesResponse> {
       if (isDemo()) return demoStore.generateRecipes(payload);
-      return requestJson<GenerateRecipesResponse>("/plan/generate-recipes", {
+      return req<GenerateRecipesResponse>("/plan/generate-recipes", {
         method: "POST",
         body: payload,
         token: token(),
@@ -692,7 +704,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       groceryList?: GroceryItem[];
     }): Promise<{ mealPlan: MealPlanRecord }> {
       if (isDemo()) return demoStore.saveMealPlan(payload);
-      return requestJson<{ mealPlan: MealPlanRecord }>("/plan/recipes/save", {
+      return req<{ mealPlan: MealPlanRecord }>("/plan/recipes/save", {
         method: "POST",
         body: payload,
         token: token(),
@@ -702,7 +714,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     async getSavedMealPlans(weekStartDate?: string): Promise<MealPlanRecord[]> {
       if (isDemo()) return demoStore.getSavedMealPlans(weekStartDate);
       const query = weekStartDate ? `?weekStartDate=${encodeURIComponent(weekStartDate)}` : "";
-      const res = await requestJson<{ mealPlans?: MealPlanRecord[] } | MealPlanRecord[]>(
+      const res = await req<{ mealPlans?: MealPlanRecord[] } | MealPlanRecord[]>(
         `/plan/recipes${query}`,
         { token: token() }
       );
@@ -714,7 +726,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       payload: { itemId: string; checked: boolean }
     ): Promise<{ mealPlan: MealPlanRecord }> {
       if (isDemo()) return demoStore.toggleGroceryItem(planId, payload.itemId, payload.checked);
-      return requestJson<{ mealPlan: MealPlanRecord }>(
+      return req<{ mealPlan: MealPlanRecord }>(
         `/plan/recipes/${encodeURIComponent(planId)}/grocery`,
         {
           method: "PATCH",
@@ -734,7 +746,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       date?: string;
     }): Promise<NearbyPlacesResponse> {
       if (isDemo()) return demoStore.searchNearbyPlaces(payload);
-      return requestJson<NearbyPlacesResponse>("/places/nearby", {
+      return req<NearbyPlacesResponse>("/places/nearby", {
         method: "POST",
         body: payload,
         token: token(),
@@ -744,7 +756,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getSavedPlaces(): Promise<NearbyPlaceRecord[]> {
       if (isDemo()) return demoStore.getSavedPlaces();
-      const res = await requestJson<{ places?: NearbyPlaceRecord[] } | NearbyPlaceRecord[]>(
+      const res = await req<{ places?: NearbyPlaceRecord[] } | NearbyPlaceRecord[]>(
         "/places/saved",
         { token: token() }
       );
@@ -765,7 +777,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       note?: string;
     }): Promise<{ place: NearbyPlaceRecord }> {
       if (isDemo()) return demoStore.savePlace(payload);
-      return requestJson<{ place: NearbyPlaceRecord }>("/places/saved", {
+      return req<{ place: NearbyPlaceRecord }>("/places/saved", {
         method: "POST",
         body: payload,
         token: token(),
@@ -774,7 +786,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async deleteSavedPlace(poiId: string): Promise<{ ok: boolean; poiId?: string }> {
       if (isDemo()) return demoStore.deleteSavedPlace(poiId);
-      return requestJson<{ ok: boolean; poiId?: string }>(
+      return req<{ ok: boolean; poiId?: string }>(
         `/places/saved/${encodeURIComponent(poiId)}`,
         {
           method: "DELETE",
@@ -798,7 +810,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       }
     ): Promise<{ place: NearbyPlaceRecord; dish: PlaceDishRecord }> {
       if (isDemo()) return demoStore.addPlaceDish(poiId, payload);
-      return requestJson<{ place: NearbyPlaceRecord; dish: PlaceDishRecord }>(
+      return req<{ place: NearbyPlaceRecord; dish: PlaceDishRecord }>(
         `/places/${encodeURIComponent(poiId)}/dishes`,
         {
           method: "POST",
@@ -810,7 +822,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async deletePlaceDish(poiId: string, dishId: string): Promise<{ ok: boolean; id?: string }> {
       if (isDemo()) return demoStore.deletePlaceDish(poiId, dishId);
-      return requestJson<{ ok: boolean; id?: string }>(
+      return req<{ ok: boolean; id?: string }>(
         `/places/${encodeURIComponent(poiId)}/dishes/${encodeURIComponent(dishId)}`,
         {
           method: "DELETE",
@@ -832,7 +844,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       }
     ): Promise<{ meal: MealRecord; place?: NearbyPlaceRecord }> {
       if (isDemo()) return demoStore.logPlaceDish(poiId, dishId, payload);
-      return requestJson<{ meal: MealRecord; place?: NearbyPlaceRecord }>(
+      return req<{ meal: MealRecord; place?: NearbyPlaceRecord }>(
         `/places/${encodeURIComponent(poiId)}/dishes/${encodeURIComponent(dishId)}/log`,
         {
           method: "POST",
@@ -845,7 +857,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
     async getWeeklyInsights(date?: string): Promise<WeeklyInsightsResponse> {
       if (isDemo()) return demoStore.getWeeklyInsights(date);
       const query = date ? `?date=${encodeURIComponent(date)}` : "";
-      return requestJson<WeeklyInsightsResponse>(`/insights/weekly${query}`, {
+      return req<WeeklyInsightsResponse>(`/insights/weekly${query}`, {
         token: token(),
       });
     },
@@ -855,7 +867,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       date?: string;
     }): Promise<{ ok: boolean; weekKey: string; dismissed: boolean }> {
       if (isDemo()) return demoStore.dismissWeeklyInsights(payload.weekKey);
-      return requestJson<{ ok: boolean; weekKey: string; dismissed: boolean }>(
+      return req<{ ok: boolean; weekKey: string; dismissed: boolean }>(
         "/insights/dismiss",
         {
           method: "POST",
@@ -882,7 +894,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
       });
       if (input.oilTier) formData.append("oilTier", input.oilTier);
       if (typeof input.rinsed === "boolean") formData.append("rinsed", String(input.rinsed));
-      return requestJson<ParseAudioResponse>("/assistant/parse-audio", {
+      return req<ParseAudioResponse>("/assistant/parse-audio", {
         method: "POST",
         formData,
         token: token(),
@@ -901,7 +913,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
         mimeType: input.mimeType,
         durationSec: input.durationSec,
       });
-      return requestJson<TranscribeAudioResponse>("/assistant/transcribe-audio", {
+      return req<TranscribeAudioResponse>("/assistant/transcribe-audio", {
         method: "POST",
         formData,
         token: token(),
@@ -939,7 +951,10 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
           signal: controller.signal,
         });
 
-        if (!res.ok) throw new ApiError(`助手对话请求失败 (${res.status})`, res.status);
+        if (!res.ok) {
+          if (res.status === 401 && currentToken) onUnauthorized();
+          throw new ApiError(`助手对话请求失败 (${res.status})`, res.status);
+        }
 
         const contentType = res.headers.get("content-type") || "";
         if (!contentType.includes("text/event-stream") || !res.body) {
@@ -996,7 +1011,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async getAssistantHistory(limit = 20): Promise<AssistantHistoryItem[]> {
       if (isDemo()) return demoStore.getAssistantHistory(limit);
-      const res = await requestJson<
+      const res = await req<
         { messages?: AssistantHistoryItem[] } | AssistantHistoryItem[]
       >(`/assistant/history?limit=${encodeURIComponent(String(limit))}`, {
         token: token(),
@@ -1006,7 +1021,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
 
     async clearAssistantHistory(): Promise<{ ok: boolean; deleted?: number }> {
       if (isDemo()) return demoStore.clearAssistantHistory();
-      return requestJson<{ ok: boolean; deleted?: number }>("/assistant/history", {
+      return req<{ ok: boolean; deleted?: number }>("/assistant/history", {
         method: "DELETE",
         token: token(),
       });
@@ -1079,6 +1094,7 @@ export function createApiClient(getSession: () => { token: string | null; mode: 
         });
 
         if (!res.ok) {
+          if (res.status === 401 && currentToken) onUnauthorized();
           let errMsg = `助手请求失败 (${res.status})`;
           let errCode: string | undefined;
           try {

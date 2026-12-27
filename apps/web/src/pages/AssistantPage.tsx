@@ -28,8 +28,10 @@ import {
   type AudioCaptureHandle,
 } from "../lib/audioRecorder";
 import {
+  formatLocalIsoDate,
   getChineseWeekdayLabel,
   getWeekStartIsoDate,
+  parseIsoDateLocal,
 } from "../lib/weekUtils";
 import {
   calculateDraftNutrition,
@@ -41,11 +43,7 @@ import {
   type OilUiChoice,
 } from "../lib/nutritionCalc";
 import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
-import {
-  formatMealSlotLabel,
-  formatNumber,
-  inferCurrentMealSlot,
-} from "../lib/format";
+import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
 import type {
   AssistantChatCardEvent,
   DayType,
@@ -67,6 +65,45 @@ interface ChatTurn {
 
 interface AssistantPageProps {
   isActive?: boolean;
+}
+
+const DISMISSED_CARDS_KEY = "meal_meter_v2_dismissed_cards";
+const MEAL_SLOTS_UI: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const dt = parseIsoDateLocal(isoDate);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalIsoDate(dt);
+}
+
+function readDismissedCardIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_CARDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function persistDismissedCardId(id: string | null): void {
+  if (!id || typeof window === "undefined") return;
+  try {
+    const next = [...readDismissedCardIds(), id].slice(-30);
+    window.localStorage.setItem(DISMISSED_CARDS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function formatPlanHeading(targetWeekStart: string, todayIso: string): string {
+  const thisMon = getWeekStartIsoDate(todayIso);
+  const nextMon = shiftIsoDate(thisMon, 7);
+  if (targetWeekStart === thisMon) return "确认本周排班计划";
+  if (targetWeekStart === nextMon) return "确认下周排班计划";
+  return `确认周排班（${formatChineseMonthDay(targetWeekStart)}起）`;
 }
 
 const OIL_SEGMENTS: Array<{ id: OilUiChoice; label: string }> = [
@@ -123,7 +160,17 @@ const INITIAL_DRAFT_ITEMS: EditableDraftItem[] = [
 ];
 
 export function AssistantPage({ isActive = true }: AssistantPageProps) {
-  const { api, mode, navigate, selectedDate, assistantIntent, showToast } = useApp();
+  const {
+    api,
+    mode,
+    navigate,
+    todayDate,
+    selectedDate,
+    setSelectedDate,
+    setPlanWeekStart,
+    assistantIntent,
+    showToast,
+  } = useApp();
   const queryClient = useQueryClient();
   const isDemo = mode === "demo";
 
@@ -157,7 +204,11 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [userPhoto, setUserPhoto] = useState<string | null>(
     isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
   );
+  const [userPhotoThumb, setUserPhotoThumb] = useState<string | null>(
+    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
+  );
   const [draftTitle, setDraftTitle] = useState(isDemo ? "青椒肉丝饭" : "");
+  const [draftLogDate, setDraftLogDate] = useState<string>(selectedDate);
   const [mealSlot, setMealSlot] = useState<MealSlot>(isDemo ? "lunch" : inferCurrentMealSlot());
   const [draftItems, setDraftItems] = useState<EditableDraftItem[]>(
     isDemo ? INITIAL_DRAFT_ITEMS : []
@@ -175,6 +226,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     PlanCommandPreviewResponse["preview"] | null
   >(null);
   const [memorySuggestion, setMemorySuggestion] = useState<string | null>(null);
+  const [activeCardHistoryId, setActiveCardHistoryId] = useState<string | null>(null);
   const [streamingChat, setStreamingChat] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
@@ -227,11 +279,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
   const applyCardPayload = (
     card: AssistantChatCardEvent,
-    options?: { updateReply?: boolean }
+    options?: { updateReply?: boolean; historyId?: string | null }
   ) => {
     if (card.type === "meal_log_preview") {
+      setActiveCardHistoryId(options?.historyId ?? null);
       applyParsedPreview(card.payload, options);
     } else if (card.type === "weekly_plan_preview") {
+      if (!Array.isArray(card.payload?.changes) || card.payload.changes.length === 0) {
+        return;
+      }
+      setActiveCardHistoryId(options?.historyId ?? null);
       setOcrResult(null);
       setDraftItems([]);
       setPlanCommandPreview(card.payload);
@@ -294,7 +351,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           card.payload.preferences ||
           ""
       );
-      if (pref) setMemorySuggestion(pref);
+      if (pref) {
+        setActiveCardHistoryId(options?.historyId ?? null);
+        setMemorySuggestion(pref);
+      }
     }
   };
 
@@ -313,22 +373,24 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       }))
     );
 
-    const lastWithCard = [...historyData]
-      .reverse()
-      .find((h) => h.role === "assistant" && h.cardPayload);
+    const dismissedIds = readDismissedCardIds();
+    const lastTurn = historyData[historyData.length - 1];
     if (
-      lastWithCard?.cardPayload &&
+      lastTurn?.role === "assistant" &&
+      lastTurn.cardPayload &&
+      !dismissedIds.has(lastTurn.id) &&
       draftItems.length === 0 &&
       !planCommandPreview &&
       !ocrResult &&
       !memorySuggestion
     ) {
       if (
-        lastWithCard.cardPayload.type === "meal_log_preview" ||
-        lastWithCard.cardPayload.type === "weekly_plan_preview" ||
-        lastWithCard.cardPayload.type === "memory_suggestion"
+        lastTurn.cardPayload.type === "meal_log_preview" ||
+        (lastTurn.cardPayload.type === "weekly_plan_preview" &&
+          lastTurn.cardPayload.payload.changes.length > 0) ||
+        lastTurn.cardPayload.type === "memory_suggestion"
       ) {
-        applyCardPayload(lastWithCard.cardPayload, { updateReply: false });
+        applyCardPayload(lastTurn.cardPayload, { updateReply: false, historyId: lastTurn.id });
       }
     }
   }, [isDemo, historyData]);
@@ -407,6 +469,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
   const applyParsedPreview = (preview: {
     title: string;
+    logDate?: string;
     mealSlot: MealSlot;
     oilTier: "light" | "normal" | "heavy";
     rinsed: boolean;
@@ -434,6 +497,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     setOcrResult(null);
     setPlanCommandPreview(null);
     setDraftTitle(preview.title);
+    setDraftLogDate(preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate);
     setMealSlot(preview.mealSlot);
     setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
     if (options?.updateReply !== false && preview.summary) {
@@ -524,8 +588,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       if (!planCommandPreview || planCommandPreview.changes.length === 0) {
         throw new Error("没有可应用的排班变更");
       }
+      const targetWeekStart = planCommandPreview.weekStartDate || weekStartDate;
       return api.batchUpdateWeeklyPlan({
-        startDate: weekStartDate,
+        startDate: targetWeekStart,
         days: planCommandPreview.changes.map((c) => ({
           planDate: c.planDate,
           dayType: c.after.dayType,
@@ -536,18 +601,23 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       });
     },
     onSuccess: (res) => {
-      queryClient.setQueryData(["weekly-plan", weekStartDate], res.week);
-      void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      const targetWeekStart = planCommandPreview?.weekStartDate || res.week.weekStartDate || weekStartDate;
+      persistDismissedCardId(activeCardHistoryId);
+      setActiveCardHistoryId(null);
+      queryClient.setQueryData(["weekly-plan", targetWeekStart], res.week);
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      setPlanWeekStart(targetWeekStart);
       setPlanCommandPreview(null);
       setAudioTranscript(null);
       appendMessage({
         role: "assistant",
-        content: `已为你更新本周 ${res.updatedDays.length} 天的排班计划，今日额度已同步刷新。`,
+        content: `已更新 ${res.updatedDays.length} 天排班计划（${formatChineseMonthDay(targetWeekStart)} 起那周），可在「周计划」随时微调。`,
       });
-      showToast(`已应用 ${res.updatedDays.length} 项本周排班`, "success");
+      showToast(`已应用 ${res.updatedDays.length} 项排班调整`, "success");
     },
     onError: (err) => {
-      showToast(err instanceof Error ? err.message : "应用本周排班失败", "amber");
+      showToast(err instanceof Error ? err.message : "应用排班失败", "amber");
     },
   });
 
@@ -558,11 +628,13 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       setStreamingReply("");
       setAgentStatus(null);
       setUserPhoto(null);
+      setUserPhotoThumb(null);
       setDraftTitle("");
       setDraftItems([]);
       setOcrResult(null);
       setPlanCommandPreview(null);
       setMemorySuggestion(null);
+      setActiveCardHistoryId(null);
       setAudioTranscript(null);
       setProvenanceNote("");
       setShowProvenance(false);
@@ -759,13 +831,19 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const confirmMealMutation = useMutation({
     mutationFn: () => {
       const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
+      const safePhoto =
+        userPhotoThumb && !userPhotoThumb.startsWith("blob:")
+          ? userPhotoThumb
+          : userPhoto && !userPhoto.startsWith("blob:")
+            ? userPhoto
+            : null;
       return api.createMeal({
-        date: selectedDate,
+        date: draftLogDate || selectedDate,
         mealSlot,
         title: draftTitle,
         oilTier,
         rinsed,
-        photoUrl: userPhoto,
+        photoUrl: safePhoto,
         items: computed.items.map((item) => ({
           id: item.id,
           name: item.name,
@@ -786,7 +864,25 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       });
     },
     onSuccess: (meal) => {
+      persistDismissedCardId(activeCardHistoryId);
+      setActiveCardHistoryId(null);
+      const targetDate = meal.logDate || draftLogDate || selectedDate;
+      void queryClient.invalidateQueries({ queryKey: ["today", targetDate] });
       void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
+      if (targetDate !== selectedDate) {
+        setSelectedDate(targetDate);
+      }
+      appendMessage({
+        role: "assistant",
+        content: `已记入${formatMealSlotLabel(meal.mealSlot)}「${meal.title}」（${formatNumber(meal.kcal)} kcal）。`,
+      });
+      setDraftItems([]);
+      setDraftTitle("");
+      setUserPhoto(null);
+      setUserPhotoThumb(null);
+      setAudioTranscript(null);
+      setProvenanceNote("");
+      setShowProvenance(false);
       showToast(`已记入「${meal.title}」`, "success");
       navigate("today");
     },
@@ -874,22 +970,26 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         );
         decideMutation.mutate({ mode: decideMode, image: compressed.file });
       } else if (pendingUploadMode === "label_ocr") {
-        setUserPhoto(compressed.previewUrl);
+        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+        setUserPhoto(displayPhoto);
+        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
         appendMessage({
           role: "user",
           content: "识别这张包装营养成分表并换算成每 100g 热量",
-          photoUrl: compressed.previewUrl,
+          photoUrl: displayPhoto,
         });
         ocrMutation.mutate({ image: compressed.file });
       } else {
-        setUserPhoto(compressed.previewUrl);
+        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+        setUserPhoto(displayPhoto);
+        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
         const prompt = inputText.trim() || "帮我识别这顿饭的食材克重与烹调油";
         setAudioTranscript(null);
         setInputText("");
         appendMessage({
           role: "user",
           content: prompt,
-          photoUrl: compressed.previewUrl,
+          photoUrl: displayPhoto,
         });
         void runAgentTurn({ message: prompt, image: compressed.file });
       }
@@ -1169,6 +1269,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 type="button"
                 onClick={async () => {
                   await api.updateMemory({ summaryText: memorySuggestion });
+                  persistDismissedCardId(activeCardHistoryId);
+                  setActiveCardHistoryId(null);
                   void queryClient.invalidateQueries({ queryKey: ["memory"] });
                   setMemorySuggestion(null);
                   showToast("已同步至饮食记忆", "success");
@@ -1246,7 +1348,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </button>
               )}
             </section>
-          ) : planCommandPreview ? (
+          ) : planCommandPreview && planCommandPreview.changes.length > 0 ? (
             <section
               data-testid="assistant-plan-command-preview"
               className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4"
@@ -1286,7 +1388,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               )}
 
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[17px] font-bold text-[#111214]">确认本周排班计划</h2>
+                <h2 className="text-[17px] font-bold text-[#111214]">
+                  {formatPlanHeading(planCommandPreview.weekStartDate, todayDate)}
+                </h2>
                 <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857] tabular-nums">
                   {planCommandPreview.changes.length} 项变更
                 </span>
@@ -1305,8 +1409,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="flex flex-col min-w-0">
-                        <span className="text-[13px] font-bold text-[#111214]">
-                          {getChineseWeekdayLabel(c.planDate)}
+                        <span className="text-[13px] font-bold text-[#111214] tabular-nums">
+                          {c.planDate.slice(5).replace("-", "/")} {getChineseWeekdayLabel(c.planDate)}
                         </span>
                         {c.after.note && (
                           <span className="text-[11px] text-[#525B69] truncate">
@@ -1349,12 +1453,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   onClick={() => applyPlanCommandMutation.mutate()}
                   className="w-full h-[50px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[15px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
-                  {applyPlanCommandMutation.isPending ? "正在写入周计划…" : "确认应用本周排班"}
+                  {applyPlanCommandMutation.isPending ? "正在写入周计划…" : "确认应用排班"}
                 </button>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => navigate("plan")}
+                    onClick={() => {
+                      if (planCommandPreview.weekStartDate) {
+                        setPlanWeekStart(planCommandPreview.weekStartDate);
+                      }
+                      navigate("plan");
+                    }}
                     className="h-[42px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
                   >
                     去周计划细调
@@ -1362,6 +1471,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   <button
                     type="button"
                     onClick={() => {
+                      persistDismissedCardId(activeCardHistoryId);
+                      setActiveCardHistoryId(null);
                       setPlanCommandPreview(null);
                       setAudioTranscript(null);
                     }}
@@ -1441,6 +1552,45 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   />
                 </div>
               )}
+
+              {/* Meal slot & date quick selector inside confirmation card */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3F4F6] p-0.5 flex-1">
+                  {MEAL_SLOTS_UI.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => setMealSlot(slot)}
+                      className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                        mealSlot === slot
+                          ? "bg-white text-[#111214] shadow-xs"
+                          : "text-[#525B69]"
+                      }`}
+                    >
+                      {formatMealSlotLabel(slot)}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-0.5 rounded-xl bg-[#F3F4F6] p-0.5 shrink-0">
+                  {[
+                    { label: "今天", value: todayDate },
+                    { label: "昨天", value: shiftIsoDate(todayDate, -1) },
+                  ].map((d) => (
+                    <button
+                      key={d.value}
+                      type="button"
+                      onClick={() => setDraftLogDate(d.value)}
+                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap ${
+                        draftLogDate === d.value
+                          ? "bg-white text-[#111214] shadow-xs"
+                          : "text-[#525B69]"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Top Summary */}
               <div className="flex items-baseline justify-between gap-2">
@@ -1611,18 +1761,37 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 >
                   {confirmMealMutation.isPending
                     ? "正在记入…"
-                    : `确认记入${formatMealSlotLabel(mealSlot)}`}
+                    : `确认记入${draftLogDate === shiftIsoDate(todayDate, -1) ? "昨天" : ""}${formatMealSlotLabel(mealSlot)}`}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInputText("米饭改少一点，只吃了 100 克");
-                    inputRef.current?.focus();
-                  }}
-                  className="w-full h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
-                >
-                  口语修改
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputText("米饭改少一点，只吃了 100 克");
+                      inputRef.current?.focus();
+                    }}
+                    className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform"
+                  >
+                    口语修改
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      persistDismissedCardId(activeCardHistoryId);
+                      setActiveCardHistoryId(null);
+                      setDraftItems([]);
+                      setDraftTitle("");
+                      setUserPhoto(null);
+                      setUserPhotoThumb(null);
+                      setAudioTranscript(null);
+                      setProvenanceNote("");
+                      setShowProvenance(false);
+                    }}
+                    className="h-[44px] rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
+                  >
+                    取消
+                  </button>
+                </div>
               </div>
             </section>
           )}

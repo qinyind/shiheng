@@ -1,6 +1,6 @@
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
 import { getTodayIsoDate } from "../lib/format";
-import { getWeekDates, getWeekStartIsoDate, previewSafePreFeastBuffer } from "../lib/weekUtils";
+import { formatLocalIsoDate, getWeekDates, getWeekStartIsoDate, parseIsoDateLocal, previewSafePreFeastBuffer } from "../lib/weekUtils";
 import type {
   ActiveRemediation,
   AiStatusResponse,
@@ -2542,12 +2542,22 @@ class DemoBackendStore {
       /(吃了|喝了|午饭|早饭|晚饭|鸡胸|牛肉|米饭|燕麦|鸡蛋|西兰花|盖饭)/.test(text);
 
     if (looksLikePlan) {
-      handlers.onStatus?.("正在按安全底线排定本周计划…");
+      handlers.onStatus?.("正在按安全底线排定排班计划…");
       await new Promise((r) => setTimeout(r, 20));
-      const res = this.parsePlanCommand(text, input.date);
-      const card: AssistantChatCardEvent = { type: "weekly_plan_preview", payload: res.preview };
-      this.pushAssistantTurn("assistant", res.preview.summary, card);
-      handlers.onCard?.(card);
+      let planTargetStart = input.date;
+      if (/下周/.test(text)) {
+        const mon = parseIsoDateLocal(getWeekStartIsoDate(input.date || this.date));
+        mon.setDate(mon.getDate() + 7);
+        planTargetStart = formatLocalIsoDate(mon);
+      }
+      const res = this.parsePlanCommand(text, planTargetStart);
+      if (res.preview.changes.length > 0) {
+        const card: AssistantChatCardEvent = { type: "weekly_plan_preview", payload: res.preview };
+        this.pushAssistantTurn("assistant", res.preview.summary, card);
+        handlers.onCard?.(card);
+      } else {
+        this.pushAssistantTurn("assistant", res.preview.summary);
+      }
       handlers.onDelta(res.preview.summary);
       handlers.onDone?.();
       return;

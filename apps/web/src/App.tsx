@@ -13,6 +13,7 @@ import { TemplatesSheet } from "./components/TemplatesSheet";
 import { ScannedFoodsSheet } from "./components/ScannedFoodsSheet";
 import { SavedPlacesSheet } from "./components/SavedPlacesSheet";
 import { WeightLogSheet } from "./components/WeightLogSheet";
+import { OnboardingSheet } from "./components/OnboardingSheet";
 import { Toast } from "./components/Toast";
 
 function AuthenticatedShell() {
@@ -47,6 +48,7 @@ function AuthenticatedShell() {
       <ScannedFoodsSheet />
       <SavedPlacesSheet />
       <WeightLogSheet />
+      <OnboardingSheet />
       <Toast />
     </div>
   );

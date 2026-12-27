@@ -975,3 +975,128 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     expect(badge.className).not.toContain("bg-[#ECFDF5]");
   });
 });
+
+describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.location.hash = "";
+    persistAuth("demo-token", "demo");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("supports browsing next week, 回本周, and 沿用上周排班 in PlanPage", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/plan";
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+    expect(screen.getByText(/本周 ·/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "沿用上周排班" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "下一周" }));
+    await waitFor(() => expect(screen.getByText(/下周 ·/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "回本周" })).toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(7);
+
+    await user.click(screen.getByRole("button", { name: "回本周" }));
+    await waitFor(() => expect(screen.getByText(/本周 ·/)).toBeInTheDocument());
+  });
+
+  it("allows changing meal slot & date inside Assistant draft card and clears card after confirming", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByTestId("draft-total-kcal")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "晚饭" }));
+    await user.click(screen.getByRole("button", { name: "昨天" }));
+    expect(screen.getByRole("button", { name: "确认记入昨天晚饭" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "确认记入昨天晚饭" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "昨天" })).toBeInTheDocument());
+
+    // Returning to Assistant should show the draft card CLEARED (no accidental double log!)
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByText("拍一拍或说一句记这顿")).toBeInTheDocument());
+    expect(screen.queryByTestId("draft-total-kcal")).not.toBeInTheDocument();
+  });
+
+  it("combines multiple ingredients in FoodSearchSheet basket into a single meal", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await user.click(screen.getByText("搜索食物库"));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "搜索食物库" })).toBeInTheDocument());
+
+    const matches = await screen.findAllByText(/熟米饭|鸡胸肉|牛肉|鸡蛋/);
+    await user.click(matches[0]);
+    await user.click(screen.getByRole("button", { name: /加入本餐（继续加菜）/ }));
+
+    await waitFor(() => expect(screen.getByTestId("food-search-basket")).toBeInTheDocument());
+    expect(screen.getByText("本餐已选（1 项）")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /合并记入/ }));
+    await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
+  });
+
+  it("redirects back to LoginPage automatically on 401 and displays OnboardingSheet when onboardingCompleted=false", async () => {
+    window.localStorage.clear();
+    persistAuth("expired-token", "live");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "未登录" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    renderApp();
+    await waitFor(() => expect(screen.getByRole("button", { name: "登录" })).toBeInTheDocument());
+
+    // OnboardingSheet test
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    persistAuth("new-user-token", "live");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/profile")) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              displayName: "新人",
+              sex: "male",
+              age: 26,
+              heightCm: 178,
+              weightKg: 70,
+              bodyFatPct: null,
+              activityLevel: "moderate",
+              goal: "cut",
+              goalRatePct: -15,
+              bmrFormula: "mifflin_st_jeor",
+              trainingDayCarbSplit: true,
+              proteinGPerKg: 2.0,
+              fatGPerKg: 0.7,
+              onboardingCompleted: false,
+            },
+            safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
+            webhookToken: "tok",
+            webhookConnected: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ meals: [], consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }, remaining: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 }, targets: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 }, progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    renderApp();
+    await waitFor(() => expect(screen.getByText("30 秒设定基础档案")).toBeInTheDocument());
+  });
+});

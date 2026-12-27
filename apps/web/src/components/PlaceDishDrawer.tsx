@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Drawer } from "vaul";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, MapPin, Sparkles, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, MapPin, Sparkles, Utensils, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import type { NearbyPlaceRecord } from "../api/types";
 
@@ -12,8 +12,15 @@ interface PlaceDishDrawerProps {
 }
 
 export function PlaceDishDrawer({ place, onClose, onSaved }: PlaceDishDrawerProps) {
-  const { api, showToast } = useApp();
+  const { api, selectedDate, showToast } = useApp();
   const queryClient = useQueryClient();
+
+  const { data: todayData } = useQuery({
+    queryKey: ["today", selectedDate],
+    queryFn: () => api.getToday(selectedDate),
+    enabled: Boolean(place),
+  });
+  const recentMeals = todayData?.meals ?? [];
 
   const [dishName, setDishName] = useState("");
   const [grams, setGrams] = useState("320");
@@ -156,6 +163,51 @@ export function PlaceDishDrawer({ place, onClose, onSaved }: PlaceDishDrawerProp
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {/* One-tap import from today's logged meals (no manual macro typing!) */}
+          {recentMeals.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-semibold text-[#525B69] px-0.5">
+                从今日已记餐食一键填入
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {recentMeals.slice(0, 4).map((meal) => (
+                  <button
+                    key={meal.id}
+                    type="button"
+                    onClick={() => {
+                      setDishName(meal.title);
+                      const sumG =
+                        meal.totalGrams ||
+                        meal.items.reduce((s, it) => s + (it.grams || 0), 0) ||
+                        320;
+                      setGrams(String(Math.round(sumG)));
+                      setKcal(String(Math.round(meal.kcal)));
+                      setProteinG(String(Math.round(meal.proteinG)));
+                      setCarbsG(String(Math.round(meal.carbsG)));
+                      setFatG(String(Math.round(meal.fatG)));
+                      setOilNote(
+                        meal.rinsed
+                          ? "过水去油"
+                          : meal.oilTier === "light"
+                            ? "少油清淡"
+                            : meal.oilTier === "heavy"
+                              ? "偏油注意控量"
+                              : "常规控油"
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+                  >
+                    <Utensils className="w-3 h-3 text-[#525B69]" />
+                    <span className="truncate max-w-[160px]">{meal.title}</span>
+                    <span className="text-[11px] text-[#525B69] tabular-nums">
+                      {Math.round(meal.kcal)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Quick-fill chips from chain DB / AI recommendation */}
           {quickPresets.length > 0 && (

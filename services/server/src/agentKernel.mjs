@@ -17,6 +17,7 @@ import {
   EVENT_TYPES,
   computePreFeastBuffer,
   getIsoWeekday,
+  getMondayOfWeek,
 } from "./phase2Domain.mjs";
 import { extractAssistantCard } from "./assistant.mjs";
 
@@ -52,17 +53,24 @@ function buildCardFallbackReply(card) {
  */
 export function buildWeeklyPlanDiffPreview({
   week,
+  nextWeek = null,
   profile,
   summary,
   proposedDays,
 }) {
-  const existingByDate = new Map((week?.days || []).map((d) => [d.planDate, d]));
+  const existingByDate = new Map();
+  for (const d of week?.days || []) existingByDate.set(d.planDate, d);
+  for (const d of nextWeek?.days || []) existingByDate.set(d.planDate, d);
   const warnings = [];
   const changes = [];
+  const unmatchedDates = [];
 
   for (const proposed of proposedDays || []) {
     const beforeDay = existingByDate.get(proposed.planDate);
-    if (!beforeDay) continue;
+    if (!beforeDay) {
+      if (proposed?.planDate) unmatchedDates.push(String(proposed.planDate));
+      continue;
+    }
     const nextDayType = DAY_TYPES.includes(proposed.dayType) ? proposed.dayType : beforeDay.dayType;
     const nextEventType = EVENT_TYPES.includes(proposed.eventType) ? proposed.eventType : beforeDay.eventType;
     const dayTargets = calculateDailyTargets(profile, { dayType: nextDayType });
@@ -114,12 +122,16 @@ export function buildWeeklyPlanDiffPreview({
     });
   }
 
+  const targetWeekStart =
+    changes.length > 0 ? getMondayOfWeek(changes[0].planDate) : week.weekStartDate;
+
   return {
-    weekStartDate: week.weekStartDate,
+    weekStartDate: targetWeekStart,
     summary: String(summary || "").trim().slice(0, 140) ||
-      (changes.length > 0 ? "已生成本周排班调整预览，确认后点击应用。" : "本周排班无需改动。"),
+      (changes.length > 0 ? "已生成排班调整预览，确认后点击应用。" : "拟定排班与当前现状一致，无需改动。"),
     changes,
     warnings,
+    unmatchedDates,
   };
 }
 
@@ -143,6 +155,7 @@ export async function runMealMeterAgent({
   todayContext,
   trendContext,
   weekContext,
+  nextWeekContext = null,
   userMemory = "",
   targetMeal = null,
   recentHistory = [],
@@ -197,6 +210,7 @@ export async function runMealMeterAgent({
         "当用户描述自己实际吃下/喝下的具体餐食，或上传餐食照片时调用。将餐食拆解为可核验的基础食材，程序会自动回查食物库、得率表与吸油矩阵生成待确认的记餐预览卡（绝不直接写库）。",
       inputSchema: z.object({
         title: z.string().min(1).max(80).describe("简短菜名"),
+        logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日；仅当用户明确提到昨天/昨晚/某天吃过时填写对应 YYYY-MM-DD 日期"),
         mealSlot: z.enum(MEAL_SLOTS).optional().describe("早/午/晚/加餐"),
         confidence: z.enum(["low", "medium", "high"]).default("medium"),
         summary: z.string().max(140).describe("一句人话总结"),
@@ -243,9 +257,14 @@ export async function runMealMeterAgent({
           .flatMap((item) => item.verificationNotes.map((n) => `${item.name}：${n}`));
 
         const confidence = needsConfirmation && args.confidence === "high" ? "medium" : args.confidence;
+        const resolvedLogDate =
+          args.logDate && /^\d{4}-\d{2}-\d{2}$/.test(args.logDate)
+            ? args.logDate
+            : todayContext.date;
         const preview = {
           title: String(args.title || "").trim().slice(0, 100) ||
             verifiedItems.map((i) => i.name).join(" + ").slice(0, 100),
+          logDate: resolvedLogDate,
           mealSlot: slot,
           oilTier: normalizedOil.oilTier,
           rinsed: normalizedOil.rinsed,
@@ -283,34 +302,48 @@ export async function runMealMeterAgent({
 
     preview_weekly_plan: tool({
       description:
-        "当用户要求制定本周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。planDate 必须严格核对上方「本周 7 天现状」对照表中的中文星期（例如用户说「周五聚餐」必须填标有（周五）的那一天日期，绝对不可错填成今日或周日）。程序会自动执行 IOC 安全底线校验并生成待确认的周排班对比卡（绝不直接写库）。",
+        "当用户要求制定或调整本周/下周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。支持本周与下周共 14 天范围，planDate 必须严格核对上下文中「本周 7 天现状」与「下周 7 天现状」对照表里的准确 YYYY-MM-DD（含跨年日期，如用户说「下周一」务必取下周表内标有（周一）的那一天，绝对不可错填成今日或周日）。程序会自动执行 IOC 安全底线校验并生成待确认的排班对比卡（绝不直接写库）。",
       inputSchema: z.object({
         summary: z.string().min(1).max(140).describe("一句人话排班思路或改动总结"),
         changes: z
           .array(
             z.object({
-              planDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("必须属于当前周 7 天日期"),
+              planDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("必须严格取自上下文中本周或下周共 14 天日期"),
               dayType: z.enum(DAY_TYPES),
               eventType: z.enum(EVENT_TYPES),
               bufferKcal: z.number().nonnegative().max(1200).default(0).describe("仅聚餐日可填预留蓄水大卡（常规建议 300-350）"),
-              note: z.string().max(120).optional().describe("简短备注，如 上肢力训 / 团队聚餐 / 主动恢复"),
+              note: z.string().max(120).optional().describe("简短备注，如 上肢力训 / 团队聚餐 / 外出游玩"),
             }),
           )
           .min(1)
-          .max(7),
+          .max(14),
       }),
       execute: async (args) => {
         const preview = buildWeeklyPlanDiffPreview({
           week: weekContext,
+          nextWeek: nextWeekContext,
           profile,
           summary: args.summary,
           proposedDays: args.changes,
         });
+        if (preview.changes.length === 0) {
+          return {
+            status: "no_changes",
+            changeCount: 0,
+            unmatchedDates: preview.unmatchedDates,
+            reason:
+              preview.unmatchedDates.length > 0
+                ? "部分日期超出本周与下周 14 天范围，请使用上下文对照表中提供的准确 YYYY-MM-DD 日期重新调用 preview_weekly_plan"
+                : "拟定排班与当前现状完全一致，无需变更",
+          };
+        }
         emittedCard = { type: "weekly_plan_preview", payload: preview };
         return {
           status: "preview_ready",
+          weekStartDate: preview.weekStartDate,
           changeCount: preview.changes.length,
           warnings: preview.warnings,
+          unmatchedDates: preview.unmatchedDates,
           changes: preview.changes.map((c) => ({
             planDate: c.planDate,
             dayType: c.after.dayType,
@@ -360,16 +393,23 @@ export async function runMealMeterAgent({
       }),
       execute: async ({ scope }) => {
         if (scope === "weekly_plan") {
+          const mapWeek = (w) =>
+            w
+              ? {
+                  weekStartDate: w.weekStartDate,
+                  days: w.days.map((d) => ({
+                    planDate: d.planDate,
+                    weekday: d.weekday,
+                    dayType: d.dayType,
+                    eventType: d.eventType,
+                    bufferKcal: d.bufferKcal,
+                    note: d.note,
+                  })),
+                }
+              : null;
           return {
-            weekStartDate: weekContext.weekStartDate,
-            days: weekContext.days.map((d) => ({
-              planDate: d.planDate,
-              weekday: d.weekday,
-              dayType: d.dayType,
-              eventType: d.eventType,
-              bufferKcal: d.bufferKcal,
-              note: d.note,
-            })),
+            thisWeek: mapWeek(weekContext),
+            nextWeek: mapWeek(nextWeekContext),
           };
         }
         if (scope === "saved_places") {
@@ -446,12 +486,18 @@ export async function runMealMeterAgent({
     }),
   };
 
-  const weekLines = (weekContext?.days || [])
-    .map(
-      (d) =>
-        `${d.planDate}（${CN_WEEKDAYS[d.weekday] || `周${d.weekday}`}）：${d.dayType === "training" ? "力训日" : "休息日"} / ${d.eventType}${d.bufferKcal ? ` 蓄水${d.bufferKcal}` : ""}${d.note ? `（${d.note}）` : ""}`,
-    )
-    .join("\n");
+  const formatWeekLines = (days) =>
+    (days || [])
+      .map(
+        (d) =>
+          `${d.planDate}（${CN_WEEKDAYS[d.weekday] || `周${d.weekday}`}）：${d.dayType === "training" ? "力训日" : "休息日"} / ${d.eventType}${d.bufferKcal ? ` 蓄水${d.bufferKcal}` : ""}${d.note ? `（${d.note}）` : ""}`,
+      )
+      .join("\n");
+
+  const weekLines = formatWeekLines(weekContext?.days);
+  const nextWeekBlock = nextWeekContext?.days?.length
+    ? `\n【下周 7 天现状（周起始 ${nextWeekContext.weekStartDate}）】\n${formatWeekLines(nextWeekContext.days)}\n`
+    : "";
 
   const todayWeekdayLabel = CN_WEEKDAYS[getIsoWeekday(todayContext.date)] || "";
   const instructions = `你是「食衡」内置饮食与训练营养助手。语气自然、简洁、克制、有科学依据。
@@ -465,11 +511,11 @@ export async function runMealMeterAgent({
 ${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
-
+${nextWeekBlock}
 【工具使用准则】
 1. 营养/减脂/增肌/身体重组/进度/饮水/咖啡等普通提问：直接用 2-4 句简洁人话回答（需要历史数据时先调 \`query_user_context\`），绝对不要强行调用 \`preview_meal_log\`。
-2. 描述实际吃下/喝下的具体食物或上传餐食图片：必须调用 \`preview_meal_log\`（准确拆解基础食材与生熟 state），工具返回后用 1 句简短话总结并提醒用户核对确认。
-3. 制定/调整周计划、一三五练铁、聚餐蓄水、出差挪期：必须调用 \`preview_weekly_plan\`，planDate 必须严格核对上方「本周 7 天现状」对照表中的中文星期（例如用户说「周五聚餐」必须填标有（周五）的那一天日期，绝对不可错填成今日或周日），开放式请求请主动给出间隔科学的训练/休息分配与简短备注，工具返回后用 1-2 句说明思路并提示确认应用。
+2. 描述实际吃下/喝下的具体食物或上传餐食图片：必须调用 \`preview_meal_log\`（准确拆解基础食材与生熟 state，若用户说昨天/昨晚吃过则传对应 \`logDate\`），工具返回后用 1 句简短话总结并提醒用户核对确认。
+3. 制定/调整本周或下周计划、一三五练铁、聚餐蓄水、出差挪期：必须调用 \`preview_weekly_plan\`，planDate 必须严格核对上方「本周 7 天现状」与「下周 7 天现状」对照表中的准确 YYYY-MM-DD（含跨年日期，如用户说「下周 / 下周一…」或周末规划新一周务必取「下周 7 天现状」里的日期；「出去玩/聚会」可在 note 中写明，需要留热量缓冲时设为 feast）。若工具返回 \`status: "no_changes"\`，请检查日期是否匹配对照表并说明原因，不要声称已生成预览卡。
 4. 口语微调当前草稿（如“改成少油”“过水”“米饭改120克”）：调用 \`preview_meal_edit\`。
 5. 要求长期记住某个习惯/餐具/份量：调用 \`suggest_memory_update\`。`;
 

@@ -70,6 +70,7 @@ export interface CompressedImageResult {
   width: number;
   height: number;
   previewUrl: string;
+  thumbnailDataUrl?: string | null;
 }
 
 async function loadImageSource(file: File): Promise<{
@@ -158,6 +159,7 @@ export async function compressImageFile(
       width: 0,
       height: 0,
       previewUrl,
+      thumbnailDataUrl: null,
     };
   }
 
@@ -202,6 +204,26 @@ export async function compressImageFile(
       URL.revokeObjectURL(previewUrl);
     }
 
+    let thumbnailDataUrl: string | null = null;
+    try {
+      const thumbDims = computeScaledDimensions(width, height, 160);
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = thumbDims.width;
+      thumbCanvas.height = thumbDims.height;
+      const thumbCtx = thumbCanvas.getContext("2d");
+      if (thumbCtx) {
+        thumbCtx.imageSmoothingEnabled = true;
+        thumbCtx.imageSmoothingQuality = "medium";
+        thumbCtx.drawImage(canvas, 0, 0, thumbDims.width, thumbDims.height);
+        const dataUrl = thumbCanvas.toDataURL("image/jpeg", 0.62);
+        if (dataUrl.startsWith("data:image/jpeg;base64,") && dataUrl.length <= 24_576) {
+          thumbnailDataUrl = dataUrl;
+        }
+      }
+    } catch {
+      thumbnailDataUrl = null;
+    }
+
     return {
       file: compressedFile,
       mode,
@@ -210,6 +232,7 @@ export async function compressImageFile(
       width,
       height,
       previewUrl: compressedPreviewUrl,
+      thumbnailDataUrl,
     };
   } finally {
     loaded.cleanup();
