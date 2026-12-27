@@ -448,6 +448,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     } else if (
       card.type === "food_label_preview" ||
       card.type === "ocr_label_preview" ||
+      card.type === "budget_recommendation_card" ||
       card.type === "weight_log_preview" ||
       card.type === "meal_delete_preview" ||
       card.type === "remediation_preview" ||

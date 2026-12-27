@@ -114,6 +114,18 @@ async function createInProcessClient() {
     carbsPer100g: 38.2,
     fatPer100g: 1.8,
   });
+  await repository.createTeamFood(user.id, {
+    name: "乳清蛋白粉",
+    brand: "京东京造",
+    state: "dried",
+    servingUnit: "勺",
+    servingSizeG: 5,
+    packageNetG: 600,
+    kcalPer100g: 382.9,
+    proteinPer100g: 79.1,
+    carbsPer100g: 7.3,
+    fatPer100g: 3.6,
+  });
   const seededMeal = await repository.createMeal(user.id, {
     logDate: TODAY,
     mealSlot: "breakfast",
@@ -477,6 +489,24 @@ const SCENARIOS = [
     assert(res) {
       const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
       return Boolean(calCard && Number(calCard.payload?.patch?.currentTdeeKcal) === 2100);
+    },
+  },
+  {
+    id: "19_remaining_budget_recommendation",
+    prompt: "今天还需要补些什么，从我扫码库里推荐一下",
+    assert(res) {
+      const recCard = getCards(res.json).find((c) => c.type === "budget_recommendation_card");
+      const opts = recCard?.payload?.options || [];
+      return Boolean(
+        recCard &&
+          opts.length >= 2 &&
+          opts.every(
+            (o) =>
+              Number(o.totals?.kcal) > 0 &&
+              Number(o.totals?.kcal) <= 600 &&
+              Number(o.totals?.proteinG) <= 52
+          )
+      );
     },
   },
 ];

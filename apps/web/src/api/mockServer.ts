@@ -2675,6 +2675,143 @@ class DemoBackendStore {
       return;
     }
 
+    if (/(还需要补|补些什么|余量.*推荐|凑余量|扫码库.*推荐|已录入食品.*(?:选|推荐))/.test(text)) {
+      const targetDate = input.date || this.date;
+      const card: AssistantChatCardEvent = {
+        type: "budget_recommendation_card",
+        payload: {
+          date: targetDate,
+          mealSlot: "snack",
+          remaining: { kcal: 480, proteinG: 58.4, carbsG: 84.8, fatG: -7.8 },
+          maxMealProteinG: 40,
+          fatTight: true,
+          options: [
+            {
+              id: "light_protein",
+              label: "方案 A",
+              title: "轻量纯补蛋白",
+              recommended: false,
+              rationale: "低脂高效补足 31.6g 蛋白，单餐控制在 40g 吸收甜区以内，适合晚间轻量收尾。",
+              totals: { kcal: 153.2, proteinG: 31.6, carbsG: 2.9, fatG: 1.4 },
+              displayItems: [
+                {
+                  name: "乳清蛋白粉",
+                  grams: 40,
+                  unitLabel: "8 勺 (40g)",
+                  kcal: 153.2,
+                  proteinG: 31.6,
+                  carbsG: 2.9,
+                  fatG: 1.4,
+                  source: "扫码食物库",
+                },
+              ],
+              mealPayload: {
+                date: targetDate,
+                mealSlot: "snack",
+                title: "乳清蛋白粉",
+                oilTier: "light",
+                rinsed: false,
+                items: [
+                  {
+                    id: `demo-budget-whey-${Date.now()}`,
+                    name: "乳清蛋白粉",
+                    grams: 40,
+                    state: "dried",
+                    weightBasis: "edible",
+                    ediblePct: 100,
+                    kcal: 153.2,
+                    proteinG: 31.6,
+                    carbsG: 2.9,
+                    fatG: 1.4,
+                    source: "扫码食物库",
+                  },
+                ],
+              },
+            },
+            {
+              id: "balanced_combo",
+              label: "方案 B",
+              title: "蛋白 + 碳水均衡",
+              recommended: true,
+              rationale: "先垫碳水增加饱腹感，再用高蛋白补至 39.3g（贴合单餐 40g 上限），全程低脂不爆预算。",
+              totals: { kcal: 372.5, proteinG: 39.3, carbsG: 40.4, fatG: 2.9 },
+              displayItems: [
+                {
+                  name: "酵母蛋白全麦吐司",
+                  grams: 100,
+                  unitLabel: "2 袋 (100g)",
+                  kcal: 257.6,
+                  proteinG: 15.6,
+                  carbsG: 38.2,
+                  fatG: 1.8,
+                  source: "扫码食物库",
+                },
+                {
+                  name: "乳清蛋白粉",
+                  grams: 30,
+                  unitLabel: "6 勺 (30g)",
+                  kcal: 114.9,
+                  proteinG: 23.7,
+                  carbsG: 2.2,
+                  fatG: 1.1,
+                  source: "扫码食物库",
+                },
+              ],
+              mealPayload: {
+                date: targetDate,
+                mealSlot: "snack",
+                title: "酵母蛋白全麦吐司 + 乳清蛋白粉",
+                oilTier: "light",
+                rinsed: false,
+                items: [
+                  {
+                    id: `demo-budget-toast-${Date.now()}`,
+                    name: "酵母蛋白全麦吐司",
+                    grams: 100,
+                    state: "ready_to_eat",
+                    weightBasis: "edible",
+                    ediblePct: 100,
+                    kcal: 257.6,
+                    proteinG: 15.6,
+                    carbsG: 38.2,
+                    fatG: 1.8,
+                    source: "扫码食物库",
+                  },
+                  {
+                    id: `demo-budget-whey2-${Date.now()}`,
+                    name: "乳清蛋白粉",
+                    grams: 30,
+                    state: "dried",
+                    weightBasis: "edible",
+                    ediblePct: 100,
+                    kcal: 114.9,
+                    proteinG: 23.7,
+                    carbsG: 2.2,
+                    fatG: 1.1,
+                    source: "扫码食物库",
+                  },
+                ],
+              },
+            },
+          ],
+          excludedItems: [
+            {
+              name: "全脂灭菌纯牛乳",
+              brand: "伊利",
+              reason: "今日脂肪已用满，每盒含 11g 脂肪，暂不推荐",
+            },
+          ],
+          note: null,
+        },
+      };
+      const reply = "已按今日剩余 480 kcal 与扫码食物库生成 2 套低脂补餐方案，点击「选这顿记入」即可入账。";
+      this.pushAssistantTurn("assistant", reply, card);
+      handlers.onCard?.(card);
+      handlers.onDelta(reply);
+      handlers.onDone?.();
+      return;
+    }
+
     const looksLikePlan =
       /(周计划|本周计划|这周计划|下周计划|排班|练铁|力训|出差|聚餐报备|聚餐留|挪到周|制定.{0,6}计划)/.test(
         text

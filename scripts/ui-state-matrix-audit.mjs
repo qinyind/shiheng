@@ -407,6 +407,36 @@ try {
   await demoPage.screenshot({ path: path.join(OUT_DIR, "08a-energy-calibration-card.png") });
   console.log("STATE_8_ENERGY_CALIBRATION:", JSON.stringify({ profile: m8Profile, card: m8Card }));
 
+  // State 9: Deterministic remaining-budget recommendation card (2 options + excluded note)
+  await demoPage.getByRole("button", { name: "新对话" }).click();
+  await demoPage.getByText("一句话或几张图搞定全站").waitFor();
+  await demoPage.getByPlaceholder(/记餐、记体重、改计划/).fill("今天还需要补些什么，从我扫码库里推荐一下");
+  await demoPage.getByRole("button", { name: "发送", exact: true }).click();
+  await demoPage.waitForSelector('[data-testid="budget-recommendation-card"]');
+  await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await demoPage.waitForTimeout(300);
+  const m9 = await demoPage.evaluate(() => {
+    const btns = [...document.querySelectorAll('[data-testid^="budget-option-btn-"]')];
+    const lastBtn = btns[btns.length - 1];
+    const form = document.querySelector("form");
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      optionBtnCount: btns.length,
+      clearancePx:
+        lastBtn && form
+          ? Math.round(form.getBoundingClientRect().top - lastBtn.getBoundingClientRect().bottom)
+          : -1,
+    };
+  });
+  check(m9.scrollW <= 390, `state 9 budget card overflow: ${m9.scrollW}`);
+  check(m9.optionBtnCount === 2, `state 9 expected 2 option buttons, got ${m9.optionBtnCount}`);
+  check(
+    m9.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+    `state 9 bottom clearance too small: ${m9.clearancePx}px`
+  );
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "09-budget-recommendation.png") });
+  console.log("STATE_9_BUDGET_RECOMMENDATION:", JSON.stringify(m9));
+
   await demoCtx.close();
 
   console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));

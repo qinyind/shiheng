@@ -4,6 +4,7 @@ import { buildApp } from "../src/app.mjs";
 import { MemoryRepository } from "../src/repository.mjs";
 import { hashPassword } from "../src/security.mjs";
 import { ocrLabelWithAI } from "../src/assistant.mjs";
+import { planRemainingBudgetOptions } from "../src/nutritionDomain.mjs";
 
 const baseConfig = {
   port: 0,
@@ -1262,4 +1263,178 @@ test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览�
   assert.ok(Math.abs(whey.kcal - 191.5) <= 1, `应按 team_foods 382.9 kcal/100g 算 50g ≈ 191.5，实际 ${whey.kcal}`);
 
   await app.close();
+});
+
+test("preview_meal_log 自动合并重复同源食材行（避免 15g + 45g 拆分）", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.messages.some((m) => m.role === "tool")) {
+      return makeJsonTextResponse("已合并并生成预览卡。");
+    }
+    return makeJsonToolCallResponse("tc-dup", "preview_meal_log", {
+      title: "乳清蛋白粉加餐",
+      mealSlot: "snack",
+      confidence: "high",
+      summary: "蛋白粉合并核验",
+      oilTier: "light",
+      rinsed: false,
+      ingredients: [
+        {
+          name: "乳清蛋白粉",
+          grams: 15,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          porosityClass: "none",
+          kcal: 57.4,
+          proteinG: 11.9,
+          carbsG: 1.1,
+          fatG: 0.5,
+        },
+        {
+          name: "乳清蛋白粉",
+          grams: 45,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          porosityClass: "none",
+          kcal: 172.3,
+          proteinG: 35.6,
+          carbsG: 3.3,
+          fatG: 1.6,
+        },
+      ],
+    });
+  };
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+  await repository.createTeamFood(alice.user.id, {
+    name: "乳清蛋白粉",
+    brand: "京东京造",
+    state: "ready_to_eat",
+    servingUnit: "勺",
+    servingSizeG: 5,
+    kcalPer100g: 382.9,
+    proteinPer100g: 79.1,
+    carbsPer100g: 7.3,
+    fatPer100g: 3.6,
+  });
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "记一下 60 克乳清蛋白粉", date: "2026-12-27", stream: false },
+  });
+  assert.equal(res.statusCode, 200);
+  const mealCard = res.json().cards?.find((c) => c.type === "meal_log_preview");
+  assert.ok(mealCard);
+  assert.equal(mealCard.payload.items.length, 1, "同源乳清蛋白粉应合并为 1 行");
+  assert.equal(mealCard.payload.items[0].grams, 60);
+  assert.ok(Math.abs(mealCard.payload.items[0].kcal - 229.7) <= 1);
+  assert.ok(Math.abs(mealCard.payload.items[0].proteinG - 47.5) <= 0.5);
+  await app.close();
+});
+
+test("planRemainingBudgetOptions：确定性双方案、脂肪护栏排除全脂奶、边界场景", () => {
+  const profile = { weightKg: 72.5, timezone: "Asia/Shanghai" };
+  const teamFoods = [
+    {
+      id: "30000000-0000-4000-8000-000000000001",
+      name: "乳清蛋白粉",
+      brand: "京东京造",
+      state: "dried",
+      servingUnit: "勺",
+      servingSizeG: 5,
+      kcalPer100g: 382.9,
+      proteinPer100g: 79.1,
+      carbsPer100g: 7.3,
+      fatPer100g: 3.6,
+    },
+    {
+      id: "30000000-0000-4000-8000-000000000002",
+      name: "酵母蛋白全麦吐司",
+      brand: "BCPARK 碧翠园",
+      state: "ready_to_eat",
+      servingUnit: "袋",
+      servingSizeG: 50,
+      kcalPer100g: 257.6,
+      proteinPer100g: 15.6,
+      carbsPer100g: 38.2,
+      fatPer100g: 1.8,
+    },
+    {
+      id: "30000000-0000-4000-8000-000000000003",
+      name: "全脂灭菌纯牛乳",
+      brand: "伊利",
+      state: "ready_to_eat",
+      servingUnit: "盒",
+      servingSizeG: 250,
+      kcalPer100g: 74.6,
+      proteinPer100g: 3.6,
+      carbsPer100g: 5.2,
+      fatPer100g: 4.4,
+    },
+  ];
+
+  // Exact live user scenario: fat negative -> whole milk excluded, deterministic Option A & B
+  const live = planRemainingBudgetOptions({
+    profile,
+    remaining: { kcal: 480, proteinG: 58.4, carbsG: 84.8, fatG: -7.8 },
+    teamFoods,
+    mealSlot: "snack",
+    date: "2026-12-27",
+  });
+  assert.equal(live.fatTight, true);
+  assert.equal(live.maxMealProteinG, 40);
+  assert.equal(live.options.length, 2);
+  assert.equal(live.excludedItems.length, 1);
+  assert.equal(live.excludedItems[0].name, "全脂灭菌纯牛乳");
+
+  const optA = live.options.find((o) => o.id === "light_protein");
+  const optB = live.options.find((o) => o.id === "balanced_combo");
+  assert.ok(optA && optB);
+  assert.equal(optA.displayItems[0].grams, 40);
+  assert.match(optA.displayItems[0].unitLabel, /8 勺/);
+  assert.equal(optB.displayItems[0].grams, 100);
+  assert.match(optB.displayItems[0].unitLabel, /2 袋/);
+  assert.equal(optB.displayItems[1].grams, 30);
+  assert.match(optB.displayItems[1].unitLabel, /6 勺/);
+  assert.ok(optB.totals.kcal <= 480);
+  assert.ok(optB.totals.proteinG <= 40);
+  assert.ok(optB.totals.fatG <= 4);
+  assert.equal(optB.recommended, true);
+
+  // Large remaining budget still respects single-meal cap
+  const large = planRemainingBudgetOptions({
+    profile,
+    remaining: { kcal: 1990, proteinG: 140, carbsG: 200, fatG: 50 },
+    teamFoods,
+    mealSlot: "snack",
+    date: "2026-12-27",
+  });
+  assert.equal(large.options.length, 2);
+  assert.ok(large.options.every((o) => o.totals.kcal <= 550));
+
+  // Tiny remaining budget returns empty options with calm note
+  const tiny = planRemainingBudgetOptions({
+    profile,
+    remaining: { kcal: 50, proteinG: 5, carbsG: 5, fatG: 2 },
+    teamFoods,
+    mealSlot: "snack",
+    date: "2026-12-27",
+  });
+  assert.equal(tiny.options.length, 0);
+  assert.ok(tiny.note && tiny.note.includes("达标"));
+
+  // Empty teamFoods falls back cleanly to lean canonical defaults
+  const fallback = planRemainingBudgetOptions({
+    profile,
+    remaining: { kcal: 480, proteinG: 45, carbsG: 60, fatG: 10 },
+    teamFoods: [],
+    mealSlot: "snack",
+    date: "2026-12-27",
+  });
+  assert.equal(fallback.options.length, 2);
+  assert.ok(fallback.options[0].displayItems[0].name.includes("鸡胸肉"));
+  assert.ok(fallback.options[1].displayItems[0].name.includes("吐司"));
 });

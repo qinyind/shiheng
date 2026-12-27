@@ -535,5 +535,27 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   assert.equal(todayAfter.json().targets.tdeeKcal, expectedTdee);
   assert.equal(todayAfter.json().targets.source, "calibrated");
 
+  // 17. preview_budget_recommendation -> POST /api/v1/meals -> verify readback in /api/v1/today
+  const budgetRes = await invokeAgent("tc17", "preview_budget_recommendation", {
+    mealSlot: "snack",
+  });
+  assert.equal(budgetRes.card?.type, "budget_recommendation_card");
+  assert.ok(Array.isArray(budgetRes.card.payload.options) && budgetRes.card.payload.options.length >= 1);
+  const chosenOption = budgetRes.card.payload.options[0];
+  const logBudgetMeal = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: chosenOption.mealPayload,
+  });
+  assert.equal(logBudgetMeal.statusCode, 201);
+  const loggedBudgetId = logBudgetMeal.json().meal.id;
+  const todayWithBudgetMeal = await app.inject({
+    method: "GET",
+    url: `/api/v1/today?date=${today}`,
+    headers: alice.headers,
+  });
+  assert.ok(todayWithBudgetMeal.json().meals.some((m) => m.id === loggedBudgetId));
+
   await app.close();
 });

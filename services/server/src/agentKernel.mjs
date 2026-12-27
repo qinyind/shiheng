@@ -15,6 +15,7 @@ import {
   normalizeBmrFormula,
   normalizeGoal,
   normalizeOilSelection,
+  planRemainingBudgetOptions,
   sumMealItems,
   verifyGb28050Label,
   verifyMealItem,
@@ -35,6 +36,7 @@ const TOOL_STATUS_LABELS = Object.freeze({
   lookup_food_and_templates: "正在检索食物库、常吃模板与昨日餐食…",
   preview_food_label: "正在核验包装营养成分表…",
   preview_meal_log: "正在核验食材与烹调油…",
+  preview_budget_recommendation: "正在按今日余量与扫码食物库求解最佳补餐方案…",
   preview_meal_edit: "正在计算调整后的餐食营养…",
   preview_meal_delete: "正在核对要删除的餐食…",
   preview_weight_log: "正在对比近期体重趋势…",
@@ -141,11 +143,53 @@ function findMatchingTeamFood(teamFoods, rawName, labelName, allowSynonym = fals
   return null;
 }
 
+function mergeDuplicateMealItems(items) {
+  const merged = [];
+  const indexByKey = new Map();
+  for (const item of items) {
+    const identity = item.foodId ? `id:${item.foodId}` : `name:${normalizeLabelKey(item.name)}`;
+    const key = `${identity}|${item.state || "ready_to_eat"}|${item.weightBasis || "edible"}`;
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx === undefined) {
+      indexByKey.set(key, merged.length);
+      merged.push({
+        ...item,
+        verificationNotes: Array.isArray(item.verificationNotes) ? [...item.verificationNotes] : [],
+      });
+      continue;
+    }
+    const acc = merged[existingIdx];
+    acc.grams = round1((Number(acc.grams) || 0) + (Number(item.grams) || 0));
+    if (acc.rawEquivGrams != null || item.rawEquivGrams != null) {
+      acc.rawEquivGrams = round1((Number(acc.rawEquivGrams) || 0) + (Number(item.rawEquivGrams) || 0));
+    }
+    acc.absorbedOilG = round1((Number(acc.absorbedOilG) || 0) + (Number(item.absorbedOilG) || 0));
+    acc.kcal = round1((Number(acc.kcal) || 0) + (Number(item.kcal) || 0));
+    acc.proteinG = round1((Number(acc.proteinG) || 0) + (Number(item.proteinG) || 0));
+    acc.carbsG = round1((Number(acc.carbsG) || 0) + (Number(item.carbsG) || 0));
+    acc.fatG = round1((Number(acc.fatG) || 0) + (Number(item.fatG) || 0));
+    acc.needsConfirmation = Boolean(acc.needsConfirmation || item.needsConfirmation);
+    const noteSet = new Set([
+      ...(acc.verificationNotes || []),
+      ...(Array.isArray(item.verificationNotes) ? item.verificationNotes : []),
+    ]);
+    acc.verificationNotes = [...noteSet];
+  }
+  return merged;
+}
+
 function buildCardFallbackReply(card) {
   if (!card) return "已收到，你可以直接告诉我吃了什么、发包装图、记体重、排周计划或要恢复方案。";
   switch (card.type) {
     case "meal_log_preview":
       return `已为你生成「${card.payload?.title || "本餐"}」（约 ${Math.round(Number(card.payload?.totals?.kcal) || 0)} kcal）预览卡，核对确认后即可记入。`;
+    case "budget_recommendation_card": {
+      const optCount = card.payload?.options?.length || 0;
+      const remKcal = Math.round(Number(card.payload?.remaining?.kcal) || 0);
+      return optCount > 0
+        ? `已按今日剩余约 ${remKcal} kcal 与扫码食物库生成 ${optCount} 套补餐方案，点击「选这顿记入」即可入账。`
+        : card.payload?.note || "今日热量与蛋白余量已基本达标，不必额外加餐。";
+    }
     case "food_label_preview":
       return `已识别「${card.payload?.name || "包装食品"}」每 100g 约 ${Math.round(Number(card.payload?.per100g?.kcal) || 0)} kcal，核对后可一键收录。`;
     case "weekly_plan_preview":
@@ -724,9 +768,10 @@ export async function runMealMeterAgent({
           );
         }
 
-        const totals = sumMealItems(verifiedItems);
-        const needsConfirmation = verifiedItems.some((item) => item.needsConfirmation);
-        const warnings = verifiedItems
+        const mergedItems = mergeDuplicateMealItems(verifiedItems);
+        const totals = sumMealItems(mergedItems);
+        const needsConfirmation = mergedItems.some((item) => item.needsConfirmation);
+        const warnings = mergedItems
           .filter((item) => item.needsConfirmation)
           .flatMap((item) => item.verificationNotes.map((n) => `${item.name}：${n}`));
 
@@ -737,7 +782,7 @@ export async function runMealMeterAgent({
             : todayContext.date;
         const preview = {
           title: String(args.title || "").trim().slice(0, 100) ||
-            verifiedItems.map((i) => i.name).join(" + ").slice(0, 100),
+            mergedItems.map((i) => i.name).join(" + ").slice(0, 100),
           logDate: resolvedLogDate,
           mealSlot: slot,
           oilTier: normalizedOil.oilTier,
@@ -754,7 +799,7 @@ export async function runMealMeterAgent({
             fatG: totals.fatG,
             absorbedOilG: totals.absorbedOilG,
           },
-          items: verifiedItems,
+          items: mergedItems,
           warnings,
         };
 
@@ -769,10 +814,53 @@ export async function runMealMeterAgent({
           carbsG: preview.totals.carbsG,
           fatG: preview.totals.fatG,
           absorbedOilG: preview.totals.absorbedOilG,
-          itemsUsedScannedLabel: verifiedItems
+          itemsUsedScannedLabel: mergedItems
             .filter((i) => i.source === "实拍营养表")
             .map((i) => i.name),
           warnings: preview.warnings,
+        };
+      },
+    }),
+
+    preview_budget_recommendation: tool({
+      description:
+        "当用户询问「今天还需要补些什么 / 晚上吃什么凑余量 / 从扫码库或已录入食品里推荐怎么补齐剩余热量和蛋白」时调用。由后端营养引擎按单餐蛋白吸收甜区（0.45–0.55 g/kg）、脂肪红线与真实单份规格确定性求解 1–2 套可一键记账的补餐方案卡（绝不直接写库）。",
+      inputSchema: z.object({
+        mealSlot: z
+          .enum(MEAL_SLOTS)
+          .default("snack")
+          .describe("计划补餐的餐次，晚间/加餐填 snack，正餐填对应餐次"),
+        preference: z
+          .enum(["balanced", "protein_only", "low_cal"])
+          .default("balanced")
+          .describe("用户偏好：均衡补足 / 纯补蛋白 / 低卡轻量"),
+      }),
+      execute: async (args) => {
+        const payload = planRemainingBudgetOptions({
+          profile,
+          remaining: todayContext.remaining,
+          teamFoods: liveTeamFoods,
+          mealSlot: args.mealSlot,
+          preference: args.preference,
+          date: todayContext.date,
+        });
+        pushCard({ type: "budget_recommendation_card", payload });
+        return {
+          status: "preview_ready",
+          optionCount: payload.options.length,
+          maxMealProteinG: payload.maxMealProteinG,
+          fatTight: payload.fatTight,
+          options: payload.options.map((o) => ({
+            id: o.id,
+            label: o.label,
+            title: o.title,
+            recommended: o.recommended,
+            totals: o.totals,
+            items: o.displayItems.map((i) => `${i.name} ${i.unitLabel}`),
+            rationale: o.rationale,
+          })),
+          excludedItems: payload.excludedItems,
+          note: payload.note,
         };
       },
     }),
@@ -1933,7 +2021,7 @@ ${nextWeekBlock}
 11. 单纯修改身高/体重/体脂/年龄/性别/目标（不含日常步数、腰颈围、过往饭量或觉得热量不准）：调 \`preview_profile_update\`。
 12. 存为常吃模板：调 \`preview_save_template\`（来自今日已记餐食时务必传 \`fromMealId\` 保留多食材明细）；补录/修改/删除扫码食物库单份规格或食品：调 \`preview_team_food_update\` / \`preview_team_food_delete\`；长期偏好：调 \`suggest_memory_update\`。
 13. 能量定标 / 体感纠偏 / 周期趋势校准：当用户质疑今日/每日热量过高或过低、吃不下/饿得慌、口述日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量（如「平时吃 2000 左右不胖不瘦」「我把热量基准改成 2200」）、或要求复盘体重饮食校准热量基准时，务必调用 \`preview_energy_calibration\` 生成「能量基准校准确认卡」（绝不空手拒绝出卡；若信息不全，先结合本周排班与保守坐班档出初版校准卡，并提示可在卡上直接 ±50 微调或补充步数/腰围）。
-14. 从已录入食品补齐今日余量：当用户要求从「已录入食品 / 扫码食物库 / 常吃模板」里挑选推荐如何补齐剩余热量或蛋白时，务必综合全部低脂高蛋白条目按真实单份规格给出贴近缺口的合理组合（绝不要只给 10g 等敷衍份量）；若回复中提及生成预览卡，必须真实调用 \`preview_meal_log\`。
+14. 余量补餐推荐 vs 实际记餐严格区分：当用户询问「今天还需要补些什么 / 晚上吃什么凑余量 / 从已录入食品或扫码食物库里推荐怎么补齐剩余热量或蛋白」时，务必调用 \`preview_budget_recommendation\` 让后端营养引擎按生理上限与真实单份规格生成确定性 1–2 套补餐方案卡（绝不要用 \`preview_meal_log\` 随意拼凑或拆分份量）；回复中用简短文字转述卡片里的准确数值即可，严禁擅自改动数字。只有当用户明确报出已经吃下或决定要记的具体食物与份量时，才调用 \`preview_meal_log\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];

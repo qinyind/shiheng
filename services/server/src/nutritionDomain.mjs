@@ -93,6 +93,20 @@ export const ACE_PHYSIQUE_BF_MIDPOINTS = Object.freeze({
   female: { lean: 21, average: 26, soft_midsection: 31, overweight: 37 },
 });
 
+// Schoenfeld & Aragon (2018), Journal of the International Society of Sports Nutrition 15:10:
+// Per-sitting muscle protein synthesis plateau lies around 0.40–0.55 g/kg/meal.
+export const PER_MEAL_MPS_PROTEIN_G_PER_KG = 0.55;
+export const LIGHT_SNACK_PROTEIN_G_PER_KG = 0.45;
+export const PROTEIN_DENSE_MIN_G_PER_100G = 20;
+export const PROTEIN_DENSE_MIN_KCAL_SHARE = 0.45;
+export const CARB_SOURCE_MIN_G_PER_100G = 15;
+export const LOW_FAT_PER_100G_THRESHOLD = 4.0;
+export const HIGH_FAT_SERVING_G_THRESHOLD = 4.0;
+export const FAT_TIGHT_REMAINING_G_THRESHOLD = 3.0;
+// Practical single-sitting cap for powdered supplements measured in small scoops (<=10g/scoop, e.g. 5g -> max 9 scoops / 45g)
+export const MINI_SCOOP_UNIT_MAX_G = 10;
+export const MAX_SINGLE_SITTING_POWDER_G = 45;
+
 // 2D Oil Absorption Matrix base rates (fraction of raw-equivalent food mass)
 // Derived from culinary fat uptake measurements (Bognar 2002; USDA fat absorption guidelines)
 export const OIL_BASE_RATES = Object.freeze({
@@ -1391,6 +1405,363 @@ export function buildDailySuggestion({ targets, remaining, meals, activeRemediat
     text: `蛋白剩余 ${Math.round(remaining.proteinG)}g、碳水 ${Math.round(remaining.carbsG)}g，节奏很稳。`,
     actionLabel: "此刻吃什么",
     targetMode: "fridge",
+  };
+}
+
+function quantizeFoodPortion(food, targetGrams, maxKcal) {
+  const unitSize = Number(food.servingSizeG) > 0 ? Number(food.servingSizeG) : 100;
+  const unit = String(food.servingUnit || "份");
+  const kcalPer100g = Math.max(0, Number(food.kcalPer100g) || 0);
+  const counts = [];
+
+  if (unitSize <= MINI_SCOOP_UNIT_MAX_G) {
+    const maxScoops = Math.max(1, Math.floor(MAX_SINGLE_SITTING_POWDER_G / unitSize));
+    for (let c = 1; c <= maxScoops; c += 1) counts.push(c);
+  } else {
+    const maxUnits = unitSize >= 50 ? 2 : 3;
+    for (let c = 1; c <= maxUnits; c += 1) counts.push(c);
+    if ((kcalPer100g * unitSize) / 100 > maxKcal) {
+      counts.unshift(0.5);
+    }
+  }
+
+  const calcKcal = (count) => (kcalPer100g * count * unitSize) / 100;
+  let eligible = counts.filter((c) => calcKcal(c) <= maxKcal);
+  if (eligible.length === 0) {
+    const smallest = counts[0];
+    if (smallest !== undefined && calcKcal(smallest) <= maxKcal + 40) {
+      eligible = [smallest];
+    } else {
+      return null;
+    }
+  }
+
+  let bestCount = eligible[0];
+  let bestDiff = Math.abs(bestCount * unitSize - targetGrams);
+  for (const c of eligible) {
+    const diff = Math.abs(c * unitSize - targetGrams);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestCount = c;
+    }
+  }
+
+  const grams = round1(bestCount * unitSize);
+  const factor = grams / 100;
+  const kcal = round1(kcalPer100g * factor);
+  const proteinG = round1((Number(food.proteinPer100g) || 0) * factor);
+  const carbsG = round1((Number(food.carbsPer100g) || 0) * factor);
+  const fatG = round1((Number(food.fatPer100g) || 0) * factor);
+  const unitLabel = `${bestCount} ${unit} (${grams}g)`;
+
+  return {
+    unitLabel,
+    fromTeamFoods: Boolean(food.fromTeamFoods),
+    item: {
+      id: randomUUID(),
+      name: food.name,
+      foodId: food.id || null,
+      foodTier: Number.isInteger(food.foodTier) ? food.foodTier : food.fromTeamFoods ? 0 : 1,
+      state: FOOD_STATES.includes(food.state) ? food.state : "ready_to_eat",
+      weightBasis: "edible",
+      grams,
+      rawEquivGrams: grams,
+      yieldFactor: 1,
+      ediblePct: 100,
+      porosityClass: "none",
+      oilTier: "light",
+      rinsed: false,
+      absorbedOilG: 0,
+      kcal,
+      proteinG,
+      carbsG,
+      fatG,
+      source: food.source || (food.fromTeamFoods ? "扫码食物库" : "cfct"),
+      needsConfirmation: false,
+      verificationNotes: [
+        `按${food.fromTeamFoods ? "扫码食物库" : "标准食物库"}「${food.name}」${unitLabel} 精确折算`,
+      ],
+    },
+  };
+}
+
+export function planRemainingBudgetOptions({
+  profile,
+  remaining,
+  teamFoods = [],
+  mealSlot = "snack",
+  preference = "balanced",
+  date,
+}) {
+  const weightKg = clamp(Number(profile?.weightKg) || 70, 35, 160);
+  const remKcal = round1(Number(remaining?.kcal) || 0);
+  const remProteinG = round1(Number(remaining?.proteinG) || 0);
+  const remCarbsG = round1(Number(remaining?.carbsG) || 0);
+  const remFatG = round1(Number(remaining?.fatG) || 0);
+  const targetDate = isValidIsoDate(date)
+    ? date
+    : formatDateInTimeZone(new Date(), profile?.timezone || "Asia/Shanghai");
+  const slot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "snack";
+  const maxMealProteinG = Math.round(clamp(weightKg * PER_MEAL_MPS_PROTEIN_G_PER_KG, 25, 50));
+  const lightProteinG = Math.round(clamp(weightKg * LIGHT_SNACK_PROTEIN_G_PER_KG, 20, 40));
+  const singleMealKcalCap =
+    slot === "snack"
+      ? Math.min(Math.max(remKcal, 0), 500)
+      : Math.min(Math.max(remKcal, 0), 750);
+  const fatTight = remFatG <= FAT_TIGHT_REMAINING_G_THRESHOLD;
+
+  if ((remKcal <= 80 && remProteinG <= 10) || (remKcal <= 0 && remProteinG <= 15)) {
+    return {
+      date: targetDate,
+      mealSlot: slot,
+      remaining: { kcal: remKcal, proteinG: remProteinG, carbsG: remCarbsG, fatG: remFatG },
+      maxMealProteinG,
+      fatTight,
+      options: [],
+      excludedItems: [],
+      note: "今日热量与蛋白余量已基本达标，不必额外加餐；如有明显饥饿感，可喝无糖茶或黑咖啡过渡。",
+    };
+  }
+
+  const excludedItems = [];
+  const candidates = [];
+
+  for (const f of Array.isArray(teamFoods) ? teamFoods : []) {
+    if (!f || !f.name) continue;
+    const servingSizeG = Number(f.servingSizeG) > 0 ? Number(f.servingSizeG) : 100;
+    const servingUnit = String(f.servingUnit || "份");
+    const kcalPer100g = Math.max(0, Number(f.kcalPer100g) || 0);
+    const proteinPer100g = Math.max(0, Number(f.proteinPer100g) || 0);
+    const carbsPer100g = Math.max(0, Number(f.carbsPer100g) || 0);
+    const fatPer100g = Math.max(0, Number(f.fatPer100g) || 0);
+    const perServingFatG = round1((fatPer100g * servingSizeG) / 100);
+
+    if (fatTight && perServingFatG > HIGH_FAT_SERVING_G_THRESHOLD) {
+      excludedItems.push({
+        name: f.name,
+        brand: f.brand || "",
+        reason: `今日脂肪已用满，每${servingUnit}含 ${perServingFatG}g 脂肪，暂不推荐`,
+      });
+      continue;
+    }
+
+    candidates.push({
+      id: f.id || null,
+      name: f.name,
+      brand: f.brand || "",
+      state: FOOD_STATES.includes(f.state) ? f.state : "ready_to_eat",
+      servingSizeG,
+      servingUnit,
+      kcalPer100g,
+      proteinPer100g,
+      carbsPer100g,
+      fatPer100g,
+      foodTier: 0,
+      source: "扫码食物库",
+      fromTeamFoods: true,
+    });
+  }
+
+  const proteinDense = candidates
+    .filter((f) => {
+      const pShare = (f.proteinPer100g * ATWATER_KCAL.protein) / Math.max(f.kcalPer100g, 1);
+      const isDense =
+        f.proteinPer100g >= PROTEIN_DENSE_MIN_G_PER_100G || pShare >= PROTEIN_DENSE_MIN_KCAL_SHARE;
+      return isDense && (!fatTight || f.fatPer100g <= 6.0);
+    })
+    .sort((a, b) => {
+      const ratioA = a.proteinPer100g / Math.max(a.kcalPer100g, 1);
+      const ratioB = b.proteinPer100g / Math.max(b.kcalPer100g, 1);
+      return ratioB - ratioA || b.proteinPer100g - a.proteinPer100g;
+    });
+
+  if (proteinDense.length === 0) {
+    const chickenFallback =
+      SEED_CANONICAL_FOODS.find((f) => f.id === "20000000-0000-4000-8000-000000000013") ||
+      SEED_CANONICAL_FOODS[0];
+    proteinDense.push({
+      id: chickenFallback.id,
+      name: chickenFallback.name,
+      brand: "",
+      state: chickenFallback.state,
+      servingSizeG: 100,
+      servingUnit: "份",
+      kcalPer100g: chickenFallback.kcalPer100g,
+      proteinPer100g: chickenFallback.proteinPer100g,
+      carbsPer100g: chickenFallback.carbsPer100g,
+      fatPer100g: chickenFallback.fatPer100g,
+      foodTier: 1,
+      source: "cfct",
+      fromTeamFoods: false,
+    });
+  }
+
+  const bestProtein = proteinDense[0];
+
+  const leanCarbSources = candidates
+    .filter(
+      (f) =>
+        f.carbsPer100g >= CARB_SOURCE_MIN_G_PER_100G &&
+        (!fatTight || f.fatPer100g <= LOW_FAT_PER_100G_THRESHOLD) &&
+        !(f.id && bestProtein.id && f.id === bestProtein.id) &&
+        f.name !== bestProtein.name,
+    )
+    .sort(
+      (a, b) => b.proteinPer100g * 2 + b.carbsPer100g - (a.proteinPer100g * 2 + a.carbsPer100g),
+    );
+
+  if (leanCarbSources.length === 0) {
+    const toastFallback =
+      SEED_CANONICAL_FOODS.find((f) => f.id === "20000000-0000-4000-8000-000000000007") ||
+      SEED_CANONICAL_FOODS[6];
+    leanCarbSources.push({
+      id: toastFallback.id,
+      name: toastFallback.name,
+      brand: "",
+      state: toastFallback.state,
+      servingSizeG: 45,
+      servingUnit: "片",
+      kcalPer100g: toastFallback.kcalPer100g,
+      proteinPer100g: toastFallback.proteinPer100g,
+      carbsPer100g: toastFallback.carbsPer100g,
+      fatPer100g: toastFallback.fatPer100g,
+      foodTier: 1,
+      source: "cfct",
+      fromTeamFoods: false,
+    });
+  }
+
+  const bestCarb = leanCarbSources[0];
+
+  const buildOption = ({ id, label, title, rationale, portions, recommended = false }) => {
+    const items = portions.map((p) => p.item);
+    const totals = sumMealItems(items);
+    return {
+      id,
+      label,
+      title,
+      recommended,
+      rationale,
+      totals: {
+        kcal: totals.kcal,
+        proteinG: totals.proteinG,
+        carbsG: totals.carbsG,
+        fatG: totals.fatG,
+      },
+      displayItems: portions.map((p) => ({
+        name: p.item.name,
+        grams: p.item.grams,
+        unitLabel: p.unitLabel,
+        kcal: p.item.kcal,
+        proteinG: p.item.proteinG,
+        carbsG: p.item.carbsG,
+        fatG: p.item.fatG,
+        source: p.item.source,
+      })),
+      mealPayload: {
+        date: targetDate,
+        mealSlot: slot,
+        title: items
+          .map((i) => i.name)
+          .join(" + ")
+          .slice(0, 100),
+        oilTier: "light",
+        rinsed: false,
+        items,
+      },
+    };
+  };
+
+  const options = [];
+
+  // Option A: light pure protein
+  const targetProteinA = Math.min(Math.max(remProteinG, 15), lightProteinG);
+  const targetGramsA = (targetProteinA / Math.max(bestProtein.proteinPer100g, 1)) * 100;
+  const portionA = quantizeFoodPortion(
+    bestProtein,
+    targetGramsA,
+    Math.max(singleMealKcalCap, 160) + 30,
+  );
+  if (portionA) {
+    options.push(
+      buildOption({
+        id: "light_protein",
+        label: "方案 A",
+        title: "轻量纯补蛋白",
+        rationale: `低脂高效补足 ${portionA.item.proteinG}g 蛋白，单餐控制在 ${maxMealProteinG}g 吸收甜区以内，适合晚间轻量收尾。`,
+        portions: [portionA],
+      }),
+    );
+  }
+
+  // Option B: balanced protein + carb combo
+  const allowCombo =
+    preference !== "protein_only" &&
+    preference !== "low_cal" &&
+    remKcal >= 220 &&
+    remCarbsG >= 20 &&
+    bestCarb &&
+    bestCarb.name !== bestProtein.name;
+
+  if (allowCombo) {
+    const carbTargetKcal = Math.min(singleMealKcalCap * 0.55, 320);
+    const carbTargetGramsByKcal = (carbTargetKcal / Math.max(bestCarb.kcalPer100g, 1)) * 100;
+    const carbTargetGramsByCarb =
+      ((remCarbsG * 0.65) / Math.max(bestCarb.carbsPer100g, 1)) * 100;
+    const carbTargetGrams = Math.min(carbTargetGramsByKcal, carbTargetGramsByCarb);
+    const carbPortion = quantizeFoodPortion(
+      bestCarb,
+      carbTargetGrams,
+      Math.min(singleMealKcalCap * 0.65, 340),
+    );
+
+    if (carbPortion) {
+      const remKcalForP = Math.max(0, singleMealKcalCap + 40 - carbPortion.item.kcal);
+      const remProtTarget = Math.max(
+        10,
+        Math.min(remProteinG, maxMealProteinG) - carbPortion.item.proteinG,
+      );
+      const protTargetGrams = (remProtTarget / Math.max(bestProtein.proteinPer100g, 1)) * 100;
+      const protPortion = quantizeFoodPortion(bestProtein, protTargetGrams, remKcalForP);
+
+      if (protPortion) {
+        const comboKcal = round1(carbPortion.item.kcal + protPortion.item.kcal);
+        const comboProt = round1(carbPortion.item.proteinG + protPortion.item.proteinG);
+        if (comboKcal <= Math.max(remKcal, singleMealKcalCap) + 45) {
+          options.push(
+            buildOption({
+              id: "balanced_combo",
+              label: "方案 B",
+              title: "蛋白 + 碳水均衡",
+              rationale: `先垫碳水增加饱腹感，再用高蛋白补至 ${comboProt}g（贴合单餐 ${maxMealProteinG}g 上限），全程低脂不爆预算。`,
+              portions: [carbPortion, protPortion],
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  if (options.length === 2) {
+    const preferCombo = preference !== "low_cal" && remKcal >= 300 && remCarbsG >= 35;
+    options[0].recommended = !preferCombo;
+    options[1].recommended = preferCombo;
+  } else if (options.length === 1) {
+    options[0].recommended = true;
+  }
+
+  return {
+    date: targetDate,
+    mealSlot: slot,
+    remaining: { kcal: remKcal, proteinG: remProteinG, carbsG: remCarbsG, fatG: remFatG },
+    maxMealProteinG,
+    fatTight,
+    options,
+    excludedItems,
+    note:
+      options.length === 0
+        ? "当前剩余热量较小，暂不建议额外加餐；可优先喝水或无糖饮品。"
+        : null,
   };
 }
 

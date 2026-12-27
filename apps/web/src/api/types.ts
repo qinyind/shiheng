@@ -438,10 +438,56 @@ export interface DecideResponse {
   quota: AiQuota;
 }
 
+export interface BudgetRecommendationOption {
+  id: string;
+  label: string;
+  title: string;
+  recommended: boolean;
+  rationale: string;
+  totals: MacroTotals;
+  displayItems: Array<{
+    name: string;
+    grams: number;
+    unitLabel: string;
+    kcal: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    source: string;
+  }>;
+  mealPayload: {
+    date: string;
+    mealSlot: MealSlot;
+    title: string;
+    oilTier: OilTier;
+    rinsed: boolean;
+    items: MealItemRecord[];
+  };
+}
+
+export interface BudgetRecommendationCardPayload {
+  date: string;
+  mealSlot: MealSlot;
+  remaining: MacroTotals;
+  maxMealProteinG: number;
+  fatTight: boolean;
+  options: BudgetRecommendationOption[];
+  excludedItems: Array<{
+    name: string;
+    brand?: string;
+    reason: string;
+  }>;
+  note?: string | null;
+}
+
 export type AssistantChatCardEvent =
   | {
       type: "meal_log_preview";
       payload: ParseMealResponse["preview"];
+    }
+  | {
+      type: "budget_recommendation_card";
+      payload: BudgetRecommendationCardPayload;
     }
   | {
       type: "weekly_plan_preview";

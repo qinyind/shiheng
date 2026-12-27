@@ -20,6 +20,7 @@ import { getChineseWeekdayLabel } from "../lib/weekUtils";
 import { estimatePreviewTargets, type ActivityLevel } from "../lib/targetPreview";
 import type {
   AssistantChatCardEvent,
+  BudgetRecommendationOption,
   MealItemRecord,
   MealSlot,
   OcrLabelResponse,
@@ -347,6 +348,22 @@ export function AssistantActionCards({
     onError: (err) => showToast(err instanceof Error ? err.message : "复点失败", "amber"),
   });
 
+  const logBudgetOptionMutation = useMutation({
+    mutationFn: ({
+      entry,
+      option,
+    }: {
+      entry: ActionCardEntry;
+      option: BudgetRecommendationOption;
+    }) => api.createMeal(option.mealPayload).then(() => ({ entry, option })),
+    onSuccess: ({ entry, option }) => {
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast(`已记入「${option.title}」`, "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "记入失败", "amber"),
+  });
+
   if (entries.length === 0) return null;
 
   return (
@@ -354,6 +371,129 @@ export function AssistantActionCards({
       {entries.map((entry) => {
         const { card, status } = entry;
         const applied = status === "applied";
+
+        if (card.type === "budget_recommendation_card") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              data-testid="budget-recommendation-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#111214] shrink-0" />
+                    <h2 className="text-[16px] font-bold text-[#111214]">余量补餐推荐</h2>
+                  </div>
+                  <p className="text-[12px] text-[#525B69] mt-0.5 tabular-nums">
+                    剩余 {Math.round(p.remaining.kcal)} kcal · 蛋白 {p.remaining.proteinG}g
+                    {p.fatTight ? " · 脂肪已满" : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭补餐推荐卡"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {p.options.length === 0 ? (
+                <div className="rounded-2xl bg-[#F7F8FA] px-4 py-3 text-[13px] text-[#525B69] leading-relaxed">
+                  {p.note || "今日热量与蛋白余量已基本达标，不必额外加餐。"}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {p.options.map((opt) => (
+                    <div
+                      key={opt.id}
+                      className={`rounded-2xl bg-[#F7F8FA] p-3.5 flex flex-col gap-2.5 ${
+                        opt.recommended ? "ring-1 ring-[#111214]/15" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[14px] font-bold text-[#111214] truncate">
+                            {opt.label} · {opt.title}
+                          </span>
+                          {opt.recommended ? (
+                            <span className="shrink-0 rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white">
+                              推荐
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 text-[15px] font-bold text-[#111214] tabular-nums">
+                          {Math.round(opt.totals.kcal)} kcal
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-[12px] text-[#525B69] tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                          蛋白 {opt.totals.proteinG}g
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                          碳水 {opt.totals.carbsG}g
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                          脂肪 {opt.totals.fatG}g
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1 border-t border-[#E6E9EF] pt-2">
+                        {opt.displayItems.map((it, idx) => (
+                          <div
+                            key={`${opt.id}-${idx}`}
+                            className="flex items-center justify-between gap-2 text-[13px]"
+                          >
+                            <span className="text-[#111214] truncate">{it.name}</span>
+                            <span className="shrink-0 font-semibold text-[#111214] tabular-nums">
+                              {it.unitLabel}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <p className="text-[12px] text-[#525B69] leading-snug">{opt.rationale}</p>
+
+                      {!applied ? (
+                        <button
+                          type="button"
+                          data-testid={`budget-option-btn-${opt.id}`}
+                          disabled={logBudgetOptionMutation.isPending}
+                          onClick={() => logBudgetOptionMutation.mutate({ entry, option: opt })}
+                          className={`w-full h-[42px] rounded-2xl text-[14px] font-semibold transition-opacity disabled:opacity-60 ${
+                            opt.recommended || p.options.length === 1
+                              ? "bg-[#111214] text-white"
+                              : "bg-white text-[#111214] border border-[#DCE0E8]"
+                          }`}
+                        >
+                          {logBudgetOptionMutation.isPending ? "记入中…" : "选这顿记入"}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {applied ? <DoneBadge label="已按推荐记入今日餐次" /> : null}
+
+              {p.excludedItems && p.excludedItems.length > 0 ? (
+                <p className="text-[11px] text-[#6B7280] leading-snug">
+                  已自动避开：
+                  {p.excludedItems
+                    .map((ex) => `${ex.brand ? `${ex.brand}·` : ""}${ex.name}（${ex.reason}）`)
+                    .join("；")}
+                </p>
+              ) : null}
+            </section>
+          );
+        }
 
         if (card.type === "food_label_preview" || card.type === "ocr_label_preview") {
           const p = card.payload;
