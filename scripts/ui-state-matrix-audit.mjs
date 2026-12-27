@@ -190,6 +190,55 @@ try {
     await ctx.close();
   }
 
+  // State 3b: Scanned food label card with editable serving unit & gram spec
+  {
+    const { ctx, page } = await makeLiveContext([
+      {
+        id: "lbl-turn",
+        role: "assistant",
+        mode: "ocr_label",
+        content: "已识别包装营养成分表，核对每片克重后即可收录。",
+        createdAt: "2026-12-27T06:10:00Z",
+        cardPayload: {
+          type: "food_label_preview",
+          payload: {
+            name: "酵母蛋白全麦吐司",
+            brand: "BCPARK 碧翠园",
+            basis: "per_100g",
+            servingSizeG: 100,
+            originalUnit: "kJ",
+            convertedFromKj: true,
+            servingUnit: "片",
+            servingUnitG: 45,
+            netContentG: 450,
+            per100g: { kcal: 257.6, proteinG: 15.6, carbsG: 38.2, fatG: 1.8 },
+            atwaterCheck: { declaredKcal: 257.6, calculatedKcal: 231.4, deviationPct: 10.2, passed: true },
+            blocked: false,
+            warnings: [],
+          },
+        },
+      },
+    ]);
+    await page.goto(`${BASE_URL}/#/assistant`, { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="label-serving-spec"]');
+    const m = await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="food-label-card"]');
+      const form = document.querySelector("form");
+      return {
+        scrollW: document.documentElement.scrollWidth,
+        hasSpecRow: Boolean(document.querySelector('[data-testid="label-serving-spec"]')),
+        hasPerUnitKcal: document.body.innerText.includes("≈ 116 kcal"),
+        clearancePx: card && form ? Math.round(form.getBoundingClientRect().top - card.getBoundingClientRect().bottom) : -1,
+      };
+    });
+    check(m.scrollW <= 390, `state 3b food_label_spec overflow: ${m.scrollW}`);
+    check(m.hasSpecRow && m.hasPerUnitKcal, "state 3b missing serving spec row or live per-unit kcal");
+    check(m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 3b bottom clearance too small: ${m.clearancePx}px`);
+    await page.screenshot({ path: path.join(OUT_DIR, "03b-food-label-spec.png") });
+    console.log("STATE_3B_FOOD_LABEL_SPEC:", JSON.stringify(m));
+    await ctx.close();
+  }
+
   // Demo context for states 2, 4, 5, 6
   const demoCtx = await browser.newContext({
     viewport: { width: 390, height: 884 },

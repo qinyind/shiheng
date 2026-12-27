@@ -167,6 +167,9 @@ export interface FoodSearchItem {
   ediblePct: number;
   porosityClass: PorosityClass;
   servingSizeG?: number;
+  servingUnit?: string;
+  packageNetG?: number | null;
+  servingNote?: string | null;
   yieldCategory?: string;
   yieldFactor: number;
   kcalPer100g: number;
@@ -377,6 +380,8 @@ export interface OcrLabelResponse {
     servingSizeG: number;
     originalUnit: "kJ" | "kcal";
     convertedFromKj: boolean;
+    servingUnit?: string | null;
+    servingUnitG?: number | null;
     netContentG?: number | null;
     netContentNote?: string | null;
     per100g: MacroTotals;
@@ -491,6 +496,60 @@ export type AssistantChatCardEvent =
   | {
       type: "template_save_preview";
       payload: Omit<MealTemplate, "id">;
+    }
+  | {
+      type: "team_food_update_preview";
+      payload: {
+        foodId: string;
+        before: {
+          name: string;
+          brand?: string;
+          servingSizeG: number;
+          servingUnit: string;
+          packageNetG?: number | null;
+          kcalPer100g: number;
+          perUnitKcal: number;
+        };
+        after: {
+          name: string;
+          brand?: string;
+          servingSizeG: number;
+          servingUnit: string;
+          packageNetG?: number | null;
+          kcalPer100g: number;
+          perUnitKcal: number;
+        };
+        patch: Partial<Pick<FoodSearchItem, "name" | "brand" | "servingSizeG" | "servingUnit" | "packageNetG" | "servingNote" | "kcalPer100g" | "proteinPer100g" | "carbsPer100g" | "fatPer100g">>;
+      };
+    }
+  | {
+      type: "team_food_delete_preview";
+      payload: {
+        foodId: string;
+        name: string;
+        brand?: string;
+        kcalPer100g: number;
+        servingSizeG: number;
+        servingUnit: string;
+      };
+    }
+  | {
+      type: "place_dish_save_preview";
+      payload: {
+        poiId: string;
+        placeName: string;
+        isNewPlace?: boolean;
+        dish: {
+          name: string;
+          grams?: number;
+          kcal: number;
+          proteinG: number;
+          carbsG: number;
+          fatG: number;
+          oilNote?: string;
+          source?: string;
+        };
+      };
     }
   | {
       type: "card_bundle";

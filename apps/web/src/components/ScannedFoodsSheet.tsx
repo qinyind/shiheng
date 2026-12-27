@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Plus, ScanBarcode, Search, X } from "lucide-react";
+import { Camera, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { inferCurrentMealSlot } from "../lib/format";
 import type { FoodSearchItem } from "../api/types";
 
 const QUICK_GRAMS = [50, 100, 150, 200] as const;
+const SERVING_UNIT_OPTIONS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"] as const;
 
 export function ScannedFoodsSheet() {
   const { scannedFoodsOpen, setScannedFoodsOpen, openAssistant, api, selectedDate, showToast } =
@@ -20,6 +21,8 @@ export function ScannedFoodsSheet() {
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
   const [barcode, setBarcode] = useState("");
+  const [servingUnit, setServingUnit] = useState("份");
+  const [servingSizeG, setServingSizeG] = useState("100");
   const [kcal, setKcal] = useState("120");
   const [proteinG, setProteinG] = useState("22");
   const [carbsG, setCarbsG] = useState("2");
@@ -58,6 +61,8 @@ export function ScannedFoodsSheet() {
         ediblePct: 100,
         yieldFactor: 1,
         porosityClass: "none",
+        servingUnit: servingUnit || "份",
+        servingSizeG: Math.max(1, Math.min(5000, Number(servingSizeG) || 100)),
         kcalPer100g: Number(kcal) || 0,
         proteinPer100g: Number(proteinG) || 0,
         carbsPer100g: Number(carbsG) || 0,
@@ -70,8 +75,20 @@ export function ScannedFoodsSheet() {
       setName("");
       setBrand("");
       setBarcode("");
+      setServingUnit("份");
+      setServingSizeG("100");
       showToast(`已收录「${item.name}」`, "success");
     },
+  });
+
+  const deleteFoodMutation = useMutation({
+    mutationFn: (id: string) => api.deleteTeamFood(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      showToast("已删除该扫码食品");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "删除失败", "amber"),
   });
 
   const logFoodMutation = useMutation({
@@ -219,6 +236,34 @@ export function ScannedFoodsSheet() {
                   className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
                 />
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
+                  <span className="text-[#525B69]">计数单位</span>
+                  <select
+                    value={servingUnit}
+                    onChange={(e) => setServingUnit(e.target.value)}
+                    className="bg-transparent font-bold text-[#111214] outline-none"
+                  >
+                    {SERVING_UNIT_OPTIONS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
+                  <span className="text-[#525B69]">每{servingUnit}克重</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    step="0.5"
+                    value={servingSizeG}
+                    onChange={(e) => setServingSizeG(e.target.value)}
+                    className="w-14 bg-transparent text-right font-bold text-[#111214] outline-none tabular-nums"
+                  />
+                </label>
+              </div>
               <div className="grid grid-cols-4 gap-2 tabular-nums">
                 {[
                   { label: "热量", val: kcal, set: setKcal },
@@ -271,57 +316,95 @@ export function ScannedFoodsSheet() {
                   const isLogging = loggingFoodId === item.id;
                   const numericGrams = Math.max(5, Math.min(2000, Math.round(Number(logGrams) || 100)));
                   const scale = numericGrams / 100;
+                  const sz = Number(item.servingSizeG) || 100;
+                  const unit = item.servingUnit || "份";
+                  const hasCustomSpec = Math.abs(sz - 100) > 0.1 || unit !== "份";
                   return (
                     <div
                       key={item.id}
                       className="rounded-[22px] bg-white p-4 diffuse-shadow flex flex-col gap-3"
                     >
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-[15px] font-bold text-[#111214] truncate">{item.name}</div>
                           <div className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5">
                             {item.brand ? `${item.brand} · ` : ""}
                             每 100g {Math.round(item.kcalPer100g)} kcal · 蛋白 {item.proteinPer100g}g
                           </div>
+                          {hasCustomSpec && (
+                            <div className="text-[11px] font-semibold text-[#047857] tabular-nums mt-0.5">
+                              1 {unit} = {sz}g ≈ {Math.round((item.kcalPer100g * sz) / 100)} kcal
+                            </div>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isLogging) {
-                              setLoggingFoodId(null);
-                            } else {
-                              setLoggingFoodId(item.id);
-                              setLogGrams(String(item.servingSizeG || 100));
-                            }
-                          }}
-                          className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
-                            isLogging
-                              ? "bg-[#F3F4F6] text-[#525B69]"
-                              : "bg-[#111214] text-white"
-                          }`}
-                        >
-                          {isLogging ? "收起" : "记一笔"}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isLogging) {
+                                setLoggingFoodId(null);
+                              } else {
+                                setLoggingFoodId(item.id);
+                                setLogGrams(String(sz));
+                              }
+                            }}
+                            className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
+                              isLogging
+                                ? "bg-[#F3F4F6] text-[#525B69]"
+                                : "bg-[#111214] text-white"
+                            }`}
+                          >
+                            {isLogging ? "收起" : "记一笔"}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除${item.name}`}
+                            disabled={deleteFoodMutation.isPending}
+                            onClick={() => deleteFoodMutation.mutate(item.id)}
+                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
                       {isLogging && (
                         <div className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              {QUICK_GRAMS.map((g) => (
-                                <button
-                                  key={g}
-                                  type="button"
-                                  onClick={() => setLogGrams(String(g))}
-                                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                                    numericGrams === g
-                                      ? "bg-[#111214] text-white"
-                                      : "bg-white text-[#525B69]"
-                                  }`}
-                                >
-                                  {g}g
-                                </button>
-                              ))}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {hasCustomSpec
+                                ? [0.5, 1, 1.5, 2].map((mult) => {
+                                    const g = Math.max(5, Math.round(sz * mult));
+                                    return (
+                                      <button
+                                        key={mult}
+                                        type="button"
+                                        onClick={() => setLogGrams(String(g))}
+                                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                                          numericGrams === g
+                                            ? "bg-[#111214] text-white"
+                                            : "bg-white text-[#525B69]"
+                                        }`}
+                                      >
+                                        {mult}
+                                        {unit}
+                                      </button>
+                                    );
+                                  })
+                                : QUICK_GRAMS.map((g) => (
+                                    <button
+                                      key={g}
+                                      type="button"
+                                      onClick={() => setLogGrams(String(g))}
+                                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                                        numericGrams === g
+                                          ? "bg-[#111214] text-white"
+                                          : "bg-white text-[#525B69]"
+                                      }`}
+                                    >
+                                      {g}g
+                                    </button>
+                                  ))}
                             </div>
                             <label className="flex items-center gap-1 rounded-xl bg-white px-2 py-1">
                               <input

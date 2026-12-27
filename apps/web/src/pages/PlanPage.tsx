@@ -984,7 +984,7 @@ export function PlanPage() {
                   placeholder={
                     transcribePlanMutation.isPending
                       ? "正在听写语音并解析排班…"
-                      : "一句话改排班或说：一三五力训、周五聚餐"
+                      : "一句话改排班，如一三五力训…"
                   }
                   className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
                 />

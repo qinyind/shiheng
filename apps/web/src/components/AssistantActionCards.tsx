@@ -44,6 +44,8 @@ function DoneBadge({ label }: { label: string }) {
   );
 }
 
+const LABEL_SERVING_UNITS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"] as const;
+
 export function AssistantActionCards({
   entries,
   onDismiss,
@@ -53,14 +55,37 @@ export function AssistantActionCards({
   const { api, selectedDate, setPlanWeekStart, navigate, showToast } = useApp();
   const queryClient = useQueryClient();
   const [selectedRemMap, setSelectedRemMap] = useState<Record<string, RemediationOptionCode>>({});
+  const [labelSpecMap, setLabelSpecMap] = useState<Record<string, { unit: string; sizeG: string }>>({});
+
+  const getLabelSpec = (entryId: string, p: OcrLabelResponse["preview"]) => {
+    if (labelSpecMap[entryId]) return labelSpecMap[entryId];
+    const inferredUnit =
+      p.servingUnit ||
+      (/牛乳|牛奶|鲜奶|豆浆|酸奶|饮料|茶|咖啡/.test(p.name)
+        ? "盒"
+        : /吐司|面包/.test(p.name)
+          ? "片"
+          : "份");
+    const inferredSize =
+      p.servingUnitG && p.servingUnitG > 0
+        ? String(p.servingUnitG)
+        : inferredUnit !== "片" && p.netContentG && p.netContentG <= 1000
+          ? String(p.netContentG)
+          : "";
+    return { unit: inferredUnit, sizeG: inferredSize };
+  };
 
   const saveLabelMutation = useMutation({
     mutationFn: ({
       entry,
       payload,
+      servingUnit,
+      servingSizeG,
     }: {
       entry: ActionCardEntry;
       payload: OcrLabelResponse["preview"];
+      servingUnit?: string;
+      servingSizeG?: number;
     }) =>
       api
         .addTeamFood({
@@ -72,6 +97,10 @@ export function AssistantActionCards({
           ediblePct: 100,
           yieldFactor: 1,
           porosityClass: "none",
+          servingUnit: servingUnit || payload.servingUnit || "份",
+          servingSizeG: servingSizeG && servingSizeG > 0 ? servingSizeG : payload.servingUnitG || 100,
+          packageNetG: payload.netContentG ?? null,
+          servingNote: payload.netContentNote ?? null,
           kcalPer100g: payload.per100g.kcal,
           proteinPer100g: payload.per100g.proteinG,
           carbsPer100g: payload.per100g.carbsG,
@@ -85,6 +114,59 @@ export function AssistantActionCards({
       showToast(`已收录「${food.name}」至扫码食物库`, "success");
     },
     onError: (err) => showToast(err instanceof Error ? err.message : "收录失败", "amber"),
+  });
+
+  const updateTeamFoodMutation = useMutation({
+    mutationFn: ({
+      entry,
+      foodId,
+      patch,
+    }: {
+      entry: ActionCardEntry;
+      foodId: string;
+      patch: Extract<AssistantChatCardEvent, { type: "team_food_update_preview" }>["payload"]["patch"];
+    }) => api.updateTeamFood(foodId, patch).then((food) => ({ entry, food })),
+    onSuccess: ({ entry, food }) => {
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast(`已更新「${food.name}」规格`, "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "更新规格失败", "amber"),
+  });
+
+  const deleteTeamFoodMutation = useMutation({
+    mutationFn: ({ entry, foodId }: { entry: ActionCardEntry; foodId: string }) =>
+      api.deleteTeamFood(foodId).then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已从扫码食物库删除");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "删除失败", "amber"),
+  });
+
+  const savePlaceDishMutation = useMutation({
+    mutationFn: ({
+      entry,
+      payload,
+    }: {
+      entry: ActionCardEntry;
+      payload: Extract<AssistantChatCardEvent, { type: "place_dish_save_preview" }>["payload"];
+    }) =>
+      api
+        .addPlaceDish(payload.poiId, {
+          ...payload.dish,
+          place: { name: payload.placeName },
+        })
+        .then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["saved-places"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已存入好店白名单", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "保存菜品失败", "amber"),
   });
 
   const weightMutation = useMutation({
@@ -326,17 +408,80 @@ export function AssistantActionCards({
                 </div>
               ) : applied ? (
                 <DoneBadge label="已收录至扫码食物库" />
-              ) : (
-                <button
-                  type="button"
-                  disabled={saveLabelMutation.isPending}
-                  onClick={() => saveLabelMutation.mutate({ entry, payload: p })}
-                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>收录至扫码食物库</span>
-                </button>
-              )}
+              ) : (() => {
+                const spec = getLabelSpec(entry.id, p);
+                const parsedG = Number(spec.sizeG);
+                const validG = Number.isFinite(parsedG) && parsedG > 0 && parsedG <= 5000;
+                const unitKcal = validG ? Math.round((p.per100g.kcal * parsedG) / 100) : null;
+                return (
+                  <>
+                    <div
+                      data-testid="label-serving-spec"
+                      className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px]"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[#525B69] shrink-0">每 1</span>
+                        <select
+                          aria-label="单份单位"
+                          value={spec.unit}
+                          onChange={(e) =>
+                            setLabelSpecMap((prev) => ({
+                              ...prev,
+                              [entry.id]: { ...spec, unit: e.target.value },
+                            }))
+                          }
+                          className="rounded-lg bg-white px-2 py-1 font-semibold text-[#111214] outline-none"
+                        >
+                          {LABEL_SERVING_UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-[#525B69]">=</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={5000}
+                          step="0.5"
+                          placeholder="如 45"
+                          aria-label="单份克重"
+                          value={spec.sizeG}
+                          onChange={(e) =>
+                            setLabelSpecMap((prev) => ({
+                              ...prev,
+                              [entry.id]: { ...spec, sizeG: e.target.value },
+                            }))
+                          }
+                          className="w-16 rounded-lg bg-white px-2 py-1 text-center font-bold text-[#111214] outline-none tabular-nums"
+                        />
+                        <span className="text-[#525B69]">g/ml</span>
+                      </div>
+                      {unitKcal !== null && (
+                        <span className="text-[11px] font-semibold text-[#047857] tabular-nums shrink-0">
+                          ≈ {unitKcal} kcal
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saveLabelMutation.isPending}
+                      onClick={() =>
+                        saveLabelMutation.mutate({
+                          entry,
+                          payload: p,
+                          servingUnit: spec.unit,
+                          servingSizeG: validG ? parsedG : undefined,
+                        })
+                      }
+                      className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>收录至扫码食物库</span>
+                    </button>
+                  </>
+                );
+              })()}
             </section>
           );
         }
@@ -836,6 +981,159 @@ export function AssistantActionCards({
                   className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
                 >
                   确认保存模板
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "team_food_update_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              data-testid="team-food-update-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-[16px] font-bold text-[#111214] truncate">
+                    确认更新规格 · {p.after.name}
+                  </h2>
+                  <p className="text-[11px] text-[#525B69]">
+                    {p.after.brand ? `${p.after.brand} · ` : ""}下次直接说「1 {p.after.servingUnit}」即可自动换算
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F3F4F6] px-4 py-3 flex items-center justify-between text-[13px] tabular-nums">
+                <span className="text-[#525B69]">
+                  1 {p.before.servingUnit} = {p.before.servingSizeG}g
+                </span>
+                <span className="text-[#8E96A3]">→</span>
+                <span className="font-bold text-[#111214]">
+                  1 {p.after.servingUnit} = {p.after.servingSizeG}g（约 {Math.round(p.after.perUnitKcal)} kcal）
+                </span>
+              </div>
+              {applied ? (
+                <DoneBadge label="已更新包装食品规格" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={updateTeamFoodMutation.isPending}
+                  onClick={() =>
+                    updateTeamFoodMutation.mutate({ entry, foodId: p.foodId, patch: p.patch })
+                  }
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  {updateTeamFoodMutation.isPending ? "更新中…" : "确认更新规格"}
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "team_food_delete_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-bold text-[#111214]">确认删除扫码食品</h2>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] tabular-nums">
+                <div className="font-bold text-[#111214]">
+                  {p.brand ? `${p.brand} · ` : ""}
+                  {p.name}
+                </div>
+                <div className="text-[12px] text-[#525B69] mt-0.5">
+                  每 100g {Math.round(p.kcalPer100g)} kcal · 单份 1 {p.servingUnit} = {p.servingSizeG}g
+                </div>
+              </div>
+              {applied ? (
+                <DoneBadge label="已从扫码食物库删除" />
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={deleteTeamFoodMutation.isPending}
+                    onClick={() => deleteTeamFoodMutation.mutate({ entry, foodId: p.foodId })}
+                    className="h-[44px] rounded-2xl bg-[#DC2626] text-white text-[14px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>确认删除</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDismiss(entry.id, entry.historyId)}
+                    className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "place_dish_save_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              data-testid="place-dish-save-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MapPin className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <h2 className="text-[16px] font-bold text-[#111214] truncate">
+                    存入好店 · {p.placeName}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 text-[13px] tabular-nums">
+                <div className="font-bold text-[#111214]">
+                  {p.dish.name}
+                  {p.dish.grams ? ` · ${p.dish.grams}g` : ""}
+                </div>
+                <div className="text-[12px] text-[#525B69] mt-0.5">
+                  {Math.round(p.dish.kcal)} kcal · 蛋白 {p.dish.proteinG}g · 碳水 {p.dish.carbsG}g · 脂肪{" "}
+                  {p.dish.fatG}g
+                </div>
+              </div>
+              {applied ? (
+                <DoneBadge label="已存入好店实测菜单" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={savePlaceDishMutation.isPending}
+                  onClick={() => savePlaceDishMutation.mutate({ entry, payload: p })}
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  {savePlaceDishMutation.isPending ? "保存中…" : "确认存入好店"}
                 </button>
               )}
             </section>

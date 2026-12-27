@@ -1105,7 +1105,16 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       state,
       ediblePct: Number.isFinite(Number(body.ediblePct)) ? Math.min(100, Math.max(1, Number(body.ediblePct))) : 100,
       porosityClass,
-      servingSizeG: Number.isFinite(Number(body.servingSizeG)) && Number(body.servingSizeG) > 0 ? Number(body.servingSizeG) : 100,
+      servingSizeG:
+        Number.isFinite(Number(body.servingSizeG)) && Number(body.servingSizeG) > 0 && Number(body.servingSizeG) <= 5000
+          ? round1(Number(body.servingSizeG))
+          : 100,
+      servingUnit: String(body.servingUnit || "份").trim().slice(0, 10) || "份",
+      packageNetG:
+        body.packageNetG !== undefined && body.packageNetG !== null && Number.isFinite(Number(body.packageNetG)) && Number(body.packageNetG) > 0
+          ? Math.min(20000, round1(Number(body.packageNetG)))
+          : null,
+      servingNote: body.servingNote ? String(body.servingNote).trim().slice(0, 80) : null,
       kcalPer100g: round1(kcalPer100g),
       proteinPer100g: round1(proteinPer100g),
       carbsPer100g: round1(carbsPer100g),
@@ -1116,6 +1125,63 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       sharedWithTeam: Boolean(body.sharedWithTeam),
     });
     return reply.code(201).send({ food });
+  });
+
+  app.patch("/api/v1/foods/team/:id", async (request, reply) => {
+    const foodID = String(request.params.id || "");
+    if (!UUID_PATTERN.test(foodID)) return reply.code(400).send({ error: "食物 ID 格式无效" });
+    const existing = await repository.getTeamFoodById(request.identity.userID, foodID);
+    if (!existing) return reply.code(404).send({ error: "未找到该扫码食物记录" });
+
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const patch = {};
+    if (body.name !== undefined) {
+      const n = String(body.name || "").trim().slice(0, 100);
+      if (!n) return reply.code(400).send({ error: "食物名称不能为空" });
+      patch.name = n;
+    }
+    if (body.brand !== undefined) patch.brand = String(body.brand || "").trim().slice(0, 80);
+    if (body.barcode !== undefined) patch.barcode = body.barcode ? String(body.barcode).trim().slice(0, 64) : null;
+    if (body.servingSizeG !== undefined) {
+      const s = Number(body.servingSizeG);
+      if (!Number.isFinite(s) || s <= 0 || s > 5000) {
+        return reply.code(400).send({ error: "单份克重需在 1-5000g 之间" });
+      }
+      patch.servingSizeG = round1(s);
+    }
+    if (body.servingUnit !== undefined) {
+      patch.servingUnit = String(body.servingUnit || "份").trim().slice(0, 10) || "份";
+    }
+    if (body.packageNetG !== undefined) {
+      patch.packageNetG =
+        body.packageNetG === null || body.packageNetG === ""
+          ? null
+          : Number.isFinite(Number(body.packageNetG)) && Number(body.packageNetG) > 0
+            ? Math.min(20000, round1(Number(body.packageNetG)))
+            : existing.packageNetG;
+    }
+    if (body.servingNote !== undefined) {
+      patch.servingNote = body.servingNote ? String(body.servingNote).trim().slice(0, 80) : null;
+    }
+    for (const key of ["kcalPer100g", "proteinPer100g", "carbsPer100g", "fatPer100g"]) {
+      if (body[key] !== undefined) {
+        const v = Number(body[key]);
+        if (!Number.isFinite(v) || v < 0 || v > 1000) {
+          return reply.code(400).send({ error: `无效的营养数值：${key}` });
+        }
+        patch[key] = round1(v);
+      }
+    }
+    const food = await repository.updateTeamFood(request.identity.userID, foodID, patch);
+    return { food };
+  });
+
+  app.delete("/api/v1/foods/team/:id", async (request, reply) => {
+    const foodID = String(request.params.id || "");
+    if (!UUID_PATTERN.test(foodID)) return reply.code(400).send({ error: "食物 ID 格式无效" });
+    const deleted = await repository.deleteTeamFood(request.identity.userID, foodID);
+    if (!deleted) return reply.code(404).send({ error: "未找到该扫码食物记录" });
+    return { ok: true, id: foodID };
   });
 
   app.get("/api/v1/templates", async (request) => {
@@ -2706,11 +2772,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     let place = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
     if (!place) {
       if (body.place && typeof body.place === "object" && String(body.place.name || "").trim()) {
-        const pLat = Number(body.place.lat);
-        const pLng = Number(body.place.lng);
-        if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) {
+        const rawLat = body.place.lat !== undefined && body.place.lat !== null && body.place.lat !== "" ? Number(body.place.lat) : NaN;
+        const rawLng = body.place.lng !== undefined && body.place.lng !== null && body.place.lng !== "" ? Number(body.place.lng) : NaN;
+        const isManualPlace = poiId.startsWith("manual_");
+        if ((!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) && !isManualPlace) {
           return reply.code(400).send({ error: "自动收藏门店需提供有效的 place.lat / place.lng" });
         }
+        const pLat = Number.isFinite(rawLat) ? rawLat : 0;
+        const pLng = Number.isFinite(rawLng) ? rawLng : 0;
         place = await repository.upsertSavedPlace(request.identity.userID, {
           poiId,
           name: String(body.place.name).trim().slice(0, 120),
@@ -2940,7 +3009,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         fields.stream === undefined);
 
     const turnStartedAt = Date.now();
-    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates] = await Promise.all([
+    const todayDateTmp = requestedDate || formatDateInTimeZone(new Date(), config.defaultTimezone || "Asia/Shanghai");
+    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates, savedPlaces, yesterdayMeals] = await Promise.all([
       repository.getProfile(userID),
       buildTodayResponse(userID, requestedDate),
       buildTrendResponse(userID, 20),
@@ -2949,6 +3019,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       repository.listRecentConversations(userID, 12),
       repository.listTeamFoods(userID),
       repository.listTemplates(userID),
+      repository.listSavedPlaces(userID),
+      repository.listMealsInRange(userID, addDays(todayDateTmp, -1), addDays(todayDateTmp, -1)),
     ]);
     const thisMonday = getMondayOfWeek(todayContext.date);
     const [weekContext, nextWeekContext] = await Promise.all([
@@ -3108,6 +3180,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           scannedLabels,
           teamFoods,
           templates,
+          savedPlaces,
+          yesterdayMeals,
           userCoords,
           userMemory: memory.summaryText,
           targetMeal,
@@ -3216,6 +3290,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         scannedLabels,
         teamFoods,
         templates,
+        savedPlaces,
+        yesterdayMeals,
         userCoords,
         userMemory: memory.summaryText,
         targetMeal,

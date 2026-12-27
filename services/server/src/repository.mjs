@@ -48,6 +48,7 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
 const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
+const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql");
 
 function defaultProfile(userId, timezone = "Asia/Shanghai", displayName = "") {
   const now = new Date().toISOString();
@@ -205,6 +206,14 @@ function mapTeamFoodRow(row) {
     ediblePct: Number(row.ediblePct ?? row.edible_pct ?? 100),
     porosityClass: row.porosityClass ?? row.porosity_class ?? "none",
     servingSizeG: Number(row.servingSizeG ?? row.serving_size_g ?? 100),
+    servingUnit: String(row.servingUnit ?? row.serving_unit ?? "份").trim() || "份",
+    packageNetG:
+      row.packageNetG !== undefined && row.packageNetG !== null
+        ? Number(row.packageNetG)
+        : row.package_net_g !== undefined && row.package_net_g !== null
+          ? Number(row.package_net_g)
+          : null,
+    servingNote: row.servingNote ?? row.serving_note ?? null,
     kcalPer100g: Number(row.kcalPer100g ?? row.kcal_per_100g),
     proteinPer100g: Number(row.proteinPer100g ?? row.protein_per_100g),
     carbsPer100g: Number(row.carbsPer100g ?? row.carbs_per_100g),
@@ -408,6 +417,8 @@ export class PostgresRepository {
     await this.pool.query(ddl);
     const phase2Ddl = await readFile(phase2SqlPath, "utf8");
     await this.pool.query(phase2Ddl);
+    const phase3Ddl = await readFile(phase3SqlPath, "utf8");
+    await this.pool.query(phase3Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -1009,6 +1020,9 @@ export class PostgresRepository {
         ediblePct: payload.ediblePct ?? 100,
         porosityClass: payload.porosityClass || "none",
         servingSizeG: payload.servingSizeG ?? 100,
+        servingUnit: String(payload.servingUnit || "份").trim().slice(0, 10) || "份",
+        packageNetG: payload.packageNetG ?? null,
+        servingNote: payload.servingNote ? String(payload.servingNote).trim().slice(0, 80) : null,
         kcalPer100g: payload.kcalPer100g,
         proteinPer100g: payload.proteinPer100g,
         carbsPer100g: payload.carbsPer100g,
@@ -1031,6 +1045,49 @@ export class PostgresRepository {
       .where(eq(teamFoods.userId, userID))
       .orderBy(desc(teamFoods.updatedAt));
     return rows.map(mapTeamFoodRow);
+  }
+
+  async getTeamFoodById(userID, foodID) {
+    const rows = await this.db
+      .select()
+      .from(teamFoods)
+      .where(and(eq(teamFoods.id, foodID), eq(teamFoods.userId, userID)))
+      .limit(1);
+    return rows[0] ? mapTeamFoodRow(rows[0]) : null;
+  }
+
+  async updateTeamFood(userID, foodID, patch) {
+    const updateSet = { updatedAt: new Date() };
+    const allowed = [
+      "name",
+      "brand",
+      "barcode",
+      "servingSizeG",
+      "servingUnit",
+      "packageNetG",
+      "servingNote",
+      "kcalPer100g",
+      "proteinPer100g",
+      "carbsPer100g",
+      "fatPer100g",
+    ];
+    for (const key of allowed) {
+      if (patch[key] !== undefined) updateSet[key] = patch[key];
+    }
+    const rows = await this.db
+      .update(teamFoods)
+      .set(updateSet)
+      .where(and(eq(teamFoods.id, foodID), eq(teamFoods.userId, userID)))
+      .returning();
+    return rows[0] ? mapTeamFoodRow(rows[0]) : null;
+  }
+
+  async deleteTeamFood(userID, foodID) {
+    const rows = await this.db
+      .delete(teamFoods)
+      .where(and(eq(teamFoods.id, foodID), eq(teamFoods.userId, userID)))
+      .returning({ id: teamFoods.id });
+    return rows.length > 0;
   }
 
   async listYieldFactors() {
@@ -2206,6 +2263,9 @@ export class MemoryRepository {
       ediblePct: payload.ediblePct ?? 100,
       porosityClass: payload.porosityClass || "none",
       servingSizeG: payload.servingSizeG ?? 100,
+      servingUnit: String(payload.servingUnit || "份").trim().slice(0, 10) || "份",
+      packageNetG: payload.packageNetG ?? null,
+      servingNote: payload.servingNote ? String(payload.servingNote).trim().slice(0, 80) : null,
       kcalPer100g: payload.kcalPer100g,
       proteinPer100g: payload.proteinPer100g,
       carbsPer100g: payload.carbsPer100g,
@@ -2225,6 +2285,42 @@ export class MemoryRepository {
     return [...this.teamFoods.values()]
       .filter((f) => f.userId === userID)
       .map(mapTeamFoodRow);
+  }
+
+  async getTeamFoodById(userID, foodID) {
+    const existing = this.teamFoods.get(foodID);
+    if (!existing || existing.userId !== userID) return null;
+    return mapTeamFoodRow(existing);
+  }
+
+  async updateTeamFood(userID, foodID, patch) {
+    const existing = this.teamFoods.get(foodID);
+    if (!existing || existing.userId !== userID) return null;
+    const allowed = [
+      "name",
+      "brand",
+      "barcode",
+      "servingSizeG",
+      "servingUnit",
+      "packageNetG",
+      "servingNote",
+      "kcalPer100g",
+      "proteinPer100g",
+      "carbsPer100g",
+      "fatPer100g",
+    ];
+    for (const key of allowed) {
+      if (patch[key] !== undefined) existing[key] = patch[key];
+    }
+    existing.updatedAt = new Date().toISOString();
+    return mapTeamFoodRow(existing);
+  }
+
+  async deleteTeamFood(userID, foodID) {
+    const existing = this.teamFoods.get(foodID);
+    if (!existing || existing.userId !== userID) return false;
+    this.teamFoods.delete(foodID);
+    return true;
   }
 
   async listYieldFactors() {

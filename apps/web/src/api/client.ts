@@ -348,6 +348,45 @@ export function createApiClient(
       return "food" in res && res.food ? res.food : (res as FoodSearchItem);
     },
 
+    async updateTeamFood(
+      id: string,
+      patch: Partial<
+        Pick<
+          FoodSearchItem,
+          | "name"
+          | "brand"
+          | "barcode"
+          | "servingSizeG"
+          | "servingUnit"
+          | "packageNetG"
+          | "servingNote"
+          | "kcalPer100g"
+          | "proteinPer100g"
+          | "carbsPer100g"
+          | "fatPer100g"
+        >
+      >
+    ): Promise<FoodSearchItem> {
+      if (isDemo()) return demoStore.updateTeamFood(id, patch);
+      const res = await req<{ food?: FoodSearchItem } | FoodSearchItem>(
+        `/foods/team/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          body: patch,
+          token: token(),
+        }
+      );
+      return "food" in res && res.food ? res.food : (res as FoodSearchItem);
+    },
+
+    async deleteTeamFood(id: string): Promise<{ ok: boolean; id?: string }> {
+      if (isDemo()) return demoStore.deleteTeamFood(id);
+      return req<{ ok: boolean; id?: string }>(`/foods/team/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        token: token(),
+      });
+    },
+
     async getTemplates(): Promise<MealTemplate[]> {
       if (isDemo()) return demoStore.getTemplates();
       const res = await req<{ templates?: MealTemplate[] } | MealTemplate[]>("/templates", {

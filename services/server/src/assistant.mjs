@@ -310,10 +310,15 @@ export async function ocrLabelWithAI({
   "fatG": 12.0,
   "fiberG": 3.0,
   "sodiumMg": 280,
+  "servingUnit": null,
+  "servingUnitG": null,
   "netContentG": null,
   "netContentNote": ""
 }
-注意：若包装正面/背面可见整瓶、整袋或单片净含量（如 250ml / 400g / 每片45g），请将数字填入 netContentG，说明填入 netContentNote；不可见则填 null 与空字符串。
+注意：
+- servingUnit：常见食用计数单位，仅取 "片" | "盒" | "瓶" | "袋" | "个" | "根" | "勺" | "杯" | "罐" | "份" 之一，看不出则填 null。
+- servingUnitG：单个食用单位的净重数字（g 或 ml），例如单盒 250ml 牛奶填 250 / servingUnit="盒"；整袋吐司 400g 且明确写 8 片则填 50 / servingUnit="片"；若只看到多片装整袋净含量（如 400g）但未知片数，请将 400 填入 netContentG，而 servingUnitG 必须填 null（绝不要把整袋吐司当成 1 片！）。
+- netContentG / netContentNote：整包装净含量数字与文字说明，不可见则填 null 与空字符串。
 ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签补充文本：${rawText}\n` : ""}`;
 
   const imageDataURL = bufferToDataUrl(imageBuffer, imageMime);
@@ -341,13 +346,23 @@ ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签
     name: extracted.name || productName || "未命名包装食品",
     barcode: barcode || extracted.barcode || null,
   });
+  const allowedUnits = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"];
+  const rawUnit = String(extracted.servingUnit || "").trim();
+  const servingUnit = allowedUnits.includes(rawUnit) ? rawUnit : null;
+  const parsedUnitG = Number(extracted.servingUnitG);
+  const servingUnitG =
+    Number.isFinite(parsedUnitG) && parsedUnitG > 0 && parsedUnitG <= 5000
+      ? Math.round(parsedUnitG * 10) / 10
+      : null;
   const parsedNet = Number(extracted.netContentG);
-  const netContentG = Number.isFinite(parsedNet) && parsedNet > 0 && parsedNet <= 10000
+  const netContentG = Number.isFinite(parsedNet) && parsedNet > 0 && parsedNet <= 20000
     ? Math.round(parsedNet)
     : null;
   const netContentNote = String(extracted.netContentNote || "").trim().slice(0, 60) || null;
   return {
     ...verified,
+    servingUnit,
+    servingUnitG,
     netContentG,
     netContentNote,
   };

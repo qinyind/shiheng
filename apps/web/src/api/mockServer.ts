@@ -1115,6 +1115,19 @@ class DemoBackendStore {
     return created;
   }
 
+  updateTeamFood(id: string, patch: Partial<FoodSearchItem>): FoodSearchItem {
+    const idx = this.foods.findIndex((f) => f.id === id);
+    if (idx < 0) throw new Error("未找到该扫码食物记录");
+    const updated: FoodSearchItem = { ...this.foods[idx], ...patch };
+    this.foods[idx] = updated;
+    return updated;
+  }
+
+  deleteTeamFood(id: string): { ok: boolean; id: string } {
+    this.foods = this.foods.filter((f) => f.id !== id);
+    return { ok: true, id };
+  }
+
   getTemplates(): MealTemplate[] {
     return [...this.templates];
   }

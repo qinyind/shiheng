@@ -72,7 +72,7 @@ async function createAuthedUser(app, repository, username = "contract_user") {
   return { user, headers: { authorization: `Bearer ${login.json().token}` } };
 }
 
-test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对应真实 API 并读回核对一致", async () => {
+test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对应真实 API 并读回核对一致", async () => {
   const repository = new MemoryRepository();
   let nextTool = null;
 
@@ -114,7 +114,7 @@ test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对�
     payload: { sex: "male", age: 28, heightCm: 180, weightKg: 72, activityLevel: "moderate", goal: "maintain" },
   });
 
-  // 1. preview_food_label -> POST /api/v1/foods/team
+  // 1. preview_food_label (with servingUnit + servingUnitG) -> POST /api/v1/foods/team
   const lblRes = await invokeAgent("tc1", "preview_food_label", {
     name: "酵母蛋白全麦吐司",
     brand: "BCPARK",
@@ -125,9 +125,15 @@ test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对�
     proteinG: 15.6,
     carbsG: 38.2,
     fatG: 1.8,
+    servingUnit: "片",
+    servingUnitG: 45,
+    netContentG: 450,
+    netContentNote: "整袋 450g 共 10 片",
   });
   assert.equal(lblRes.card?.type, "food_label_preview");
   const lp = lblRes.card.payload;
+  assert.equal(lp.servingUnit, "片");
+  assert.equal(lp.servingUnitG, 45);
   const saveFood = await app.inject({
     method: "POST",
     url: "/api/v1/foods/team",
@@ -141,6 +147,10 @@ test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对�
       ediblePct: 100,
       yieldFactor: 1,
       porosityClass: "none",
+      servingUnit: lp.servingUnit,
+      servingSizeG: lp.servingUnitG,
+      packageNetG: lp.netContentG,
+      servingNote: lp.netContentNote,
       kcalPer100g: lp.per100g.kcal,
       proteinPer100g: lp.per100g.proteinG,
       carbsPer100g: lp.per100g.carbsG,
@@ -151,6 +161,9 @@ test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对�
   const teamList = await repository.listTeamFoods(alice.user.id);
   assert.equal(teamList.length, 1);
   assert.equal(teamList[0].name, "酵母蛋白全麦吐司");
+  assert.equal(teamList[0].servingUnit, "片");
+  assert.equal(teamList[0].servingSizeG, 45);
+  assert.equal(teamList[0].packageNetG, 450);
   assert.ok(Math.abs(teamList[0].kcalPer100g - lp.per100g.kcal) < 0.2);
 
   // 2. preview_meal_log -> POST /api/v1/meals
@@ -412,6 +425,80 @@ test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对�
   assert.equal(saveMem.statusCode, 200);
   const memAfter = await repository.getMemory(alice.user.id);
   assert.match(memAfter.summaryText, /不吃香菜/);
+
+  // 12. preview_team_food_update -> PATCH /api/v1/foods/team/:id
+  const tfUpdRes = await invokeAgent("tc12", "preview_team_food_update", {
+    foodName: "吐司",
+    servingUnit: "片",
+    servingSizeG: 50,
+  });
+  assert.equal(tfUpdRes.card?.type, "team_food_update_preview");
+  const doTfUpd = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/foods/team/${tfUpdRes.card.payload.foodId}`,
+    headers: alice.headers,
+    payload: tfUpdRes.card.payload.patch,
+  });
+  assert.equal(doTfUpd.statusCode, 200);
+  assert.equal((await repository.getTeamFoodById(alice.user.id, tfUpdRes.card.payload.foodId)).servingSizeG, 50);
+
+  // 13. preview_save_place_dish -> POST /api/v1/places/:poiId/dishes
+  const dishRes = await invokeAgent("tc13", "preview_save_place_dish", {
+    placeName: "潮味鲜牛肉火锅",
+    dishName: "吊龙牛肉",
+    grams: 150,
+    kcal: 280,
+    proteinG: 32,
+    carbsG: 0,
+    fatG: 16,
+  });
+  assert.equal(dishRes.card?.type, "place_dish_save_preview");
+  const doSaveDish = await app.inject({
+    method: "POST",
+    url: `/api/v1/places/${encodeURIComponent(dishRes.card.payload.poiId)}/dishes`,
+    headers: alice.headers,
+    payload: {
+      ...dishRes.card.payload.dish,
+      place: { name: dishRes.card.payload.placeName },
+    },
+  });
+  assert.equal(doSaveDish.statusCode, 201);
+  const places = await repository.listSavedPlaces(alice.user.id);
+  assert.ok(places.some((p) => p.name === "潮味鲜牛肉火锅" && p.dishes.length === 1));
+
+  // 14. preview_meal_edit (addItems + removeItemName on saved meal) -> PATCH /api/v1/meals/:id
+  const addItemRes = await invokeAgent("tc14", "preview_meal_edit", {
+    mealId: savedMeal.id,
+    addItems: [{ name: "水煮蛋", grams: 50, state: "cooked_boiled", kcal: 72, proteinG: 6.4, carbsG: 0.6, fatG: 4.9 }],
+  });
+  assert.equal(addItemRes.card?.type, "meal_edit_preview");
+  assert.equal(addItemRes.card.payload.patchPayload.items.length, 3);
+  const patchAdded = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/meals/${savedMeal.id}`,
+    headers: alice.headers,
+    payload: addItemRes.card.payload.patchPayload,
+  });
+  assert.equal(patchAdded.statusCode, 200);
+  assert.equal((await repository.getMealById(alice.user.id, savedMeal.id)).items.length, 3);
+
+  // 15. preview_team_food_delete -> DELETE /api/v1/foods/team/:id (with user_id isolation)
+  const bob = await createAuthedUser(app, repository, "contract_bob");
+  const tfDelRes = await invokeAgent("tc15", "preview_team_food_delete", { foodId: teamList[0].id });
+  assert.equal(tfDelRes.card?.type, "team_food_delete_preview");
+  const crossDel = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${tfDelRes.card.payload.foodId}`,
+    headers: bob.headers,
+  });
+  assert.equal(crossDel.statusCode, 404, "跨用户删除扫码食品必须被隔离拒绝");
+  const doTfDel = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${tfDelRes.card.payload.foodId}`,
+    headers: alice.headers,
+  });
+  assert.equal(doTfDel.statusCode, 200);
+  assert.equal((await repository.listTeamFoods(alice.user.id)).length, 0);
 
   await app.close();
 });

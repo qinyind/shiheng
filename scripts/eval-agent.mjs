@@ -94,6 +94,9 @@ async function createInProcessClient() {
     name: "全脂灭菌纯牛乳",
     brand: "伊利",
     state: "ready_to_eat",
+    servingUnit: "盒",
+    servingSizeG: 250,
+    packageNetG: 250,
     kcalPer100g: 74.6,
     proteinPer100g: 3.6,
     carbsPer100g: 5.2,
@@ -103,6 +106,9 @@ async function createInProcessClient() {
     name: "酵母蛋白全麦吐司",
     brand: "BCPARK 碧翠园",
     state: "ready_to_eat",
+    servingUnit: "片",
+    servingSizeG: 45,
+    packageNetG: 450,
     kcalPer100g: 257.6,
     proteinPer100g: 15.6,
     carbsPer100g: 38.2,
@@ -401,6 +407,56 @@ const SCENARIOS = [
     assert(res) {
       const tplCard = getCards(res.json).find((c) => c.type === "template_save_preview");
       return Boolean(tplCard && Array.isArray(tplCard.payload?.items) && tplCard.payload.items.length >= 2);
+    },
+  },
+  {
+    id: "13_natural_unit_multiplication",
+    prompt: "下午加餐我吃了两片吐司和一盒牛奶",
+    assert(res) {
+      const mealCard = getCards(res.json).find((c) => c.type === "meal_log_preview");
+      if (!mealCard) return false;
+      const items = mealCard.payload?.items || [];
+      const bread = items.find((i) => /吐司|面包/.test(i.name));
+      const milk = items.find((i) => /牛奶|牛乳/.test(i.name));
+      return Boolean(
+        bread &&
+          milk &&
+          bread.source === "扫码食物库" &&
+          milk.source === "扫码食物库" &&
+          Math.abs(bread.grams - 90) <= 5 &&
+          Math.abs(milk.grams - 250) <= 5 &&
+          Math.abs(bread.kcal - 231.8) <= 8 &&
+          Math.abs(milk.kcal - 186.5) <= 5
+      );
+    },
+  },
+  {
+    id: "14_update_team_food_serving",
+    prompt: "把扫码库里的吐司改成每片 50 克",
+    assert(res) {
+      const updCard = getCards(res.json).find((c) => c.type === "team_food_update_preview");
+      return Boolean(updCard && Number(updCard.payload?.patch?.servingSizeG) === 50);
+    },
+  },
+  {
+    id: "15_save_place_dish",
+    prompt: "我刚去了潮味鲜牛肉火锅，点了吊龙 150 克约 280 大卡蛋白 32 克，帮我存进这家好店",
+    assert(res) {
+      const dishCard = getCards(res.json).find((c) => c.type === "place_dish_save_preview");
+      return Boolean(dishCard && dishCard.payload?.poiId === "EVAL_POI_1" && dishCard.payload?.dish?.name?.includes("吊龙"));
+    },
+  },
+  {
+    id: "16_saved_meal_add_item",
+    prompt: "今天早餐漏记了一个 50 克的水煮蛋，帮我补加上",
+    assert(res) {
+      const editCard = getCards(res.json).find((c) => c.type === "meal_edit_preview");
+      return Boolean(
+        editCard &&
+          editCard.payload?.mode === "saved_meal" &&
+          (editCard.payload?.patchPayload?.items?.length || 0) >= 4 &&
+          Number(editCard.payload?.after?.kcal) > Number(editCard.payload?.before?.kcal)
+      );
     },
   },
 ];

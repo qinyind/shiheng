@@ -286,6 +286,30 @@ export function FoodSearchSheet() {
                 </div>
               </div>
 
+              {selectedFood.servingSizeG &&
+                (Math.abs(selectedFood.servingSizeG - 100) > 0.1 ||
+                  (selectedFood.servingUnit && selectedFood.servingUnit !== "份")) && (
+                  <div className="flex items-center gap-1.5 px-1">
+                    {[0.5, 1, 1.5, 2].map((mult) => {
+                      const unitLabel = selectedFood.servingUnit || "份";
+                      const targetG = Math.max(5, Math.round((selectedFood.servingSizeG || 100) * mult));
+                      return (
+                        <button
+                          key={mult}
+                          type="button"
+                          onClick={() => setGrams(targetG)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                            grams === targetG ? "bg-[#111214] text-white" : "bg-[#F3F4F6] text-[#525B69]"
+                          }`}
+                        >
+                          {mult}
+                          {unitLabel} ({targetG}g)
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
               <div className="grid grid-cols-4 gap-2 text-center rounded-2xl bg-[#F3F4F6] p-3 tabular-nums">
                 <div>
                   <div className="text-[11px] text-[#525B69]">热量</div>
@@ -362,7 +386,15 @@ export function FoodSearchSheet() {
                       type="button"
                       onClick={() => {
                         setSelectedFood(food);
-                        setGrams(food.state === "dried" ? 50 : 150);
+                        setGrams(
+                          food.servingSizeG &&
+                            (Math.abs(food.servingSizeG - 100) > 0.1 ||
+                              (food.servingUnit && food.servingUnit !== "份"))
+                            ? Math.round(food.servingSizeG)
+                            : food.state === "dried"
+                              ? 50
+                              : 150
+                        );
                       }}
                       className="w-full rounded-[22px] bg-white p-4 diffuse-shadow flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
                     >

@@ -43,9 +43,14 @@ const TOOL_STATUS_LABELS = Object.freeze({
   search_nearby_places: "正在查找附近高蛋白好店…",
   preview_profile_update: "正在测算新档案的每日营养目标…",
   preview_save_template: "正在整理常吃模板…",
+  preview_team_food_update: "正在核对包装食品规格更新…",
+  preview_team_food_delete: "正在核对要移除的包装食品…",
+  preview_save_place_dish: "正在整理好店实测菜品卡片…",
   query_user_context: "正在读取你的个人记录…",
   suggest_memory_update: "正在整理饮食记忆更新建议…",
 });
+
+const SERVING_UNITS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"];
 
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
@@ -325,6 +330,8 @@ export async function runMealMeterAgent({
   scannedLabels = [],
   teamFoods = [],
   templates = [],
+  savedPlaces = [],
+  yesterdayMeals = [],
   userCoords = null,
   userMemory = "",
   targetMeal = null,
@@ -372,7 +379,9 @@ export async function runMealMeterAgent({
   const liveScannedLabels = Array.isArray(scannedLabels) ? [...scannedLabels] : [];
   const liveTeamFoods = Array.isArray(teamFoods) ? [...teamFoods] : [];
   const liveTemplates = Array.isArray(templates) ? [...templates] : [];
-  const userMessageMentionsLibrary = /(扫码库|食物库|库里|已收录|刚才|这个|那款)/.test(String(message || ""));
+  const liveSavedPlaces = Array.isArray(savedPlaces) ? [...savedPlaces] : [];
+  const liveYesterdayMeals = Array.isArray(yesterdayMeals) ? [...yesterdayMeals] : [];
+  const userMessageMentionsLibrary = /(扫码库|食物库|库里|已收录|刚才|这个|那款|两片|一盒|一瓶|一片|半盒|半瓶|\d+\s*[片盒瓶袋个根勺杯罐])/.test(String(message || ""));
   const toolTrace = [];
   let retriedWithRequired = false;
   let usedRemediationFallback = false;
@@ -415,6 +424,10 @@ export async function runMealMeterAgent({
           brand: f.brand || null,
           tier: 0,
           state: f.state,
+          servingSizeG: Number(f.servingSizeG) || 100,
+          servingUnit: f.servingUnit || "份",
+          packageNetG: f.packageNetG ?? null,
+          servingNote: f.servingNote ?? null,
           kcalPer100g: f.kcalPer100g,
           proteinPer100g: f.proteinPer100g,
           carbsPer100g: f.carbsPer100g,
@@ -508,8 +521,10 @@ export async function runMealMeterAgent({
         fatG: z.number().nonnegative().max(100),
         fiberG: z.number().nonnegative().max(100).default(0),
         sodiumMg: z.number().nonnegative().max(20000).default(0),
-        netContentG: z.number().positive().max(10000).nullable().optional().describe("包装可见整瓶/整袋/单片净含量数字（g或ml）"),
-        netContentNote: z.string().max(60).optional().describe("如 整瓶 250ml / 每片约 45g"),
+        servingUnit: z.enum(SERVING_UNITS).nullable().optional().describe("单个食用计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
+        servingUnitG: z.number().positive().max(5000).nullable().optional().describe("单个食用单位净重（g或ml，如单盒250ml填250；未知片数的整袋吐司填null，绝不要把整袋重当成1片！）"),
+        netContentG: z.number().positive().max(20000).nullable().optional().describe("整包装净含量数字（g或ml）"),
+        netContentNote: z.string().max(60).optional().describe("如 整盒 250ml / 整袋 400g 共 8 片"),
       }),
       execute: async (args) => {
         const verified = verifyGb28050Label({
@@ -527,6 +542,8 @@ export async function runMealMeterAgent({
         });
         const labelPreview = {
           ...verified,
+          servingUnit: args.servingUnit || null,
+          servingUnitG: args.servingUnitG ? round1(args.servingUnitG) : null,
           netContentG: args.netContentG ? Math.round(args.netContentG) : null,
           netContentNote: args.netContentNote ? args.netContentNote.trim() : null,
         };
@@ -538,6 +555,8 @@ export async function runMealMeterAgent({
           brand: labelPreview.brand || null,
           per100g: labelPreview.per100g,
           convertedFromKj: labelPreview.convertedFromKj,
+          servingUnit: labelPreview.servingUnit,
+          servingUnitG: labelPreview.servingUnitG,
           netContentG: labelPreview.netContentG,
           netContentNote: labelPreview.netContentNote,
           warnings: labelPreview.warnings,
@@ -755,15 +774,32 @@ export async function runMealMeterAgent({
 
     preview_meal_edit: tool({
       description:
-        "口语微调当前草稿 OR 修改一条已记入数据库的餐食（传 mealId，需先通过 query_user_context(recent_meals) 获取）。只生成确认卡，绝不直接写库。",
+        "口语微调当前草稿 OR 修改一条已记入数据库的餐食（传 mealId，支持改克重、改油度、删某样菜 removeItemName 或补加菜 addItems）。只生成确认卡，绝不直接写库。",
       inputSchema: z.object({
         mealId: z.string().optional().describe("已记餐食的 UUID（若只是改当前草稿则留空）"),
         title: z.string().max(100).optional(),
+        logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         mealSlot: z.enum(MEAL_SLOTS).optional(),
         oilTier: z.enum(["light", "normal", "heavy"]).optional(),
         rinsed: z.boolean().optional(),
         patchItemName: z.string().max(60).optional().describe("需调整克重的食材名称关键词"),
         grams: z.number().positive().max(2000).optional().describe("调整后的目标克重"),
+        removeItemName: z.string().max(60).optional().describe("需从该餐移除的食材名称关键词"),
+        addItems: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(60),
+              grams: z.number().positive().max(2000),
+              state: z.enum(FOOD_STATES).default("ready_to_eat"),
+              kcal: z.number().nonnegative().max(5000),
+              proteinG: z.number().nonnegative().max(300),
+              carbsG: z.number().nonnegative().max(600),
+              fatG: z.number().nonnegative().max(300),
+            }),
+          )
+          .max(10)
+          .optional()
+          .describe("需补加到该已记餐食的食材明细"),
         note: z.string().max(120).optional(),
       }),
       execute: async (args) => {
@@ -777,13 +813,51 @@ export async function runMealMeterAgent({
             args.oilTier ?? existing.oilTier,
             args.rinsed ?? existing.rinsed,
           );
-          const patchedItems = buildSavedMealPatchedItems(
+          let patchedItems = buildSavedMealPatchedItems(
             existing.items || [],
             args.patchItemName,
             args.grams,
             resolvedOil.oilTier,
             resolvedOil.rinsed,
           );
+          if (args.removeItemName) {
+            const remNorm = normalizeLabelKey(args.removeItemName);
+            const filtered = patchedItems.filter((it) => {
+              const nm = normalizeLabelKey(it.name || "");
+              return !(nm.includes(remNorm) || remNorm.includes(nm) || matchBySynonymGroup(remNorm, nm));
+            });
+            if (filtered.length > 0) patchedItems = filtered;
+          }
+          if (Array.isArray(args.addItems) && args.addItems.length > 0) {
+            for (const add of args.addItems) {
+              const matchedTf = findMatchingTeamFood(liveTeamFoods, add.name, "", userMessageMentionsLibrary);
+              if (matchedTf) {
+                const st = FOOD_STATES.includes(matchedTf.state) ? matchedTf.state : "ready_to_eat";
+                const v = verifyMealItem({
+                  rawItem: { name: add.name, state: st, weightBasis: "edible", grams: add.grams, porosityClass: matchedTf.porosityClass || "none", aiKcal: add.kcal, aiProteinG: add.proteinG, aiCarbsG: add.carbsG, aiFatG: add.fatG },
+                  matchedFood: { ...matchedTf, state: st },
+                  oilTier: resolvedOil.oilTier,
+                  rinsed: resolvedOil.rinsed,
+                });
+                v.source = "扫码食物库";
+                patchedItems.push(v);
+              } else {
+                const lookup = repository
+                  ? await repository.findBestFoodMatch(userID, { name: add.name, state: add.state || "ready_to_eat" })
+                  : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
+                patchedItems.push(
+                  verifyMealItem({
+                    rawItem: { name: add.name, state: add.state || "ready_to_eat", weightBasis: "edible", grams: add.grams, aiKcal: add.kcal, aiProteinG: add.proteinG, aiCarbsG: add.carbsG, aiFatG: add.fatG },
+                    matchedFood: lookup.matchedFood,
+                    rawFoodFallback: lookup.rawFoodFallback,
+                    yieldFactor: lookup.yieldFactor,
+                    oilTier: resolvedOil.oilTier,
+                    rinsed: resolvedOil.rinsed,
+                  }),
+                );
+              }
+            }
+          }
           const totals = sumMealItems(patchedItems);
           const payload = {
             mode: "saved_meal",
@@ -815,7 +889,7 @@ export async function runMealMeterAgent({
             note: args.note || undefined,
           };
           pushCard({ type: "meal_edit_preview", payload });
-          return { status: "preview_ready", mode: "saved_meal", before: payload.before, after: payload.after };
+          return { status: "preview_ready", mode: "saved_meal", before: payload.before, after: payload.after, itemCount: patchedItems.length };
         }
 
         const resolvedOil = normalizeOilSelection(
@@ -826,10 +900,13 @@ export async function runMealMeterAgent({
           mode: "draft",
           mealId: null,
           title: args.title || undefined,
+          logDate: args.logDate || undefined,
+          mealSlot: args.mealSlot || undefined,
           oilTier: args.oilTier !== undefined || args.rinsed !== undefined ? resolvedOil.oilTier : undefined,
           rinsed: args.rinsed !== undefined ? resolvedOil.rinsed : undefined,
           patchItemName: args.patchItemName || undefined,
           grams: args.grams !== undefined ? Math.round(args.grams) : undefined,
+          removeItemName: args.removeItemName || undefined,
           note: args.note || undefined,
         };
         pushCard({ type: "meal_edit_preview", payload });
@@ -1322,6 +1399,10 @@ export async function runMealMeterAgent({
               name: f.name,
               brand: f.brand || null,
               state: f.state,
+              servingSizeG: Number(f.servingSizeG) || 100,
+              servingUnit: f.servingUnit || "份",
+              packageNetG: f.packageNetG ?? null,
+              servingNote: f.servingNote ?? null,
               kcalPer100g: f.kcalPer100g,
               proteinPer100g: f.proteinPer100g,
               carbsPer100g: f.carbsPer100g,
@@ -1346,6 +1427,144 @@ export async function runMealMeterAgent({
           };
         }
         return {};
+      },
+    }),
+
+    preview_team_food_update: tool({
+      description:
+        "当用户口语补录或修改扫码食物库里已有包装食品的规格（如「伊利纯牛乳一盒 250ml」「吐司每片 45g」「整袋 400g」）或热量参数时调用。仅输出更新确认卡，绝不直接写库。",
+      inputSchema: z.object({
+        foodId: z.string().regex(/^[0-9a-f-]{36}$/i).optional(),
+        foodName: z.string().max(80).optional().describe("库内食品关键词（可与 brand 组合或用吐司/牛奶等简称）"),
+        name: z.string().max(100).optional(),
+        brand: z.string().max(80).optional(),
+        servingSizeG: z.number().positive().max(5000).optional().describe("单个食用单位净重（g或ml）"),
+        servingUnit: z.enum(SERVING_UNITS).optional().describe("计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
+        packageNetG: z.number().positive().max(20000).nullable().optional().describe("整包装净含量（g或ml）"),
+        servingNote: z.string().max(80).optional(),
+        kcalPer100g: z.number().nonnegative().max(1000).optional(),
+        proteinPer100g: z.number().nonnegative().max(100).optional(),
+        carbsPer100g: z.number().nonnegative().max(100).optional(),
+        fatPer100g: z.number().nonnegative().max(100).optional(),
+      }),
+      execute: async (args) => {
+        const target =
+          (args.foodId && liveTeamFoods.find((f) => f.id === args.foodId)) ||
+          (args.foodId && repository?.getTeamFoodById ? await repository.getTeamFoodById(userID, args.foodId) : null) ||
+          findMatchingTeamFood(liveTeamFoods, args.foodName || args.name || "", "", true);
+        if (!target) {
+          return { status: "not_found", reason: "未在你的扫码食物库中找到对应食品，请先确认品名" };
+        }
+        const patch = {};
+        if (args.name !== undefined) patch.name = args.name.trim();
+        if (args.brand !== undefined) patch.brand = args.brand.trim();
+        if (args.servingSizeG !== undefined) patch.servingSizeG = round1(args.servingSizeG);
+        if (args.servingUnit !== undefined) patch.servingUnit = args.servingUnit;
+        if (args.packageNetG !== undefined) patch.packageNetG = args.packageNetG === null ? null : round1(args.packageNetG);
+        if (args.servingNote !== undefined) patch.servingNote = args.servingNote.trim();
+        for (const k of ["kcalPer100g", "proteinPer100g", "carbsPer100g", "fatPer100g"]) {
+          if (args[k] !== undefined) patch[k] = round1(args[k]);
+        }
+        if (Object.keys(patch).length === 0) {
+          return { status: "no_changes", reason: "未提供需要更新的字段" };
+        }
+        const before = {
+          name: target.name,
+          brand: target.brand || "",
+          servingSizeG: Number(target.servingSizeG) || 100,
+          servingUnit: target.servingUnit || "份",
+          packageNetG: target.packageNetG ?? null,
+          kcalPer100g: target.kcalPer100g,
+          perUnitKcal: round1((target.kcalPer100g * (Number(target.servingSizeG) || 100)) / 100),
+        };
+        const afterSize = patch.servingSizeG ?? before.servingSizeG;
+        const afterKcal100 = patch.kcalPer100g ?? before.kcalPer100g;
+        const after = {
+          name: patch.name ?? before.name,
+          brand: patch.brand ?? before.brand,
+          servingSizeG: afterSize,
+          servingUnit: patch.servingUnit ?? before.servingUnit,
+          packageNetG: patch.packageNetG !== undefined ? patch.packageNetG : before.packageNetG,
+          kcalPer100g: afterKcal100,
+          perUnitKcal: round1((afterKcal100 * afterSize) / 100),
+        };
+        pushCard({ type: "team_food_update_preview", payload: { foodId: target.id, before, after, patch } });
+        return { status: "preview_ready", foodId: target.id, before, after };
+      },
+    }),
+
+    preview_team_food_delete: tool({
+      description:
+        "当用户明确要求从扫码食物库里删除某款包装食品时调用。仅输出删除确认卡，绝不直接删库。",
+      inputSchema: z.object({
+        foodId: z.string().regex(/^[0-9a-f-]{36}$/i).optional(),
+        foodName: z.string().max(80).optional(),
+      }),
+      execute: async (args) => {
+        const target =
+          (args.foodId && liveTeamFoods.find((f) => f.id === args.foodId)) ||
+          (args.foodId && repository?.getTeamFoodById ? await repository.getTeamFoodById(userID, args.foodId) : null) ||
+          findMatchingTeamFood(liveTeamFoods, args.foodName || "", "", true);
+        if (!target) {
+          return { status: "not_found", reason: "未在你的扫码食物库中找到对应食品" };
+        }
+        const payload = {
+          foodId: target.id,
+          name: target.name,
+          brand: target.brand || "",
+          kcalPer100g: target.kcalPer100g,
+          servingSizeG: Number(target.servingSizeG) || 100,
+          servingUnit: target.servingUnit || "份",
+        };
+        pushCard({ type: "team_food_delete_preview", payload });
+        return { status: "preview_ready", ...payload };
+      },
+    }),
+
+    preview_save_place_dish: tool({
+      description:
+        "当用户去完某家店后想记录实测菜品到「好店白名单」（如「刚去了潮味鲜牛肉火锅，吊龙 150g 约 280kcal 蛋白 32g，存进好店」）时调用。仅输出保存确认卡，绝不直接写库。",
+      inputSchema: z.object({
+        placeName: z.string().min(1).max(80),
+        poiId: z.string().max(80).optional(),
+        dishName: z.string().min(1).max(80),
+        grams: z.number().positive().max(3000).optional(),
+        kcal: z.number().nonnegative().max(5000),
+        proteinG: z.number().nonnegative().max(300),
+        carbsG: z.number().nonnegative().max(600),
+        fatG: z.number().nonnegative().max(300),
+        oilNote: z.string().max(80).optional(),
+      }),
+      execute: async (args) => {
+        const cleanPlace = args.placeName.trim();
+        const placeNorm = normalizeLabelKey(cleanPlace);
+        const existing =
+          (args.poiId && liveSavedPlaces.find((p) => p.poiId === args.poiId)) ||
+          liveSavedPlaces.find((p) => {
+            const pn = normalizeLabelKey(p.name || "");
+            return pn && (pn.includes(placeNorm) || placeNorm.includes(pn));
+          }) ||
+          null;
+        const resolvedPoiId = existing
+          ? existing.poiId
+          : args.poiId?.trim() || `manual_${Buffer.from(cleanPlace).toString("hex").slice(0, 12)}`;
+        const payload = {
+          poiId: resolvedPoiId,
+          placeName: existing?.name || cleanPlace,
+          isNewPlace: !existing,
+          dish: {
+            name: args.dishName.trim(),
+            grams: args.grams ? Math.round(args.grams) : undefined,
+            kcal: Math.round(args.kcal),
+            proteinG: round1(args.proteinG),
+            carbsG: round1(args.carbsG),
+            fatG: round1(args.fatG),
+            oilNote: args.oilNote ? args.oilNote.trim() : undefined,
+            source: "ai_estimated",
+          },
+        };
+        pushCard({ type: "place_dish_save_preview", payload });
+        return { status: "preview_ready", poiId: resolvedPoiId, placeName: payload.placeName, isNewPlace: payload.isNewPlace };
       },
     }),
 
@@ -1400,12 +1619,41 @@ export async function runMealMeterAgent({
     liveTeamFoods.length > 0
       ? `\n【用户的扫码食物库（已收录的个人包装食品，共 ${liveTeamFoods.length} 项，最高优先级匹配）】\n${liveTeamFoods
           .slice(0, 30)
-          .map(
-            (f, idx) =>
-              `${idx + 1}. ${f.brand ? `${f.brand} · ` : ""}${f.name}：每 100g 热量 ${f.kcalPer100g} kcal / 蛋白 ${f.proteinPer100g}g / 碳水 ${f.carbsPer100g}g / 脂肪 ${f.fatPer100g}g`,
-          )
+          .map((f, idx) => {
+            const sz = Number(f.servingSizeG) || 100;
+            const unit = f.servingUnit || "份";
+            const hasCustomSpec = Math.abs(sz - 100) > 0.1 || unit !== "份";
+            const unitKcal = round1((f.kcalPer100g * sz) / 100);
+            const specText = hasCustomSpec
+              ? `单份规格：1 ${unit} = ${sz}g（每${unit}约 ${unitKcal} kcal）`
+              : `单份规格：尚未填写每片/每盒克重`;
+            const pkgText = f.packageNetG ? `，整包装 ${f.packageNetG}g` : "";
+            return `${idx + 1}. ID=${f.id} | ${f.brand ? `${f.brand} · ` : ""}${f.name}：每 100g 热量 ${f.kcalPer100g} kcal / 蛋白 ${f.proteinPer100g}g / 碳水 ${f.carbsPer100g}g / 脂肪 ${f.fatPer100g}g｜${specText}${pkgText}`;
+          })
           .join("\n")}\n`
       : `\n【用户的扫码食物库】\n（暂无已收录的扫码食物）\n`;
+
+  const yesterdayMealsBlock =
+    liveYesterdayMeals.length > 0
+      ? `\n【昨日已记餐食（共 ${liveYesterdayMeals.length} 餐）】\n${liveYesterdayMeals
+          .slice(0, 4)
+          .map((m, idx) => {
+            const itemStr = (m.items || []).map((i) => `${i.name}${i.grams}g`).join("、");
+            return `${idx + 1}. ${m.mealSlot} | ${m.title}：${Math.round(m.kcal)} kcal（蛋白 ${round1(m.proteinG)}g）${itemStr ? ` [${itemStr}]` : ""}`;
+          })
+          .join("\n")}\n`
+      : "";
+
+  const savedPlacesBlock =
+    liveSavedPlaces.length > 0
+      ? `\n【用户的常去好店（共 ${liveSavedPlaces.length} 家）】\n${liveSavedPlaces
+          .slice(0, 10)
+          .map((p, idx) => {
+            const dishesStr = (p.dishes || []).slice(0, 3).map((d) => `${d.name}${Math.round(d.kcal)}kcal`).join("、");
+            return `${idx + 1}. poiId=${p.poiId} | ${p.name}${p.category ? `（${p.category}）` : ""}${dishesStr ? ` [${dishesStr}]` : ""}`;
+          })
+          .join("\n")}\n`
+      : "";
 
   const todayMealsList = Array.isArray(todayContext?.meals) ? todayContext.meals : [];
   const todayMealsBlock =
@@ -1434,18 +1682,19 @@ export async function runMealMeterAgent({
     ? `- 进行中恢复方案：方案 ${todayContext.activeRemediation.optionCode}（${todayContext.activeRemediation.summary || "温和调整中"}）\n`
     : "";
 
-  const historyLines = recentHistory
+  const filteredHistory = recentHistory
     .filter((h) => {
       if (!h || (h.role !== "user" && h.role !== "assistant")) return false;
       const txt = String(h.content || "").trim();
       return Boolean(txt) && !txt.startsWith("[实拍营养表]");
     })
-    .slice(-8)
-    .map((h) => {
-      const roleLabel = h.role === "user" ? "用户" : "助手";
-      const snippet = String(h.content).replace(/\s+/g, " ").trim().slice(0, 320);
-      return `- ${roleLabel}：${snippet}`;
-    });
+    .slice(-8);
+  const historyLines = filteredHistory.map((h, idx) => {
+    const roleLabel = h.role === "user" ? "用户" : "助手";
+    const maxLen = idx >= filteredHistory.length - 4 ? 600 : 240;
+    const snippet = String(h.content).replace(/\s+/g, " ").trim().slice(0, maxLen);
+    return `- ${roleLabel}：${snippet}`;
+  });
   const historyBlock =
     historyLines.length > 0
       ? `\n【近期对话背景（仅供参考；严禁模仿历史文本直接答复，本轮任何操作仍必须真实调用对应 tool 才能生成卡片）】\n${historyLines.join("\n")}\n`
@@ -1462,26 +1711,28 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${activeRemediationLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${templatesBlock}${historyBlock}
+${activeRemediationLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
 【全站工具使用准则】
 1. 营养/减脂/增肌/身体重组/饮水/咖啡等普通提问：用简洁自然人话回答（需要历史数据时先调 \`query_user_context\`），不要强行调记餐工具。
 2. 发来图片时自主判断图片类型：
-   - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（连发多张就调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\`（并将对应食材的 \`fromScannedLabel\` 设为 \`true\`）即可，无需重复调用 \`preview_food_label\`；
+   - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（如果同一款包装同时拍了正面净含量和背面营养表，请**合并调用 1 次** \`preview_food_label\` 并同时填好 \`servingUnit\` / \`servingUnitG\` / \`netContentG\` 与每 100g 数值；多款不同食品才调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\` 即可，无需重复调用 \`preview_food_label\`；
    - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
    - 若既发了营养表又说了吃了多少，同一轮先调 \`preview_food_label\` 再调 \`preview_meal_log\`，并把对应食材的 \`fromScannedLabel\` 设为 \`true\`。
-3. 用户提到「这个面包」「这瓶牛奶」「刚才拍的」「扫码库里的吐司/牛奶」：优先使用上方【用户刚刚实拍识别的包装营养成分表】或【用户的扫码食物库】里的精确品名与每 100g 数值按克重/毫升换算（如「酵母蛋白全麦吐司」、「全脂灭菌纯牛乳」），把 \`labelName\` 填为库内完整品名，回复里明确点名「已按刚拍的XX标签/扫码食物库里的XX计算」。
-4. 用户问「扫码食物库里面有什么/不是有吗」，或提到「跟昨天一样」「用常吃模板」：直接依据上方【用户的扫码食物库】回答，并可调 \`lookup_food_and_templates\` 或 \`query_user_context(scope: "team_foods")\` 核实完整清单，绝不可把非空的扫码食物库说成空的。
-5. 改/删已记餐食：先调 \`query_user_context(recent_meals)\` 找到准确的 UUID，再调 \`preview_meal_edit(mealId)\` 或 \`preview_meal_delete(mealId)\`。
+3. 自然单位自动换算（「两片吐司」「一盒牛奶」「半瓶」「这片面包」）：
+   - 优先查上方【用户的扫码食物库】里的 \`单份规格\`（如 \`1 片 = 45g\`、\`1 盒 = 250g\`），**直接按 数量 × 单份克重 乘算好总克重调用 \`preview_meal_log\`**（并将 \`labelName\` 填为库内完整品名），不要再反问克重！
+   - 若该食品仍显示「尚未填写每片/每盒克重」，先按常见规格出记餐预览卡，并在回复里简短提示「告诉我一片/一盒多少克，我帮你永久补录进扫码库」。
+4. 用户问「扫码食物库里面有什么/不是有吗」「我今天/昨天吃了什么」「常吃模板」「常去好店」，直接依据上方对应区块回答并可调 \`lookup_food_and_templates\` / \`query_user_context\` 核实，绝不可把非空库说成空的。
+5. 改/删/补加已记餐食：直接使用上方【今日已记餐食】的准确 UUID，调 \`preview_meal_edit(mealId, patchItemName/grams/addItems/removeItemName)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。
 7. 聚餐/火锅/外卖吃超了、超标或问接下来几天怎么恢复/补救：第一动作必须直接调用 \`preview_remediation\`（从用户话里提取超标大卡数填入 \`excessKcal\`），绝不口头编造 A/B/C 方案或手算三日扣减。
-8. 排本周或下周计划：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
+8. 排本周/下周计划或切换今日力训/休息日：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
 9. 生成食谱与采买清单：调 \`preview_weekly_recipes\`。
-10. 附近找高蛋白好店：调 \`search_nearby_places\`。
+10. 附近找高蛋白好店：调 \`search_nearby_places\`；去完某家店记录实测菜品到好店白名单：调 \`preview_save_place_dish\`。
 11. 修改身高/体重/体脂/目标/活动水平：调 \`preview_profile_update\`（改每周训练天数则配合调整 \`activityLevel\` 或调 \`preview_weekly_plan\`）。
-12. 存为常吃模板：调 \`preview_save_template\`（若来自今日已记餐食，务必传入对应 UUID 到 \`fromMealId\` 以保留多食材明细）；要求长期记住饮食习惯：调 \`suggest_memory_update\`。
+12. 存为常吃模板：调 \`preview_save_template\`（来自今日已记餐食时务必传 \`fromMealId\` 保留多食材明细）；补录/修改/删除扫码食物库单份规格或食品：调 \`preview_team_food_update\` / \`preview_team_food_delete\`；长期偏好：调 \`suggest_memory_update\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];

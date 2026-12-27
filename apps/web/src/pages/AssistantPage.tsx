@@ -360,6 +360,24 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         pushActionCard(card, options);
         return;
       }
+      if (typeof p.logDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.logDate)) {
+        setDraftLogDate(p.logDate);
+      }
+      if (
+        p.mealSlot === "breakfast" ||
+        p.mealSlot === "lunch" ||
+        p.mealSlot === "dinner" ||
+        p.mealSlot === "snack"
+      ) {
+        setMealSlot(p.mealSlot);
+      }
+      if (typeof p.removeItemName === "string" && p.removeItemName.trim()) {
+        const rm = p.removeItemName.trim();
+        setDraftItems((prev) => {
+          const filtered = prev.filter((it) => !matchesDraftIngredient(it.name, rm));
+          return filtered.length > 0 ? filtered : prev;
+        });
+      }
       if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
         const nextTier =
           p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
@@ -430,7 +448,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       card.type === "profile_update_preview" ||
       card.type === "weekly_recipes_preview" ||
       card.type === "nearby_places_card" ||
-      card.type === "template_save_preview"
+      card.type === "template_save_preview" ||
+      card.type === "team_food_update_preview" ||
+      card.type === "team_food_delete_preview" ||
+      card.type === "place_dish_save_preview"
     ) {
       pushActionCard(card, options);
     }
