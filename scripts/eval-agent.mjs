@@ -89,7 +89,7 @@ async function createInProcessClient() {
       onboardingCompleted: true,
     },
   });
-  await repository.createWeightLog(user.id, { logDate: TODAY, weightKg: 72.1, source: "eval" });
+  await repository.upsertWeightLog(user.id, { logDate: TODAY, weightKg: 72.1, source: "eval" });
   await repository.createTeamFood(user.id, {
     name: "全脂灭菌纯牛乳",
     brand: "伊利",
@@ -223,7 +223,7 @@ async function createInProcessClient() {
     },
     async checkZeroWrites() {
       const meals = await repository.listMealsInRange(user.id, "2020-01-01", "2030-01-01");
-      const weights = await repository.listWeightLogs(user.id, 30);
+      const weights = await repository.listWeightLogs(user.id);
       const templates = await repository.listTemplates(user.id);
       const schedules = await repository.listWeeklySchedules(user.id, "2020-01-01", "2030-01-01");
       return {

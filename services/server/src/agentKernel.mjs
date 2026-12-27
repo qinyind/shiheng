@@ -571,11 +571,10 @@ export async function runMealMeterAgent({
             raw.fromScannedLabel || raw.labelName
               ? findMatchingScannedLabel(liveScannedLabels, raw.name, raw.labelName)
               : findMatchingScannedLabel(liveScannedLabels, raw.name, "");
-          const useScannedLabel = Boolean(raw.fromScannedLabel || matchedLabel);
 
-          if (useScannedLabel) {
+          if (matchedLabel) {
             const scale = grams / 100;
-            const srcPer100 = matchedLabel?.per100g || null;
+            const srcPer100 = matchedLabel.per100g || null;
             const aiKcal = srcPer100 ? round1(srcPer100.kcal * scale) : Number(raw.kcal) || 0;
             const aiProteinG = srcPer100 ? round1(srcPer100.proteinG * scale) : Number(raw.proteinG) || 0;
             const aiCarbsG = srcPer100 ? round1(srcPer100.carbsG * scale) : Number(raw.carbsG) || 0;
@@ -600,9 +599,7 @@ export async function runMealMeterAgent({
               rinsed: normalizedOil.rinsed,
             });
             verified.source = "实拍营养表";
-            const labelDesc = matchedLabel
-              ? `${matchedLabel.brand ? `${matchedLabel.brand} ` : ""}${matchedLabel.name}`
-              : raw.labelName || raw.name;
+            const labelDesc = `${matchedLabel.brand ? `${matchedLabel.brand} ` : ""}${matchedLabel.name}`;
             verified.verificationNotes = [
               `按实拍营养表「${labelDesc}」每 100g 精确换算`,
               ...(verified.verificationNotes || []),
@@ -643,6 +640,34 @@ export async function runMealMeterAgent({
             const tfDesc = `${matchedTeamFood.brand ? `${matchedTeamFood.brand} ` : ""}${matchedTeamFood.name}`;
             verified.verificationNotes = [
               `命中你的扫码食物库「${tfDesc}」每 100g 精确换算`,
+              ...(verified.verificationNotes || []),
+            ];
+            verifiedItems.push(verified);
+            continue;
+          }
+
+          if (raw.fromScannedLabel) {
+            const verified = verifyMealItem({
+              rawItem: {
+                name: raw.name,
+                state,
+                weightBasis,
+                grams,
+                porosityClass: porosityClass || "none",
+                aiKcal: Number(raw.kcal) || 0,
+                aiProteinG: Number(raw.proteinG) || 0,
+                aiCarbsG: Number(raw.carbsG) || 0,
+                aiFatG: Number(raw.fatG) || 0,
+              },
+              matchedFood: null,
+              rawFoodFallback: null,
+              yieldFactor: null,
+              oilTier: normalizedOil.oilTier,
+              rinsed: normalizedOil.rinsed,
+            });
+            verified.source = "实拍营养表";
+            verified.verificationNotes = [
+              `按实拍营养表「${raw.labelName || raw.name}」估算`,
               ...(verified.verificationNotes || []),
             ];
             verifiedItems.push(verified);
