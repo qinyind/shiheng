@@ -289,7 +289,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     // 3. Live AssistantPage starts with clean empty guide (NO fake cafeteria draft)
     await user.click(screen.getAllByRole("button", { name: "返回今日" })[0]);
     await user.click(screen.getByRole("button", { name: "助手" }));
-    await waitFor(() => expect(screen.getByText("拍一拍或说一句记这顿")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("一句话或几张图搞定全站")).toBeInTheDocument());
     expect(screen.queryByText("确认记入午饭")).not.toBeInTheDocument();
 
     // 4. Live TrendPage handles null emaWeightKg without crashing & shows real 0 counts

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   Camera,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
@@ -20,6 +19,8 @@ import {
 import { useApp } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import { NearbyPlacesPanel } from "../components/NearbyPlacesPanel";
+import { FormattedAssistantText } from "../components/FormattedAssistantText";
+import { AssistantActionCards, type ActionCardEntry } from "../components/AssistantActionCards";
 import {
   formatRecordingClock,
   isAudioRecordingSupported,
@@ -50,18 +51,34 @@ import type {
   DecideMode,
   DecideResponse,
   MealSlot,
-  OcrLabelResponse,
   PlanCommandPreviewResponse,
   ScheduleEventType,
 } from "../api/types";
+
+interface PendingImageItem {
+  id: string;
+  file: File;
+  previewUrl: string;
+  thumbnailDataUrl: string | null;
+}
 
 interface ChatTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
   photoUrl?: string | null;
+  photoUrls?: string[];
   createdAt?: string;
 }
+
+const MAX_PENDING_IMAGES = 4;
+
+const QUICK_CAPABILITY_CHIPS: Array<{ label: string; prompt: string }> = [
+  { label: "记今早体重", prompt: "今早空腹称了 71.5 公斤" },
+  { label: "排下周计划", prompt: "下周一到周五常规安排，周三力训，周六晚上聚餐留 600 大卡" },
+  { label: "吃超了怎么补救", prompt: "今晚火锅吃超了 600 大卡，帮我算下怎么恢复" },
+  { label: "附近高蛋白外食", prompt: "帮我看看附近有什么适合控油高蛋白的外食" },
+];
 
 interface AssistantPageProps {
   isActive?: boolean;
@@ -168,6 +185,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     selectedDate,
     setSelectedDate,
     setPlanWeekStart,
+    nearbyCoords,
+    setNearbyCoords,
     assistantIntent,
     showToast,
   } = useApp();
@@ -179,7 +198,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [inputText, setInputText] = useState("");
   const [dictationBanner, setDictationBanner] = useState(false);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
-  const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode>("dish");
+  const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode | "agent_multi">("agent_multi");
+  const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
   const [compressing, setCompressing] = useState(false);
 
   // 多轮对话消息流（仅 demo 模式预填演示问答与草稿，live 模式从服务端历史回填）
@@ -221,7 +241,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       ? "米饭按熟重 140g（生米约 60g，蒸煮得率 2.35）折算；瘦肉丝按炒制后净重 95g（生肉约 136g，得率 0.70）计入；烹调油按食堂重油档位与食材吸油率动态估算。"
       : ""
   );
-  const [ocrResult, setOcrResult] = useState<OcrLabelResponse["preview"] | null>(null);
+  const [actionCards, setActionCards] = useState<ActionCardEntry[]>([]);
   const [planCommandPreview, setPlanCommandPreview] = useState<
     PlanCommandPreviewResponse["preview"] | null
   >(null);
@@ -277,10 +297,34 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     setMessages((prev) => [...prev, { ...turn, id }]);
   };
 
+  const pushActionCard = (
+    card: AssistantChatCardEvent,
+    options?: { historyId?: string | null; keySuffix?: string }
+  ) => {
+    const id = options?.historyId
+      ? `${options.historyId}-${card.type}${options.keySuffix ?? ""}`
+      : `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setActionCards((prev) => {
+      if (options?.historyId && prev.some((e) => e.id === id)) return prev;
+      return [...prev, { id, historyId: options?.historyId ?? null, card, status: "pending" }];
+    });
+  };
+
   const applyCardPayload = (
     card: AssistantChatCardEvent,
-    options?: { updateReply?: boolean; historyId?: string | null }
+    options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string }
   ) => {
+    if (card.type === "card_bundle" && Array.isArray(card.cards)) {
+      card.cards.forEach((sub, idx) => {
+        applyCardPayload(sub, {
+          updateReply: options?.updateReply,
+          historyId: options?.historyId,
+          keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
+        });
+      });
+      return;
+    }
+
     if (card.type === "meal_log_preview") {
       setActiveCardHistoryId(options?.historyId ?? null);
       applyParsedPreview(card.payload, options);
@@ -289,11 +333,14 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         return;
       }
       setActiveCardHistoryId(options?.historyId ?? null);
-      setOcrResult(null);
       setDraftItems([]);
       setPlanCommandPreview(card.payload);
     } else if (card.type === "meal_edit_preview") {
       const p = card.payload;
+      if (p.mode === "saved_meal") {
+        pushActionCard(card, options);
+        return;
+      }
       if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
         const nextTier =
           p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
@@ -355,6 +402,18 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         setActiveCardHistoryId(options?.historyId ?? null);
         setMemorySuggestion(pref);
       }
+    } else if (
+      card.type === "food_label_preview" ||
+      card.type === "ocr_label_preview" ||
+      card.type === "weight_log_preview" ||
+      card.type === "meal_delete_preview" ||
+      card.type === "remediation_preview" ||
+      card.type === "profile_update_preview" ||
+      card.type === "weekly_recipes_preview" ||
+      card.type === "nearby_places_card" ||
+      card.type === "template_save_preview"
+    ) {
+      pushActionCard(card, options);
     }
   };
 
@@ -374,21 +433,29 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     );
 
     const dismissedIds = readDismissedCardIds();
+    const recentTurns = historyData.slice(-6);
     const lastTurn = historyData[historyData.length - 1];
-    if (
-      lastTurn?.role === "assistant" &&
-      lastTurn.cardPayload &&
-      !dismissedIds.has(lastTurn.id) &&
-      draftItems.length === 0 &&
-      !planCommandPreview &&
-      !ocrResult &&
-      !memorySuggestion
-    ) {
+
+    if (draftItems.length === 0 && !planCommandPreview && actionCards.length === 0 && !memorySuggestion) {
+      // Preserve recent non-dismissed scanned nutrition labels (up to 4) for continuity
+      const restoredLabels = new Set<string>();
+      for (const turn of recentTurns) {
+        if (turn.role !== "assistant" || !turn.cardPayload || dismissedIds.has(turn.id)) continue;
+        if (turn.id === lastTurn?.id) continue;
+        const cp = turn.cardPayload;
+        if (cp.type === "food_label_preview" || cp.type === "ocr_label_preview") {
+          const key = cp.payload?.name || turn.id;
+          if (!restoredLabels.has(key) && restoredLabels.size < 4) {
+            restoredLabels.add(key);
+            pushActionCard(cp, { historyId: turn.id });
+          }
+        }
+      }
+
       if (
-        lastTurn.cardPayload.type === "meal_log_preview" ||
-        (lastTurn.cardPayload.type === "weekly_plan_preview" &&
-          lastTurn.cardPayload.payload.changes.length > 0) ||
-        lastTurn.cardPayload.type === "memory_suggestion"
+        lastTurn?.role === "assistant" &&
+        lastTurn.cardPayload &&
+        !dismissedIds.has(lastTurn.id)
       ) {
         applyCardPayload(lastTurn.cardPayload, { updateReply: false, historyId: lastTurn.id });
       }
@@ -422,7 +489,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   useEffect(() => {
     if (!isActive || flow !== "log") return;
     bottomAnchorRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [messages.length, streamingReply, isActive, flow]);
+  }, [messages.length, streamingReply, actionCards.length, draftItems.length, planCommandPreview, isActive, flow]);
 
   // Fetch initial Decide recommendation when entering decide flow or switching mode
   const decideMutation = useMutation({
@@ -494,7 +561,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       verificationNotes?: string[];
     }>;
   }, options?: { updateReply?: boolean }) => {
-    setOcrResult(null);
     setPlanCommandPreview(null);
     setDraftTitle(preview.title);
     setDraftLogDate(preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate);
@@ -570,7 +636,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     mutationFn: (command: string) =>
       api.parsePlanCommand({ command, startDate: weekStartDate }),
     onSuccess: (res) => {
-      setOcrResult(null);
       setDraftItems([]);
       setPlanCommandPreview(res.preview);
       appendMessage({
@@ -631,7 +696,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       setUserPhotoThumb(null);
       setDraftTitle("");
       setDraftItems([]);
-      setOcrResult(null);
+      setActionCards([]);
+      setPendingImages([]);
       setPlanCommandPreview(null);
       setMemorySuggestion(null);
       setActiveCardHistoryId(null);
@@ -646,7 +712,11 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
-  const runAgentTurn = async (payload: { message?: string; image?: File | null }) => {
+  const runAgentTurn = async (payload: {
+    message?: string;
+    image?: File | null;
+    images?: File[];
+  }) => {
     const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
     const draftSummary =
       draftItems.length > 0
@@ -662,6 +732,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         {
           message: payload.message,
           image: payload.image,
+          images: payload.images,
+          lat: nearbyCoords?.lat ?? null,
+          lng: nearbyCoords?.lng ?? null,
           date: selectedDate,
           mealSlot,
           oilTier,
@@ -711,10 +784,26 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         triggerDictationFallback("没有听清你说话的内容，请重试或改用键盘语音听写");
         return;
       }
-      setUserPhoto(null);
+      const attached = pendingImages.slice(0, MAX_PENDING_IMAGES);
+      const attachedFiles = attached.map((p) => p.file);
+      const attachedThumbs = attached.map((p) => p.thumbnailDataUrl || p.previewUrl);
+      if (attached.length > 0) {
+        setPendingImages([]);
+        setUserPhotoThumb(attached[0].thumbnailDataUrl ?? null);
+      } else {
+        setUserPhoto(null);
+      }
       setAudioTranscript(text);
-      appendMessage({ role: "user", content: text });
-      void runAgentTurn({ message: text });
+      appendMessage({
+        role: "user",
+        content: text,
+        photoUrl: attachedThumbs[0] ?? null,
+        photoUrls: attachedThumbs.length > 1 ? attachedThumbs : undefined,
+      });
+      void runAgentTurn({
+        message: text,
+        images: attachedFiles.length > 0 ? attachedFiles : undefined,
+      });
     },
     onError: (err) => {
       if (err instanceof ApiError && (err.fallback === "dictation" || err.status === 422)) {
@@ -815,13 +904,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const ocrMutation = useMutation({
     mutationFn: (payload: { image?: File | null; productName?: string }) => api.ocrLabel(payload),
     onSuccess: (res) => {
-      setOcrResult(res.preview);
+      const p = res.preview;
+      pushActionCard({ type: "food_label_preview", payload: p });
+      const netNote = p.netContentG ? `，净含量约 ${p.netContentG}g/ml` : "";
+      const kjNote = p.convertedFromKj ? "，已自动将千焦换算为千卡" : "";
       appendMessage({
         role: "assistant",
-        content: res.preview.convertedFromKj
-          ? "已识别营养成分表并自动将千焦换算为千卡，核对无误即可收录。"
-          : "已识别包装营养成分表，核对无误即可收录至食物库。",
+        content: `已识别「${p.name}」每 100g：**${Math.round(p.per100g.kcal)} kcal**（蛋白 ${p.per100g.proteinG}g / 碳水 ${p.per100g.carbsG}g / 脂肪 ${p.per100g.fatG}g）${netNote}${kjNote}。可直接告诉我吃了多少，我按这张实拍营养表帮你算。`,
       });
+      if (!isDemo) {
+        void queryClient.invalidateQueries({ queryKey: ["assistant-history"] });
+      }
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "营养表识别失败", "amber");
@@ -891,30 +984,36 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
-  const saveOcrFoodMutation = useMutation({
-    mutationFn: () => {
-      if (!ocrResult) throw new Error("没有可保存的标签识别结果");
-      return api.addTeamFood({
-        name: ocrResult.name,
-        brand: ocrResult.brand,
-        barcode: ocrResult.barcode,
-        state: "ready_to_eat",
-        weightBasis: "edible",
-        ediblePct: 100,
-        yieldFactor: 1,
-        porosityClass: "none",
-        kcalPer100g: ocrResult.per100g.kcal,
-        proteinPer100g: ocrResult.per100g.proteinG,
-        carbsPer100g: ocrResult.per100g.carbsG,
-        fatPer100g: ocrResult.per100g.fatG,
-      });
-    },
-    onSuccess: (food) => {
-      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
-      showToast(`已收录「${food.name}」至扫码食物库`, "success");
-      setOcrResult(null);
-    },
-  });
+  const handleDismissActionCard = (id: string, historyId?: string | null) => {
+    persistDismissedCardId(historyId ?? null);
+    setActionCards((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  const handleMarkActionCardApplied = (id: string, historyId?: string | null) => {
+    persistDismissedCardId(historyId ?? null);
+    setActionCards((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, status: "applied" } : e))
+    );
+  };
+
+  const handleRequestLocationFromCard = () => {
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setNearbyCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+          showToast("已获取定位，再问一次「附近吃什么」即可探索新店", "success");
+        },
+        () => {
+          setFlow("decide");
+          setDecideMode("nearby");
+        },
+        { enableHighAccuracy: false, timeout: 8000 }
+      );
+    } else {
+      setFlow("decide");
+      setDecideMode("nearby");
+    }
+  };
 
   const scheduleDecisionMutation = useMutation({
     mutationFn: () => {
@@ -951,15 +1050,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   });
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawFile = e.target.files?.[0];
+    const fileList = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (!rawFile) return;
+    if (fileList.length === 0) return;
 
     setPhotoMenuOpen(false);
     setCompressing(true);
     try {
-      const compressed = await compressImageFile(rawFile, pendingUploadMode);
       if (flow === "decide") {
+        const compressed = await compressImageFile(fileList[0], "dish");
         setDecidePhoto(compressed.previewUrl);
         setDecidePromptBubble(
           decideMode === "menu"
@@ -969,7 +1068,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               : "已拍冰箱食材，按今晚剩额凑一顿"
         );
         decideMutation.mutate({ mode: decideMode, image: compressed.file });
-      } else if (pendingUploadMode === "label_ocr") {
+      } else if (pendingUploadMode === "label_ocr" && fileList.length === 1) {
+        const compressed = await compressImageFile(fileList[0], "label_ocr");
         const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
         setUserPhoto(displayPhoto);
         setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
@@ -980,18 +1080,28 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         });
         ocrMutation.mutate({ image: compressed.file });
       } else {
-        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
-        setUserPhoto(displayPhoto);
-        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
-        const prompt = inputText.trim() || "帮我识别这顿饭的食材克重与烹调油";
-        setAudioTranscript(null);
-        setInputText("");
-        appendMessage({
-          role: "user",
-          content: prompt,
-          photoUrl: displayPhoto,
-        });
-        void runAgentTurn({ message: prompt, image: compressed.file });
+        const remainingSlots = Math.max(0, MAX_PENDING_IMAGES - pendingImages.length);
+        if (remainingSlots <= 0) {
+          showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张图片`, "amber");
+          return;
+        }
+        const picked = fileList.slice(0, remainingSlots);
+        if (fileList.length > remainingSlots) {
+          showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张，已为你保留前 ${remainingSlots} 张`, "amber");
+        }
+        const nextItems: PendingImageItem[] = [];
+        for (const raw of picked) {
+          // 统一使用 label_ocr 高清档位，保证小字营养成分表与餐食照片都能清晰识别
+          const compressed = await compressImageFile(raw, "label_ocr");
+          nextItems.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            file: compressed.file,
+            previewUrl: compressed.previewUrl,
+            thumbnailDataUrl: compressed.thumbnailDataUrl ?? null,
+          });
+        }
+        setPendingImages((prev) => [...prev, ...nextItems].slice(0, MAX_PENDING_IMAGES));
+        setTimeout(() => inputRef.current?.focus(), 40);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "图片处理失败", "amber");
@@ -1003,21 +1113,46 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const handleComposerSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = inputText.trim();
-    if (!text) return;
+    const attached = pendingImages.slice(0, MAX_PENDING_IMAGES);
+    if (!text && attached.length === 0) return;
+
     setInputText("");
     setDictationBanner(false);
 
     if (flow === "decide") {
+      if (!text) return;
       setDecidePromptBubble(text);
       decideMutation.mutate({ mode: decideMode, prompt: text });
       return;
     }
 
-    // 统一交由 Vercel AI SDK ToolLoopAgent 内核自主决定工具调用与回复
-    setUserPhoto(null);
+    const promptText =
+      text ||
+      (attached.length > 1
+        ? `请识别这 ${attached.length} 张图片里的营养表或餐食，并给出对应预览卡`
+        : "帮我识别这张图片里的餐食或营养成分表，并给出对应预览卡");
+
+    const attachedFiles = attached.map((p) => p.file);
+    const attachedThumbs = attached.map((p) => p.thumbnailDataUrl || p.previewUrl);
+    if (attached.length > 0) {
+      setPendingImages([]);
+      setUserPhoto(attachedThumbs[0] ?? null);
+      setUserPhotoThumb(attached[0].thumbnailDataUrl ?? null);
+    } else {
+      setUserPhoto(null);
+    }
+
     setAudioTranscript(null);
-    appendMessage({ role: "user", content: text });
-    await runAgentTurn({ message: text });
+    appendMessage({
+      role: "user",
+      content: promptText,
+      photoUrl: attachedThumbs[0] ?? null,
+      photoUrls: attachedThumbs.length > 1 ? attachedThumbs : undefined,
+    });
+    await runAgentTurn({
+      message: promptText,
+      images: attachedFiles.length > 0 ? attachedFiles : undefined,
+    });
   };
 
   const updateItemGrams = (id: string, nextGrams: number) => {
@@ -1043,12 +1178,13 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         : null);
 
   return (
-    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
-      {/* Hidden native camera/gallery file input */}
+    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-[calc(176px+env(safe-area-inset-bottom))] flex flex-col gap-4">
+      {/* Hidden native camera/gallery file input (multi-image enabled) */}
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={(e) => void handleFileSelected(e)}
       />
@@ -1097,7 +1233,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               (messages.length > 0 ||
               draftItems.length > 0 ||
               planCommandPreview ||
-              ocrResult ||
+              actionCards.length > 0 ||
               memorySuggestion ? (
                 <button
                   type="button"
@@ -1206,24 +1342,36 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               {messages.map((turn) =>
                 turn.role === "user" ? (
                   <div key={turn.id} className="flex justify-end">
-                    <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex items-center gap-3">
-                      {turn.photoUrl && (
-                        <img
-                          src={turn.photoUrl}
-                          alt="已上传餐食照片"
-                          className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
-                        />
-                      )}
-                      <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
-                        {turn.content}
-                      </p>
+                    <div className="max-w-[88%] rounded-[22px] rounded-tr-[8px] bg-[#E8EAEE] p-3 flex flex-col gap-2">
+                      {turn.photoUrls && turn.photoUrls.length > 1 ? (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {turn.photoUrls.map((src, idx) => (
+                            <img
+                              key={`${turn.id}-p-${idx}`}
+                              src={src}
+                              alt={`已上传图片 ${idx + 1}`}
+                              className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                      <div className="flex items-center gap-3">
+                        {(!turn.photoUrls || turn.photoUrls.length <= 1) && turn.photoUrl && (
+                          <img
+                            src={turn.photoUrl}
+                            alt="已上传餐食照片"
+                            className="w-12 h-12 rounded-[14px] object-cover shrink-0 bg-[#D1D5DB]"
+                          />
+                        )}
+                        <p className="text-[14px] leading-[1.45] font-medium text-[#111214] text-pretty">
+                          {turn.content}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 ) : (
                   <div key={turn.id} className="px-1">
-                    <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty whitespace-pre-wrap">
-                      {turn.content}
-                    </p>
+                    <FormattedAssistantText text={turn.content} />
                   </div>
                 )
               )}
@@ -1239,22 +1387,22 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             agentStatus ||
             streamingReply) && (
             <div className="px-1">
-              <p className="text-[14px] leading-[1.55] font-normal text-[#525B69] text-pretty whitespace-pre-wrap">
-                {compressing
-                  ? "正在压缩图片并上传识别…"
-                  : parseAudioMutation.isPending
-                    ? "正在听写语音…"
-                    : agentStatus
-                      ? agentStatus
-                      : planCommandMutation.isPending
-                        ? "正在按你的档案与节奏生成本周排班预览…"
-                        : parseMealMutation.isPending || ocrMutation.isPending
-                          ? "正在结合你的饮食记忆核对生熟克重与油量…"
-                          : streamingReply}
-                {streamingChat && (
-                  <span className="inline-block w-1.5 h-3.5 bg-[#111214] ml-0.5 animate-pulse" />
-                )}
-              </p>
+              <FormattedAssistantText
+                text={
+                  compressing
+                    ? "正在压缩图片并准备发送…"
+                    : parseAudioMutation.isPending
+                      ? "正在听写语音…"
+                      : agentStatus
+                        ? agentStatus
+                        : planCommandMutation.isPending
+                          ? "正在按你的档案与节奏生成本周排班预览…"
+                          : parseMealMutation.isPending || ocrMutation.isPending
+                            ? "正在结合你的饮食记忆核对生熟克重与油量…"
+                            : streamingReply
+                }
+                streaming={streamingChat}
+              />
             </div>
           )}
 
@@ -1282,73 +1430,18 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             </div>
           )}
 
-          {/* Label OCR Card OR Meal Confirmation Action Card */}
-          {ocrResult ? (
-            <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-[18px] font-bold text-[#111214]">{ocrResult.name}</h2>
-                  <p className="text-[12px] font-medium text-[#525B69] mt-0.5">
-                    {ocrResult.brand ? `${ocrResult.brand} · ` : ""}每 100g 营养成分
-                  </p>
-                </div>
-                {ocrResult.convertedFromKj && (
-                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857] shrink-0">
-                    千焦已转千卡
-                  </span>
-                )}
-              </div>
+          {/* Multi-card Hub: scanned nutrition labels, weight logs, saved-meal edits, deletes, remediation, profile, recipes, places, templates */}
+          {actionCards.length > 0 && (
+            <AssistantActionCards
+              entries={actionCards}
+              onDismiss={handleDismissActionCard}
+              onMarkApplied={handleMarkActionCardApplied}
+              onRequestLocation={handleRequestLocationFromCard}
+            />
+          )}
 
-              <div className="grid grid-cols-4 gap-2 rounded-2xl bg-[#F3F4F6] p-3 text-center tabular-nums">
-                <div>
-                  <div className="text-[11px] text-[#525B69]">热量</div>
-                  <div className="text-[17px] font-extrabold text-[#111214]">
-                    {Math.round(ocrResult.per100g.kcal)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#525B69]">蛋白</div>
-                  <div className="text-[17px] font-extrabold text-[#10B981]">
-                    {ocrResult.per100g.proteinG}g
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#525B69]">碳水</div>
-                  <div className="text-[17px] font-extrabold text-[#F59E0B]">
-                    {ocrResult.per100g.carbsG}g
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#525B69]">脂肪</div>
-                  <div className="text-[17px] font-extrabold text-[#6366F1]">
-                    {ocrResult.per100g.fatG}g
-                  </div>
-                </div>
-              </div>
-
-              {ocrResult.warnings.length > 0 && (
-                <p className="text-[12px] leading-relaxed text-[#525B69] bg-[#F7F8FA] rounded-2xl px-3.5 py-2.5">
-                  {ocrResult.warnings[0]}
-                </p>
-              )}
-
-              {ocrResult.blocked ? (
-                <div className="rounded-2xl bg-[#FEF7EC] p-3.5 text-[12px] font-medium text-[#92400E]">
-                  {ocrResult.blockReason || "营养成分表数值偏差较大，建议重新对焦拍摄后核对。"}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={saveOcrFoodMutation.isPending}
-                  onClick={() => saveOcrFoodMutation.mutate()}
-                  className="w-full h-[50px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold flex items-center justify-center gap-2"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>{saveOcrFoodMutation.isPending ? "保存中…" : "收录至扫码食物库"}</span>
-                </button>
-              )}
-            </section>
-          ) : planCommandPreview && planCommandPreview.changes.length > 0 ? (
+          {/* Plan Command OR Empty Guide OR Meal Confirmation Action Card */}
+          {planCommandPreview && planCommandPreview.changes.length > 0 ? (
             <section
               data-testid="assistant-plan-command-preview"
               className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4"
@@ -1483,25 +1576,25 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </div>
               </div>
             </section>
-          ) : draftItems.length === 0 ? (
+          ) : draftItems.length === 0 && actionCards.length === 0 ? (
             <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
-                <h2 className="text-[18px] font-bold text-[#111214]">拍一拍或说一句记这顿</h2>
+                <h2 className="text-[18px] font-bold text-[#111214]">一句话或几张图搞定全站</h2>
                 <p className="text-[13px] leading-relaxed text-[#525B69]">
-                  拍照拆解饭菜克重与烹调油，口述记餐，或直接说「帮我制定这周计划」生成本周排班，确认后再落库。
+                  一次可发 1–4 张饭菜或营养表照片，也能直接说记体重、改旧餐、排下周计划、吃超补救或附近找店，确认后再落库。
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
-                    setPendingUploadMode("dish");
+                    setPendingUploadMode("agent_multi");
                     fileInputRef.current?.click();
                   }}
                   className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" />
-                  <span>拍照识餐</span>
+                  <span>拍饭菜/多图</span>
                 </button>
                 <button
                   type="button"
@@ -1515,8 +1608,23 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   <span>拍营养表</span>
                 </button>
               </div>
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                {QUICK_CAPABILITY_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => {
+                      appendMessage({ role: "user", content: chip.prompt });
+                      void runAgentTurn({ message: chip.prompt });
+                    }}
+                    className="rounded-full bg-[#F3F4F6] hover:bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-medium text-[#111214] active:scale-95 transition-transform"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
             </section>
-          ) : (
+          ) : draftItems.length === 0 ? null : (
             <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-4">
               {/* Editable Voice Transcript Strip (when meal came from voice parse-audio) */}
               {audioTranscript !== null && (
@@ -1943,108 +2051,159 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         </>
       )}
 
-      {/* Single Floating Frosted-White Chat Composer Capsule (ZERO double bottom bar!) */}
+      {/* Single Floating Frosted-White Chat Composer Capsule with Safe-Area Fade Guard */}
       {!(flow === "decide" && decideMode === "nearby") && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 z-40">
-          {recording ? (
+        <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 pt-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] z-40 bg-gradient-to-t from-[#F3F4F6] via-[#F3F4F6]/94 to-transparent pointer-events-none flex flex-col gap-2">
+          {flow === "log" && pendingImages.length > 0 && (
             <div
-              data-testid="audio-recording-bar"
-              className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center justify-between gap-2.5"
+              data-testid="pending-images-tray"
+              className="pointer-events-auto flex items-center gap-2 px-1 overflow-x-auto"
             >
-              <button
-                type="button"
-                onClick={() => stopRecording(true)}
-                aria-label="取消录音"
-                className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
-              <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
-                <span className="flex items-center gap-1" aria-hidden="true">
-                  <span className="w-1 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
-                  <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
-                  <span className="w-1 h-3 rounded-full bg-[#10B981] animate-pulse" />
-                  <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
-                  <span className="w-1 h-2 rounded-full bg-[#10B981] animate-pulse" />
-                </span>
-                <span className="text-[13px] font-semibold text-[#111214] tabular-nums">
-                  {formatRecordingClock(recordingSec)} / 00:30
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => stopRecording(false)}
-                aria-label="完成录音并识别"
-                className="h-10 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
-              >
-                <Square className="w-3 h-3 fill-white" />
-                <span>识别</span>
-              </button>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => void handleComposerSend(e)}
-              className="glass-composer h-[56px] rounded-full pl-3 pr-2 flex items-center gap-1.5"
-            >
-              <button
-                type="button"
-                onClick={() => setPhotoMenuOpen((v) => !v)}
-                aria-label="拍照或识图"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
-              >
-                <Camera className="w-5 h-5" strokeWidth={1.9} />
-              </button>
-
-              {flow === "log" && (
+              {pendingImages.map((img) => (
+                <div key={img.id} className="relative shrink-0">
+                  <img
+                    src={img.thumbnailDataUrl || img.previewUrl}
+                    alt="待发送图片"
+                    className="w-14 h-14 rounded-2xl object-cover bg-[#D1D5DB] diffuse-shadow"
+                  />
+                  <button
+                    type="button"
+                    aria-label="移除待发送图片"
+                    onClick={() =>
+                      setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
+                    }
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#111214] text-white flex items-center justify-center shadow-sm"
+                  >
+                    <X className="w-3 h-3" strokeWidth={2.5} />
+                  </button>
+                </div>
+              ))}
+              {pendingImages.length < MAX_PENDING_IMAGES && (
                 <button
                   type="button"
-                  onPointerDown={() => {
-                    pointerDownAtRef.current = Date.now();
-                    pointerStartedRecordingRef.current = true;
-                    if (!recording) void startRecording();
-                  }}
+                  aria-label="继续添加图片"
                   onClick={() => {
-                    // Keyboard accessibility fallback (pointerDown won't fire on keyboard Enter/Space)
-                    if (Date.now() - pointerDownAtRef.current > 600) {
-                      pointerStartedRecordingRef.current = false;
-                      if (recording) {
-                        stopRecording(false);
-                      } else {
-                        void startRecording();
-                      }
-                    }
+                    setPendingUploadMode("agent_multi");
+                    fileInputRef.current?.click();
                   }}
-                  aria-label="按住或点击说话记餐"
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
+                  className="w-14 h-14 rounded-2xl bg-white/90 diffuse-shadow flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
-                  <Mic className="w-[19px] h-[19px]" strokeWidth={1.9} />
+                  <Plus className="w-5 h-5" />
                 </button>
               )}
-
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder={
-                  flow === "decide"
-                    ? "换食材或口味要求，例如不想吃面…"
-                    : "说说吃了什么、改克重，或排本周计划…"
-                }
-                className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
-              />
-
-              <button
-                type="submit"
-                aria-label="发送"
-                className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-              >
-                <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
-              </button>
-            </form>
+            </div>
           )}
+
+          <div className="pointer-events-auto">
+            {recording ? (
+              <div
+                data-testid="audio-recording-bar"
+                className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center justify-between gap-2.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => stopRecording(true)}
+                  aria-label="取消录音"
+                  className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
+                  <span className="flex items-center gap-1" aria-hidden="true">
+                    <span className="w-1 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
+                    <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                    <span className="w-1 h-3 rounded-full bg-[#10B981] animate-pulse" />
+                    <span className="w-1 h-4 rounded-full bg-[#111214] animate-pulse" />
+                    <span className="w-1 h-2 rounded-full bg-[#10B981] animate-pulse" />
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#111214] tabular-nums">
+                    {formatRecordingClock(recordingSec)} / 00:30
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => stopRecording(false)}
+                  aria-label="完成录音并识别"
+                  className="h-10 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                >
+                  <Square className="w-3 h-3 fill-white" />
+                  <span>识别</span>
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => void handleComposerSend(e)}
+                className="glass-composer h-[56px] rounded-full pl-3 pr-2 flex items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (flow === "decide") {
+                      setPendingUploadMode("dish");
+                    } else {
+                      setPendingUploadMode("agent_multi");
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  aria-label="拍照或识图"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
+                >
+                  <Camera className="w-5 h-5" strokeWidth={1.9} />
+                </button>
+
+                {flow === "log" && (
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      pointerDownAtRef.current = Date.now();
+                      pointerStartedRecordingRef.current = true;
+                      if (!recording) void startRecording();
+                    }}
+                    onClick={() => {
+                      // Keyboard accessibility fallback (pointerDown won't fire on keyboard Enter/Space)
+                      if (Date.now() - pointerDownAtRef.current > 600) {
+                        pointerStartedRecordingRef.current = false;
+                        if (recording) {
+                          stopRecording(false);
+                        } else {
+                          void startRecording();
+                        }
+                      }
+                    }}
+                    aria-label="按住或点击说话记餐"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
+                  >
+                    <Mic className="w-[19px] h-[19px]" strokeWidth={1.9} />
+                  </button>
+                )}
+
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder={
+                    flow === "decide"
+                      ? "换食材或口味要求，例如不想吃面…"
+                      : pendingImages.length > 0
+                        ? "说说吃了多少，或直接发送…"
+                        : "记餐、记体重、改计划…"
+                  }
+                  className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
+                />
+
+                <button
+                  type="submit"
+                  aria-label="发送"
+                  className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                >
+                  <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
+                </button>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -2516,6 +2516,7 @@ class DemoBackendStore {
     input: {
       message?: string;
       image?: File | null;
+      images?: File[];
       date?: string;
       mealSlot?: MealSlot;
       oilTier?: "light" | "normal" | "heavy";
@@ -2529,16 +2530,49 @@ class DemoBackendStore {
     }
   ): Promise<void> {
     const text = String(input.message || "").trim();
-    this.pushAssistantTurn("user", text || "（上传餐食照片）");
+    const hasImg = Boolean(input.image || (Array.isArray(input.images) && input.images.length > 0));
+    this.pushAssistantTurn("user", text || (hasImg ? "（上传图片）" : ""));
+
+    const weightMatch = text.match(/(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤)/i);
+    if (weightMatch && /(称|体重|今早|空腹)/.test(text)) {
+      const weightKg = Number(weightMatch[1]);
+      const card: AssistantChatCardEvent = {
+        type: "weight_log_preview",
+        payload: {
+          weightKg,
+          date: input.date || this.date,
+          deltaFromLastKg: Number((weightKg - (this.profile.weightKg || weightKg)).toFixed(1)),
+          latestEmaKg: 72.1,
+        },
+      };
+      const reply = `已准备好体重 ${weightKg} kg 录入卡，确认后同步更新 20 日趋势线。`;
+      this.pushAssistantTurn("assistant", reply, card);
+      handlers.onCard?.(card);
+      handlers.onDelta(reply);
+      handlers.onDone?.();
+      return;
+    }
+
+    if (/(吃超|超标|火锅.*补|补救|恢复)/.test(text)) {
+      const preview = this.previewRemediation(560, 3);
+      const card: AssistantChatCardEvent = { type: "remediation_preview", payload: preview };
+      const reply = "已按安全底线算出 3 套温和恢复方案，选择后点击采用即可。";
+      this.pushAssistantTurn("assistant", reply, card);
+      handlers.onCard?.(card);
+      handlers.onDelta(reply);
+      handlers.onDone?.();
+      return;
+    }
+
     const looksLikePlan =
       /(周计划|本周计划|这周计划|下周计划|排班|练铁|力训|出差|聚餐报备|聚餐留|挪到周|制定.{0,6}计划)/.test(
         text
       );
     const looksLikeEdit =
-      /(改|少吃|一半|过水|少油|重油|克)/.test(text) && !/(吃了|喝了)/.test(text) && !input.image;
+      /(改|少吃|一半|过水|少油|重油|克)/.test(text) && !/(吃了|喝了)/.test(text) && !hasImg;
     const looksLikeMemory = /(记住|常用碗|习惯)/.test(text);
     const looksLikeMeal =
-      Boolean(input.image) ||
+      hasImg ||
       /(吃了|喝了|午饭|早饭|晚饭|鸡胸|牛肉|米饭|燕麦|鸡蛋|西兰花|盖饭)/.test(text);
 
     if (looksLikePlan) {

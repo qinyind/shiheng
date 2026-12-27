@@ -535,3 +535,338 @@ test("POST /api/v1/meals 过滤临时 blob: 图片地址并保留合法 JPEG 缩
   assert.equal(thumbRes.json().meal.photoUrl, thumb);
   await app.close();
 });
+
+test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严格采用实拍营养表数值且零写库", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  const fetchImpl = async (_url, opts) => {
+    callIndex += 1;
+    const body = JSON.parse(opts.body);
+    if (callIndex === 1) {
+      // 确认多图 part 被送入模型
+      const userMsgs = body.messages.filter((m) => m.role === "user");
+      const lastContent = userMsgs[userMsgs.length - 1]?.content;
+      assert.ok(Array.isArray(lastContent), "多图请求应发送 multimodal 数组内容");
+      const imgParts = lastContent.filter((p) => p.type === "image_url" || p.type === "file");
+      assert.equal(imgParts.length, 2, "应同时传递 2 张图片");
+
+      return new Response(
+        JSON.stringify({
+          id: "multi-tc-1",
+          object: "chat.completion",
+          model: "deepseek-chat",
+          choices: [{
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "tc_lbl_1",
+                  type: "function",
+                  function: {
+                    name: "preview_food_label",
+                    arguments: JSON.stringify({
+                      name: "低脂鲜牛奶",
+                      brand: "光明",
+                      basis: "per_100g",
+                      servingSizeG: 100,
+                      energyValue: 180,
+                      energyUnit: "kJ",
+                      proteinG: 3.4,
+                      carbsG: 4.9,
+                      fatG: 1.0,
+                      netContentG: 250,
+                      netContentNote: "整瓶 250ml",
+                    }),
+                  },
+                },
+                {
+                  id: "tc_lbl_2",
+                  type: "function",
+                  function: {
+                    name: "preview_food_label",
+                    arguments: JSON.stringify({
+                      name: "全麦吐司面包",
+                      brand: "山姆",
+                      basis: "per_100g",
+                      servingSizeG: 100,
+                      energyValue: 1004,
+                      energyUnit: "kJ",
+                      proteinG: 10.5,
+                      carbsG: 42.0,
+                      fatG: 3.2,
+                      netContentG: 50,
+                      netContentNote: "每片约 50g",
+                    }),
+                  },
+                },
+              ],
+            },
+            finish_reason: "tool_calls",
+          }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (callIndex === 2) {
+      return makeJsonToolCallResponse("tc_meal_from_lbl", "preview_meal_log", {
+        title: "吐司蛋奶简餐",
+        mealSlot: "lunch",
+        confidence: "high",
+        summary: "按两张实拍营养表核算",
+        ingredients: [
+          {
+            name: "全麦吐司面包",
+            state: "ready_to_eat",
+            weightBasis: "edible",
+            grams: 50,
+            porosityClass: "none",
+            fromScannedLabel: true,
+            labelName: "全麦吐司面包",
+            kcal: 120,
+            proteinG: 5.3,
+            carbsG: 21,
+            fatG: 1.6,
+          },
+          {
+            name: "低脂鲜牛奶",
+            state: "ready_to_eat",
+            weightBasis: "edible",
+            grams: 250,
+            porosityClass: "none",
+            fromScannedLabel: true,
+            labelName: "低脂鲜牛奶",
+            kcal: 108,
+            proteinG: 8.5,
+            carbsG: 12.3,
+            fatG: 2.5,
+          },
+        ],
+      });
+    }
+    return makeJsonTextResponse("已按实拍营养表生成 2 张收录卡和 1 张记餐预览卡。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const boundary = "----MealMeterMultiImgBoundary";
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  const parts = [
+    `--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n我吃了1片50克这个面包和1瓶250克这个牛奶\r\n`,
+    `--${boundary}\r\nContent-Disposition: form-data; name="stream"\r\n\r\nfalse\r\n`,
+    `--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="milk.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`,
+  ];
+  const payloadBuf = Buffer.concat([
+    Buffer.from(parts.join("")),
+    fakeJpeg,
+    Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="bread.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
+    fakeJpeg,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: {
+      ...alice.headers,
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+    },
+    payload: payloadBuf,
+  });
+
+  assert.equal(res.statusCode, 200);
+  const json = res.json();
+  assert.equal(json.cards?.length, 3, `应同时返回 3 张卡片，实际 ${json.cards?.length}`);
+  assert.equal(json.cards[0].type, "food_label_preview");
+  assert.equal(json.cards[1].type, "food_label_preview");
+  const mealCard = json.cards.find((c) => c.type === "meal_log_preview");
+  assert.ok(mealCard, "应包含 meal_log_preview");
+  const milkItem = mealCard.payload.items.find((it) => it.name.includes("牛奶"));
+  assert.equal(milkItem.source, "实拍营养表", "实拍营养表食材应跳过通用库覆盖");
+  assert.ok(Math.abs(milkItem.kcal - 108) <= 5, `低脂鲜牛奶 250g 应约 108 kcal，实际 ${milkItem.kcal}`);
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  await app.close();
+});
+
+test("AI 深度中枢：连续两次 ocr-label 会话入库，后续 /agent 系统提示自动携带两份营养表", async () => {
+  const repository = new MemoryRepository();
+  let capturedSystem = "";
+  let ocrStep = 0;
+
+  const fetchImpl = async (url, opts) => {
+    const reqBody = JSON.parse(opts.body);
+    if (String(url).includes("/chat/completions")) {
+      const msgText = JSON.stringify(reqBody.messages || []);
+      if (msgText.includes("OCR 解析器")) {
+        ocrStep += 1;
+        return makeJsonTextResponse(
+          JSON.stringify(
+            ocrStep === 1
+              ? {
+                  name: "特浓低脂牛奶",
+                  brand: "测试牧场",
+                  basis: "per_100g",
+                  servingSizeG: 100,
+                  energyValue: 180,
+                  energyUnit: "kJ",
+                  proteinG: 3.5,
+                  carbsG: 4.8,
+                  fatG: 1.0,
+                  netContentG: 250,
+                  netContentNote: "整盒 250ml",
+                }
+              : {
+                  name: "高纤全麦面包",
+                  brand: "测试烘焙",
+                  basis: "per_100g",
+                  servingSizeG: 100,
+                  energyValue: 1050,
+                  energyUnit: "kJ",
+                  proteinG: 11.2,
+                  carbsG: 43.0,
+                  fatG: 3.0,
+                  netContentG: 50,
+                  netContentNote: "每片 50g",
+                },
+          ),
+        );
+      }
+      const sysMsg = reqBody.messages.find((m) => m.role === "system");
+      capturedSystem = String(sysMsg?.content || "");
+      return makeJsonTextResponse("我已看到你刚拍的牛奶和面包营养表。");
+    }
+    return makeJsonTextResponse("OK");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const r1 = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/ocr-label",
+    headers: alice.headers,
+    payload: { rawText: "每100ml 能量 180kJ 蛋白质 3.5g 脂肪 1.0g 碳水化合物 4.8g" },
+  });
+  assert.equal(r1.statusCode, 200);
+  const r2 = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/ocr-label",
+    headers: alice.headers,
+    payload: { rawText: "每100g 能量 1050kJ 蛋白质 11.2g 脂肪 3.0g 碳水化合物 43.0g" },
+  });
+  assert.equal(r2.statusCode, 200);
+
+  const agentRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "我刚拍了哪些营养表？", stream: false },
+  });
+  assert.equal(agentRes.statusCode, 200);
+  assert.match(capturedSystem, /特浓低脂牛奶/);
+  assert.match(capturedSystem, /高纤全麦面包/);
+  assert.match(capturedSystem, /250g\/ml/);
+  await app.close();
+});
+
+test("AI 深度中枢：体重、恢复方案、档案修改、删餐(user_id隔离)、食物模板检索全走预览卡零写库", async () => {
+  const repository = new MemoryRepository();
+  const aliceApp = await buildApp({
+    config: baseConfig,
+    repository,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      const userMsgs = body.messages.filter((m) => m.role === "user");
+      const lastUserText = JSON.stringify(userMsgs[userMsgs.length - 1] ?? {});
+      const hasTool = body.messages.some((m) => m.role === "tool");
+      if (hasTool) {
+        const toolStr = JSON.stringify(body.messages.filter((m) => m.role === "tool"));
+        if (lastUserText.includes("Bob 的餐")) {
+          assert.match(toolStr, /not_found/, "跨用户删餐必须被 user_id 隔离拒绝");
+        }
+        return makeJsonTextResponse("已完成校验并生成对应卡片。");
+      }
+      if (lastUserText.includes("71.5")) {
+        return makeJsonToolCallResponse("tc_w", "preview_weight_log", { weightKg: 71.5 });
+      }
+      if (lastUserText.includes("火锅吃超")) {
+        return makeJsonToolCallResponse("tc_rem", "preview_remediation", { excessKcal: 600 });
+      }
+      if (lastUserText.includes("改成减脂")) {
+        return makeJsonToolCallResponse("tc_prof", "preview_profile_update", { goal: "cut", weightKg: 71 });
+      }
+      if (lastUserText.includes("模板")) {
+        return makeJsonToolCallResponse("tc_lk", "lookup_food_and_templates", { query: "鸡胸" });
+      }
+      if (lastUserText.includes("Bob 的餐")) {
+        const bobMealId = lastUserText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+        return makeJsonToolCallResponse("tc_del", "preview_meal_delete", { mealId: bobMealId });
+      }
+      return makeJsonTextResponse("ok");
+    },
+    logger: false,
+  });
+
+  const alice = await createAuthedUser(aliceApp, repository, "alice");
+  const bob = await createAuthedUser(aliceApp, repository, "bob");
+  const bobMeal = await repository.createMeal(bob.user.id, {
+    logDate: "2026-12-27",
+    mealSlot: "lunch",
+    title: "Bob 秘密午餐",
+    oilTier: "normal",
+    rinsed: false,
+    kcal: 600,
+    proteinG: 30,
+    carbsG: 60,
+    fatG: 20,
+    items: [],
+  });
+
+  const wRes = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "今早空腹 71.5 公斤", date: "2026-12-27", stream: false },
+  });
+  assert.equal(wRes.json().card?.type, "weight_log_preview");
+  assert.equal((await repository.listWeightLogs(alice.user.id, 30)).length, 0);
+
+  const remRes = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "火锅吃超了 600 大卡怎么恢复", date: "2026-12-27", stream: false },
+  });
+  assert.equal(remRes.json().card?.type, "remediation_preview");
+  assert.ok(remRes.json().card.payload.options.length >= 3);
+
+  const profRes = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "把我目标改成减脂，体重 71kg", date: "2026-12-27", stream: false },
+  });
+  assert.equal(profRes.json().card?.type, "profile_update_preview");
+  assert.ok(profRes.json().card.payload.afterTargets.kcal > 0);
+
+  const lkRes = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "查下我常吃模板里的鸡胸", date: "2026-12-27", stream: false },
+  });
+  assert.deepEqual(lkRes.json().toolCalls, ["lookup_food_and_templates"]);
+
+  const delRes = await aliceApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: `删掉 Bob 的餐 ${bobMeal.id}`, date: "2026-12-27", stream: false },
+  });
+  assert.equal(delRes.json().card, null);
+  assert.ok(await repository.getMealById(bob.user.id, bobMeal.id), "Bob 的餐食必须完好无损");
+
+  await aliceApp.close();
+});

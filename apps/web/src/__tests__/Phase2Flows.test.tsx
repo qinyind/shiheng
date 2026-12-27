@@ -3,6 +3,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { persistAuth } from "../api/client";
+import { FormattedAssistantText } from "../components/FormattedAssistantText";
+import { AssistantActionCards, type ActionCardEntry } from "../components/AssistantActionCards";
+import { AppProvider } from "../state/AppContext";
 import { App } from "../App";
 
 function renderApp() {
@@ -826,7 +829,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     await user.click(screen.getByRole("button", { name: "助手" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/说说吃了什么/);
+    const input = screen.getByPlaceholderText(/记餐、记体重、改计划/);
     await user.type(input, "早起喝黑咖啡算热量吗？");
     await user.click(screen.getByRole("button", { name: "发送" }));
 
@@ -1023,7 +1026,7 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
 
     // Returning to Assistant should show the draft card CLEARED (no accidental double log!)
     await user.click(screen.getByRole("button", { name: "助手" }));
-    await waitFor(() => expect(screen.getByText("拍一拍或说一句记这顿")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("一句话或几张图搞定全站")).toBeInTheDocument());
     expect(screen.queryByTestId("draft-total-kcal")).not.toBeInTheDocument();
   });
 
@@ -1098,5 +1101,99 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
     });
     renderApp();
     await waitFor(() => expect(screen.getByText("30 秒设定基础档案")).toBeInTheDocument());
+  });
+});
+
+describe("AI Deep Hub Components & Flows", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.location.hash = "";
+    persistAuth("demo-token", "demo");
+  });
+
+  it("renders bold markdown and bullet lists without raw asterisks via FormattedAssistantText", () => {
+    const { container } = render(
+      <FormattedAssistantText text={"这顿约 **440 kcal**\n- 蛋白 25g\n- 碳水 34g"} />
+    );
+    const strong = container.querySelector("strong");
+    expect(strong).not.toBeNull();
+    expect(strong?.textContent).toBe("440 kcal");
+    expect(container.textContent).not.toContain("**");
+    expect(container.textContent).toContain("蛋白 25g");
+    expect(container.textContent).toContain("碳水 34g");
+  });
+
+  it("renders multiple action cards simultaneously without overwriting each other", () => {
+    const entries: ActionCardEntry[] = [
+      {
+        id: "label-1",
+        status: "pending",
+        card: {
+          type: "food_label_preview",
+          payload: {
+            name: "低脂鲜牛奶",
+            brand: "光明",
+            basis: "per_100g",
+            servingSizeG: 100,
+            originalUnit: "kJ",
+            convertedFromKj: true,
+            netContentG: 250,
+            per100g: { kcal: 42, proteinG: 3.4, carbsG: 4.9, fatG: 1.0 },
+            atwaterCheck: { declaredKcal: 42, calculatedKcal: 42, deviationPct: 0, passed: true },
+            blocked: false,
+            warnings: [],
+          },
+        },
+      },
+      {
+        id: "weight-1",
+        status: "pending",
+        card: {
+          type: "weight_log_preview",
+          payload: {
+            weightKg: 71.5,
+            date: "2026-12-27",
+            deltaFromLastKg: -0.3,
+            latestEmaKg: 71.8,
+          },
+        },
+      },
+    ];
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AppProvider>
+          <AssistantActionCards
+            entries={entries}
+            onDismiss={vi.fn()}
+            onMarkApplied={vi.fn()}
+          />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByTestId("food-label-card")).toBeInTheDocument();
+    expect(screen.getByText("低脂鲜牛奶")).toBeInTheDocument();
+    expect(screen.getByTestId("weight-log-card")).toBeInTheDocument();
+    expect(screen.getByText("71.5")).toBeInTheDocument();
+  });
+
+  it("renders inline weight-log-card from demo Assistant prompt", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "助手" }));
+    await waitFor(() => expect(screen.getByLabelText("发送")).toBeInTheDocument());
+
+    const input = screen.getByPlaceholderText(/记餐、记体重、改计划/);
+    await user.type(input, "今早空腹称了 71.5 公斤");
+    await user.click(screen.getByLabelText("发送"));
+
+    await waitFor(() => expect(screen.getByTestId("weight-log-card")).toBeInTheDocument());
+    expect(screen.getByText("71.5")).toBeInTheDocument();
   });
 });

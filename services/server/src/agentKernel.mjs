@@ -9,8 +9,12 @@ import {
   POROSITY_CLASSES,
   WEIGHT_BASES,
   calculateDailyTargets,
+  calculateRemediationPreview,
+  normalizeBmrFormula,
+  normalizeGoal,
   normalizeOilSelection,
   sumMealItems,
+  verifyGb28050Label,
   verifyMealItem,
 } from "./nutritionDomain.mjs";
 import {
@@ -22,24 +26,86 @@ import {
 import { extractAssistantCard } from "./assistant.mjs";
 
 const CN_WEEKDAYS = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACTIVITY_LEVELS = ["sedentary", "light", "moderate", "active", "very_active"];
 
 const TOOL_STATUS_LABELS = Object.freeze({
+  lookup_food_and_templates: "正在检索食物库、常吃模板与昨日餐食…",
+  preview_food_label: "正在核验包装营养成分表…",
   preview_meal_log: "正在核验食材与烹调油…",
-  preview_weekly_plan: "正在按安全底线排定本周计划…",
   preview_meal_edit: "正在计算调整后的餐食营养…",
-  query_user_context: "正在读取你的近期饮食与体重数据…",
+  preview_meal_delete: "正在核对要删除的餐食…",
+  preview_weight_log: "正在对比近期体重趋势…",
+  preview_weekly_plan: "正在按安全底线排定周计划…",
+  preview_weekly_recipes: "正在生成周食谱与毛重采买清单…",
+  preview_remediation: "正在测算聚餐安全恢复方案…",
+  search_nearby_places: "正在查找附近高蛋白好店…",
+  preview_profile_update: "正在测算新档案的每日营养目标…",
+  preview_save_template: "正在整理常吃模板…",
+  query_user_context: "正在读取你的个人记录…",
   suggest_memory_update: "正在整理饮食记忆更新建议…",
 });
 
+function round1(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+function normalizeLabelKey(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[\s（）()【】[\]·,，.。]/g, "");
+}
+
+function findMatchingScannedLabel(labels, rawName, labelName) {
+  if (!Array.isArray(labels) || labels.length === 0) return null;
+  const targets = [labelName, rawName].map(normalizeLabelKey).filter((s) => s.length >= 2);
+  if (targets.length === 0) return null;
+
+  for (let i = labels.length - 1; i >= 0; i -= 1) {
+    const lbl = labels[i];
+    const lblFull = normalizeLabelKey(`${lbl.brand || ""}${lbl.name || ""}`);
+    const lblName = normalizeLabelKey(lbl.name || "");
+    if (!lblName) continue;
+    for (const t of targets) {
+      if (t === lblName || t === lblFull || lblFull.includes(t) || t.includes(lblName)) {
+        return lbl;
+      }
+      // Generic keyword overlap for milk / bread / yogurt references
+      for (const kw of ["牛奶", "鲜奶", "酸奶", "面包", "吐司", "欧包", "豆浆", "蛋白粉", "鸡胸"]) {
+        if (t.includes(kw) && lblFull.includes(kw)) {
+          return lbl;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function buildCardFallbackReply(card) {
-  if (!card) return "已收到，你可以直接告诉我吃了什么、想怎么调整本周计划，或询问营养问题。";
+  if (!card) return "已收到，你可以直接告诉我吃了什么、发包装图、记体重、排周计划或要恢复方案。";
   switch (card.type) {
     case "meal_log_preview":
-      return `已为你拆解「${card.payload?.title || "本餐"}」（约 ${Math.round(Number(card.payload?.totals?.kcal) || 0)} kcal），核对油度与克重后点击确认即可记入。`;
+      return `已为你生成「${card.payload?.title || "本餐"}」（约 ${Math.round(Number(card.payload?.totals?.kcal) || 0)} kcal）预览卡，核对确认后即可记入。`;
+    case "food_label_preview":
+      return `已识别「${card.payload?.name || "包装食品"}」每 100g 约 ${Math.round(Number(card.payload?.per100g?.kcal) || 0)} kcal，核对后可一键收录。`;
     case "weekly_plan_preview":
-      return card.payload?.summary || `已生成本周 ${card.payload?.changes?.length || 0} 项排班调整预览，核对确认后应用生效。`;
+      return card.payload?.summary || `已生成 ${card.payload?.changes?.length || 0} 项排班调整预览，确认后生效。`;
     case "meal_edit_preview":
-      return "已按你的口语要求更新预览卡片，确认无误后保存即可。";
+      return "已按你的要求生成修改对比卡，确认后保存。";
+    case "meal_delete_preview":
+      return `已定位「${card.payload?.title || "该餐"}」，确认后即可删除。`;
+    case "weight_log_preview":
+      return `已准备好体重 ${card.payload?.weightKg} kg 录入卡，确认后同步更新趋势线。`;
+    case "remediation_preview":
+      return "已按安全底线算出 3 套恢复方案，选择后点击采用即可。";
+    case "weekly_recipes_preview":
+      return `已生成「${card.payload?.title || "周食谱"}」与采买清单预览，核对后可保存到周计划。`;
+    case "nearby_places_card":
+      return "已整理好附近高蛋白好店与你的白名单，可直接复点记账。";
+    case "profile_update_preview":
+      return "已测算新档案的每日热量与蛋白目标对比，确认后生效。";
+    case "template_save_preview":
+      return `已整理常吃模板「${card.payload?.name || "模板"}」，确认后保存。`;
     case "memory_suggestion":
       return "已整理好饮食记忆更新建议，点击「记住」后就会长期生效。";
     default:
@@ -49,7 +115,7 @@ function buildCardFallbackReply(card) {
 
 /**
  * Deterministic preview builder for weekly schedule diffs with IOC 2023 REDs safety floors.
- * Never mutates the database directly.
+ * Supports both current week and next week (14-day window). Never mutates the database.
  */
 export function buildWeeklyPlanDiffPreview({
   week,
@@ -135,16 +201,63 @@ export function buildWeeklyPlanDiffPreview({
   };
 }
 
+function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier, rinsed) {
+  const normalizedOil = normalizeOilSelection(oilTier, rinsed);
+  return existingItems.map((item) => {
+    const matchesName =
+      patchItemName &&
+      String(item.name || "").toLowerCase().includes(String(patchItemName).toLowerCase());
+    let next = { ...item };
+    if (matchesName && Number.isFinite(grams) && grams > 0) {
+      const oldG = Math.max(1, Number(item.grams) || 1);
+      const ratio = grams / oldG;
+      next = {
+        ...next,
+        grams: Math.round(grams),
+        rawEquivGrams: item.rawEquivGrams ? round1(item.rawEquivGrams * ratio) : Math.round(grams),
+        absorbedOilG: item.absorbedOilG ? round1(item.absorbedOilG * ratio) : 0,
+        kcal: round1((Number(item.kcal) || 0) * ratio),
+        proteinG: round1((Number(item.proteinG) || 0) * ratio),
+        carbsG: round1((Number(item.carbsG) || 0) * ratio),
+        fatG: round1((Number(item.fatG) || 0) * ratio),
+      };
+    }
+    const prevOilG = Math.max(0, Number(next.absorbedOilG) || 0);
+    const hasOilShift =
+      (item.oilTier && item.oilTier !== normalizedOil.oilTier) ||
+      Boolean(item.rinsed) !== Boolean(normalizedOil.rinsed);
+    if (hasOilShift && prevOilG > 0) {
+      const multMap = { light: 0.5, normal: 1.0, heavy: 1.6 };
+      const oldMult = (multMap[item.oilTier || "normal"] || 1) * (item.rinsed ? 0.65 : 1);
+      const newMult = (multMap[normalizedOil.oilTier] || 1) * (normalizedOil.rinsed ? 0.65 : 1);
+      const nextOilG = round1((prevOilG / Math.max(0.1, oldMult)) * newMult);
+      const deltaOilG = nextOilG - prevOilG;
+      next = {
+        ...next,
+        oilTier: normalizedOil.oilTier,
+        rinsed: normalizedOil.rinsed,
+        absorbedOilG: nextOilG,
+        fatG: Math.max(0, round1((Number(next.fatG) || 0) + deltaOilG)),
+        kcal: Math.max(0, round1((Number(next.kcal) || 0) + deltaOilG * 9)),
+      };
+    } else {
+      next = { ...next, oilTier: normalizedOil.oilTier, rinsed: normalizedOil.rinsed };
+    }
+    return next;
+  });
+}
+
 /**
- * Unified Meal Meter v2 Assistant Agent Kernel powered by Vercel AI SDK 7 `ToolLoopAgent`.
+ * Unified Meal Meter v2 AI-Native Hub Agent powered by Vercel AI SDK 7 `ToolLoopAgent`.
  *
  * Security & correctness invariants:
- * - Every tool is either strictly read-only (`query_user_context`) or emits a confirmation preview card.
- * - Zero autonomous DB writes to meal_logs, weekly_schedules, or user_memories.
- * - All nutrition math, yield conversion, oil absorption, and IOC safety floors execute deterministically.
+ * - Zero autonomous DB writes: every mutating action emits a confirmation preview card.
+ * - All nutrition math, GB 28050 label conversion, yield conversion, oil absorption,
+ *   IOC 2023 REDs safety floors, and remediation math execute deterministically.
  */
 export async function runMealMeterAgent({
   message = "",
+  images = [],
   imageBuffer = null,
   imageMime = "image/jpeg",
   mealSlot = "lunch",
@@ -156,6 +269,8 @@ export async function runMealMeterAgent({
   trendContext,
   weekContext,
   nextWeekContext = null,
+  scannedLabels = [],
+  userCoords = null,
   userMemory = "",
   targetMeal = null,
   recentHistory = [],
@@ -176,6 +291,12 @@ export async function runMealMeterAgent({
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
   const safeSlot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "lunch";
 
+  const imageList = Array.isArray(images) && images.length > 0
+    ? images.slice(0, 4)
+    : imageBuffer && imageBuffer.length > 0
+      ? [{ buffer: imageBuffer, mime: imageMime || "image/jpeg" }]
+      : [];
+
   const provider = createOpenAICompatible({
     name: "meal-meter-llm",
     baseURL: cleanBaseURL,
@@ -189,25 +310,150 @@ export async function runMealMeterAgent({
   });
   const languageModel = provider.chatModel(model);
 
-  let emittedCard = null;
+  const emittedCards = [];
+  const pushCard = (card) => {
+    if (card) emittedCards.push(card);
+  };
+  const liveScannedLabels = Array.isArray(scannedLabels) ? [...scannedLabels] : [];
   const toolTrace = [];
 
   const ingredientSchema = z.object({
     name: z.string().min(1).max(60).describe("基础食材名（禁止合并成模糊菜名）"),
     state: z.enum(FOOD_STATES).describe("准确的生熟状态枚举"),
     weightBasis: z.enum(WEIGHT_BASES).default("edible").describe("edible 可食部净重 / as_purchased 带皮带骨毛重"),
-    grams: z.number().positive().max(3000).describe("实际克重（g）"),
+    grams: z.number().positive().max(3000).describe("实际克重（g 或 ml）"),
     porosityClass: z.enum(POROSITY_CLASSES).default("none").describe("吸油孔隙分级"),
     kcal: z.number().nonnegative().max(10000),
     proteinG: z.number().nonnegative().max(500),
     carbsG: z.number().nonnegative().max(1000),
     fatG: z.number().nonnegative().max(500),
+    fromScannedLabel: z
+      .boolean()
+      .optional()
+      .describe("当该食材营养数值来自实拍包装营养成分表时必须设为 true，防止被通用食物库覆盖"),
+    labelName: z
+      .string()
+      .max(80)
+      .optional()
+      .describe("对应的实拍营养表品名（可空）"),
   });
 
   const tools = {
+    lookup_food_and_templates: tool({
+      description:
+        "只读检索用户的扫码食物库、权威食物库、常吃模板与昨天餐食。当用户说「跟昨天午饭一样」「用我的常吃模板」「查一下扫码库里某食品热量」时优先调用。",
+      inputSchema: z.object({
+        query: z.string().max(80).optional().describe("食材/品牌搜索关键词"),
+        includeTemplates: z.boolean().default(true),
+        includeYesterdayMeals: z.boolean().default(true),
+      }),
+      execute: async ({ query = "", includeTemplates = true, includeYesterdayMeals = true }) => {
+        const result = {};
+        if (query.trim() && (contextLoaders.searchFoods || repository?.searchFoods)) {
+          const foods = contextLoaders.searchFoods
+            ? await contextLoaders.searchFoods({ q: query.trim(), limit: 8 })
+            : await repository.searchFoods(userID, { q: query.trim(), limit: 8 });
+          result.foods = (foods || []).slice(0, 8).map((f) => ({
+            id: f.id,
+            name: f.name,
+            brand: f.brand || null,
+            tier: f.tier,
+            state: f.state,
+            kcalPer100g: f.kcalPer100g,
+            proteinPer100g: f.proteinPer100g,
+            carbsPer100g: f.carbsPer100g,
+            fatPer100g: f.fatPer100g,
+          }));
+        }
+        if (includeTemplates && (contextLoaders.listTemplates || repository?.listTemplates)) {
+          const templates = contextLoaders.listTemplates
+            ? await contextLoaders.listTemplates()
+            : await repository.listTemplates(userID);
+          result.templates = (templates || []).slice(0, 10).map((t) => ({
+            id: t.id,
+            name: t.name,
+            mealSlot: t.mealSlot,
+            kcal: t.kcal,
+            proteinG: t.proteinG,
+            carbsG: t.carbsG,
+            fatG: t.fatG,
+          }));
+        }
+        if (includeYesterdayMeals && todayContext?.yesterdayLunch) {
+          result.yesterdayLunch = todayContext.yesterdayLunch;
+        }
+        if (includeYesterdayMeals && contextLoaders.listRecentMeals) {
+          const recent = await contextLoaders.listRecentMeals();
+          result.recentMeals = (recent || []).slice(0, 10).map((m) => ({
+            id: m.id,
+            date: m.logDate,
+            slot: m.mealSlot,
+            title: m.title,
+            kcal: m.kcal,
+            proteinG: m.proteinG,
+            items: (m.items || []).map((i) => ({ name: i.name, grams: i.grams, kcal: i.kcal })),
+          }));
+        }
+        return result;
+      },
+    }),
+
+    preview_food_label: tool({
+      description:
+        "当用户发来包装食品营养成分表照片时调用（如果一次发了多张包装图，请对每张营养表分别调用一次）。严格提取标签原始数字和单位（不要自己换算 kJ/kcal），后端会执行 GB 28050 校验并生成待收录确认卡，同时供本轮后续记餐直接使用。",
+      inputSchema: z.object({
+        name: z.string().min(1).max(80).describe("包装食品名称"),
+        brand: z.string().max(40).optional(),
+        basis: z.enum(["per_100g", "per_serving"]).default("per_100g"),
+        servingSizeG: z.number().positive().max(2000).default(100),
+        energyValue: z.number().nonnegative().max(10000),
+        energyUnit: z.enum(["kJ", "kcal"]).default("kJ"),
+        proteinG: z.number().nonnegative().max(100),
+        carbsG: z.number().nonnegative().max(100),
+        fatG: z.number().nonnegative().max(100),
+        fiberG: z.number().nonnegative().max(100).default(0),
+        sodiumMg: z.number().nonnegative().max(20000).default(0),
+        netContentG: z.number().positive().max(10000).nullable().optional().describe("包装可见整瓶/整袋/单片净含量数字（g或ml）"),
+        netContentNote: z.string().max(60).optional().describe("如 整瓶 250ml / 每片约 45g"),
+      }),
+      execute: async (args) => {
+        const verified = verifyGb28050Label({
+          name: args.name,
+          brand: args.brand || "",
+          basis: args.basis,
+          servingSizeG: args.servingSizeG,
+          energyValue: args.energyValue,
+          energyUnit: args.energyUnit,
+          proteinG: args.proteinG,
+          carbsG: args.carbsG,
+          fatG: args.fatG,
+          fiberG: args.fiberG,
+          sodiumMg: args.sodiumMg,
+        });
+        const labelPreview = {
+          ...verified,
+          netContentG: args.netContentG ? Math.round(args.netContentG) : null,
+          netContentNote: args.netContentNote ? args.netContentNote.trim() : null,
+        };
+        liveScannedLabels.push(labelPreview);
+        pushCard({ type: "food_label_preview", payload: labelPreview });
+        return {
+          status: labelPreview.blocked ? "blocked" : "preview_ready",
+          name: labelPreview.name,
+          brand: labelPreview.brand || null,
+          per100g: labelPreview.per100g,
+          convertedFromKj: labelPreview.convertedFromKj,
+          netContentG: labelPreview.netContentG,
+          netContentNote: labelPreview.netContentNote,
+          warnings: labelPreview.warnings,
+          blocked: labelPreview.blocked,
+        };
+      },
+    }),
+
     preview_meal_log: tool({
       description:
-        "当用户描述自己实际吃下/喝下的具体餐食，或上传餐食照片时调用。将餐食拆解为可核验的基础食材，程序会自动回查食物库、得率表与吸油矩阵生成待确认的记餐预览卡（绝不直接写库）。",
+        "当用户描述自己实际吃下/喝下的具体餐食，或上传餐盘照片时调用。若食材来自用户刚拍的包装营养成分表（含本轮或上一轮），必须把 fromScannedLabel 设为 true 并严格按标签每 100g 数值换算，绝不被通用库覆盖。仅生成待确认预览卡（绝不直接写库）。",
       inputSchema: z.object({
         title: z.string().min(1).max(80).describe("简短菜名"),
         logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日；仅当用户明确提到昨天/昨晚/某天吃过时填写对应 YYYY-MM-DD 日期"),
@@ -224,6 +470,52 @@ export async function runMealMeterAgent({
           const state = FOOD_STATES.includes(raw.state) ? raw.state : "ready_to_eat";
           const weightBasis = WEIGHT_BASES.includes(raw.weightBasis) ? raw.weightBasis : "edible";
           const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : undefined;
+          const grams = Math.max(1, Number(raw.grams) || 100);
+
+          const matchedLabel =
+            raw.fromScannedLabel || raw.labelName
+              ? findMatchingScannedLabel(liveScannedLabels, raw.name, raw.labelName)
+              : findMatchingScannedLabel(liveScannedLabels, raw.name, "");
+          const useScannedLabel = Boolean(raw.fromScannedLabel || matchedLabel);
+
+          if (useScannedLabel) {
+            const scale = grams / 100;
+            const srcPer100 = matchedLabel?.per100g || null;
+            const aiKcal = srcPer100 ? round1(srcPer100.kcal * scale) : Number(raw.kcal) || 0;
+            const aiProteinG = srcPer100 ? round1(srcPer100.proteinG * scale) : Number(raw.proteinG) || 0;
+            const aiCarbsG = srcPer100 ? round1(srcPer100.carbsG * scale) : Number(raw.carbsG) || 0;
+            const aiFatG = srcPer100 ? round1(srcPer100.fatG * scale) : Number(raw.fatG) || 0;
+
+            const verified = verifyMealItem({
+              rawItem: {
+                name: raw.name,
+                state,
+                weightBasis,
+                grams,
+                porosityClass: porosityClass || "none",
+                aiKcal,
+                aiProteinG,
+                aiCarbsG,
+                aiFatG,
+              },
+              matchedFood: null,
+              rawFoodFallback: null,
+              yieldFactor: null,
+              oilTier: normalizedOil.oilTier,
+              rinsed: normalizedOil.rinsed,
+            });
+            verified.source = "实拍营养表";
+            const labelDesc = matchedLabel
+              ? `${matchedLabel.brand ? `${matchedLabel.brand} ` : ""}${matchedLabel.name}`
+              : raw.labelName || raw.name;
+            verified.verificationNotes = [
+              `按实拍营养表「${labelDesc}」每 100g 精确换算`,
+              ...(verified.verificationNotes || []),
+            ];
+            verifiedItems.push(verified);
+            continue;
+          }
+
           const lookup = repository
             ? await repository.findBestFoodMatch(userID, { name: raw.name, state })
             : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
@@ -234,7 +526,7 @@ export async function runMealMeterAgent({
                 name: raw.name,
                 state,
                 weightBasis,
-                grams: Number(raw.grams) || 100,
+                grams,
                 porosityClass,
                 aiKcal: Number(raw.kcal) || 0,
                 aiProteinG: Number(raw.proteinG) || 0,
@@ -271,7 +563,7 @@ export async function runMealMeterAgent({
           confidence,
           needsConfirmation,
           summary: String(args.summary || "").trim().slice(0, 140) ||
-            "已完成食材拆解与权威库核验，确认后记入今日餐次。",
+            "已完成食材拆解与核验，确认后记入餐次。",
           totals: {
             grams: totals.totalGrams,
             kcal: totals.kcal,
@@ -284,25 +576,167 @@ export async function runMealMeterAgent({
           warnings,
         };
 
-        emittedCard = { type: "meal_log_preview", payload: preview };
+        pushCard({ type: "meal_log_preview", payload: preview });
         return {
           status: "preview_ready",
           title: preview.title,
+          logDate: preview.logDate,
           mealSlot: preview.mealSlot,
           kcal: preview.totals.kcal,
           proteinG: preview.totals.proteinG,
           carbsG: preview.totals.carbsG,
           fatG: preview.totals.fatG,
           absorbedOilG: preview.totals.absorbedOilG,
-          itemCount: preview.items.length,
+          itemsUsedScannedLabel: verifiedItems
+            .filter((i) => i.source === "实拍营养表")
+            .map((i) => i.name),
           warnings: preview.warnings,
         };
       },
     }),
 
+    preview_meal_edit: tool({
+      description:
+        "口语微调当前草稿 OR 修改一条已记入数据库的餐食（传 mealId，需先通过 query_user_context(recent_meals) 获取）。只生成确认卡，绝不直接写库。",
+      inputSchema: z.object({
+        mealId: z.string().optional().describe("已记餐食的 UUID（若只是改当前草稿则留空）"),
+        title: z.string().max(100).optional(),
+        mealSlot: z.enum(MEAL_SLOTS).optional(),
+        oilTier: z.enum(["light", "normal", "heavy"]).optional(),
+        rinsed: z.boolean().optional(),
+        patchItemName: z.string().max(60).optional().describe("需调整克重的食材名称关键词"),
+        grams: z.number().positive().max(2000).optional().describe("调整后的目标克重"),
+        note: z.string().max(120).optional(),
+      }),
+      execute: async (args) => {
+        const requestedMealId = args.mealId && UUID_PATTERN.test(args.mealId) ? args.mealId : targetMeal?.id ?? null;
+        if (requestedMealId && repository?.getMealById) {
+          const existing = await repository.getMealById(userID, requestedMealId);
+          if (!existing) {
+            return { status: "not_found", reason: "未找到该餐食记录，请先通过 query_user_context(recent_meals) 确认 ID" };
+          }
+          const resolvedOil = normalizeOilSelection(
+            args.oilTier ?? existing.oilTier,
+            args.rinsed ?? existing.rinsed,
+          );
+          const patchedItems = buildSavedMealPatchedItems(
+            existing.items || [],
+            args.patchItemName,
+            args.grams,
+            resolvedOil.oilTier,
+            resolvedOil.rinsed,
+          );
+          const totals = sumMealItems(patchedItems);
+          const payload = {
+            mode: "saved_meal",
+            mealId: existing.id,
+            title: args.title || existing.title,
+            before: {
+              title: existing.title,
+              mealSlot: existing.mealSlot,
+              oilTier: existing.oilTier,
+              rinsed: existing.rinsed,
+              kcal: existing.kcal,
+              proteinG: existing.proteinG,
+            },
+            after: {
+              title: args.title || existing.title,
+              mealSlot: args.mealSlot || existing.mealSlot,
+              oilTier: resolvedOil.oilTier,
+              rinsed: resolvedOil.rinsed,
+              kcal: totals.kcal,
+              proteinG: totals.proteinG,
+            },
+            patchPayload: {
+              title: args.title || existing.title,
+              mealSlot: args.mealSlot || existing.mealSlot,
+              oilTier: resolvedOil.oilTier,
+              rinsed: resolvedOil.rinsed,
+              items: patchedItems,
+            },
+            note: args.note || undefined,
+          };
+          pushCard({ type: "meal_edit_preview", payload });
+          return { status: "preview_ready", mode: "saved_meal", before: payload.before, after: payload.after };
+        }
+
+        const resolvedOil = normalizeOilSelection(
+          args.oilTier ?? normalizedOil.oilTier,
+          args.rinsed ?? normalizedOil.rinsed,
+        );
+        const payload = {
+          mode: "draft",
+          mealId: null,
+          title: args.title || undefined,
+          oilTier: args.oilTier !== undefined || args.rinsed !== undefined ? resolvedOil.oilTier : undefined,
+          rinsed: args.rinsed !== undefined ? resolvedOil.rinsed : undefined,
+          patchItemName: args.patchItemName || undefined,
+          grams: args.grams !== undefined ? Math.round(args.grams) : undefined,
+          note: args.note || undefined,
+        };
+        pushCard({ type: "meal_edit_preview", payload });
+        return { status: "preview_ready", mode: "draft", ...payload };
+      },
+    }),
+
+    preview_meal_delete: tool({
+      description:
+        "当用户明确要求删除某一条已记餐食时调用（可先用 query_user_context(recent_meals) 获取准确的 mealId）。仅生成删除确认卡，绝不直接删库。",
+      inputSchema: z.object({
+        mealId: z.string().regex(/^[0-9a-f-]{36}$/i).describe("要删除的餐食 UUID"),
+        reason: z.string().max(120).optional(),
+      }),
+      execute: async ({ mealId, reason }) => {
+        if (!repository?.getMealById) {
+          return { status: "unavailable" };
+        }
+        const existing = await repository.getMealById(userID, mealId);
+        if (!existing) {
+          return { status: "not_found", reason: "未找到属于当前用户的该餐次记录" };
+        }
+        const payload = {
+          mealId: existing.id,
+          title: existing.title,
+          logDate: existing.logDate,
+          mealSlot: existing.mealSlot,
+          kcal: existing.kcal,
+          proteinG: existing.proteinG,
+          reason: reason || "",
+        };
+        pushCard({ type: "meal_delete_preview", payload });
+        return { status: "preview_ready", ...payload };
+      },
+    }),
+
+    preview_weight_log: tool({
+      description:
+        "当用户口述称重体重（如「今早空腹称了 71.5 公斤」「体重 72.1」）时调用。生成体重录入确认卡并结合 20 日 EMA 趋势解读（绝不直接写库）。",
+      inputSchema: z.object({
+        weightKg: z.number().min(25).max(250).describe("体重（kg）"),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日 YYYY-MM-DD"),
+        bodyFatPct: z.number().min(4).max(60).nullable().optional().describe("可选体脂率（%）"),
+        note: z.string().max(120).optional(),
+      }),
+      execute: async ({ weightKg, date, bodyFatPct, note }) => {
+        const cleanKg = round1(weightKg);
+        const logDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayContext.date;
+        const prevKg = typeof trendContext?.latestWeightKg === "number" ? trendContext.latestWeightKg : null;
+        const payload = {
+          weightKg: cleanKg,
+          date: logDate,
+          bodyFatPct: typeof bodyFatPct === "number" ? round1(bodyFatPct) : null,
+          deltaFromLastKg: prevKg !== null ? round1(cleanKg - prevKg) : null,
+          latestEmaKg: typeof trendContext?.latestEmaKg === "number" ? trendContext.latestEmaKg : null,
+          note: note || "",
+        };
+        pushCard({ type: "weight_log_preview", payload });
+        return { status: "preview_ready", ...payload };
+      },
+    }),
+
     preview_weekly_plan: tool({
       description:
-        "当用户要求制定或调整本周/下周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。支持本周与下周共 14 天范围，planDate 必须严格核对上下文中「本周 7 天现状」与「下周 7 天现状」对照表里的准确 YYYY-MM-DD（含跨年日期，如用户说「下周一」务必取下周表内标有（周一）的那一天，绝对不可错填成今日或周日）。程序会自动执行 IOC 安全底线校验并生成待确认的排班对比卡（绝不直接写库）。",
+        "当用户要求制定或调整本周/下周计划、安排训练日/休息日、报备聚餐蓄水、挪动出差或调整周排班时调用。支持本周与下周共 14 天范围，planDate 必须严格核对上下文中「本周 7 天现状」与「下周 7 天现状」对照表里的准确 YYYY-MM-DD（含跨年日期）。程序自动执行 IOC 安全底线校验并生成待确认的排班对比卡（绝不直接写库）。",
       inputSchema: z.object({
         summary: z.string().min(1).max(140).describe("一句人话排班思路或改动总结"),
         changes: z
@@ -337,7 +771,7 @@ export async function runMealMeterAgent({
                 : "拟定排班与当前现状完全一致，无需变更",
           };
         }
-        emittedCard = { type: "weekly_plan_preview", payload: preview };
+        pushCard({ type: "weekly_plan_preview", payload: preview });
         return {
           status: "preview_ready",
           weekStartDate: preview.weekStartDate,
@@ -355,41 +789,216 @@ export async function runMealMeterAgent({
       },
     }),
 
-    preview_meal_edit: tool({
+    preview_weekly_recipes: tool({
       description:
-        "当用户要求口语微调当前草稿或已选中餐食时调用（如“米饭少吃一半”“改成少油”“过一下水”“鸡胸肉改成 150 克”）。只输出改账预览卡供用户确认，绝不直接修改数据库。",
+        "当用户要求按排班生成本周或下周食谱与毛重采买清单时调用。仅输出预览卡片，绝不直接写库。",
       inputSchema: z.object({
-        title: z.string().max(100).optional(),
-        oilTier: z.enum(["light", "normal", "heavy"]).optional(),
-        rinsed: z.boolean().optional(),
-        patchItemName: z.string().max(60).optional().describe("需调整克重的食材名称关键词"),
-        grams: z.number().positive().max(2000).optional().describe("调整后的目标克重"),
-        note: z.string().max(120).optional(),
+        weekTarget: z.enum(["this_week", "next_week"]).default("this_week"),
+        daysCount: z.number().int().min(1).max(7).default(5),
+        budgetCny: z.number().positive().max(2000).optional(),
+        cookingMode: z.enum(["self_cook", "mixed", "takeout_friendly"]).default("mixed"),
+        dislikes: z.array(z.string().max(30)).max(10).optional(),
+      }),
+      execute: async ({ weekTarget, daysCount, budgetCny, cookingMode, dislikes }) => {
+        if (!contextLoaders.generateWeeklyRecipes) {
+          return { status: "unavailable", reason: "食谱生成能力暂不可用" };
+        }
+        const targetWeek = weekTarget === "next_week" && nextWeekContext ? nextWeekContext : weekContext;
+        const plan = await contextLoaders.generateWeeklyRecipes({
+          week: targetWeek,
+          daysCount,
+          budgetCny: budgetCny ? Math.round(budgetCny) : 320,
+          cookingMode,
+          dislikes: dislikes || [],
+        });
+        pushCard({ type: "weekly_recipes_preview", payload: plan });
+        return {
+          status: "preview_ready",
+          weekStartDate: plan.weekStartDate,
+          title: plan.title,
+          daysCount: plan.days?.length || daysCount,
+          groceryCount: plan.groceryList?.length || 0,
+        };
+      },
+    }),
+
+    preview_remediation: tool({
+      description:
+        "当用户表示聚餐吃超了、火锅/外卖超标、询问接下来几天怎么温和补救时必须调用。由确定性 IOC 安全恢复引擎算出 A/B/C 三套方案与安全底线并输出选择卡（绝不靠大模型手算，绝不直接写库）。",
+      inputSchema: z.object({
+        excessKcal: z.number().nonnegative().max(4000).optional().describe("超出的热量；未指定时默认按今日超出值或 500 估算"),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        spreadDays: z.number().int().min(2).max(5).default(3),
+      }),
+      execute: async ({ excessKcal, date, spreadDays }) => {
+        const triggerDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayContext.date;
+        const inferredExcess = Math.max(0, Math.round((todayContext.consumed?.kcal || 0) - (todayContext.targets?.baseKcal || todayContext.targets?.kcal || 2000)));
+        const targetExcess = excessKcal !== undefined && excessKcal > 0 ? Math.round(excessKcal) : inferredExcess;
+        const preview = calculateRemediationPreview({
+          profile,
+          triggerDate,
+          excessKcal: targetExcess,
+          spreadDays,
+          baseTargetKcal: todayContext.targets?.baseKcal || todayContext.targets?.kcal,
+        });
+        pushCard({ type: "remediation_preview", payload: preview });
+        return {
+          status: "preview_ready",
+          excessKcal: preview.excessKcal,
+          weeklyImpactPct: preview.weeklyImpactPct,
+          options: preview.options.map((o) => ({ code: o.code, title: o.title, dailyDeltaKcal: o.dailyDeltaKcal })),
+        };
+      },
+    }),
+
+    search_nearby_places: tool({
+      description:
+        "当用户要求「附近找店」「外面吃什么高蛋白」「查周边适合减脂的外卖/餐厅」时调用。结合用户 GPS 定位（若有）与已沉淀好店白名单返回推荐卡。",
+      inputSchema: z.object({
+        budgetCny: z.number().positive().max(500).optional(),
+        radiusM: z.number().int().min(300).max(5000).default(1500),
+      }),
+      execute: async ({ budgetCny, radiusM }) => {
+        if (!contextLoaders.searchNearbyPlaces) {
+          const places = await repository.listSavedPlaces(userID);
+          const payload = {
+            amapConfigured: false,
+            hasCoords: false,
+            remainingBudget: todayContext.remaining,
+            savedPlaces: places,
+            discoveredPlaces: [],
+            notice: "已展示你沉淀的好店白名单，开启定位后可探索附近新店。",
+          };
+          pushCard({ type: "nearby_places_card", payload });
+          return { status: "saved_only", count: places.length };
+        }
+        const payload = await contextLoaders.searchNearbyPlaces({
+          lat: userCoords?.lat ?? null,
+          lng: userCoords?.lng ?? null,
+          budgetCny,
+          radiusM,
+        });
+        pushCard({ type: "nearby_places_card", payload });
+        return {
+          status: "preview_ready",
+          hasCoords: Boolean(userCoords),
+          savedCount: payload.savedPlaces?.length || 0,
+          discoveredCount: payload.discoveredPlaces?.length || 0,
+        };
+      },
+    }),
+
+    preview_profile_update: tool({
+      description:
+        "当用户口述修改个人档案或目标（如「我体脂 18%」「帮我改成维持重组」「我改成一周 4 练 / 活跃运动」「身高 180 体重 71」）时调用。确定性测算修改前后的每日热量/蛋白目标对比卡（绝不直接写库）。",
+      inputSchema: z.object({
+        displayName: z.string().max(40).optional(),
+        sex: z.enum(["male", "female"]).optional(),
+        age: z.number().int().min(14).max(95).optional(),
+        heightCm: z.number().min(120).max(230).optional(),
+        weightKg: z.number().min(30).max(250).optional(),
+        bodyFatPct: z.number().min(4).max(60).nullable().optional(),
+        activityLevel: z.enum(ACTIVITY_LEVELS).optional(),
+        goal: z.enum(["cut", "maintain", "gain"]).optional(),
+        goalRatePct: z.number().min(-25).max(15).optional(),
+        bmrFormula: z.enum(["mifflin_st_jeor", "tinsley_bw", "katch_mcardle"]).optional(),
+        trainingDayCarbSplit: z.boolean().optional(),
       }),
       execute: async (args) => {
-        const resolvedOil = normalizeOilSelection(
-          args.oilTier ?? (targetMeal?.oilTier || normalizedOil.oilTier),
-          args.rinsed ?? (targetMeal?.rinsed ?? normalizedOil.rinsed),
-        );
+        const patch = {};
+        if (args.displayName !== undefined) patch.displayName = args.displayName.trim();
+        if (args.sex !== undefined) patch.sex = args.sex;
+        if (args.age !== undefined) patch.age = args.age;
+        if (args.heightCm !== undefined) patch.heightCm = round1(args.heightCm);
+        if (args.weightKg !== undefined) patch.weightKg = round1(args.weightKg);
+        if (args.bodyFatPct !== undefined) patch.bodyFatPct = args.bodyFatPct === null ? null : round1(args.bodyFatPct);
+        if (args.activityLevel !== undefined) patch.activityLevel = args.activityLevel;
+        if (args.goal !== undefined) patch.goal = normalizeGoal(args.goal);
+        if (args.goalRatePct !== undefined) patch.goalRatePct = args.goalRatePct;
+        if (args.bmrFormula !== undefined) patch.bmrFormula = normalizeBmrFormula(args.bmrFormula);
+        if (args.trainingDayCarbSplit !== undefined) patch.trainingDayCarbSplit = args.trainingDayCarbSplit;
+        if (Object.keys(patch).length === 0) {
+          return { status: "no_changes", reason: "未检测到需要修改的档案字段" };
+        }
+        const beforeTargets = calculateDailyTargets(profile, { dayType: todayContext.dayType });
+        const afterProfile = { ...profile, ...patch, onboardingCompleted: true };
+        const afterTargets = calculateDailyTargets(afterProfile, { dayType: todayContext.dayType });
         const payload = {
-          mealId: targetMeal?.id ?? null,
-          title: args.title || targetMeal?.title || undefined,
-          oilTier: args.oilTier !== undefined || args.rinsed !== undefined ? resolvedOil.oilTier : undefined,
-          rinsed: args.rinsed !== undefined ? resolvedOil.rinsed : undefined,
-          patchItemName: args.patchItemName || undefined,
-          grams: args.grams !== undefined ? Math.round(args.grams) : undefined,
-          note: args.note || undefined,
+          patch: { ...patch, onboardingCompleted: true },
+          beforeProfile: {
+            sex: profile.sex,
+            age: profile.age,
+            heightCm: profile.heightCm,
+            weightKg: profile.weightKg,
+            bodyFatPct: profile.bodyFatPct ?? null,
+            activityLevel: profile.activityLevel,
+            goal: profile.goal,
+          },
+          afterProfile: {
+            sex: afterProfile.sex,
+            age: afterProfile.age,
+            heightCm: afterProfile.heightCm,
+            weightKg: afterProfile.weightKg,
+            bodyFatPct: afterProfile.bodyFatPct ?? null,
+            activityLevel: afterProfile.activityLevel,
+            goal: afterProfile.goal,
+          },
+          beforeTargets,
+          afterTargets,
         };
-        emittedCard = { type: "meal_edit_preview", payload };
+        pushCard({ type: "profile_update_preview", payload });
+        return { status: "preview_ready", beforeTargets, afterTargets, patch };
+      },
+    }),
+
+    preview_save_template: tool({
+      description:
+        "当用户要求把某顿常吃搭配存为模板时调用，生成模板保存确认卡（绝不直接写库）。",
+      inputSchema: z.object({
+        name: z.string().min(1).max(60),
+        mealSlot: z.enum(MEAL_SLOTS).default("lunch"),
+        oilTier: z.enum(["light", "normal", "heavy"]).default("light"),
+        rinsed: z.boolean().default(false),
+        kcal: z.number().positive().max(5000),
+        proteinG: z.number().nonnegative().max(300),
+        carbsG: z.number().nonnegative().max(600),
+        fatG: z.number().nonnegative().max(300),
+      }),
+      execute: async (args) => {
+        const payload = {
+          name: args.name.trim(),
+          mealSlot: args.mealSlot,
+          oilTier: args.oilTier,
+          rinsed: args.rinsed,
+          kcal: Math.round(args.kcal),
+          proteinG: round1(args.proteinG),
+          carbsG: round1(args.carbsG),
+          fatG: round1(args.fatG),
+          items: [
+            {
+              id: `tpl-${Date.now()}`,
+              name: args.name.trim(),
+              grams: 250,
+              state: "ready_to_eat",
+              weightBasis: "edible",
+              ediblePct: 100,
+              kcal: Math.round(args.kcal),
+              proteinG: round1(args.proteinG),
+              carbsG: round1(args.carbsG),
+              fatG: round1(args.fatG),
+            },
+          ],
+        };
+        pushCard({ type: "template_save_preview", payload });
         return { status: "preview_ready", ...payload };
       },
     }),
 
     query_user_context: tool({
       description:
-        "只读查询用户个人数据（本周排班、已沉淀常去好店、近 7 天餐食记录、本周弹性达标与跨周洞察），用于在回答营养咨询、进度复盘或推荐餐厅前获取真实依据。",
+        "只读查询用户个人数据（本周/下周排班、常去好店、近 7 天餐食记录含 ID、本周弹性达标与跨周洞察、常吃模板）。",
       inputSchema: z.object({
-        scope: z.enum(["weekly_plan", "saved_places", "recent_meals", "weekly_insights"]),
+        scope: z.enum(["weekly_plan", "saved_places", "recent_meals", "weekly_insights", "templates"]),
       }),
       execute: async ({ scope }) => {
         if (scope === "weekly_plan") {
@@ -437,12 +1046,31 @@ export async function runMealMeterAgent({
             : [];
           return {
             count: meals.length,
-            meals: meals.slice(0, 15).map((m) => ({
+            meals: meals.slice(0, 20).map((m) => ({
+              id: m.id,
               date: m.logDate,
               slot: m.mealSlot,
               title: m.title,
               kcal: m.kcal,
               proteinG: m.proteinG,
+              oilTier: m.oilTier,
+              rinsed: m.rinsed,
+              items: (m.items || []).map((i) => ({ name: i.name, grams: i.grams, kcal: i.kcal })),
+            })),
+          };
+        }
+        if (scope === "templates") {
+          const templates = contextLoaders.listTemplates
+            ? await contextLoaders.listTemplates()
+            : await repository.listTemplates(userID);
+          return {
+            count: templates.length,
+            templates: templates.slice(0, 15).map((t) => ({
+              id: t.id,
+              name: t.name,
+              mealSlot: t.mealSlot,
+              kcal: t.kcal,
+              proteinG: t.proteinG,
             })),
           };
         }
@@ -468,19 +1096,19 @@ export async function runMealMeterAgent({
 
     suggest_memory_update: tool({
       description:
-        "当用户明确表达希望长期记住某个饮食偏好、常用餐具、常备食材或份量习惯（如“记住我蛋白粉一勺30克”“我外食习惯少油”）时调用。只生成建议条待用户点击记住，绝不直接写入记忆库。",
+        "当用户明确表达希望长期记住某个饮食偏好、常用餐具、常备食材或份量习惯时调用。只生成建议条待用户点击记住。",
       inputSchema: z.object({
         proposedSummaryText: z.string().min(1).max(300),
         reason: z.string().max(120),
       }),
       execute: async (args) => {
-        emittedCard = {
+        pushCard({
           type: "memory_suggestion",
           payload: {
             proposedSummaryText: args.proposedSummaryText.trim(),
             reason: args.reason.trim(),
           },
-        };
+        });
         return { status: "queued_for_user_confirmation" };
       },
     }),
@@ -499,44 +1127,76 @@ export async function runMealMeterAgent({
     ? `\n【下周 7 天现状（周起始 ${nextWeekContext.weekStartDate}）】\n${formatWeekLines(nextWeekContext.days)}\n`
     : "";
 
+  const scannedLabelsBlock =
+    liveScannedLabels.length > 0
+      ? `\n【用户刚刚实拍识别的包装营养成分表（按拍摄顺序，最高优先级）】\n${liveScannedLabels
+          .map(
+            (lbl, idx) =>
+              `${idx + 1}. ${lbl.brand ? `${lbl.brand} ` : ""}${lbl.name}：每 100g 热量 ${Math.round(lbl.per100g?.kcal || 0)} kcal / 蛋白 ${lbl.per100g?.proteinG ?? 0}g / 碳水 ${lbl.per100g?.carbsG ?? 0}g / 脂肪 ${lbl.per100g?.fatG ?? 0}g${
+                lbl.netContentG
+                  ? `（净含量约 ${lbl.netContentG}g/ml${lbl.netContentNote ? `，${lbl.netContentNote}` : ""}）`
+                  : ""
+              }`,
+          )
+          .join("\n")}\n`
+      : "";
+
   const todayWeekdayLabel = CN_WEEKDAYS[getIsoWeekday(todayContext.date)] || "";
-  const instructions = `你是「食衡」内置饮食与训练营养助手。语气自然、简洁、克制、有科学依据。
-【安全红线】你没有任何直接写入数据库的权限；所有记餐、改账、周排班与饮食记忆更新都必须通过对应工具生成预览卡片，由用户点击确认后才会生效。回复中不要声称“已帮你保存/已写入/已修改好”，应说“已生成预览，核对确认后即可生效”。
+  const instructions = `你是「食衡」的 AI 主操作中枢。产品定位以 AI 深度驱动为核心，用户的日常操作都可以直接通过你触发对应工具生成确认卡完成——绝不要让用户“自己去某页面手动填”，能用工具就主动调工具。
+【安全红线】你没有任何直接写入数据库的权限；所有写操作都必须通过对应工具生成预览确认卡，由用户点击确认后才会生效。回复中不要声称“已帮你保存/已写入/已修改好”，应说“已生成预览卡，核对确认后即可生效”。
 
 【用户档案与今日实时上下文】
-- 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
+- 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、体脂 ${profile?.bodyFatPct ?? "未填"}%、性别 ${profile?.sex === "female" ? "女" : "男"}、年龄 ${profile?.age ?? "未知"}、活动 ${profile?.activityLevel ?? "moderate"}、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
 - 今日：${todayContext.date}（${todayWeekdayLabel}，${todayContext.dayType === "training" ? "力训日" : "休息日"}），目标 ${todayContext.targets.kcal} kcal，已吃 ${todayContext.consumed.kcal} kcal，剩余 ${todayContext.remaining.kcal} kcal（蛋白剩 ${todayContext.remaining.proteinG}g / 碳水剩 ${todayContext.remaining.carbsG}g / 脂肪剩 ${todayContext.remaining.fatG}g）
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
+- 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}
+${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
-【工具使用准则】
-1. 营养/减脂/增肌/身体重组/进度/饮水/咖啡等普通提问：直接用 2-4 句简洁人话回答（需要历史数据时先调 \`query_user_context\`），绝对不要强行调用 \`preview_meal_log\`。
-2. 描述实际吃下/喝下的具体食物或上传餐食图片：必须调用 \`preview_meal_log\`（准确拆解基础食材与生熟 state，若用户说昨天/昨晚吃过则传对应 \`logDate\`），工具返回后用 1 句简短话总结并提醒用户核对确认。
-3. 制定/调整本周或下周计划、一三五练铁、聚餐蓄水、出差挪期：必须调用 \`preview_weekly_plan\`，planDate 必须严格核对上方「本周 7 天现状」与「下周 7 天现状」对照表中的准确 YYYY-MM-DD（含跨年日期，如用户说「下周 / 下周一…」或周末规划新一周务必取「下周 7 天现状」里的日期；「出去玩/聚会」可在 note 中写明，需要留热量缓冲时设为 feast）。若工具返回 \`status: "no_changes"\`，请检查日期是否匹配对照表并说明原因，不要声称已生成预览卡。
-4. 口语微调当前草稿（如“改成少油”“过水”“米饭改120克”）：调用 \`preview_meal_edit\`。
-5. 要求长期记住某个习惯/餐具/份量：调用 \`suggest_memory_update\`。`;
+【全站工具使用准则】
+1. 营养/减脂/增肌/身体重组/饮水/咖啡等普通提问：用简洁自然人话回答（需要历史数据时先调 \`query_user_context\`），不要强行调记餐工具。
+2. 发来图片时自主判断图片类型：
+   - 若为包装食品营养成分表，调 \`preview_food_label\` 提取原始数字与单位（连发多张就调多次）；
+   - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
+   - 若既发了营养表又说了吃了多少，同一轮先调 \`preview_food_label\` 再调 \`preview_meal_log\`，并把对应食材的 \`fromScannedLabel\` 设为 \`true\`。
+3. 用户提到「这个面包」「这瓶牛奶」「刚才拍的」：必须严格使用上方【用户刚刚实拍识别的包装营养成分表】每 100g 数值按克重/毫升换算，把 \`fromScannedLabel\` 设为 \`true\`，回复里明确点名「已按刚拍的XX标签计算」。
+4. 用户提到「跟昨天一样」「用常吃模板」「查扫码库」：先调 \`lookup_food_and_templates\`。
+5. 改/删已记餐食：先调 \`query_user_context(recent_meals)\` 找到准确的 UUID，再调 \`preview_meal_edit(mealId)\` 或 \`preview_meal_delete(mealId)\`。
+6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。
+7. 聚餐吃超了要恢复方案：必须调 \`preview_remediation\`（绝不口头手算三日扣减）。
+8. 排本周或下周计划：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
+9. 生成食谱与采买清单：调 \`preview_weekly_recipes\`。
+10. 附近找高蛋白好店：调 \`search_nearby_places\`。
+11. 修改身高/体重/体脂/目标/活动水平：调 \`preview_profile_update\`。
+12. 存为常吃模板：调 \`preview_save_template\`；要求长期记住饮食习惯：调 \`suggest_memory_update\`。
+回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = recentHistory
     .filter((h) => h && (h.role === "user" || h.role === "assistant") && String(h.content || "").trim())
-    .slice(-6)
+    .slice(-10)
     .map((h) => ({
       role: h.role,
       content: String(h.content).slice(0, 1200),
     }));
 
-  const userText = String(message || "").trim() || (imageBuffer ? "请识别这张餐食照片的食材克重与烹调油" : "");
-  if (imageBuffer && imageBuffer.length > 0) {
-    const safeMime = /^image\/(jpeg|png|webp)$/.test(imageMime) ? imageMime : "image/jpeg";
-    messages.push({
-      role: "user",
-      content: [
-        { type: "text", text: userText },
-        { type: "image", image: imageBuffer, mediaType: safeMime },
-      ],
-    });
+  const userText =
+    String(message || "").trim() ||
+    (imageList.length > 0
+      ? imageList.length > 1
+        ? `我上传了 ${imageList.length} 张照片，请分别识别其中的包装营养成分表或餐食并给出确认卡。`
+        : "请识别这张照片（若是包装营养成分表请调用 preview_food_label，若是餐食请调用 preview_meal_log）。"
+      : "");
+
+  if (imageList.length > 0) {
+    const content = [{ type: "text", text: userText }];
+    for (const img of imageList) {
+      if (!img?.buffer || img.buffer.length === 0) continue;
+      const safeMime = /^image\/(jpeg|png|webp)$/.test(img.mime) ? img.mime : "image/jpeg";
+      content.push({ type: "image", image: img.buffer, mediaType: safeMime });
+    }
+    messages.push({ role: "user", content });
   } else {
     messages.push({ role: "user", content: userText });
   }
@@ -545,7 +1205,7 @@ ${nextWeekBlock}
     model: languageModel,
     instructions,
     tools,
-    stopWhen: isStepCount(4),
+    stopWhen: isStepCount(6),
   });
 
   let replyText = "";
@@ -587,22 +1247,24 @@ ${nextWeekBlock}
   }
 
   // Strip any accidental legacy <CARD_JSON> tag if emitted without calling tools
-  if (!emittedCard && replyText.includes("<CARD_JSON>")) {
+  if (emittedCards.length === 0 && replyText.includes("<CARD_JSON>")) {
     const extracted = extractAssistantCard(replyText);
     replyText = extracted.cleanText;
-    if (extracted.card) emittedCard = extracted.card;
+    if (extracted.card) pushCard(extracted.card);
   }
 
+  const lastCard = emittedCards[emittedCards.length - 1] ?? null;
   const trimmedReply = replyText.trim();
   if (!trimmedReply) {
-    const fallback = buildCardFallbackReply(emittedCard);
+    const fallback = buildCardFallbackReply(lastCard);
     if (stream && onDelta) await onDelta(fallback);
-    return { reply: fallback, card: emittedCard, toolCalls: toolTrace };
+    return { reply: fallback, card: lastCard, cards: emittedCards, toolCalls: toolTrace };
   }
 
   return {
     reply: trimmedReply,
-    card: emittedCard,
+    card: lastCard,
+    cards: emittedCards,
     toolCalls: toolTrace,
   };
 }

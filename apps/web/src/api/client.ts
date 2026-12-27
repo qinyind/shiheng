@@ -1031,6 +1031,9 @@ export function createApiClient(
       input: {
         message?: string;
         image?: File | null;
+        images?: File[];
+        lat?: number | null;
+        lng?: number | null;
         date?: string;
         mealSlot?: MealSlot;
         oilTier?: OilTier;
@@ -1059,10 +1062,19 @@ export function createApiClient(
         const currentToken = token();
         if (currentToken) headers.Authorization = `Bearer ${currentToken}`;
 
+        const filesToSend =
+          Array.isArray(input.images) && input.images.length > 0
+            ? input.images.slice(0, 4)
+            : input.image
+              ? [input.image]
+              : [];
+
         let body: BodyInit;
-        if (input.image) {
+        if (filesToSend.length > 0) {
           const form = new FormData();
-          form.append("image", input.image, input.image.name || "meal.jpg");
+          for (const file of filesToSend) {
+            form.append("image", file, file.name || "meal.jpg");
+          }
           if (input.message) form.append("message", input.message);
           if (input.date) form.append("date", input.date);
           if (input.mealSlot) form.append("mealSlot", input.mealSlot);
@@ -1070,6 +1082,12 @@ export function createApiClient(
           if (typeof input.rinsed === "boolean") form.append("rinsed", String(input.rinsed));
           if (input.mealId) form.append("mealId", input.mealId);
           if (input.draftSummary) form.append("draftSummary", input.draftSummary);
+          if (typeof input.lat === "number" && Number.isFinite(input.lat)) {
+            form.append("lat", String(input.lat));
+          }
+          if (typeof input.lng === "number" && Number.isFinite(input.lng)) {
+            form.append("lng", String(input.lng));
+          }
           form.append("stream", "true");
           body = form;
         } else {
@@ -1082,6 +1100,8 @@ export function createApiClient(
             rinsed: input.rinsed,
             mealId: input.mealId,
             draftSummary: input.draftSummary,
+            lat: typeof input.lat === "number" && Number.isFinite(input.lat) ? input.lat : undefined,
+            lng: typeof input.lng === "number" && Number.isFinite(input.lng) ? input.lng : undefined,
             stream: true,
           });
         }
@@ -1112,9 +1132,14 @@ export function createApiClient(
           const json = (await res.json()) as {
             reply?: string;
             card?: AssistantChatCardEvent | null;
+            cards?: AssistantChatCardEvent[];
           };
           if (json.reply) handlers.onDelta(json.reply);
-          if (json.card && handlers.onCard) handlers.onCard(json.card);
+          if (Array.isArray(json.cards) && json.cards.length > 0 && handlers.onCard) {
+            for (const c of json.cards) handlers.onCard(c);
+          } else if (json.card && handlers.onCard) {
+            handlers.onCard(json.card);
+          }
           handlers.onDone?.();
           return;
         }

@@ -376,6 +376,8 @@ export interface OcrLabelResponse {
     servingSizeG: number;
     originalUnit: "kJ" | "kcal";
     convertedFromKj: boolean;
+    netContentG?: number | null;
+    netContentNote?: string | null;
     per100g: MacroTotals;
     perServing?: MacroTotals;
     atwaterCheck: {
@@ -428,6 +430,70 @@ export type AssistantChatCardEvent =
   | {
       type: "weekly_plan_preview";
       payload: PlanCommandPreviewResponse["preview"];
+    }
+  | {
+      type: "food_label_preview" | "ocr_label_preview";
+      payload: OcrLabelResponse["preview"];
+    }
+  | {
+      type: "weight_log_preview";
+      payload: {
+        weightKg: number;
+        date: string;
+        bodyFatPct?: number | null;
+        deltaFromLastKg?: number | null;
+        latestEmaKg?: number | null;
+        note?: string;
+      };
+    }
+  | {
+      type: "meal_delete_preview";
+      payload: {
+        mealId: string;
+        title: string;
+        logDate: string;
+        mealSlot: MealSlot;
+        kcal: number;
+        proteinG: number;
+        reason?: string;
+      };
+    }
+  | {
+      type: "remediation_preview";
+      payload: RemediationPreviewResponse;
+    }
+  | {
+      type: "profile_update_preview";
+      payload: {
+        patch: Partial<UserProfileFields>;
+        beforeProfile: Partial<UserProfileFields>;
+        afterProfile: Partial<UserProfileFields>;
+        beforeTargets: MacroTotals;
+        afterTargets: MacroTotals;
+      };
+    }
+  | {
+      type: "weekly_recipes_preview";
+      payload: MealPlanRecord;
+    }
+  | {
+      type: "nearby_places_card";
+      payload: {
+        amapConfigured: boolean;
+        hasCoords?: boolean;
+        remainingBudget: MacroTotals;
+        savedPlaces: NearbyPlaceRecord[];
+        discoveredPlaces: NearbyPlaceRecord[];
+        notice?: string | null;
+      };
+    }
+  | {
+      type: "template_save_preview";
+      payload: Omit<MealTemplate, "id">;
+    }
+  | {
+      type: "card_bundle";
+      cards: AssistantChatCardEvent[];
     }
   | {
       type: "meal_edit_preview" | "weight_insight" | "memory_suggestion";

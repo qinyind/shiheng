@@ -1,0 +1,845 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Bookmark,
+  Check,
+  MapPin,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useApp } from "../state/AppContext";
+import { formatMealSlotLabel, formatNumber, goalLabel, inferCurrentMealSlot } from "../lib/format";
+import { getChineseWeekdayLabel } from "../lib/weekUtils";
+import type {
+  AssistantChatCardEvent,
+  MealItemRecord,
+  MealSlot,
+  OcrLabelResponse,
+  RemediationOptionCode,
+} from "../api/types";
+
+export interface ActionCardEntry {
+  id: string;
+  historyId?: string | null;
+  card: AssistantChatCardEvent;
+  status?: "pending" | "applied";
+}
+
+interface AssistantActionCardsProps {
+  entries: ActionCardEntry[];
+  onDismiss: (id: string, historyId?: string | null) => void;
+  onMarkApplied: (id: string, historyId?: string | null) => void;
+  onRequestLocation?: () => void;
+}
+
+function DoneBadge({ label }: { label: string }) {
+  return (
+    <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1.5 text-[12px] font-bold text-[#047857]">
+      <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+export function AssistantActionCards({
+  entries,
+  onDismiss,
+  onMarkApplied,
+  onRequestLocation,
+}: AssistantActionCardsProps) {
+  const { api, selectedDate, setPlanWeekStart, navigate, showToast } = useApp();
+  const queryClient = useQueryClient();
+  const [selectedRemMap, setSelectedRemMap] = useState<Record<string, RemediationOptionCode>>({});
+
+  const saveLabelMutation = useMutation({
+    mutationFn: ({
+      entry,
+      payload,
+    }: {
+      entry: ActionCardEntry;
+      payload: OcrLabelResponse["preview"];
+    }) =>
+      api
+        .addTeamFood({
+          name: payload.name,
+          brand: payload.brand,
+          barcode: payload.barcode,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 1,
+          porosityClass: "none",
+          kcalPer100g: payload.per100g.kcal,
+          proteinPer100g: payload.per100g.proteinG,
+          carbsPer100g: payload.per100g.carbsG,
+          fatPer100g: payload.per100g.fatG,
+        })
+        .then((food) => ({ entry, food })),
+    onSuccess: ({ entry, food }) => {
+      void queryClient.invalidateQueries({ queryKey: ["foods-search"] });
+      void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast(`已收录「${food.name}」至扫码食物库`, "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "收录失败", "amber"),
+  });
+
+  const weightMutation = useMutation({
+    mutationFn: ({
+      entry,
+      payload,
+    }: {
+      entry: ActionCardEntry;
+      payload: Extract<AssistantChatCardEvent, { type: "weight_log_preview" }>["payload"];
+    }) =>
+      api
+        .logWeight({
+          weightKg: payload.weightKg,
+          date: payload.date || selectedDate,
+          bodyFatPct: payload.bodyFatPct ?? undefined,
+        })
+        .then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
+      void queryClient.invalidateQueries({ queryKey: ["profile"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("体重已记入，20 日趋势已更新", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "记入体重失败", "amber"),
+  });
+
+  const savedMealEditMutation = useMutation({
+    mutationFn: ({
+      entry,
+      mealId,
+      patchPayload,
+    }: {
+      entry: ActionCardEntry;
+      mealId: string;
+      patchPayload: {
+        title?: string;
+        mealSlot?: MealSlot;
+        oilTier?: "light" | "normal" | "heavy";
+        rinsed?: boolean;
+        items?: MealItemRecord[];
+      };
+    }) => api.updateMeal(mealId, patchPayload).then((meal) => ({ entry, meal })),
+    onSuccess: ({ entry, meal }) => {
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast(`已更新「${meal.title}」`, "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "修改失败", "amber"),
+  });
+
+  const deleteMealMutation = useMutation({
+    mutationFn: ({ entry, mealId }: { entry: ActionCardEntry; mealId: string }) =>
+      api.deleteMeal(mealId).then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已删除该条餐食记录");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "删除失败", "amber"),
+  });
+
+  const remediationMutation = useMutation({
+    mutationFn: ({
+      entry,
+      optionCode,
+      triggerDate,
+      excessKcal,
+    }: {
+      entry: ActionCardEntry;
+      optionCode: RemediationOptionCode;
+      triggerDate?: string;
+      excessKcal?: number;
+    }) =>
+      api
+        .applyRemediation({
+          date: triggerDate || selectedDate,
+          optionCode,
+          excessKcal,
+          spreadDays: 3,
+        })
+        .then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已应用安全恢复方案", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "应用方案失败", "amber"),
+  });
+
+  const profileUpdateMutation = useMutation({
+    mutationFn: ({
+      entry,
+      patch,
+    }: {
+      entry: ActionCardEntry;
+      patch: Extract<AssistantChatCardEvent, { type: "profile_update_preview" }>["payload"]["patch"];
+    }) => api.updateProfile(patch).then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("个人档案与目标已更新", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "更新档案失败", "amber"),
+  });
+
+  const saveRecipesMutation = useMutation({
+    mutationFn: ({
+      entry,
+      plan,
+    }: {
+      entry: ActionCardEntry;
+      plan: Extract<AssistantChatCardEvent, { type: "weekly_recipes_preview" }>["payload"];
+    }) =>
+      api
+        .saveMealPlan({
+          weekStartDate: plan.weekStartDate,
+          title: plan.title,
+          summary: plan.summary ?? null,
+          preferences: plan.preferences,
+          days: plan.days,
+          groceryList: plan.groceryList,
+        })
+        .then(() => ({ entry, weekStartDate: plan.weekStartDate })),
+    onSuccess: ({ entry, weekStartDate }) => {
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      setPlanWeekStart(weekStartDate);
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已保存食谱与毛重采买清单", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "保存食谱失败", "amber"),
+  });
+
+  const saveTemplateMutation = useMutation({
+    mutationFn: ({
+      entry,
+      payload,
+    }: {
+      entry: ActionCardEntry;
+      payload: Extract<AssistantChatCardEvent, { type: "template_save_preview" }>["payload"];
+    }) => api.createTemplate(payload).then(() => entry),
+    onSuccess: (entry) => {
+      void queryClient.invalidateQueries({ queryKey: ["templates"] });
+      onMarkApplied(entry.id, entry.historyId);
+      showToast("已存为常吃模板", "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "保存模板失败", "amber"),
+  });
+
+  const quickLogPlaceDishMutation = useMutation({
+    mutationFn: ({ poiId, dishId }: { poiId: string; dishId: string }) =>
+      api.logPlaceDish(poiId, dishId, {
+        logDate: selectedDate,
+        mealSlot: inferCurrentMealSlot(),
+      }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["saved-places"] });
+      showToast(`已复点记入「${res.meal.title}」`, "success");
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "复点失败", "amber"),
+  });
+
+  if (entries.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {entries.map((entry) => {
+        const { card, status } = entry;
+        const applied = status === "applied";
+
+        if (card.type === "food_label_preview" || card.type === "ocr_label_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              data-testid="food-label-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-[17px] font-bold text-[#111214] truncate">{p.name}</h2>
+                  <p className="text-[12px] font-medium text-[#525B69] mt-0.5 tabular-nums">
+                    {p.brand ? `${p.brand} · ` : ""}每 100g 营养成分
+                    {p.netContentG ? ` · 净含量约 ${p.netContentG}g/ml` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {p.convertedFromKj && (
+                    <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                      kJ已转kcal
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="收起标签卡片"
+                    onClick={() => onDismiss(entry.id, entry.historyId)}
+                    className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2 rounded-2xl bg-[#F3F4F6] p-3 text-center tabular-nums">
+                <div>
+                  <div className="text-[11px] text-[#525B69]">热量</div>
+                  <div className="text-[16px] font-extrabold text-[#111214]">
+                    {Math.round(p.per100g.kcal)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">蛋白</div>
+                  <div className="text-[16px] font-extrabold text-[#10B981]">
+                    {p.per100g.proteinG}g
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">碳水</div>
+                  <div className="text-[16px] font-extrabold text-[#F59E0B]">
+                    {p.per100g.carbsG}g
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#525B69]">脂肪</div>
+                  <div className="text-[16px] font-extrabold text-[#6366F1]">
+                    {p.per100g.fatG}g
+                  </div>
+                </div>
+              </div>
+
+              {p.blocked ? (
+                <div className="rounded-2xl bg-[#FEF7EC] p-3 text-[12px] font-medium text-[#92400E]">
+                  {p.blockReason || "营养成分表数值偏差较大，建议重新对焦拍摄。"}
+                </div>
+              ) : applied ? (
+                <DoneBadge label="已收录至扫码食物库" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={saveLabelMutation.isPending}
+                  onClick={() => saveLabelMutation.mutate({ entry, payload: p })}
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>收录至扫码食物库</span>
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "weight_log_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              data-testid="weight-log-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-full bg-[#ECFDF5] flex items-center justify-center text-[#047857]">
+                    <Scale className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-[16px] font-bold text-[#111214]">确认记录体重</h2>
+                    <p className="text-[11px] text-[#525B69] tabular-nums">{p.date}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="取消体重卡片"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-[#F7F8FA] p-4 flex items-baseline justify-between tabular-nums">
+                <div className="flex items-baseline gap-1">
+                  <span className="text-[32px] font-extrabold text-[#111214] leading-none">
+                    {p.weightKg.toFixed(1)}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#525B69]">kg</span>
+                </div>
+                <div className="text-right text-[12px] text-[#525B69]">
+                  {typeof p.deltaFromLastKg === "number" && (
+                    <div>
+                      较上次 {p.deltaFromLastKg > 0 ? `+${p.deltaFromLastKg}` : p.deltaFromLastKg} kg
+                    </div>
+                  )}
+                  {typeof p.latestEmaKg === "number" && <div>EMA 趋势 {p.latestEmaKg} kg</div>}
+                </div>
+              </div>
+
+              {applied ? (
+                <DoneBadge label="已记入体重并更新趋势" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={weightMutation.isPending}
+                  onClick={() => weightMutation.mutate({ entry, payload: p })}
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  {weightMutation.isPending ? "保存中…" : "确认记入体重"}
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "meal_edit_preview" && card.payload.mode === "saved_meal") {
+          const p = card.payload as {
+            mealId: string;
+            before: { title: string; kcal: number; proteinG: number };
+            after: { title: string; kcal: number; proteinG: number };
+            patchPayload: {
+              title?: string;
+              mealSlot?: MealSlot;
+              oilTier?: "light" | "normal" | "heavy";
+              rinsed?: boolean;
+              items?: MealItemRecord[];
+            };
+          };
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-bold text-[#111214]">确认修改已记餐食</h2>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F3F4F6] px-4 py-3 flex items-center justify-between text-[13px] tabular-nums">
+                <div className="text-[#525B69]">
+                  {p.before.title} · {Math.round(p.before.kcal)} kcal
+                </div>
+                <span className="text-[#8E96A3]">→</span>
+                <div className="font-bold text-[#111214]">
+                  {p.after.title} · {Math.round(p.after.kcal)} kcal
+                </div>
+              </div>
+              {applied ? (
+                <DoneBadge label="已修改餐次记录" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={savedMealEditMutation.isPending}
+                  onClick={() =>
+                    savedMealEditMutation.mutate({
+                      entry,
+                      mealId: p.mealId,
+                      patchPayload: p.patchPayload,
+                    })
+                  }
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  确认修改餐次
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "meal_delete_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-bold text-[#111214]">确认删除餐食</h2>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] tabular-nums">
+                <div className="font-bold text-[#111214]">{p.title}</div>
+                <div className="text-[12px] text-[#525B69] mt-0.5">
+                  {p.logDate} · {formatMealSlotLabel(p.mealSlot)} · {Math.round(p.kcal)} kcal · 蛋白{" "}
+                  {Math.round(p.proteinG)}g
+                </div>
+              </div>
+              {applied ? (
+                <DoneBadge label="已删除该餐记录" />
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={deleteMealMutation.isPending}
+                    onClick={() => deleteMealMutation.mutate({ entry, mealId: p.mealId })}
+                    className="h-[44px] rounded-2xl bg-[#DC2626] text-white text-[14px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>确认删除</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDismiss(entry.id, entry.historyId)}
+                    className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "remediation_preview") {
+          const p = card.payload;
+          const selectedOpt = selectedRemMap[entry.id] ?? "A";
+          return (
+            <section
+              key={entry.id}
+              data-testid="remediation-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#D97706]" />
+                  <h2 className="text-[16px] font-bold text-[#111214]">
+                    聚餐恢复方案（+{formatNumber(p.excessKcal)} kcal）
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[12px] text-[#78350F] bg-[#FEF7EC] rounded-xl px-3 py-2">
+                仅占全周预算 {p.weeklyImpactPct}%，所有方案已自动锁死安全底线。
+              </p>
+              <div className="flex flex-col gap-2">
+                {p.options.map((opt) => {
+                  const active = selectedOpt === opt.code;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      disabled={applied}
+                      onClick={() =>
+                        setSelectedRemMap((prev) => ({ ...prev, [entry.id]: opt.code }))
+                      }
+                      className={`w-full text-left rounded-2xl p-3 flex items-start justify-between gap-2 transition-shadow ${
+                        active ? "bg-[#F7F8FA] ring-2 ring-[#111214]" : "bg-[#F3F4F6]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13px] font-bold text-[#111214]">{opt.title}</span>
+                          {opt.recommended && (
+                            <span className="rounded-full bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-bold text-[#047857]">
+                              推荐
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#525B69] mt-0.5 leading-relaxed">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {applied ? (
+                <DoneBadge label="已应用该恢复方案" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={remediationMutation.isPending}
+                  onClick={() =>
+                    remediationMutation.mutate({
+                      entry,
+                      optionCode: selectedOpt,
+                      triggerDate: p.triggerDate,
+                      excessKcal: p.excessKcal,
+                    })
+                  }
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  采用此方案
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "profile_update_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-bold text-[#111214]">确认更新个人目标</h2>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F3F4F6] p-3.5 flex flex-col gap-1.5 text-[12px] tabular-nums">
+                {p.afterProfile.goal && (
+                  <div className="text-[#525B69]">
+                    目标：<strong className="text-[#111214]">{goalLabel(p.afterProfile.goal)}</strong>
+                    {typeof p.afterProfile.weightKg === "number" ? ` · ${p.afterProfile.weightKg} kg` : ""}
+                    {typeof p.afterProfile.bodyFatPct === "number" ? ` · 体脂 ${p.afterProfile.bodyFatPct}%` : ""}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 text-[13px] font-bold text-[#111214]">
+                  <span className="text-[#525B69] font-medium">
+                    {formatNumber(p.beforeTargets.kcal)} kcal
+                  </span>
+                  <span className="text-[#8E96A3]">→</span>
+                  <span>
+                    {formatNumber(p.afterTargets.kcal)} kcal（蛋白 {Math.round(p.afterTargets.proteinG)}g）
+                  </span>
+                </div>
+              </div>
+              {applied ? (
+                <DoneBadge label="档案与目标已更新" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={profileUpdateMutation.isPending}
+                  onClick={() => profileUpdateMutation.mutate({ entry, patch: p.patch })}
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  确认更新档案
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "weekly_recipes_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[16px] font-bold text-[#111214]">{p.title}</h2>
+                  <p className="text-[12px] text-[#525B69] tabular-nums">
+                    {p.days.length} 天食谱 · {p.groceryList?.length ?? 0} 项采买食材
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {p.days.slice(0, 2).map((d) => (
+                  <div key={d.planDate} className="rounded-xl bg-[#F7F8FA] px-3 py-2 text-[12px]">
+                    <span className="font-bold text-[#111214] mr-2">
+                      {getChineseWeekdayLabel(d.planDate)}
+                    </span>
+                    <span className="text-[#525B69]">
+                      {d.meals.map((m) => m.title).join(" / ")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {applied ? (
+                <div className="flex items-center justify-between">
+                  <DoneBadge label="已保存到周计划" />
+                  <button
+                    type="button"
+                    onClick={() => navigate("plan")}
+                    className="text-[12px] font-semibold text-[#111214]"
+                  >
+                    去查看 ›
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={saveRecipesMutation.isPending}
+                    onClick={() => saveRecipesMutation.mutate({ entry, plan: p })}
+                    className="h-[44px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold"
+                  >
+                    保存至周计划
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanWeekStart(p.weekStartDate);
+                      navigate("plan");
+                    }}
+                    className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
+                  >
+                    查看明细
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "nearby_places_card") {
+          const p = card.payload;
+          const allShown = [...(p.savedPlaces || []).slice(0, 2), ...(p.discoveredPlaces || []).slice(0, 3)];
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#10B981]" />
+                  <h2 className="text-[16px] font-bold text-[#111214]">附近高蛋白好店</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {p.notice && (
+                <p className="text-[12px] text-[#525B69] bg-[#F7F8FA] rounded-xl px-3 py-2">
+                  {p.notice}
+                </p>
+              )}
+              {allShown.length === 0 ? (
+                <div className="text-[12px] text-[#525B69] py-2">暂无匹配门店。</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {allShown.map((place) => {
+                    const topDish = place.dishes?.[0];
+                    const topChain = place.chainMatches?.[0];
+                    return (
+                      <div key={place.poiId} className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-[#111214] truncate">{place.name}</div>
+                          <div className="text-[11px] text-[#525B69] truncate">
+                            {topDish
+                              ? `实测：${topDish.name}（${Math.round(topDish.kcal)} kcal）`
+                              : topChain
+                                ? `推荐：${topChain.name}（${Math.round(topChain.kcal)} kcal）`
+                                : place.aiSuggestion?.summary || place.category || "外食候选"}
+                          </div>
+                        </div>
+                        {topDish ? (
+                          <button
+                            type="button"
+                            disabled={quickLogPlaceDishMutation.isPending}
+                            onClick={() =>
+                              quickLogPlaceDishMutation.mutate({ poiId: place.poiId, dishId: topDish.id })
+                            }
+                            className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                          >
+                            复点
+                          </button>
+                        ) : (
+                          place.fitnessScore && (
+                            <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold text-[#047857] shrink-0">
+                              {Math.round(place.fitnessScore)}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {!p.hasCoords && onRequestLocation && (
+                <button
+                  type="button"
+                  onClick={onRequestLocation}
+                  className="h-[42px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>开启定位探索周边新店</span>
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "template_save_preview") {
+          const p = card.payload;
+          return (
+            <section
+              key={entry.id}
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Bookmark className="w-4 h-4 text-[#111214]" />
+                  <h2 className="text-[16px] font-bold text-[#111214]">存为常吃模板</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 text-[13px] tabular-nums">
+                <span className="font-bold text-[#111214]">{p.name}</span>
+                <span className="text-[#525B69] ml-2">
+                  {formatMealSlotLabel(p.mealSlot)} · {Math.round(p.kcal)} kcal · 蛋白{" "}
+                  {Math.round(p.proteinG)}g
+                </span>
+              </div>
+              {applied ? (
+                <DoneBadge label="已保存常吃模板" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={saveTemplateMutation.isPending}
+                  onClick={() => saveTemplateMutation.mutate({ entry, payload: p })}
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                >
+                  确认保存模板
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        return null;
+      })}
+    </div>
+  );
+}

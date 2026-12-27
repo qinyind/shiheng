@@ -309,8 +309,11 @@ export async function ocrLabelWithAI({
   "carbsG": 60.0,
   "fatG": 12.0,
   "fiberG": 3.0,
-  "sodiumMg": 280
+  "sodiumMg": 280,
+  "netContentG": null,
+  "netContentNote": ""
 }
+注意：若包装正面/背面可见整瓶、整袋或单片净含量（如 250ml / 400g / 每片45g），请将数字填入 netContentG，说明填入 netContentNote；不可见则填 null 与空字符串。
 ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签补充文本：${rawText}\n` : ""}`;
 
   const imageDataURL = bufferToDataUrl(imageBuffer, imageMime);
@@ -333,11 +336,21 @@ ${productName ? `用户补充品名：${productName}\n` : ""}${rawText ? `标签
   });
 
   const extracted = parseJsonObject(text);
-  return verifyGb28050Label({
+  const verified = verifyGb28050Label({
     ...extracted,
     name: extracted.name || productName || "未命名包装食品",
     barcode: barcode || extracted.barcode || null,
   });
+  const parsedNet = Number(extracted.netContentG);
+  const netContentG = Number.isFinite(parsedNet) && parsedNet > 0 && parsedNet <= 10000
+    ? Math.round(parsedNet)
+    : null;
+  const netContentNote = String(extracted.netContentNote || "").trim().slice(0, 60) || null;
+  return {
+    ...verified,
+    netContentG,
+    netContentNote,
+  };
 }
 
 // ---------------------------------------------------------------------------

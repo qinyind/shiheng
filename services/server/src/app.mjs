@@ -172,11 +172,10 @@ function recalculateItemsForOilChange(items, oilTier, rinsed) {
 async function readMultipartOrJson(request) {
   if (typeof request.isMultipart === "function" && request.isMultipart()) {
     const fields = {};
-    let imageBuffer = null;
-    let imageMime = "";
+    const images = [];
     for await (const part of request.parts()) {
       if (part.type === "file") {
-        if (part.fieldname !== "image" && part.fieldname !== "file") {
+        if (part.fieldname !== "image" && part.fieldname !== "images" && part.fieldname !== "file") {
           part.file.resume();
           continue;
         }
@@ -186,16 +185,23 @@ async function readMultipartOrJson(request) {
           err.statusCode = 400;
           throw err;
         }
-        imageMime = part.mimetype;
-        imageBuffer = await part.toBuffer();
+        const buffer = await part.toBuffer();
+        if (images.length < 4 && buffer.length > 0) {
+          images.push({ buffer, mime: part.mimetype });
+        }
       } else {
         fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
       }
     }
-    return { fields, imageBuffer, imageMime };
+    return {
+      fields,
+      images,
+      imageBuffer: images[0]?.buffer ?? null,
+      imageMime: images[0]?.mime ?? "",
+    };
   }
   const body = request.body && typeof request.body === "object" ? request.body : {};
-  return { fields: body, imageBuffer: null, imageMime: "" };
+  return { fields: body, images: [], imageBuffer: null, imageMime: "" };
 }
 
 async function readAudioMultipart(request) {
@@ -284,7 +290,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   await app.register(multipart, {
     limits: {
       fileSize: MAX_IMAGE_UPLOAD_BYTES,
-      files: 1,
+      files: 4,
       fields: 16,
       fieldSize: 32_768,
     },
@@ -295,7 +301,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       return reply.code(413).send({ error: "图片不能超过 3MB" });
     }
     if (error.code === "FST_FILES_LIMIT") {
-      return reply.code(400).send({ error: "单次最多上传 1 张图片" });
+      return reply.code(400).send({ error: "单次最多上传 4 张图片" });
     }
     if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: error.message });
@@ -1581,6 +1587,17 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         }),
     });
     if (!outcome.ok) return;
+    const p = outcome.result;
+    const netText = p.netContentG
+      ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
+      : "";
+    const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
+    await repository.saveConversationTurn(request.identity.userID, {
+      role: "assistant",
+      mode: "ocr_label",
+      content: ocrSummary,
+      cardPayload: { type: "food_label_preview", payload: p },
+    });
     return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
   });
 
@@ -2864,19 +2881,37 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     };
   }
 
+  function extractScannedLabelsFromHistory(historyRows) {
+    const labels = [];
+    for (const row of historyRows || []) {
+      const cp = row?.cardPayload;
+      if (!cp || typeof cp !== "object") continue;
+      if ((cp.type === "food_label_preview" || cp.type === "ocr_label_preview") && cp.payload) {
+        labels.push(cp.payload);
+      } else if (cp.type === "card_bundle" && Array.isArray(cp.cards)) {
+        for (const c of cp.cards) {
+          if ((c?.type === "food_label_preview" || c?.type === "ocr_label_preview") && c?.payload) {
+            labels.push(c.payload);
+          }
+        }
+      }
+    }
+    return labels.slice(-6);
+  }
+
   app.post("/api/v1/assistant/agent", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, imageBuffer, imageMime } = await readMultipartOrJson(request);
+    const { fields, images, imageBuffer, imageMime } = await readMultipartOrJson(request);
     const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
-    if (!message && !imageBuffer) {
-      return reply.code(400).send({ error: "请输入你想说的话或上传餐食照片" });
+    if (!message && images.length === 0) {
+      return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
     }
     if (message.length > 2000) {
       return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
     }
 
-    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+    const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
     if (aiEndpoint.visionUnsupported) {
       return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
     }
@@ -2890,6 +2925,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
     const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
     const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
+    const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
+    const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
+    const userCoords =
+      Number.isFinite(rawLat) && Math.abs(rawLat) <= 90 && Number.isFinite(rawLng) && Math.abs(rawLng) <= 180
+        ? { lat: rawLat, lng: rawLng }
+        : null;
     const wantsStream =
       fields.stream !== false &&
       fields.stream !== "false" &&
@@ -2904,19 +2945,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       buildTrendResponse(userID, 20),
       repository.getMemory(userID),
       mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
-      repository.listRecentConversations(userID, 8),
+      repository.listRecentConversations(userID, 12),
     ]);
     const thisMonday = getMondayOfWeek(todayContext.date);
     const [weekContext, nextWeekContext] = await Promise.all([
       buildWeeklyPlanResponse(userID, thisMonday),
       buildWeeklyPlanResponse(userID, addDays(thisMonday, 7)),
     ]);
+    const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const contextLoaders = {
-      listSavedPlaces: () => repository.listSavedPlaces(userID),
-      listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
-      getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
-    };
 
     const controller = new AbortController();
     const onClose = () => {
@@ -2925,7 +2962,121 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     reply.raw.on("close", onClose);
     request.raw.on("aborted", onClose);
 
-    const userTurnContent = message || "（上传餐食照片）";
+    const contextLoaders = {
+      listSavedPlaces: () => repository.listSavedPlaces(userID),
+      listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
+      listTemplates: () => repository.listTemplates(userID),
+      searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
+      getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
+      generateWeeklyRecipes: ({ week, daysCount, budgetCny, cookingMode, dislikes }) =>
+        generateWeeklyRecipesWithAI({
+          weekStartDate: week.weekStartDate,
+          scheduleDays: week.days,
+          preferences: {
+            daysCount: clamp(Math.round(Number(daysCount) || 5), 1, 7),
+            budgetCny: budgetCny ? Math.round(Number(budgetCny)) : null,
+            cookingMode: COOKING_MODES.includes(cookingMode) ? cookingMode : "mixed",
+            dislikes: Array.isArray(dislikes) ? dislikes.slice(0, 10) : [],
+            includeStaples: true,
+          },
+          profile,
+          userMemory: memory.summaryText,
+          apiKey: config.aiKey,
+          model: config.aiModel,
+          baseURL: config.aiBaseURL,
+          timeoutMs: aiTimeoutMs,
+          fetchImpl,
+          signal: controller.signal,
+        }),
+      searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
+        const savedRecords = await repository.listSavedPlaces(userID);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+          return {
+            amapConfigured: amap.configured,
+            hasCoords: false,
+            remainingBudget: todayContext.remaining,
+            savedPlaces: savedRecords.map((saved) => ({
+              poiId: saved.poiId,
+              placeId: saved.id,
+              name: saved.name,
+              category: saved.category,
+              address: saved.address,
+              avgCostCny: saved.avgCostCny ?? null,
+              visitCount: saved.visitCount,
+              dishes: saved.dishes,
+              chainMatches: matchChainItems(saved.name, saved.category),
+            })),
+            discoveredPlaces: [],
+            notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
+          };
+        }
+        let amapResult = { amapConfigured: amap.configured, pois: [] };
+        let notice = null;
+        if (amap.configured) {
+          try {
+            amapResult = await amap.searchNearby({
+              lat,
+              lng,
+              radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
+              signal: controller.signal,
+            });
+          } catch {
+            notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
+          }
+        } else {
+          notice = "服务端未配置高德检索 Key，已展示好店白名单。";
+        }
+        const savedIds = new Set(savedRecords.map((s) => s.poiId));
+        const discoveredPlaces = (amapResult.pois || [])
+          .filter((poi) => !savedIds.has(poi.poiId))
+          .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25)
+          .slice(0, 6)
+          .map((poi) => {
+            const chainMatches = matchChainItems(poi.name, poi.category);
+            const advice = buildRuleFallbackPlaceAdvice({
+              poiName: poi.name,
+              category: poi.category,
+              avgCostCny: poi.avgCostCny,
+              chainMatches,
+              remainingBudget: todayContext.remaining,
+            });
+            return {
+              poiId: poi.poiId,
+              name: poi.name,
+              category: poi.category,
+              address: poi.address,
+              distanceM: poi.distanceM,
+              avgCostCny: poi.avgCostCny ?? null,
+              fitnessScore: advice.fitnessScore,
+              chainMatches,
+              aiSuggestion: advice.aiSuggestion || null,
+            };
+          });
+        return {
+          amapConfigured: amapResult.amapConfigured,
+          hasCoords: true,
+          remainingBudget: todayContext.remaining,
+          savedPlaces: savedRecords.map((saved) => ({
+            poiId: saved.poiId,
+            placeId: saved.id,
+            name: saved.name,
+            category: saved.category,
+            avgCostCny: saved.avgCostCny ?? null,
+            visitCount: saved.visitCount,
+            dishes: saved.dishes,
+          })),
+          discoveredPlaces,
+          notice,
+        };
+      },
+    };
+
+    const userTurnContent = message || (images.length > 1 ? `（上传 ${images.length} 张图片）` : "（上传图片）");
+    const packCardPayload = (cardsList) => {
+      if (!Array.isArray(cardsList) || cardsList.length === 0) return null;
+      if (cardsList.length === 1) return cardsList[0];
+      return { type: "card_bundle", cards: cardsList };
+    };
 
     if (!wantsStream) {
       let releaseSlot = null;
@@ -2938,6 +3089,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
         const result = await runMealMeterAgent({
           message,
+          images,
           imageBuffer,
           imageMime,
           mealSlot,
@@ -2949,6 +3101,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           trendContext,
           weekContext,
           nextWeekContext,
+          scannedLabels,
+          userCoords,
           userMemory: memory.summaryText,
           targetMeal,
           recentHistory,
@@ -2963,16 +3117,22 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           signal: controller.signal,
           stream: false,
         });
+        const allCards = Array.isArray(result.cards) && result.cards.length > 0
+          ? result.cards
+          : result.card
+            ? [result.card]
+            : [];
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "agent",
           content: result.reply,
-          cardPayload: result.card,
+          cardPayload: packCardPayload(allCards),
         });
         return {
           messageId: saved.id,
           reply: result.reply,
           card: result.card,
+          cards: allCards,
           toolCalls: result.toolCalls,
           quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
         };
@@ -3022,6 +3182,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
       const result = await runMealMeterAgent({
         message,
+        images,
         imageBuffer,
         imageMime,
         mealSlot,
@@ -3033,6 +3194,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         trendContext,
         weekContext,
         nextWeekContext,
+        scannedLabels,
+        userCoords,
         userMemory: memory.summaryText,
         targetMeal,
         recentHistory,
@@ -3049,14 +3212,19 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
         onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
       });
-      if (result.card) {
-        writeSseEvent(reply.raw, "card", result.card);
+      const allCards = Array.isArray(result.cards) && result.cards.length > 0
+        ? result.cards
+        : result.card
+          ? [result.card]
+          : [];
+      for (const card of allCards) {
+        writeSseEvent(reply.raw, "card", card);
       }
       const saved = await repository.saveConversationTurn(userID, {
         role: "assistant",
         mode: "agent",
         content: result.reply,
-        cardPayload: result.card,
+        cardPayload: packCardPayload(allCards),
       });
       writeSseEvent(reply.raw, "done", {
         messageId: saved.id,
