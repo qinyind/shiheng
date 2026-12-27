@@ -1144,6 +1144,7 @@ export async function runMealMeterAgent({
   const todayWeekdayLabel = CN_WEEKDAYS[getIsoWeekday(todayContext.date)] || "";
   const instructions = `你是「食衡」的 AI 主操作中枢。产品定位以 AI 深度驱动为核心，用户的日常操作都可以直接通过你触发对应工具生成确认卡完成——绝不要让用户“自己去某页面手动填”，能用工具就主动调工具。
 【安全红线】你没有任何直接写入数据库的权限；所有写操作都必须通过对应工具生成预览确认卡，由用户点击确认后才会生效。回复中不要声称“已帮你保存/已写入/已修改好”，应说“已生成预览卡，核对确认后即可生效”。
+【严禁口头伪造卡片】严禁在没有真正调用对应 tool 的情况下，在回复中声称“已生成预览卡 / 已启动恢复方案引擎 / 已生成 A/B/C 选择卡”。前端按钮与确认卡片只能通过真实 tool 调用渲染，口头文字无法生成任何卡片。
 
 【用户档案与今日实时上下文】
 - 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、体脂 ${profile?.bodyFatPct ?? "未填"}%、性别 ${profile?.sex === "female" ? "女" : "男"}、年龄 ${profile?.age ?? "未知"}、活动 ${profile?.activityLevel ?? "moderate"}、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
@@ -1158,14 +1159,14 @@ ${nextWeekBlock}
 【全站工具使用准则】
 1. 营养/减脂/增肌/身体重组/饮水/咖啡等普通提问：用简洁自然人话回答（需要历史数据时先调 \`query_user_context\`），不要强行调记餐工具。
 2. 发来图片时自主判断图片类型：
-   - 若为包装食品营养成分表，调 \`preview_food_label\` 提取原始数字与单位（连发多张就调多次）；
+   - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（连发多张就调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\`（并将对应食材的 \`fromScannedLabel\` 设为 \`true\`）即可，无需重复调用 \`preview_food_label\`；
    - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
    - 若既发了营养表又说了吃了多少，同一轮先调 \`preview_food_label\` 再调 \`preview_meal_log\`，并把对应食材的 \`fromScannedLabel\` 设为 \`true\`。
 3. 用户提到「这个面包」「这瓶牛奶」「刚才拍的」：必须严格使用上方【用户刚刚实拍识别的包装营养成分表】每 100g 数值按克重/毫升换算，把 \`fromScannedLabel\` 设为 \`true\`，回复里明确点名「已按刚拍的XX标签计算」。
 4. 用户提到「跟昨天一样」「用常吃模板」「查扫码库」：先调 \`lookup_food_and_templates\`。
 5. 改/删已记餐食：先调 \`query_user_context(recent_meals)\` 找到准确的 UUID，再调 \`preview_meal_edit(mealId)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。
-7. 聚餐吃超了要恢复方案：必须调 \`preview_remediation\`（绝不口头手算三日扣减）。
+7. 聚餐/火锅/外卖吃超了、超标或问接下来几天怎么恢复/补救：第一动作必须直接调用 \`preview_remediation\`（从用户话里提取超标大卡数填入 \`excessKcal\`），绝不口头编造 A/B/C 方案或手算三日扣减。
 8. 排本周或下周计划：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
 9. 生成食谱与采买清单：调 \`preview_weekly_recipes\`。
 10. 附近找高蛋白好店：调 \`search_nearby_places\`。
@@ -1251,6 +1252,40 @@ ${nextWeekBlock}
     const extracted = extractAssistantCard(replyText);
     replyText = extracted.cleanText;
     if (extracted.card) pushCard(extracted.card);
+  }
+
+  // Deterministic safety net: prevent LLM from hallucinating remediation A/B/C text without emitting the card
+  const asksRemediation =
+    /(吃超|超标|超了\s*\d+|聚餐.*(?:补救|恢复)|火锅.*(?:补救|恢复)|(?:补救|恢复)方案)/.test(userText) ||
+    /(恢复方案引擎|A\/B\/C\s*三套方案|方案选择卡)/.test(replyText);
+  if (emittedCards.length === 0 && asksRemediation) {
+    const excessMatch = userText.match(/(\d{2,4})\s*(?:大卡|千卡|kcal)/i);
+    const inferredExcess = Math.max(
+      0,
+      Math.round(
+        (todayContext.consumed?.kcal || 0) -
+          (todayContext.targets?.baseKcal || todayContext.targets?.kcal || 2000),
+      ),
+    );
+    const targetExcess = excessMatch
+      ? Math.max(100, Math.min(4000, Math.round(Number(excessMatch[1]))))
+      : inferredExcess > 0
+        ? inferredExcess
+        : 500;
+    const daysMatch = userText.match(/([2-5])\s*天/);
+    const spreadDays = daysMatch ? Number(daysMatch[1]) : 3;
+    const preview = calculateRemediationPreview({
+      profile,
+      triggerDate: todayContext.date,
+      excessKcal: targetExcess,
+      spreadDays,
+      baseTargetKcal: todayContext.targets?.baseKcal || todayContext.targets?.kcal,
+    });
+    pushCard({ type: "remediation_preview", payload: preview });
+    toolTrace.push("preview_remediation_fallback");
+    if (!stream) {
+      replyText = `已按 IOC 安全底线生成恢复方案选择卡（本次超出约 ${preview.excessKcal} kcal，仅占全周预算 ${preview.weeklyImpactPct}%），请在下方卡片中选择 A/B/C 方案并确认生效。`;
+    }
   }
 
   const lastCard = emittedCards[emittedCards.length - 1] ?? null;

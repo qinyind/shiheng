@@ -870,3 +870,34 @@ test("AI 深度中枢：体重、恢复方案、档案修改、删餐(user_id隔
 
   await aliceApp.close();
 });
+
+test("AI 深度中枢防幻觉护栏：模型跳过 preview_remediation 空口编造方案时仍确定性兜底发卡且零写库", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async () =>
+    makeJsonTextResponse("已启动恢复方案引擎，生成 A/B/C 三套方案选择卡：超出 600 kcal，默认分 3 天温和摊平。");
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice");
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "今晚火锅吃超了 600 大卡，帮我算下怎么恢复",
+      date: "2026-12-27",
+      stream: false,
+    },
+  });
+
+  assert.equal(res.statusCode, 200);
+  const json = res.json();
+  assert.equal(json.card?.type, "remediation_preview");
+  assert.equal(json.card.payload.excessKcal, 600);
+  assert.ok(json.card.payload.options.length >= 3);
+  assert.ok(json.toolCalls.includes("preview_remediation_fallback"));
+  assert.match(json.reply, /IOC 安全底线/);
+  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length, 0);
+  await app.close();
+});
