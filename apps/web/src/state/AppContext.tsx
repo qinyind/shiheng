@@ -61,6 +61,7 @@ export interface AssistantLaunchIntent {
   focusInput?: boolean;
   dictationHint?: boolean;
   autoPickPhotoMode?: "dish" | "label_ocr";
+  prefillPrompt?: string;
   nonce: number;
 }
 

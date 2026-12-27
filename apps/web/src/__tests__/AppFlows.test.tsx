@@ -326,7 +326,6 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     const sizeInput = screen.getByLabelText("每份克重");
     await user.clear(sizeInput);
     await user.type(sizeInput, "150");
-    await user.type(screen.getByLabelText("整包净重"), "150");
 
     expect(screen.getByText(/1 袋（150g）≈ 243 kcal/)).toBeInTheDocument();
 
@@ -339,5 +338,43 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     expect(logBtn).toBeTruthy();
     await user.click(logBtn!);
     await waitFor(() => expect(screen.getByRole("button", { name: "2袋" })).toBeInTheDocument());
+  });
+
+  it("supports Profile live preview with mild recomposition deficit, Trend calibration apply, and AI calibration card nudge", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    // 1. Trend page one-tap calibration apply
+    await user.click(screen.getByRole("button", { name: "趋势" }));
+    await waitFor(() => expect(screen.getByTestId("trend-apply-calibration")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "采纳新基准" }));
+    await waitFor(() => expect(screen.queryByTestId("trend-apply-calibration")).not.toBeInTheDocument());
+
+    // 2. Profile page edit drawer: mild recomposition -10% + live target preview
+    await user.click(screen.getByRole("button", { name: "个人主页" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await waitFor(() => expect(screen.getByTestId("profile-live-target-preview")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /温和重组 -10%/ }));
+    const previewEl = screen.getByTestId("profile-live-target-preview");
+    expect(previewEl).toHaveTextContent("2124 kcal"); // 2360 * 0.9 = 2124
+
+    // 3. Hand off to AI calibration card, nudge -50, and confirm
+    await user.click(screen.getByRole("button", { name: "让 AI 帮我重新定标" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(screen.getByTestId("energy-calibration-card")).toBeInTheDocument());
+
+    const beforeKcalText = screen.getByTestId("calibration-after-kcal").textContent;
+    await user.click(screen.getByRole("button", { name: "基准减50" }));
+    const afterKcalText = screen.getByTestId("calibration-after-kcal").textContent;
+    expect(afterKcalText).not.toBe(beforeKcalText);
+
+    await user.click(screen.getByRole("button", { name: "确认启用新基准" }));
+    await waitFor(() => expect(screen.getByText("已启用新能量基准")).toBeInTheDocument());
   });
 });

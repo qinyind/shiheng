@@ -3,6 +3,7 @@ import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../state/AppContext";
 import { goalLabel } from "../lib/format";
+import { ACTIVITY_LEVEL_OPTIONS, type ActivityLevel } from "../lib/targetPreview";
 import type { GoalType } from "../api/types";
 
 export function OnboardingSheet() {
@@ -25,9 +26,7 @@ export function OnboardingSheet() {
   const [age, setAge] = useState("28");
   const [heightCm, setHeightCm] = useState("175");
   const [weightKg, setWeightKg] = useState("70");
-  const [activityLevel, setActivityLevel] = useState<
-    "sedentary" | "light" | "moderate" | "active" | "very_active"
-  >("moderate");
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>("light");
   const [goal, setGoal] = useState<GoalType>("cut");
 
   useEffect(() => {
@@ -183,11 +182,14 @@ export function OnboardingSheet() {
                 }
                 className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
               >
-                <option value="sedentary">久坐办公（日常走动较少）</option>
-                <option value="light">轻度活动（每周运动 1-2 次）</option>
-                <option value="moderate">中度活动（每周运动 3-4 次）</option>
-                <option value="active">活跃运动（每周运动 5-6 次）</option>
-                <option value="very_active">高强度训练 / 体力劳动</option>
+                <option value="" disabled>
+                  选择日常步数与活动强度
+                </option>
+                {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
 

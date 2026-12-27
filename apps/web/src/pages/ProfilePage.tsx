@@ -8,6 +8,11 @@ import { ShortcutModal } from "../components/ShortcutModal";
 import { RomGuideSheet } from "../components/RomGuideSheet";
 import { goalLabel } from "../lib/format";
 import {
+  ACTIVITY_LEVEL_OPTIONS,
+  estimatePreviewTargets,
+  type ActivityLevel,
+} from "../lib/targetPreview";
+import {
   detectRuntimePlatform,
   subscribeWebPush,
   syncAndroidLocalAlarms,
@@ -15,7 +20,7 @@ import {
 import type { BmrFormula, GoalType } from "../api/types";
 
 export function ProfilePage() {
-  const { api, mode, navigate, signOut, showToast } = useApp();
+  const { api, mode, navigate, openAssistant, signOut, showToast } = useApp();
   const queryClient = useQueryClient();
 
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -43,10 +48,10 @@ export function ProfilePage() {
   const [displayName, setDisplayName] = useState("");
   const [sex, setSex] = useState<"male" | "female">("male");
   const [age, setAge] = useState("28");
-  const [activityLevel, setActivityLevel] = useState<
-    "sedentary" | "light" | "moderate" | "active" | "very_active"
-  >("moderate");
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>("light");
   const [goal, setGoal] = useState<GoalType>("cut");
+  const [goalRatePct, setGoalRatePct] = useState("-15");
+  const [currentTdeeKcal, setCurrentTdeeKcal] = useState("");
   const [heightCm, setHeightCm] = useState("180");
   const [weightKg, setWeightKg] = useState("72.4");
   const [bodyFatPct, setBodyFatPct] = useState("");
@@ -63,6 +68,12 @@ export function ProfilePage() {
       setAge(String(profileData.profile.age));
       setActivityLevel(profileData.profile.activityLevel);
       setGoal(profileData.profile.goal);
+      setGoalRatePct(String(profileData.profile.goalRatePct ?? (profileData.profile.goal === "cut" ? -15 : profileData.profile.goal === "gain" ? 10 : 0)));
+      setCurrentTdeeKcal(
+        profileData.profile.currentTdeeKcal != null && profileData.profile.currentTdeeKcal > 0
+          ? String(Math.round(profileData.profile.currentTdeeKcal))
+          : ""
+      );
       setHeightCm(String(profileData.profile.heightCm));
       setWeightKg(String(profileData.profile.weightKg));
       setBodyFatPct(
@@ -86,6 +97,8 @@ export function ProfilePage() {
     onSuccess: (updated) => {
       queryClient.setQueryData(["profile"], updated);
       void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
       setEditProfileOpen(false);
       setSafetyOpen(false);
       showToast("个人设置已更新", "success");
@@ -167,6 +180,21 @@ export function ProfilePage() {
   const p = profileData?.profile;
   const floors = profileData?.safetyFloors;
   const avatarChar = (p?.displayName || "我").slice(0, 1);
+  const livePreview = estimatePreviewTargets({
+    sex,
+    age: Number(age) || 28,
+    heightCm: Number(heightCm) || 175,
+    weightKg: Number(weightKg) || 72,
+    bodyFatPct: bodyFatPct.trim() ? Number(bodyFatPct) : null,
+    activityLevel,
+    goal,
+    goalRatePct: goal === "cut" ? Number(goalRatePct) || -15 : goal === "gain" ? Number(goalRatePct) || 10 : 0,
+    bmrFormula,
+    trainingDayCarbSplit: p?.trainingDayCarbSplit ?? true,
+    proteinGPerKg: p?.proteinGPerKg ?? 2.0,
+    fatGPerKg: p?.fatGPerKg ?? 0.75,
+    currentTdeeKcal: currentTdeeKcal.trim() ? Number(currentTdeeKcal) : null,
+  });
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-10 safe-pb flex flex-col gap-5">
@@ -345,10 +373,10 @@ export function ProfilePage() {
           <Drawer.Overlay className="fixed inset-0 z-50 bg-[#111214]/25 backdrop-blur-[3px]" />
           <Drawer.Content
             aria-describedby={undefined}
-            className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[32px] bg-white px-5 pt-3 pb-8 safe-pb sheet-shadow flex flex-col gap-4 outline-none"
+            className="fixed bottom-0 left-1/2 -translate-x-1/2 z-50 w-full max-w-[430px] max-h-[90dvh] overflow-hidden rounded-t-[32px] bg-white pt-3 sheet-shadow flex flex-col outline-none"
           >
-            <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto shrink-0" />
-            <div className="flex items-center justify-between">
+            <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto shrink-0 mb-3" />
+            <div className="flex items-center justify-between px-5 pb-3 shrink-0">
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 编辑个人资料
               </Drawer.Title>
@@ -371,6 +399,15 @@ export function ProfilePage() {
                   age: Math.max(14, Math.min(95, Math.round(Number(age) || 28))),
                   activityLevel,
                   goal,
+                  goalRatePct:
+                    goal === "cut"
+                      ? Math.max(-25, Math.min(-5, Number(goalRatePct) || -15))
+                      : goal === "gain"
+                        ? Math.max(5, Math.min(15, Number(goalRatePct) || 10))
+                        : 0,
+                  currentTdeeKcal: currentTdeeKcal.trim()
+                    ? Math.max(1000, Math.min(6000, Math.round(Number(currentTdeeKcal))))
+                    : null,
                   heightCm: Number(heightCm) || 180,
                   weightKg: Number(weightKg) || 72,
                   bodyFatPct: bodyFatPct.trim() ? Number(bodyFatPct) : null,
@@ -378,8 +415,9 @@ export function ProfilePage() {
                   onboardingCompleted: true,
                 });
               }}
-              className="flex flex-col gap-3.5"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 flex flex-col gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-[12px] font-semibold text-[#525B69]">昵称</span>
                 <input
@@ -432,7 +470,10 @@ export function ProfilePage() {
                   <button
                     key={g}
                     type="button"
-                    onClick={() => setGoal(g)}
+                    onClick={() => {
+                      setGoal(g);
+                      setGoalRatePct(g === "cut" ? "-15" : g === "gain" ? "10" : "0");
+                    }}
                     className={`rounded-xl py-2 text-[12px] font-semibold ${
                       goal === g ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                     }`}
@@ -441,6 +482,47 @@ export function ProfilePage() {
                   </button>
                 ))}
               </div>
+
+              {goal === "cut" && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-semibold text-[#525B69]">缺口幅度</span>
+                    <label className="flex items-center gap-1 tabular-nums">
+                      <input
+                        type="number"
+                        aria-label="自定义缺口百分比"
+                        min={-25}
+                        max={-5}
+                        step={1}
+                        value={goalRatePct}
+                        onChange={(e) => setGoalRatePct(e.target.value)}
+                        className="w-12 rounded-lg bg-[#F3F4F6] px-1.5 py-0.5 text-center text-[12px] font-bold text-[#111214] outline-none"
+                      />
+                      <span className="text-[#525B69]">%</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { label: "温和重组", rate: "-10" },
+                      { label: "标准减脂", rate: "-15" },
+                      { label: "积极减脂", rate: "-20" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.rate}
+                        type="button"
+                        onClick={() => setGoalRatePct(opt.rate)}
+                        className={`rounded-xl py-1.5 text-[11px] font-semibold tabular-nums ${
+                          String(Number(goalRatePct)) === opt.rate
+                            ? "bg-[#111214] text-white"
+                            : "bg-[#F3F4F6] text-[#525B69]"
+                        }`}
+                      >
+                        {opt.label} {opt.rate}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-2 tabular-nums">
                 <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
@@ -479,20 +561,42 @@ export function ProfilePage() {
                 <span className="text-[12px] font-semibold text-[#525B69]">日常活动水平</span>
                 <select
                   value={activityLevel}
-                  onChange={(e) =>
-                    setActivityLevel(
-                      e.target.value as "sedentary" | "light" | "moderate" | "active" | "very_active"
-                    )
-                  }
+                  onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
                   className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
                 >
-                  <option value="sedentary">久坐办公（日常走动较少）</option>
-                  <option value="light">轻度活动（每周运动 1-2 次）</option>
-                  <option value="moderate">中度活动（每周运动 3-4 次）</option>
-                  <option value="active">活跃运动（每周运动 5-6 次）</option>
-                  <option value="very_active">高强度训练 / 体力劳动</option>
+                  {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </label>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-[#525B69]">每日消耗基准 (kcal)</span>
+                  {currentTdeeKcal.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setCurrentTdeeKcal("")}
+                      className="text-[11px] font-semibold text-[#047857]"
+                    >
+                      恢复公式
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  aria-label="每日消耗基准"
+                  min={1000}
+                  max={6000}
+                  step={10}
+                  value={currentTdeeKcal}
+                  onChange={(e) => setCurrentTdeeKcal(e.target.value)}
+                  placeholder="留空按公式估算"
+                  className="rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] font-bold text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+                />
+              </div>
 
               <label className="flex flex-col gap-1">
                 <span className="text-[12px] font-semibold text-[#525B69]">冷启动代谢估算方式</span>
@@ -506,14 +610,52 @@ export function ProfilePage() {
                   <option value="katch_mcardle">按去脂体重估算（需填体脂）</option>
                 </select>
               </label>
+              </div>
 
-              <button
-                type="submit"
-                disabled={updateProfileMutation.isPending}
-                className="w-full h-[50px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold mt-1"
-              >
-                {updateProfileMutation.isPending ? "保存中…" : "保存资料"}
-              </button>
+              <div className="shrink-0 bg-white px-5 pt-3 pb-6 safe-pb flex flex-col gap-2 shadow-[0_-8px_24px_rgba(15,23,42,0.05)]">
+                <div
+                  data-testid="profile-live-target-preview"
+                  className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2 tabular-nums"
+                >
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[11px] font-medium text-[#525B69]">
+                      预计日均目标（{livePreview.source === "calibrated" ? "已定标" : "公式"}）
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px] font-semibold">
+                      <span className="text-[#047857]">蛋白 {livePreview.proteinG}g</span>
+                      <span className="text-[#B45309]">碳水 {livePreview.carbsG}g</span>
+                      <span className="text-[#4F46E5]">脂肪 {livePreview.fatG}g</span>
+                    </div>
+                  </div>
+                  <span className="text-[18px] font-extrabold text-[#111214] shrink-0">
+                    {livePreview.baseKcal} kcal
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditProfileOpen(false);
+                      openAssistant({
+                        tab: "log",
+                        focusInput: true,
+                        prefillPrompt: "帮我根据日常步数、每周训练次数和体感重新定标每日热量基准",
+                      });
+                    }}
+                    className="h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
+                  >
+                    让 AI 帮我重新定标
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updateProfileMutation.isPending}
+                    className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
+                  >
+                    {updateProfileMutation.isPending ? "保存中…" : "保存资料"}
+                  </button>
+                </div>
+              </div>
             </form>
           </Drawer.Content>
         </Drawer.Portal>

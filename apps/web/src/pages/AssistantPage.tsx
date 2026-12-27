@@ -75,6 +75,7 @@ const MAX_PENDING_IMAGES = 4;
 
 const QUICK_CAPABILITY_CHIPS: Array<{ label: string; prompt: string }> = [
   { label: "记今早体重", prompt: "今早空腹称了 71.5 公斤" },
+  { label: "帮我重定热量基准", prompt: "帮我根据日常步数、每周训练次数和体感重新定标每日热量基准" },
   { label: "排下周计划", prompt: "下周一到周五常规安排，周三力训，周六晚上聚餐留 600 大卡" },
   { label: "吃超了怎么补救", prompt: "今晚火锅吃超了 600 大卡，帮我算下怎么恢复" },
   { label: "附近高蛋白外食", prompt: "帮我看看附近有什么适合控油高蛋白的外食" },
@@ -446,6 +447,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       card.type === "meal_delete_preview" ||
       card.type === "remediation_preview" ||
       card.type === "profile_update_preview" ||
+      card.type === "energy_calibration_preview" ||
       card.type === "weekly_recipes_preview" ||
       card.type === "nearby_places_card" ||
       card.type === "template_save_preview" ||
@@ -515,7 +517,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     if (assistantIntent.decideMode) {
       setDecideMode(assistantIntent.decideMode);
     }
-    if (assistantIntent.focusInput) {
+    if (assistantIntent.prefillPrompt) {
+      setInputText(assistantIntent.prefillPrompt);
+      setTimeout(() => inputRef.current?.focus(), 60);
+    } else if (assistantIntent.focusInput) {
       setDictationBanner(Boolean(assistantIntent.dictationHint));
       setTimeout(() => inputRef.current?.focus(), 60);
     }

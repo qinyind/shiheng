@@ -363,6 +363,46 @@ try {
   await demoPage.screenshot({ path: path.join(OUT_DIR, "07b-scanned-foods-edit.png") });
   console.log("STATE_7_SCANNED_FOODS_EDIT:", JSON.stringify({ list: m7List, edit: m7Edit }));
 
+  // State 8a: Profile edit drawer with mild recomposition + live preview
+  await demoPage.getByRole("button", { name: "关闭扫码食物库" }).click();
+  await demoPage.waitForTimeout(200);
+  await demoPage.getByRole("button", { name: "个人主页" }).click();
+  await demoPage.getByRole("heading", { name: "我的" }).waitFor();
+  await demoPage.getByRole("button", { name: "编辑" }).click();
+  await demoPage.waitForSelector('[data-testid="profile-live-target-preview"]');
+  await demoPage.waitForTimeout(250);
+  const m8Profile = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    hasPreview: Boolean(document.querySelector('[data-testid="profile-live-target-preview"]')),
+  }));
+  check(m8Profile.scrollW <= 390, `state 8 profile overflow: ${m8Profile.scrollW}`);
+  check(m8Profile.hasPreview, "state 8 profile missing live target preview");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "08b-profile-live-preview.png") });
+
+  // State 8b: Assistant energy_calibration_preview card
+  await demoPage.getByRole("button", { name: "让 AI 帮我重新定标" }).click();
+  await demoPage.getByRole("heading", { name: "助手" }).waitFor();
+  const staleRemoveBtns = demoPage.getByRole("button", { name: "移除待发送图片" });
+  while ((await staleRemoveBtns.count()) > 0) {
+    await staleRemoveBtns.first().click();
+  }
+  await demoPage.getByRole("button", { name: "发送", exact: true }).click();
+  await demoPage.waitForSelector('[data-testid="energy-calibration-card"]');
+  await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await demoPage.waitForTimeout(300);
+  const m8Card = await demoPage.evaluate(() => {
+    const btn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "确认启用新基准");
+    const form = document.querySelector("form");
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      clearancePx: btn && form ? Math.round(form.getBoundingClientRect().top - btn.getBoundingClientRect().bottom) : -1,
+    };
+  });
+  check(m8Card.scrollW <= 390, `state 8 card overflow: ${m8Card.scrollW}`);
+  check(m8Card.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 8 card bottom clearance too small: ${m8Card.clearancePx}px`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "08a-energy-calibration-card.png") });
+  console.log("STATE_8_ENERGY_CALIBRATION:", JSON.stringify({ profile: m8Profile, card: m8Card }));
+
   await demoCtx.close();
 
   console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));

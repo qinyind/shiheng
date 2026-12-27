@@ -11,6 +11,7 @@ import {
   calculateAbsorbedOil,
   calculateDailyTargets,
   calculateRemediationPreview,
+  estimateDecomposedTdee,
   normalizeBmrFormula,
   normalizeGoal,
   normalizeOilSelection,
@@ -42,6 +43,7 @@ const TOOL_STATUS_LABELS = Object.freeze({
   preview_remediation: "正在测算聚餐安全恢复方案…",
   search_nearby_places: "正在查找附近高蛋白好店…",
   preview_profile_update: "正在测算新档案的每日营养目标…",
+  preview_energy_calibration: "正在核算你的代谢基准与每日额度…",
   preview_save_template: "正在整理常吃模板…",
   preview_team_food_update: "正在核对包装食品规格更新…",
   preview_team_food_delete: "正在核对要移除的包装食品…",
@@ -162,6 +164,8 @@ function buildCardFallbackReply(card) {
       return "已整理好附近高蛋白好店与你的白名单，可直接复点记账。";
     case "profile_update_preview":
       return "已测算新档案的每日热量与蛋白目标对比，确认后生效。";
+    case "energy_calibration_preview":
+      return `已为你测算新能量基准（${card.payload?.breakdown?.nextTdeeKcal ?? "—"} kcal/日），核对或微调后确认即可生效。`;
     case "template_save_preview":
       return `已整理常吃模板「${card.payload?.name || "模板"}」，确认后保存。`;
     case "memory_suggestion":
@@ -1142,6 +1146,7 @@ export async function runMealMeterAgent({
         activityLevel: z.enum(ACTIVITY_LEVELS).optional(),
         goal: z.enum(["cut", "maintain", "gain"]).optional(),
         goalRatePct: z.number().min(-25).max(15).optional(),
+        currentTdeeKcal: z.number().min(1000).max(6000).nullable().optional(),
         bmrFormula: z.enum(["mifflin_st_jeor", "tinsley_bw", "katch_mcardle"]).optional(),
         trainingDayCarbSplit: z.boolean().optional(),
       }),
@@ -1156,6 +1161,9 @@ export async function runMealMeterAgent({
         if (args.activityLevel !== undefined) patch.activityLevel = args.activityLevel;
         if (args.goal !== undefined) patch.goal = normalizeGoal(args.goal);
         if (args.goalRatePct !== undefined) patch.goalRatePct = args.goalRatePct;
+        if (args.currentTdeeKcal !== undefined) {
+          patch.currentTdeeKcal = args.currentTdeeKcal === null ? null : Math.round(args.currentTdeeKcal);
+        }
         if (args.bmrFormula !== undefined) patch.bmrFormula = normalizeBmrFormula(args.bmrFormula);
         if (args.trainingDayCarbSplit !== undefined) patch.trainingDayCarbSplit = args.trainingDayCarbSplit;
         if (Object.keys(patch).length === 0) {
@@ -1174,6 +1182,10 @@ export async function runMealMeterAgent({
             bodyFatPct: profile.bodyFatPct ?? null,
             activityLevel: profile.activityLevel,
             goal: profile.goal,
+            goalRatePct: profile.goalRatePct,
+            currentTdeeKcal: profile.currentTdeeKcal ?? null,
+            bmrFormula: profile.bmrFormula,
+            trainingDayCarbSplit: profile.trainingDayCarbSplit,
           },
           afterProfile: {
             sex: afterProfile.sex,
@@ -1183,6 +1195,10 @@ export async function runMealMeterAgent({
             bodyFatPct: afterProfile.bodyFatPct ?? null,
             activityLevel: afterProfile.activityLevel,
             goal: afterProfile.goal,
+            goalRatePct: afterProfile.goalRatePct,
+            currentTdeeKcal: afterProfile.currentTdeeKcal ?? null,
+            bmrFormula: afterProfile.bmrFormula,
+            trainingDayCarbSplit: afterProfile.trainingDayCarbSplit,
           },
           beforeTargets,
           afterTargets,
@@ -1568,6 +1584,185 @@ export async function runMealMeterAgent({
       },
     }),
 
+    preview_energy_calibration: tool({
+      description:
+        "当用户质疑每日热量过高/过低、吃不下/饿得慌、提供日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量想重定热量基准，或要求复盘体重与饮食动态校准 TDEE 基准时调用。采用分解式代谢公式（NEAT 步数 + ACSM 抗阻训练 × 0.72 补偿）与 US Navy 围度体脂估算生成「能量基准校准确认卡」（绝不直接写库）。",
+      inputSchema: z.object({
+        mode: z.enum(["lifestyle_interview", "trend_calibration", "manual_tdee"]).default("lifestyle_interview"),
+        dailySteps: z.number().int().min(500).max(40000).optional(),
+        neatBand: z.enum(ACTIVITY_LEVELS).optional(),
+        trainingSessionsPerWeek: z.number().min(0).max(14).optional(),
+        sessionDurationMin: z.number().min(15).max(180).optional(),
+        waistCm: z.number().min(45).max(180).optional(),
+        neckCm: z.number().min(25).max(65).optional(),
+        hipCm: z.number().min(55).max(190).optional(),
+        bodyFatPct: z.number().min(4).max(60).optional(),
+        physiqueHint: z.enum(["lean", "average", "soft_midsection", "overweight"]).optional(),
+        selfReportedMaintenanceKcal: z.number().min(1100).max(5000).optional(),
+        targetTdeeKcal: z.number().min(1100).max(5000).optional(),
+        goal: z.enum(["cut", "maintain", "gain"]).optional(),
+        goalRatePct: z.number().min(-25).max(15).optional(),
+        trainingDayCarbSplit: z.boolean().optional(),
+        rationale: z.string().max(240).optional(),
+      }),
+      execute: async (args) => {
+        const weekTrainCount =
+          weekContext?.days?.length >= 4
+            ? weekContext.days.filter((d) => d.dayType === "training").length
+            : args.trainingSessionsPerWeek !== undefined
+              ? Math.round(args.trainingSessionsPerWeek)
+              : 3;
+
+        const decomposed = estimateDecomposedTdee({
+          profile,
+          dailySteps: args.dailySteps,
+          neatBand: args.neatBand,
+          trainingSessionsPerWeek: args.trainingSessionsPerWeek ?? weekTrainCount,
+          sessionDurationMin: args.sessionDurationMin ?? 55,
+          waistCm: args.waistCm,
+          neckCm: args.neckCm,
+          hipCm: args.hipCm,
+          bodyFatPct: args.bodyFatPct,
+          physiqueHint: args.physiqueHint,
+          selfReportedMaintenanceKcal: args.selfReportedMaintenanceKcal,
+        });
+
+        let nextTdeeKcal;
+        let methodLabel;
+        let insufficientTrendData = false;
+        let trendSkipReason = null;
+
+        if (args.mode === "trend_calibration") {
+          if (trendContext?.calibration?.observedTdeeKcal) {
+            nextTdeeKcal = Math.round(trendContext.calibration.recommendedTdeeKcal);
+            methodLabel =
+              trendContext.calibration.status === "early_check"
+                ? "7 天早期趋势纠偏"
+                : "14 天趋势动态校准";
+          } else {
+            insufficientTrendData = true;
+            trendSkipReason = trendContext?.calibration?.skipReason || "数据积累未满校准门槛";
+            nextTdeeKcal = args.targetTdeeKcal
+              ? Math.round(args.targetTdeeKcal)
+              : decomposed.recommendedTdeeKcal;
+            methodLabel =
+              args.targetTdeeKcal || args.selfReportedMaintenanceKcal
+                ? "体感基准定标"
+                : "生活作息定标";
+          }
+        } else if (args.targetTdeeKcal) {
+          nextTdeeKcal = Math.round(args.targetTdeeKcal);
+          methodLabel = "体感基准定标";
+        } else if (args.selfReportedMaintenanceKcal) {
+          nextTdeeKcal = decomposed.recommendedTdeeKcal;
+          methodLabel = "体感基准定标";
+        } else {
+          nextTdeeKcal = decomposed.recommendedTdeeKcal;
+          methodLabel = "生活作息定标";
+        }
+
+        const patch = {
+          currentTdeeKcal: nextTdeeKcal,
+          onboardingCompleted: true,
+        };
+        if (args.goal !== undefined) {
+          patch.goal = normalizeGoal(args.goal);
+        }
+        if (args.goalRatePct !== undefined) {
+          patch.goalRatePct = args.goalRatePct;
+          if (args.goal === undefined && args.goalRatePct < 0) {
+            patch.goal = "cut";
+          }
+        }
+        if (args.trainingDayCarbSplit !== undefined) {
+          patch.trainingDayCarbSplit = args.trainingDayCarbSplit;
+        }
+        if (
+          decomposed.bodyFatPct != null &&
+          (args.bodyFatPct != null || args.waistCm != null || args.physiqueHint != null)
+        ) {
+          patch.bodyFatPct = decomposed.bodyFatPct;
+          patch.bmrFormula = "katch_mcardle";
+        }
+        if (args.neatBand || args.dailySteps) {
+          patch.activityLevel = decomposed.resolvedNeatBand;
+        }
+
+        const beforeTargets = calculateDailyTargets(profile, {
+          dayType: todayContext.dayType,
+          trainingDaysPerWeek: weekTrainCount,
+        });
+        const afterProfile = { ...profile, ...patch };
+        const afterTrainingDays =
+          args.trainingSessionsPerWeek !== undefined
+            ? Math.min(7, Math.max(0, Math.round(args.trainingSessionsPerWeek)))
+            : weekTrainCount;
+        const afterTargets = calculateDailyTargets(afterProfile, {
+          dayType: todayContext.dayType,
+          trainingDaysPerWeek: afterTrainingDays,
+        });
+        const afterTrainingTargets = calculateDailyTargets(afterProfile, {
+          dayType: "training",
+          trainingDaysPerWeek: afterTrainingDays,
+        });
+        const afterRestTargets = calculateDailyTargets(afterProfile, {
+          dayType: "rest",
+          trainingDaysPerWeek: afterTrainingDays,
+        });
+
+        const breakdown = {
+          ...decomposed,
+          nextTdeeKcal,
+          observedTdeeKcal: trendContext?.calibration?.observedTdeeKcal ?? null,
+          previousTdeeKcal: profile.currentTdeeKcal
+            ? Math.round(profile.currentTdeeKcal)
+            : beforeTargets.tdeeKcal,
+          trainingDaysPerWeek: afterTrainingDays,
+        };
+
+        const payload = {
+          methodLabel,
+          rationale: args.rationale ? args.rationale.trim() : null,
+          insufficientTrendData,
+          trendSkipReason,
+          patch,
+          afterProfile: {
+            sex: afterProfile.sex,
+            age: afterProfile.age,
+            heightCm: afterProfile.heightCm,
+            weightKg: afterProfile.weightKg,
+            bodyFatPct: afterProfile.bodyFatPct ?? null,
+            activityLevel: afterProfile.activityLevel,
+            goal: afterProfile.goal,
+            goalRatePct: afterTargets.goalRatePct,
+            bmrFormula: afterProfile.bmrFormula,
+            trainingDayCarbSplit: afterProfile.trainingDayCarbSplit,
+            proteinGPerKg: afterProfile.proteinGPerKg,
+            fatGPerKg: afterProfile.fatGPerKg,
+          },
+          beforeTargets,
+          afterTargets,
+          afterTrainingTargets,
+          afterRestTargets,
+          breakdown,
+        };
+        pushCard({ type: "energy_calibration_preview", payload });
+        return {
+          status: "preview_ready",
+          methodLabel,
+          nextTdeeKcal,
+          beforeTargets,
+          afterTargets,
+          afterTrainingTargets,
+          afterRestTargets,
+          breakdown,
+          insufficientTrendData,
+          trendSkipReason,
+          patch,
+        };
+      },
+    }),
+
     suggest_memory_update: tool({
       description:
         "当用户明确表达希望长期记住某个饮食偏好、常用餐具、常备食材或份量习惯时调用。只生成建议条待用户点击记住。",
@@ -1706,9 +1901,9 @@ export async function runMealMeterAgent({
 【严禁口头伪造卡片】严禁在没有真正调用对应 tool 的情况下，在回复中声称“已生成预览卡 / 已启动恢复方案引擎 / 已生成 A/B/C 选择卡”。前端按钮与确认卡片只能通过真实 tool 调用渲染，口头文字无法生成任何卡片。
 
 【用户档案与今日实时上下文】
-- 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、体脂 ${profile?.bodyFatPct ?? "未填"}%、性别 ${profile?.sex === "female" ? "女" : "男"}、年龄 ${profile?.age ?? "未知"}、活动 ${profile?.activityLevel ?? "moderate"}、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
+- 档案：身高 ${profile?.heightCm ?? "未知"} cm、体重 ${profile?.weightKg ?? "未知"} kg、体脂 ${profile?.bodyFatPct ?? "未填"}%、性别 ${profile?.sex === "female" ? "女" : "男"}、年龄 ${profile?.age ?? "未知"}、活动 ${profile?.activityLevel ?? "moderate"}、目标 ${profile?.goal === "gain" ? "增肌" : profile?.goal === "maintain" ? "维持/身体重组" : "减脂"}（缺口速率 ${profile?.goalRatePct ?? 0}%）、基准消耗 ${profile?.currentTdeeKcal ? `已校准 ${Math.round(profile.currentTdeeKcal)} kcal` : `冷启动公式 ${todayContext.targets?.tdeeKcal ?? "未知"} kcal`}、训练日碳循 ${profile?.trainingDayCarbSplit ? "开" : "关"}、偏好每周力训 ${profile?.trainingDaysPerWeek ?? 3} 天
 - 今日：${todayContext.date}（${todayWeekdayLabel}，${todayContext.dayType === "training" ? "力训日" : "休息日"}），目标 ${todayContext.targets.kcal} kcal，已吃 ${todayContext.consumed.kcal} kcal，剩余 ${todayContext.remaining.kcal} kcal（蛋白剩 ${todayContext.remaining.proteinG}g / 碳水剩 ${todayContext.remaining.carbsG}g / 脂肪剩 ${todayContext.remaining.fatG}g）
-- 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
+- 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}；校准状态 ${trendContext?.calibration?.status ?? "unknown"}（已记录 ${trendContext?.calibration?.daysTracked ?? 0} 天，推荐基准 ${trendContext?.calibration?.recommendedTdeeKcal ?? "暂无"} kcal，可一键采纳=${trendContext?.calibration?.canApplyCalibration ? "是" : "否"}${trendContext?.calibration?.skipReason ? `，提示：${trendContext.calibration.skipReason}` : ""}）
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
 ${activeRemediationLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
@@ -1731,8 +1926,9 @@ ${nextWeekBlock}
 8. 排本周/下周计划或切换今日力训/休息日：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
 9. 生成食谱与采买清单：调 \`preview_weekly_recipes\`。
 10. 附近找高蛋白好店：调 \`search_nearby_places\`；去完某家店记录实测菜品到好店白名单：调 \`preview_save_place_dish\`。
-11. 修改身高/体重/体脂/目标/活动水平：调 \`preview_profile_update\`（改每周训练天数则配合调整 \`activityLevel\` 或调 \`preview_weekly_plan\`）。
+11. 单纯修改身高/体重/体脂/年龄/性别/目标（不含日常步数、腰颈围、过往饭量或觉得热量不准）：调 \`preview_profile_update\`。
 12. 存为常吃模板：调 \`preview_save_template\`（来自今日已记餐食时务必传 \`fromMealId\` 保留多食材明细）；补录/修改/删除扫码食物库单份规格或食品：调 \`preview_team_food_update\` / \`preview_team_food_delete\`；长期偏好：调 \`suggest_memory_update\`。
+13. 能量定标 / 体感纠偏 / 周期趋势校准：当用户质疑今日/每日热量过高或过低、吃不下/饿得慌、口述日常步数/坐班/周训练次数/腰围颈围/体型或过往稳态饭量（如「平时吃 2000 左右不胖不瘦」「我把热量基准改成 2200」）、或要求复盘体重饮食校准热量基准时，务必调用 \`preview_energy_calibration\` 生成「能量基准校准确认卡」（绝不空手拒绝出卡；若信息不全，先结合本周排班与保守坐班档出初版校准卡，并提示可在卡上直接 ±50 微调或补充步数/腰围）。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];

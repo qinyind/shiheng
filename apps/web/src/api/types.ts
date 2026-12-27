@@ -220,7 +220,14 @@ export interface TrendResponse {
     explanation: string;
   } | null;
   calibration: {
-    status: "active" | "cold_start" | "insufficient_data" | "damped";
+    status:
+      | "active"
+      | "cold_start"
+      | "cold_start_locked"
+      | "early_check"
+      | "calibrated"
+      | "insufficient_data"
+      | "damped";
     statusNote: string;
     nextAdjustLabel: string;
     daysTracked?: number;
@@ -239,6 +246,8 @@ export interface TrendResponse {
     weeklyDeltaKcal?: number | null;
     clamped?: boolean;
     skipReason?: string | null;
+    canApplyCalibration?: boolean;
+    tdeeSource?: "calibrated" | "cold_start";
   };
 }
 
@@ -273,7 +282,7 @@ export interface UserProfileFields {
   trainingDayCarbSplit: boolean;
   proteinGPerKg: number;
   fatGPerKg: number;
-  currentTdeeKcal?: number;
+  currentTdeeKcal?: number | null;
   timezone?: string;
   onboardingCompleted?: boolean;
 }
@@ -476,6 +485,38 @@ export type AssistantChatCardEvent =
         afterProfile: Partial<UserProfileFields>;
         beforeTargets: MacroTotals;
         afterTargets: MacroTotals;
+      };
+    }
+  | {
+      type: "energy_calibration_preview";
+      payload: {
+        methodLabel: string;
+        rationale?: string | null;
+        insufficientTrendData?: boolean;
+        trendSkipReason?: string | null;
+        patch: Partial<UserProfileFields>;
+        afterProfile: Partial<UserProfileFields>;
+        beforeTargets: MacroTotals & { tdeeKcal?: number; goalRatePct?: number };
+        afterTargets: MacroTotals & { tdeeKcal?: number; goalRatePct?: number };
+        afterTrainingTargets?: MacroTotals;
+        afterRestTargets?: MacroTotals;
+        breakdown: {
+          bmrKcal: number;
+          bmrFormulaUsed: string;
+          bodyFatPct: number | null;
+          bodyFatSource: string;
+          resolvedNeatBand: string;
+          neatPal: number;
+          trainingSessionsPerWeek: number;
+          exerciseDailyKcal: number;
+          formulaTdeeKcal: number;
+          recommendedTdeeKcal: number;
+          nextTdeeKcal: number;
+          observedTdeeKcal?: number | null;
+          previousTdeeKcal?: number | null;
+          source: string;
+          trainingDaysPerWeek?: number;
+        };
       };
     }
   | {

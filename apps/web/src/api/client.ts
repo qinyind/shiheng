@@ -423,6 +423,19 @@ export function createApiClient(
       return req<TrendResponse>(`/trend?days=${days}`, { token: token() });
     },
 
+    async applyTrendCalibration(payload?: { tdeeKcal?: number }): Promise<{
+      profile: UserProfileFields;
+      targets: { kcal: number; proteinG: number; carbsG: number; fatG: number; tdeeKcal: number };
+      calibration: TrendResponse["calibration"];
+    }> {
+      if (isDemo()) return demoStore.applyTrendCalibration(payload?.tdeeKcal);
+      return req("/trend/calibration/apply", {
+        method: "POST",
+        body: payload ?? {},
+        token: token(),
+      });
+    },
+
     async logWeight(payload: { weightKg: number; date?: string; bodyFatPct?: number }): Promise<TrendResponse> {
       if (isDemo()) return demoStore.logWeight(payload.weightKg, payload.date);
       await req("/weights", {

@@ -24,8 +24,6 @@ export function ScannedFoodsSheet() {
   const [barcode, setBarcode] = useState("");
   const [servingUnit, setServingUnit] = useState("份");
   const [servingSizeG, setServingSizeG] = useState("100");
-  const [packageNetG, setPackageNetG] = useState("");
-  const [servingNote, setServingNote] = useState("");
   const [kcal, setKcal] = useState("120");
   const [proteinG, setProteinG] = useState("22");
   const [carbsG, setCarbsG] = useState("2");
@@ -39,8 +37,6 @@ export function ScannedFoodsSheet() {
     setBarcode("");
     setServingUnit("份");
     setServingSizeG("100");
-    setPackageNetG("");
-    setServingNote("");
     setKcal("120");
     setProteinG("22");
     setCarbsG("2");
@@ -62,10 +58,6 @@ export function ScannedFoodsSheet() {
     setBarcode(item.barcode ?? "");
     setServingUnit(item.servingUnit || "份");
     setServingSizeG(String(item.servingSizeG ?? 100));
-    setPackageNetG(
-      item.packageNetG != null && item.packageNetG > 0 ? String(item.packageNetG) : ""
-    );
-    setServingNote(item.servingNote ?? "");
     setKcal(String(item.kcalPer100g));
     setProteinG(String(item.proteinPer100g));
     setCarbsG(String(item.carbsPer100g));
@@ -115,11 +107,6 @@ export function ScannedFoodsSheet() {
         porosityClass: "none",
         servingUnit: servingUnit || "份",
         servingSizeG: Math.max(1, Math.min(5000, Number(servingSizeG) || 100)),
-        packageNetG:
-          packageNetG.trim() && Number(packageNetG) > 0
-            ? Math.min(20000, Number(packageNetG))
-            : null,
-        servingNote: servingNote.trim() || null,
         kcalPer100g: Number(kcal) || 0,
         proteinPer100g: Number(proteinG) || 0,
         carbsPer100g: Number(carbsG) || 0,
@@ -146,11 +133,6 @@ export function ScannedFoodsSheet() {
         barcode: barcode.trim() || null,
         servingUnit: servingUnit || "份",
         servingSizeG: Math.max(1, Math.min(5000, Number(servingSizeG) || 100)),
-        packageNetG:
-          packageNetG.trim() && Number(packageNetG) > 0
-            ? Math.min(20000, Number(packageNetG))
-            : null,
-        servingNote: servingNote.trim() || null,
         kcalPer100g: Math.max(0, Number(kcal) || 0),
         proteinPer100g: Math.max(0, Number(proteinG) || 0),
         carbsPer100g: Math.max(0, Number(carbsG) || 0),
@@ -387,33 +369,6 @@ export function ScannedFoodsSheet() {
                   </div>
                   <div className="text-[12px] font-semibold text-[#047857] tabular-nums px-0.5">
                     1 {servingUnit}（{previewGrams}g）≈ {previewKcal} kcal · 蛋白 {previewProtein}g
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
-                      <span className="text-[#525B69] shrink-0">整包净重</span>
-                      <span className="flex items-center gap-0.5 shrink-0">
-                        <input
-                          type="number"
-                          aria-label="整包净重"
-                          min={1}
-                          max={20000}
-                          step="1"
-                          value={packageNetG}
-                          onChange={(e) => setPackageNetG(e.target.value)}
-                          placeholder="选填"
-                          className="w-12 bg-transparent text-right font-semibold text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
-                        />
-                        <span className="text-[11px] text-[#525B69]">g</span>
-                      </span>
-                    </label>
-                    <input
-                      type="text"
-                      aria-label="规格备注"
-                      value={servingNote}
-                      onChange={(e) => setServingNote(e.target.value)}
-                      placeholder="备注，如每袋10片"
-                      className="rounded-xl bg-white px-3 py-2 text-[12px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
-                    />
                   </div>
                 </div>
 

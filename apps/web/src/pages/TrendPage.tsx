@@ -100,6 +100,7 @@ export function TrendPage() {
   const {
     api,
     navigate,
+    openAssistant,
     selectedDate,
     user,
     setScannedFoodsOpen,
@@ -152,6 +153,20 @@ export function TrendPage() {
     queryFn: async () => {
       const list = await api.searchFoods("", "all");
       return list.filter((f) => f.tier === 0 || Boolean(f.barcode));
+    },
+  });
+
+  const applyCalibrationMutation = useMutation({
+    mutationFn: () => api.applyTrendCalibration(),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
+      void queryClient.invalidateQueries({ queryKey: ["profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      showToast(`已采纳新基准 ${formatNumber(res.targets.tdeeKcal)} kcal/日`, "success");
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "采纳校准失败", "amber");
     },
   });
 
@@ -247,7 +262,20 @@ export function TrendPage() {
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[12px] font-medium text-[#525B69]">每日消耗</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12px] font-medium text-[#525B69]">每日消耗</span>
+              {trend?.calibration.tdeeSource && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    trend.calibration.tdeeSource === "calibrated"
+                      ? "bg-[#ECFDF5] text-[#047857]"
+                      : "bg-[#F3F4F6] text-[#525B69]"
+                  }`}
+                >
+                  {trend.calibration.tdeeSource === "calibrated" ? "已校准" : "公式估算"}
+                </span>
+              )}
+            </div>
             <div className="flex items-baseline gap-1">
               <span className="text-[32px] font-extrabold tracking-tight text-[#111214] tabular-nums leading-none">
                 {typeof trend?.calibration.estimatedTdeeKcal === "number"
@@ -344,9 +372,47 @@ export function TrendPage() {
           </div>
         )}
 
-        {/* Quiet Bottom Status Line */}
-        <div className="text-[12px] font-medium text-[#525B69] tabular-nums pt-0.5">
-          {trend?.calibration.statusNote ?? "连续记录饮食与体重后，每周自动微调消耗估算"}
+        {/* Quiet Bottom Status Line + Calibration Apply / AI CTA */}
+        {trend?.calibration.canApplyCalibration &&
+          typeof trend.calibration.recommendedTdeeKcal === "number" && (
+            <div
+              data-testid="trend-apply-calibration"
+              className="rounded-2xl bg-[#ECFDF5] px-3.5 py-2.5 flex items-center justify-between gap-2"
+            >
+              <span className="text-[12px] font-semibold text-[#065F46] tabular-nums">
+                建议调至 {formatNumber(trend.calibration.recommendedTdeeKcal)} kcal
+                {typeof trend.calibration.weeklyDeltaKcal === "number"
+                  ? `（${trend.calibration.weeklyDeltaKcal > 0 ? `+${trend.calibration.weeklyDeltaKcal}` : trend.calibration.weeklyDeltaKcal}）`
+                  : ""}
+              </span>
+              <button
+                type="button"
+                disabled={applyCalibrationMutation.isPending}
+                onClick={() => applyCalibrationMutation.mutate()}
+                className="rounded-full bg-[#111214] px-3 py-1 text-[11px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+              >
+                {applyCalibrationMutation.isPending ? "更新中…" : "采纳新基准"}
+              </button>
+            </div>
+          )}
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
+            {trend?.calibration.statusNote ?? "连续记录饮食与体重后，每周自动微调消耗估算"}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              openAssistant({
+                tab: "log",
+                focusInput: true,
+                prefillPrompt: "帮我结合档案和最近体重饮食复盘并校准每日热量基准",
+              })
+            }
+            className="text-[11px] font-semibold text-[#111214] shrink-0 active:opacity-70"
+          >
+            AI 帮我定标 ›
+          </button>
         </div>
       </section>
 

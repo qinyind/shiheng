@@ -500,5 +500,40 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   assert.equal(doTfDel.statusCode, 200);
   assert.equal((await repository.listTeamFoods(alice.user.id)).length, 0);
 
+  // 16. preview_energy_calibration -> PUT /api/v1/profile -> verify today/profile reflect calibrated TDEE & mild deficit
+  const calRes = await invokeAgent("tc16", "preview_energy_calibration", {
+    mode: "lifestyle_interview",
+    dailySteps: 6000,
+    trainingSessionsPerWeek: 2,
+    waistCm: 88,
+    neckCm: 37,
+    goalRatePct: -10,
+  });
+  assert.equal(calRes.card?.type, "energy_calibration_preview");
+  assert.equal(calRes.card.payload.patch.goal, "cut");
+  assert.equal(calRes.card.payload.patch.goalRatePct, -10);
+  assert.equal(calRes.card.payload.patch.bmrFormula, "katch_mcardle");
+  const expectedTdee = calRes.card.payload.patch.currentTdeeKcal;
+  assert.ok(expectedTdee >= 1800 && expectedTdee <= 2800, `unexpected TDEE: ${expectedTdee}`);
+
+  const applyCal = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: calRes.card.payload.patch,
+  });
+  assert.equal(applyCal.statusCode, 200);
+  const profAfter = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  assert.equal(profAfter.json().profile.currentTdeeKcal, expectedTdee);
+  assert.equal(profAfter.json().profile.goalRatePct, -10);
+  assert.equal(profAfter.json().profile.bmrFormula, "katch_mcardle");
+  const todayAfter = await app.inject({
+    method: "GET",
+    url: `/api/v1/today?date=${today}`,
+    headers: alice.headers,
+  });
+  assert.equal(todayAfter.json().targets.tdeeKcal, expectedTdee);
+  assert.equal(todayAfter.json().targets.source, "calibrated");
+
   await app.close();
 });

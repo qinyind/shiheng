@@ -36,9 +36,14 @@ export const ACTIVITY_PAL_MULTIPLIERS: Readonly<Record<ActivityLevel, number>> =
   very_active: 1.9,
 };
 
-/** 目标能量调整区间（百分点尺度，对齐 #12）：减脂 -25..-15（默认 -20），维持 0，增肌 +5..+15（默认 +10） */
+/**
+ * 目标能量调整区间（百分点尺度，对齐 #12）：
+ * - 减脂 -25..-5（默认 -20）；支持 -5..-15 温和身体重组缺口
+ *   (Barakat et al. 2020, Strength Cond J 42(5):7-21)
+ * - 维持 0，增肌 +5..+15（默认 +10）
+ */
 export const GOAL_RATE_BOUNDS: Readonly<Record<Goal, { min: number; max: number; defaultRate: number }>> = {
-  cut: { min: -25, max: -15, defaultRate: -20 },
+  cut: { min: -25, max: -5, defaultRate: -20 },
   maintain: { min: 0, max: 0, defaultRate: 0 },
   gain: { min: 5, max: 15, defaultRate: 10 },
 };

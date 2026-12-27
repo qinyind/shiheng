@@ -3,7 +3,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronUp,
   MapPin,
+  Minus,
+  Plus,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -13,6 +17,7 @@ import {
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber, goalLabel, inferCurrentMealSlot } from "../lib/format";
 import { getChineseWeekdayLabel } from "../lib/weekUtils";
+import { estimatePreviewTargets, type ActivityLevel } from "../lib/targetPreview";
 import type {
   AssistantChatCardEvent,
   MealItemRecord,
@@ -56,6 +61,8 @@ export function AssistantActionCards({
   const queryClient = useQueryClient();
   const [selectedRemMap, setSelectedRemMap] = useState<Record<string, RemediationOptionCode>>({});
   const [labelSpecMap, setLabelSpecMap] = useState<Record<string, { unit: string; sizeG: string }>>({});
+  const [tdeeDrafts, setTdeeDrafts] = useState<Record<string, string>>({});
+  const [showBreakdownMap, setShowBreakdownMap] = useState<Record<string, boolean>>({});
 
   const getLabelSpec = (entryId: string, p: OcrLabelResponse["preview"]) => {
     if (labelSpecMap[entryId]) return labelSpecMap[entryId];
@@ -273,6 +280,7 @@ export function AssistantActionCards({
     onSuccess: (entry) => {
       void queryClient.invalidateQueries({ queryKey: ["profile"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
       void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
       onMarkApplied(entry.id, entry.historyId);
       showToast("个人档案与目标已更新", "success");
@@ -764,8 +772,14 @@ export function AssistantActionCards({
                 {p.afterProfile.goal && (
                   <div className="text-[#525B69]">
                     目标：<strong className="text-[#111214]">{goalLabel(p.afterProfile.goal)}</strong>
+                    {typeof p.patch.goalRatePct === "number" ? `（${p.patch.goalRatePct > 0 ? `+${p.patch.goalRatePct}` : p.patch.goalRatePct}%）` : ""}
                     {typeof p.afterProfile.weightKg === "number" ? ` · ${p.afterProfile.weightKg} kg` : ""}
                     {typeof p.afterProfile.bodyFatPct === "number" ? ` · 体脂 ${p.afterProfile.bodyFatPct}%` : ""}
+                  </div>
+                )}
+                {typeof p.patch.currentTdeeKcal === "number" && (
+                  <div className="text-[#525B69]">
+                    每日消耗基准：<strong className="text-[#111214]">{formatNumber(p.patch.currentTdeeKcal)} kcal</strong>
                   </div>
                 )}
                 <div className="flex items-center gap-2 text-[13px] font-bold text-[#111214]">
@@ -788,6 +802,199 @@ export function AssistantActionCards({
                   className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"
                 >
                   确认更新档案
+                </button>
+              )}
+            </section>
+          );
+        }
+
+        if (card.type === "energy_calibration_preview") {
+          const p = card.payload;
+          const draftStr = tdeeDrafts[entry.id] ?? String(p.breakdown.nextTdeeKcal);
+          const safeTdee = Math.max(
+            1100,
+            Math.min(5000, Math.round(Number(draftStr) || p.breakdown.nextTdeeKcal))
+          );
+          const liveTargets = estimatePreviewTargets({
+            sex: (p.afterProfile.sex as "male" | "female") || "male",
+            age: p.afterProfile.age ?? 28,
+            heightCm: p.afterProfile.heightCm ?? 175,
+            weightKg: p.afterProfile.weightKg ?? 72,
+            bodyFatPct: p.afterProfile.bodyFatPct ?? null,
+            activityLevel: (p.afterProfile.activityLevel as ActivityLevel) || "light",
+            goal: p.afterProfile.goal ?? "cut",
+            goalRatePct: p.afterProfile.goalRatePct ?? p.afterTargets.goalRatePct,
+            bmrFormula: p.afterProfile.bmrFormula ?? "mifflin_st_jeor",
+            trainingDayCarbSplit: Boolean(p.afterProfile.trainingDayCarbSplit),
+            proteinGPerKg: p.afterProfile.proteinGPerKg ?? 2.0,
+            fatGPerKg: p.afterProfile.fatGPerKg ?? 0.75,
+            currentTdeeKcal: safeTdee,
+            trainingDaysPerWeek: p.breakdown.trainingDaysPerWeek ?? 3,
+          });
+          const showBreakdown = Boolean(showBreakdownMap[entry.id]);
+          const formulaLabel =
+            p.breakdown.bmrFormulaUsed === "katch_mcardle"
+              ? "Katch-McArdle 去脂公式"
+              : p.breakdown.bmrFormulaUsed === "tinsley_bw"
+                ? "Tinsley 力训公式"
+                : "Mifflin-St Jeor";
+
+          return (
+            <section
+              key={entry.id}
+              data-testid="energy-calibration-card"
+              className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-[16px] font-bold text-[#111214]">能量基准校准</h2>
+                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
+                      {p.methodLabel}
+                    </span>
+                  </div>
+                  {p.rationale && (
+                    <p className="text-[12px] text-[#525B69] leading-relaxed">{p.rationale}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭校准卡片"
+                  onClick={() => onDismiss(entry.id, entry.historyId)}
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {p.insufficientTrendData && p.trendSkipReason && (
+                <div className="rounded-xl bg-[#FEF7EC] px-3 py-2 text-[11px] leading-relaxed text-[#B45309]">
+                  {p.trendSkipReason}，先给你一套作息/体感初版基准。
+                </div>
+              )}
+
+              <div className="rounded-2xl bg-[#F3F4F6] p-3.5 flex flex-col gap-2.5 tabular-nums">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[12px] font-medium text-[#525B69]">每日目标热量</span>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[13px] font-medium text-[#8E96A3] line-through">
+                      {formatNumber(p.beforeTargets.kcal)}
+                    </span>
+                    <span className="text-[12px] text-[#8E96A3]">→</span>
+                    <span
+                      data-testid="calibration-after-kcal"
+                      className="text-[20px] font-extrabold text-[#111214]"
+                    >
+                      {formatNumber(liveTargets.baseKcal)} kcal
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 text-[12px] font-semibold">
+                  <span className="text-[#047857]">蛋白 {liveTargets.proteinG}g</span>
+                  <span className="text-[#B45309]">碳水 {liveTargets.carbsG}g</span>
+                  <span className="text-[#4F46E5]">脂肪 {liveTargets.fatG}g</span>
+                </div>
+
+                {p.afterProfile.trainingDayCarbSplit && (
+                  <div className="text-[11px] font-medium text-[#525B69]">
+                    周守恒碳循：力训日 {formatNumber(liveTargets.trainingKcal)} kcal · 休息日{" "}
+                    {formatNumber(liveTargets.restKcal)} kcal
+                  </div>
+                )}
+              </div>
+
+              {!applied && (
+                <div className="flex items-center justify-between rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5">
+                  <span className="text-[12px] font-semibold text-[#525B69]">每日消耗基准</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="基准减50"
+                      onClick={() =>
+                        setTdeeDrafts((prev) => ({
+                          ...prev,
+                          [entry.id]: String(Math.max(1100, safeTdee - 50)),
+                        }))
+                      }
+                      className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      aria-label="每日消耗基准"
+                      min={1100}
+                      max={5000}
+                      step={10}
+                      value={draftStr}
+                      onChange={(e) =>
+                        setTdeeDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))
+                      }
+                      className="w-16 bg-transparent text-center text-[15px] font-extrabold text-[#111214] outline-none tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      aria-label="基准加50"
+                      onClick={() =>
+                        setTdeeDrafts((prev) => ({
+                          ...prev,
+                          [entry.id]: String(Math.min(5000, safeTdee + 50)),
+                        }))
+                      }
+                      className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setShowBreakdownMap((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                }
+                className="flex items-center justify-between text-[12px] font-medium text-[#525B69] px-0.5"
+              >
+                <span>查看拆解依据</span>
+                {showBreakdown ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+
+              {showBreakdown && (
+                <div className="rounded-2xl bg-[#F7F8FA] p-3 flex flex-col gap-1 text-[11px] text-[#525B69] tabular-nums leading-relaxed">
+                  <div>
+                    基础代谢：{formatNumber(p.breakdown.bmrKcal)} kcal（{formulaLabel}
+                    {p.breakdown.bodyFatPct != null ? `，体脂 ${p.breakdown.bodyFatPct}%` : ""}）
+                  </div>
+                  <div>
+                    日常活动 NEAT：系数 ×{p.breakdown.neatPal} · 周训练 {p.breakdown.trainingSessionsPerWeek} 次（均摊 +
+                    {p.breakdown.exerciseDailyKcal} kcal/日）
+                  </div>
+                  <div>
+                    公式估算消耗：{formatNumber(p.breakdown.formulaTdeeKcal)} kcal/日
+                    {typeof p.breakdown.observedTdeeKcal === "number"
+                      ? ` · 实测反推：${formatNumber(p.breakdown.observedTdeeKcal)} kcal/日`
+                      : ""}
+                  </div>
+                </div>
+              )}
+
+              {applied ? (
+                <DoneBadge label="已启用新能量基准" />
+              ) : (
+                <button
+                  type="button"
+                  disabled={profileUpdateMutation.isPending}
+                  onClick={() =>
+                    profileUpdateMutation.mutate({
+                      entry,
+                      patch: { ...p.patch, currentTdeeKcal: safeTdee },
+                    })
+                  }
+                  className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  {profileUpdateMutation.isPending ? "启用中…" : "确认启用新基准"}
                 </button>
               )}
             </section>

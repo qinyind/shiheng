@@ -884,18 +884,36 @@ class DemoBackendStore {
   }
 
   private computeTargets() {
-    const baseKcal = this.dayType === "training" ? 2240 : 2040;
+    const baseAvg = this.profile.currentTdeeKcal
+      ? Math.max(
+          this.computeSafetyFloors().minKcal,
+          Math.round(
+            this.profile.currentTdeeKcal *
+              (1 + (this.profile.goal === "cut" ? Math.min(-5, Math.max(-25, this.profile.goalRatePct)) : this.profile.goal === "gain" ? Math.max(5, Math.min(15, this.profile.goalRatePct)) : 0) / 100)
+          )
+        )
+      : this.dayType === "training"
+        ? 2240
+        : 2040;
+    const baseKcal = this.profile.currentTdeeKcal && this.profile.trainingDayCarbSplit
+      ? this.dayType === "training"
+        ? Math.round(baseAvg * 1.06)
+        : Math.round(baseAvg * 0.96)
+      : baseAvg;
     const remediationDeltaKcal = this.activeRemediation?.dailyDeltaKcal ?? 0;
     const floors = this.computeSafetyFloors();
     const kcal = Math.max(floors.minKcal, baseKcal + remediationDeltaKcal);
+    const proteinG = Math.max(floors.minProteinG, Math.round(this.profile.weightKg * (this.profile.proteinGPerKg || 2)));
+    const fatG = Math.max(floors.minFatRegularG, Math.round(this.profile.weightKg * (this.profile.fatGPerKg || 0.75)));
+    const carbsG = Math.max(0, Math.round((kcal - proteinG * 4 - fatG * 9) / 4));
     return {
       kcal,
-      proteinG: 164,
-      carbsG: this.dayType === "training" ? 244 : 194,
-      fatG: 56,
+      proteinG,
+      carbsG,
+      fatG,
       baseKcal,
       remediationDeltaKcal,
-      source: "dynamic_tdee",
+      source: this.profile.currentTdeeKcal ? "calibrated" : "cold_start",
     };
   }
 
@@ -1180,18 +1198,36 @@ class DemoBackendStore {
           }
         : null,
       calibration: {
-        status: "active",
-        statusNote: "本周完整记餐 6/7 天 · 每周自动微调",
-        nextAdjustLabel: "+40 校准",
+        status: "calibrated",
+        statusNote: "本周完整记餐 6/7 天 · 趋势建议小幅下调 60 kcal/日",
+        nextAdjustLabel: "建议 -60",
         daysTracked: 20,
         minColdStartDays: 14,
         weighInsLast7d: 6,
         minWeighIns7d: 3,
         completeMealDaysLast7d: 6,
         minCompleteDays7d: 5,
-        estimatedTdeeKcal: 2420,
-        weeklyDeltaKcal: 40,
+        estimatedTdeeKcal: 2360,
+        previousTdeeKcal: this.profile.currentTdeeKcal ?? 2420,
+        observedTdeeKcal: 2120,
+        recommendedTdeeKcal: 2360,
+        weeklyDeltaKcal: -60,
+        canApplyCalibration: (this.profile.currentTdeeKcal ?? 2420) !== 2360,
+        tdeeSource: this.profile.currentTdeeKcal ? "calibrated" : "cold_start",
       },
+    };
+  }
+
+  applyTrendCalibration(tdeeKcal?: number) {
+    const nextTdee = typeof tdeeKcal === "number" && Number.isFinite(tdeeKcal)
+      ? Math.round(tdeeKcal)
+      : 2360;
+    this.profile = { ...this.profile, currentTdeeKcal: nextTdee };
+    const t = this.computeTargets();
+    return {
+      profile: { ...this.profile },
+      targets: { kcal: t.kcal, proteinG: t.proteinG, carbsG: t.carbsG, fatG: t.fatG, tdeeKcal: nextTdee },
+      calibration: this.getTrend(20).calibration,
     };
   }
 
@@ -1244,7 +1280,11 @@ class DemoBackendStore {
   }
 
   updateProfile(patch: Partial<UserProfileFields>): ProfileResponse {
-    this.profile = { ...this.profile, ...patch };
+    const next = { ...this.profile, ...patch };
+    if (patch.currentTdeeKcal === null) {
+      delete next.currentTdeeKcal;
+    }
+    this.profile = next;
     return this.getProfile();
   }
 
@@ -2576,6 +2616,58 @@ class DemoBackendStore {
       const preview = this.previewRemediation(560, 3);
       const card: AssistantChatCardEvent = { type: "remediation_preview", payload: preview };
       const reply = "已按安全底线算出 3 套温和恢复方案，选择后点击采用即可。";
+      this.pushAssistantTurn("assistant", reply, card);
+      handlers.onCard?.(card);
+      handlers.onDelta(reply);
+      handlers.onDone?.();
+      return;
+    }
+
+    if (/(定标|热量基准|吃这么多|校准|吃不下|饿得慌)/.test(text)) {
+      const beforeTargets = this.computeTargets();
+      const nextTdee = 2280;
+      const card: AssistantChatCardEvent = {
+        type: "energy_calibration_preview",
+        payload: {
+          methodLabel: "生活作息定标",
+          rationale: "按坐班日常步数与实际周训练次数重算，避免活动系数高估。",
+          patch: {
+            currentTdeeKcal: nextTdee,
+            activityLevel: "light",
+            goal: "cut",
+            goalRatePct: -10,
+            onboardingCompleted: true,
+          },
+          afterProfile: {
+            ...this.profile,
+            activityLevel: "light",
+            goal: "cut",
+            goalRatePct: -10,
+          },
+          beforeTargets: { ...beforeTargets, tdeeKcal: this.profile.currentTdeeKcal ?? 2420 },
+          afterTargets: { kcal: 2052, proteinG: 145, carbsG: 245, fatG: 54, tdeeKcal: nextTdee, goalRatePct: -10 },
+          afterTrainingTargets: { kcal: 2170, proteinG: 145, carbsG: 274, fatG: 54 },
+          afterRestTargets: { kcal: 1963, proteinG: 145, carbsG: 222, fatG: 54 },
+          breakdown: {
+            bmrKcal: 1715,
+            bmrFormulaUsed: "mifflin_st_jeor",
+            bodyFatPct: null,
+            bodyFatSource: "none",
+            resolvedNeatBand: "light",
+            neatPal: 1.3,
+            trainingSessionsPerWeek: 3,
+            exerciseDailyKcal: 109,
+            formulaTdeeKcal: 2338,
+            recommendedTdeeKcal: nextTdee,
+            nextTdeeKcal: nextTdee,
+            previousTdeeKcal: this.profile.currentTdeeKcal ?? 2420,
+            observedTdeeKcal: 2120,
+            source: "decomposed_formula",
+            trainingDaysPerWeek: 3,
+          },
+        },
+      };
+      const reply = "已按坐班活动量与周训练次数为你重算热量基准（2,280 kcal/日），可在卡片上 ±50 微调后确认生效。";
       this.pushAssistantTurn("assistant", reply, card);
       handlers.onCard?.(card);
       handlers.onDelta(reply);

@@ -74,6 +74,25 @@ export const ACTIVITY_MULTIPLIERS = Object.freeze({
   very_active: 1.9,
 });
 
+// Step-defined non-exercise activity PAL bands (FAO/WHO/UNU 2001 & Tudor-Locke et al. 2011)
+// Excludes structured resistance training so gym sessions are never double-counted.
+export const NEAT_STEP_BAND_PAL = Object.freeze({
+  sedentary: 1.2,
+  light: 1.3,
+  moderate: 1.42,
+  active: 1.55,
+  very_active: 1.7,
+});
+
+// ACSM Compendium of Physical Activities (2024): 5.0 MET moderate/vigorous resistance training minus 1.0 resting MET
+export const RESISTANCE_TRAINING_NET_MET = 4.0;
+
+// ACE (2009) body fat category midpoints for visual physique self-report fallback when no tape/scale exists
+export const ACE_PHYSIQUE_BF_MIDPOINTS = Object.freeze({
+  male: { lean: 13, average: 18, soft_midsection: 23, overweight: 29 },
+  female: { lean: 21, average: 26, soft_midsection: 31, overweight: 37 },
+});
+
 // 2D Oil Absorption Matrix base rates (fraction of raw-equivalent food mass)
 // Derived from culinary fat uptake measurements (Bognar 2002; USDA fat absorption guidelines)
 export const OIL_BASE_RATES = Object.freeze({
@@ -685,6 +704,113 @@ export function estimateFfmKg(profile) {
   return weightKg * (profile.sex === "female" ? 0.74 : 0.82);
 }
 
+/**
+ * Hodgdon & Beckett (1984) US Navy body-fat estimation from tape circumferences (cm).
+ */
+export function estimateBodyFatFromCircumference({ sex, heightCm, waistCm, neckCm, hipCm }) {
+  const h = Number(heightCm);
+  const w = Number(waistCm);
+  const n = Number(neckCm);
+  if (!Number.isFinite(h) || h < 120 || !Number.isFinite(w) || !Number.isFinite(n)) return null;
+  const isFemale = sex === "female";
+  if (isFemale) {
+    const hip = Number(hipCm);
+    if (!Number.isFinite(hip) || w + hip <= n) return null;
+    const raw =
+      495 / (1.29579 - 0.35004 * Math.log10(w + hip - n) + 0.221 * Math.log10(h)) - 450;
+    if (!Number.isFinite(raw)) return null;
+    return { bodyFatPct: round1(clamp(raw, 4, 60)), method: "us_navy_1984" };
+  }
+  if (w <= n) return null;
+  const raw =
+    495 / (1.0324 - 0.19077 * Math.log10(w - n) + 0.15456 * Math.log10(h)) - 450;
+  if (!Number.isFinite(raw)) return null;
+  return { bodyFatPct: round1(clamp(raw, 4, 60)), method: "us_navy_1984" };
+}
+
+export function resolveStepBandFromSteps(dailySteps) {
+  const steps = Number(dailySteps);
+  if (!Number.isFinite(steps) || steps < 5000) return "sedentary";
+  if (steps < 7500) return "light";
+  if (steps < 10000) return "moderate";
+  if (steps < 12500) return "active";
+  return "very_active";
+}
+
+export function estimateDecomposedTdee({
+  profile,
+  dailySteps,
+  neatBand,
+  trainingSessionsPerWeek,
+  sessionDurationMin = 55,
+  waistCm,
+  neckCm,
+  hipCm,
+  bodyFatPct,
+  physiqueHint,
+  selfReportedMaintenanceKcal,
+}) {
+  const sex = profile?.sex === "female" ? "female" : "male";
+  const weightKg = clamp(Number(profile?.weightKg) || 70, 30, 250);
+  const heightCm = clamp(Number(profile?.heightCm) || 175, 120, 230);
+
+  let resolvedBodyFatPct = null;
+  let bodyFatSource = "none";
+  const explicitBf = bodyFatPct !== undefined && bodyFatPct !== null ? Number(bodyFatPct) : NaN;
+  if (Number.isFinite(explicitBf) && explicitBf >= 4 && explicitBf <= 60) {
+    resolvedBodyFatPct = round1(explicitBf);
+    bodyFatSource = "explicit";
+  } else {
+    const navy = estimateBodyFatFromCircumference({ sex, heightCm, waistCm, neckCm, hipCm });
+    if (navy) {
+      resolvedBodyFatPct = navy.bodyFatPct;
+      bodyFatSource = navy.method;
+    } else if (profile?.bodyFatPct != null && Number.isFinite(Number(profile.bodyFatPct)) && Number(profile.bodyFatPct) >= 4 && Number(profile.bodyFatPct) <= 60) {
+      resolvedBodyFatPct = round1(Number(profile.bodyFatPct));
+      bodyFatSource = "profile";
+    } else if (physiqueHint && ACE_PHYSIQUE_BF_MIDPOINTS[sex]?.[physiqueHint] != null) {
+      resolvedBodyFatPct = ACE_PHYSIQUE_BF_MIDPOINTS[sex][physiqueHint];
+      bodyFatSource = "ace_physique_estimate";
+    }
+  }
+
+  const bmrFormulaUsed = resolvedBodyFatPct != null ? "katch_mcardle" : normalizeBmrFormula(profile?.bmrFormula);
+  const bmrKcal = estimateBmrKcal({ ...profile, bodyFatPct: resolvedBodyFatPct, bmrFormula: bmrFormulaUsed });
+
+  const resolvedNeatBand = NEAT_STEP_BAND_PAL[neatBand]
+    ? neatBand
+    : Number.isFinite(Number(dailySteps)) && Number(dailySteps) > 0
+      ? resolveStepBandFromSteps(Number(dailySteps))
+      : NEAT_STEP_BAND_PAL[profile?.activityLevel]
+        ? profile.activityLevel
+        : "light";
+  const neatPal = NEAT_STEP_BAND_PAL[resolvedNeatBand];
+
+  const sessions = clamp(Number(trainingSessionsPerWeek ?? 3), 0, 14);
+  const durationH = clamp(Number(sessionDurationMin ?? 55), 15, 180) / 60;
+  const netSessionKcal = RESISTANCE_TRAINING_NET_MET * weightKg * durationH;
+  const exerciseDailyKcal = Math.round((sessions * netSessionKcal * PONTZER_NET_RETENTION) / 7);
+  const formulaTdeeKcal = Math.round(bmrKcal * neatPal + exerciseDailyKcal);
+
+  const selfReportNum = Number(selfReportedMaintenanceKcal);
+  const hasSelfReport = Number.isFinite(selfReportNum) && selfReportNum >= 1100 && selfReportNum <= 5000;
+  const recommendedTdeeKcal = hasSelfReport ? Math.round(selfReportNum) : formulaTdeeKcal;
+
+  return {
+    bmrKcal,
+    bmrFormulaUsed,
+    bodyFatPct: resolvedBodyFatPct,
+    bodyFatSource,
+    resolvedNeatBand,
+    neatPal,
+    trainingSessionsPerWeek: sessions,
+    exerciseDailyKcal,
+    formulaTdeeKcal,
+    recommendedTdeeKcal,
+    source: hasSelfReport ? "self_reported" : "decomposed_formula",
+  };
+}
+
 export function calculateSafetyFloors(profile, baseTargetKcal = null) {
   const sex = profile.sex === "female" ? "female" : "male";
   const weightKg = clamp(Number(profile.weightKg) || 70, 30, 250);
@@ -717,7 +843,7 @@ export function calculateSafetyFloors(profile, baseTargetKcal = null) {
   };
 }
 
-export function calculateDailyTargets(profile, { dayType = "rest", remediationDeltaKcal = 0 } = {}) {
+export function calculateDailyTargets(profile, { dayType = "rest", remediationDeltaKcal = 0, trainingDaysPerWeek = null } = {}) {
   const weightKg = clamp(Number(profile.weightKg) || 70, 30, 250);
   const bmr = estimateBmrKcal(profile);
   const activityMult = ACTIVITY_MULTIPLIERS[profile.activityLevel] || ACTIVITY_MULTIPLIERS.moderate;
@@ -731,7 +857,8 @@ export function calculateDailyTargets(profile, { dayType = "rest", remediationDe
   if (!Number.isFinite(ratePct)) {
     ratePct = goal === "cut" ? -18 : goal === "gain" ? 10 : 0;
   }
-  if (goal === "cut") ratePct = clamp(ratePct, -25, -15);
+  // Barakat et al. (2020): allow mild recomposition deficit (-5%..-15%) in cut mode
+  if (goal === "cut") ratePct = clamp(ratePct, -25, -5);
   else if (goal === "gain") ratePct = clamp(ratePct, 5, 15);
   else ratePct = 0;
 
@@ -739,10 +866,16 @@ export function calculateDailyTargets(profile, { dayType = "rest", remediationDe
   const floors = calculateSafetyFloors(profile, rawBaseTarget);
   let baseKcal = Math.max(rawBaseTarget, floors.minKcal);
 
-  // Flexible training-day vs rest-day carb tilt (never restricts pre-workout protein)
+  // Weekly-conserved training-day vs rest-day carb tilt (never restricts pre-workout protein)
   let dayTiltKcal = 0;
-  if (profile.trainingDayCarbSplit) {
-    dayTiltKcal = dayType === "training" ? Math.round(baseKcal * 0.08) : -Math.round(baseKcal * 0.05);
+  const nTrain = clamp(Math.round(Number(trainingDaysPerWeek ?? profile.trainingDaysPerWeek ?? 3)), 0, 7);
+  const nRest = 7 - nTrain;
+  if (profile.trainingDayCarbSplit && nTrain >= 1 && nRest >= 1) {
+    const desiredTrainBonus = Math.round(baseKcal * 0.08);
+    const maxRestDrop = Math.max(0, baseKcal - floors.minKcal);
+    const actualRestDrop = Math.min(maxRestDrop, Math.round((desiredTrainBonus * nTrain) / nRest));
+    const actualTrainBonus = Math.round((actualRestDrop * nRest) / nTrain);
+    dayTiltKcal = dayType === "training" ? actualTrainBonus : -actualRestDrop;
   }
   baseKcal = Math.max(floors.minKcal, baseKcal + dayTiltKcal);
 
@@ -766,6 +899,7 @@ export function calculateDailyTargets(profile, { dayType = "rest", remediationDe
     fatG,
     baseKcal,
     tdeeKcal: tdee,
+    goalRatePct: ratePct,
     remediationDeltaKcal: Math.round(kcal - baseKcal),
     source: profile.currentTdeeKcal ? "calibrated" : "cold_start",
   };
@@ -1119,11 +1253,39 @@ export function calculateTrendAndCalibration({
   let clamped = false;
 
   if (daysTracked < TDEE_COLD_START_DAYS) {
-    status = "cold_start_locked";
-    const remain = Math.max(1, TDEE_COLD_START_DAYS - daysTracked);
-    skipReason = `前 ${TDEE_COLD_START_DAYS} 天为冷启动观察期（当前第 ${daysTracked} 天），暂不自动调整热量基准`;
-    statusNote = "冷启动观察中，先稳定记录称重与餐次";
-    nextAdjustLabel = `还需 ${remain} 天解锁动态校准`;
+    let earlyMatched = false;
+    if (
+      daysTracked >= 7 &&
+      weighInsLast7d >= 4 &&
+      completeMealDaysLast7d >= 5 &&
+      !recentFeastWithin7d &&
+      emaEnd != null &&
+      ema7dAgo != null &&
+      lowConfidenceKcalShare <= TDEE_LOW_CONFIDENCE_SHARE_LIMIT
+    ) {
+      const avgIntake7d = totalKcal7d / completeMealDaysLast7d;
+      const observed7d = Math.round(avgIntake7d - ((emaEnd - ema7dAgo) * KCAL_PER_KG_BODY_MASS) / 7);
+      if (Math.abs(observed7d - previousTdeeKcal) >= 200) {
+        status = "early_check";
+        observedTdeeKcal = observed7d;
+        const rawDelta = Math.round(0.15 * (observed7d - previousTdeeKcal));
+        const maxStep = Math.round(Math.min(120, previousTdeeKcal * 0.05));
+        weeklyDeltaKcal = clamp(rawDelta, -maxStep, maxStep);
+        clamped = Math.abs(rawDelta) > maxStep;
+        recommendedTdeeKcal = previousTdeeKcal + weeklyDeltaKcal;
+        statusNote = `前 7 天趋势显示初始估算偏差较大，建议先微调 ${weeklyDeltaKcal > 0 ? `+${weeklyDeltaKcal}` : weeklyDeltaKcal} kcal/日`;
+        nextAdjustLabel = "可提前纠偏";
+        skipReason = null;
+        earlyMatched = true;
+      }
+    }
+    if (!earlyMatched) {
+      status = "cold_start_locked";
+      const remain = Math.max(1, TDEE_COLD_START_DAYS - daysTracked);
+      skipReason = `前 ${TDEE_COLD_START_DAYS} 天为冷启动观察期（当前第 ${daysTracked} 天），暂不自动调整热量基准`;
+      statusNote = "冷启动观察中，先稳定记录称重与餐次";
+      nextAdjustLabel = `还需 ${remain} 天解锁动态校准`;
+    }
   } else if (weighInsLast7d < TDEE_MIN_WEIGH_INS_7D) {
     status = "insufficient_data";
     skipReason = `近 7 天称重仅 ${weighInsLast7d} 天（需至少 ${TDEE_MIN_WEIGH_INS_7D} 天），本周跳过动态校准`;
@@ -1181,6 +1343,8 @@ export function calculateTrendAndCalibration({
       weeklyDeltaKcal,
       clamped,
       skipReason,
+      canApplyCalibration: (status === "calibrated" || status === "early_check") && Math.abs(weeklyDeltaKcal) >= 25,
+      tdeeSource: profile.currentTdeeKcal ? "calibrated" : "cold_start",
     },
   };
 }

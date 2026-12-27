@@ -351,9 +351,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const weekStart = addDays(date, -6);
     const yesterday = addDays(date, -1);
 
-    const [dayStatus, weeklySchedule, meals, activeRemediation, weekMeals, yesterdayMeals] = await Promise.all([
+    const weekRangeStart = getMondayOfWeek(date);
+    const weekRangeEnd = addDays(weekRangeStart, 6);
+    const [dayStatus, weeklySchedule, weekScheduleRows, meals, activeRemediation, weekMeals, yesterdayMeals] = await Promise.all([
       repository.getDayStatus(userID, date),
       repository.getWeeklySchedule(userID, date),
+      repository.listWeeklySchedules(userID, weekRangeStart, weekRangeEnd),
       repository.listMealsByDate(userID, date),
       repository.getActiveRemediationPlan(userID, date),
       repository.listMealsInRange(userID, weekStart, date),
@@ -364,9 +367,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       ? weeklySchedule.dayType
       : dayStatus.dayType;
 
+    const scheduledTrainingDays = weekScheduleRows.length >= 4
+      ? weekScheduleRows.filter((d) => d.dayType === "training").length
+      : 3;
+
     const baseTargets = calculateDailyTargets(profile, {
       dayType: effectiveDayType,
       remediationDeltaKcal: activeRemediation?.dailyDeltaKcal || 0,
+      trainingDaysPerWeek: scheduledTrainingDays,
     });
 
     const preFeastBuffer = weeklySchedule?.eventType === "feast" && weeklySchedule.bufferKcal > 0
@@ -1276,6 +1284,35 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return buildTrendResponse(request.identity.userID, days);
   });
 
+  app.post("/api/v1/trend/calibration/apply", async (request, reply) => {
+    const userID = request.identity.userID;
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    let nextTdee;
+    if (body.tdeeKcal !== undefined && body.tdeeKcal !== null) {
+      const num = Number(body.tdeeKcal);
+      if (!Number.isFinite(num) || num < 1000 || num > 6000) {
+        return reply.code(400).send({ error: "tdeeKcal 需在 1000-6000 kcal 之间" });
+      }
+      nextTdee = Math.round(num);
+    } else {
+      const trend = await buildTrendResponse(userID, 20);
+      if (!trend.calibration.canApplyCalibration && !trend.calibration.observedTdeeKcal) {
+        return reply.code(409).send({
+          error: trend.calibration.skipReason || "当前数据暂不满足动态校准条件",
+        });
+      }
+      nextTdee = Math.round(trend.calibration.recommendedTdeeKcal);
+    }
+    const profile = await repository.updateProfile(userID, { currentTdeeKcal: nextTdee });
+    const targets = calculateDailyTargets(profile);
+    const trendAfter = await buildTrendResponse(userID, 20);
+    return {
+      profile,
+      targets,
+      calibration: trendAfter.calibration,
+    };
+  });
+
   app.post("/api/v1/weights", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const weightKg = Number(body.weightKg);
@@ -1362,6 +1399,17 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       const w = Number(body.weightKg);
       if (!Number.isFinite(w) || w < 30 || w > 250) return reply.code(400).send({ error: "体重需在 30-250 kg 之间" });
       patch.weightKg = w;
+    }
+    if (body.currentTdeeKcal !== undefined) {
+      if (body.currentTdeeKcal === null || body.currentTdeeKcal === "") {
+        patch.currentTdeeKcal = null;
+      } else {
+        const t = Number(body.currentTdeeKcal);
+        if (!Number.isFinite(t) || t < 1000 || t > 6000) {
+          return reply.code(400).send({ error: "currentTdeeKcal 需在 1000-6000 kcal 之间" });
+        }
+        patch.currentTdeeKcal = Math.round(t);
+      }
     }
     if (body.bodyFatPct !== undefined) {
       if (body.bodyFatPct === null || body.bodyFatPct === "") {

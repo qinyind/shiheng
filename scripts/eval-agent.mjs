@@ -459,6 +459,26 @@ const SCENARIOS = [
       );
     },
   },
+  {
+    id: "17_energy_calibration_lifestyle",
+    prompt: "我平时坐班每天走五千步左右，一周练两次力量，感觉系统给的热量太高根本吃不下，帮我重定基准",
+    assert(res) {
+      const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
+      return Boolean(
+        calCard &&
+          Number(calCard.payload?.patch?.currentTdeeKcal) >= 1600 &&
+          Number(calCard.payload?.patch?.currentTdeeKcal) <= 2600
+      );
+    },
+  },
+  {
+    id: "18_energy_calibration_manual_tdee",
+    prompt: "我平时大概吃 2100 大卡体重不动，直接帮我把热量基准定到 2100",
+    assert(res) {
+      const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
+      return Boolean(calCard && Number(calCard.payload?.patch?.currentTdeeKcal) === 2100);
+    },
+  },
 ];
 
 let client;

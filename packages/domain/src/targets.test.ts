@@ -53,9 +53,10 @@ describe("targets (BMR equations, cold-start TDEE, flexible training/rest split)
     assert.ok(ffmFemale.ffmKg > 38 && ffmFemale.ffmKg < 48);
   });
 
-  it("clamps goalRatePct within scientific cut (-25..-15), maintain (0), gain (+5..+15) bounds", () => {
+  it("clamps goalRatePct within scientific cut (-25..-5 incl. mild recomposition), maintain (0), gain (+5..+15) bounds", () => {
     assert.equal(resolveGoalRatePct("cut", -35), -25);
-    assert.equal(resolveGoalRatePct("cut", -5), -15);
+    assert.equal(resolveGoalRatePct("cut", -2), -5);
+    assert.equal(resolveGoalRatePct("cut", -10), -10);
     assert.equal(resolveGoalRatePct("cut", undefined), -20);
     assert.equal(resolveGoalRatePct("maintain", 10), 0);
     assert.equal(resolveGoalRatePct("gain", 25), 15);

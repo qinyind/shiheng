@@ -3,6 +3,13 @@ import test from "node:test";
 import { buildApp } from "../src/app.mjs";
 import { createUserAccount } from "../src/cli-create-user.mjs";
 import { MemoryRepository } from "../src/repository.mjs";
+import {
+  addDays,
+  calculateDailyTargets,
+  calculateTrendAndCalibration,
+  estimateBodyFatFromCircumference,
+  estimateDecomposedTdee,
+} from "../src/nutritionDomain.mjs";
 
 const baseConfig = {
   nodeEnv: "test",
@@ -934,6 +941,111 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   const cleared = await app.inject({ method: "DELETE", url: "/api/v1/ai/cache", headers: alice.headers });
   assert.equal(cleared.statusCode, 200);
   assert.equal(cleared.json().analysesCleared, 1);
+
+  await app.close();
+});
+
+test("能量定标引擎与闭环校准：US Navy 围度体脂、NEAT 分解、周守恒碳循、7天早期纠偏及 apply 路由", async () => {
+  // 1. Hodgdon & Beckett (1984) US Navy body fat equation
+  const maleBf = estimateBodyFatFromCircumference({ sex: "male", heightCm: 180, waistCm: 88, neckCm: 37 });
+  assert.equal(maleBf?.method, "us_navy_1984");
+  assert.ok(maleBf.bodyFatPct > 17 && maleBf.bodyFatPct < 21, `male BF=${maleBf.bodyFatPct}`);
+  const femaleBf = estimateBodyFatFromCircumference({ sex: "female", heightCm: 165, waistCm: 72, neckCm: 32, hipCm: 95 });
+  assert.equal(femaleBf?.method, "us_navy_1984");
+  assert.ok(femaleBf.bodyFatPct > 23 && femaleBf.bodyFatPct < 29, `female BF=${femaleBf.bodyFatPct}`);
+
+  // 2. Decomposed TDEE: sedentary/light office worker (6000 steps, 2x lift) << old flat 1.55 (2658)
+  const baseProfile = {
+    sex: "male",
+    age: 28,
+    heightCm: 180,
+    weightKg: 72.5,
+    bodyFatPct: null,
+    activityLevel: "moderate",
+    goal: "maintain",
+    goalRatePct: 0,
+    bmrFormula: "mifflin_st_jeor",
+    trainingDayCarbSplit: true,
+    proteinGPerKg: 2.0,
+    fatGPerKg: 0.75,
+    currentTdeeKcal: null,
+  };
+  const decomposed = estimateDecomposedTdee({
+    profile: baseProfile,
+    dailySteps: 6000,
+    trainingSessionsPerWeek: 2,
+    physiqueHint: "soft_midsection",
+  });
+  assert.equal(decomposed.resolvedNeatBand, "light");
+  assert.equal(decomposed.bmrFormulaUsed, "katch_mcardle");
+  assert.equal(decomposed.bodyFatPct, 23);
+  assert.ok(decomposed.formulaTdeeKcal < 2350 && decomposed.formulaTdeeKcal > 1950, `formula=${decomposed.formulaTdeeKcal}`);
+
+  // 3. Weekly-conserved carb split: 2 training + 5 rest ~= 7 * avg
+  const calProfile = { ...baseProfile, currentTdeeKcal: 2200, goal: "cut", goalRatePct: -10 };
+  const tTrain = calculateDailyTargets(calProfile, { dayType: "training", trainingDaysPerWeek: 2 });
+  const tRest = calculateDailyTargets(calProfile, { dayType: "rest", trainingDaysPerWeek: 2 });
+  assert.equal(tTrain.goalRatePct, -10);
+  const weeklyActual = 2 * tTrain.kcal + 5 * tRest.kcal;
+  const weeklyAvg = 7 * Math.round(2200 * 0.9);
+  assert.ok(Math.abs(weeklyActual - weeklyAvg) <= 15, `weekly conservation off: ${weeklyActual} vs ${weeklyAvg}`);
+
+  // 4. 7-day early check triggers when observed intake vs EMA diverges by >= 200 kcal
+  const endDate = "2026-12-27";
+  const weightLogs = [];
+  const dailyCaloriesByDate = new Map();
+  const dailyLowConfCaloriesByDate = new Map();
+  const dayStatusesByDate = new Map();
+  for (let i = 7; i >= 0; i -= 1) {
+    const d = addDays(endDate, -i);
+    weightLogs.push({ logDate: d, weightKg: 72.5, bodyFatPct: null, source: "manual" });
+    if (i < 7) dailyCaloriesByDate.set(d, 2000);
+    dayStatusesByDate.set(d, { date: d, dayStatus: "complete", dayType: "rest" });
+  }
+  const early = calculateTrendAndCalibration({
+    profile: baseProfile, // cold start = 2658
+    weightLogs,
+    dailyCaloriesByDate,
+    dailyLowConfCaloriesByDate,
+    dayStatusesByDate,
+    days: 20,
+    todayDate: endDate,
+  });
+  assert.equal(early.calibration.status, "early_check");
+  assert.equal(early.calibration.canApplyCalibration, true);
+  assert.ok(early.calibration.recommendedTdeeKcal < 2658);
+
+  // 5. HTTP POST /api/v1/trend/calibration/apply persists currentTdeeKcal & rejects cold start without override
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const bob = await createAuthedUser(app, repository, { username: "bob_cal" });
+
+  const coldReject = await app.inject({
+    method: "POST",
+    url: "/api/v1/trend/calibration/apply",
+    headers: bob.headers,
+    payload: {},
+  });
+  assert.equal(coldReject.statusCode, 409);
+
+  const manualApply = await app.inject({
+    method: "POST",
+    url: "/api/v1/trend/calibration/apply",
+    headers: bob.headers,
+    payload: { tdeeKcal: 2180 },
+  });
+  assert.equal(manualApply.statusCode, 200);
+  assert.equal(manualApply.json().profile.currentTdeeKcal, 2180);
+  assert.equal(manualApply.json().targets.tdeeKcal, 2180);
+  assert.equal(manualApply.json().calibration.tdeeSource, "calibrated");
+
+  const invalidTdee = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: bob.headers,
+    payload: { currentTdeeKcal: 500 },
+  });
+  assert.equal(invalidTdee.statusCode, 400);
 
   await app.close();
 });
