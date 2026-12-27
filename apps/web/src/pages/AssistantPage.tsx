@@ -86,6 +86,25 @@ interface AssistantPageProps {
 
 const DISMISSED_CARDS_KEY = "meal_meter_v2_dismissed_cards";
 const MEAL_SLOTS_UI: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
+const DRAFT_SYNONYM_GROUPS = [
+  ["牛奶", "牛乳", "鲜奶", "纯奶"],
+  ["面包", "吐司", "欧包", "贝果"],
+  ["酸奶", "发酵乳", "风味乳"],
+  ["豆浆", "豆奶"],
+  ["鸡胸", "鸡胸肉"],
+  ["米饭", "白饭", "熟饭"],
+];
+
+function matchesDraftIngredient(itemName: string, targetName: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[\s()（）\-_,.，。]/g, "");
+  const a = norm(itemName);
+  const b = norm(targetName);
+  if (!a || !b) return false;
+  if (a.includes(b) || b.includes(a)) return true;
+  return DRAFT_SYNONYM_GROUPS.some(
+    (g) => g.some((kw) => a.includes(kw)) && g.some((kw) => b.includes(kw))
+  );
+}
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
   const dt = parseIsoDateLocal(isoDate);
@@ -386,7 +405,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         if (targetName && nextGrams > 0) {
           setDraftItems((prev) =>
             prev.map((it) =>
-              it.name.includes(targetName) ? { ...it, grams: nextGrams } : it
+              matchesDraftIngredient(it.name, targetName) ? { ...it, grams: nextGrams } : it
             )
           );
         }

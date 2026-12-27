@@ -338,6 +338,7 @@ export interface RemediationOption {
 export interface RemediationPreviewResponse {
   triggerDate: string;
   excessKcal: number;
+  spreadDays?: number;
   weeklyImpactPct: number;
   safetyFloors: SafetyFloors;
   proteinRescue: {

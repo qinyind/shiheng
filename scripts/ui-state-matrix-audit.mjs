@@ -1,0 +1,294 @@
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const OUT_DIR = process.env.UI_MATRIX_OUT_DIR || path.join(REPO_ROOT, "tmp-ui-matrix");
+const PORT = 4179;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const MIN_BOTTOM_CLEARANCE_PX = 24;
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+async function waitForServer(url, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Preview server did not start at ${url}`);
+}
+
+const previewBin = path.join(REPO_ROOT, "node_modules/.bin/vite");
+const server = spawn(
+  previewBin,
+  ["preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"],
+  { cwd: path.join(REPO_ROOT, "apps/web"), stdio: ["ignore", "pipe", "pipe"] }
+);
+
+let browser;
+const consoleErrors = [];
+const pageErrors = [];
+const failures = [];
+
+function check(cond, msg) {
+  if (!cond) failures.push(msg);
+}
+
+// State 5 uses real demo JPEGs from apps/web/public/demo/
+
+try {
+  await waitForServer(BASE_URL);
+  browser = await chromium.launch({ headless: true });
+
+  // Live-mock context for states 1 & 3 (empty live + markdown/draft bottom)
+  const makeLiveContext = async (historyMessages) => {
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 884 },
+      deviceScaleFactor: 2,
+    });
+    const page = await ctx.newPage();
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(`[live] ${msg.text()}`);
+    });
+    page.on("pageerror", (err) => pageErrors.push(`[live] ${err.message}`));
+    await page.addInitScript(() => {
+      localStorage.setItem("meal_meter_v2_token", "matrix-audit-token");
+      localStorage.setItem("meal_meter_v2_mode", "live");
+    });
+    await page.route("**/api/v1/**", async (route) => {
+      const url = route.request().url();
+      const json = (data) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+      if (url.includes("/auth/me")) return json({ user: { id: "u1", username: "audit", displayName: "矩阵" } });
+      if (url.includes("/profile")) {
+        return json({
+          profile: {
+            displayName: "矩阵",
+            sex: "male",
+            age: 28,
+            heightCm: 180,
+            weightKg: 72,
+            activityLevel: "moderate",
+            goal: "maintain",
+            goalRatePct: 0,
+            bmrFormula: "mifflin_st_jeor",
+            trainingDayCarbSplit: true,
+            proteinGPerKg: 2.0,
+            fatGPerKg: 0.7,
+            onboardingCompleted: true,
+          },
+          safetyFloors: { minKcal: 1650, minProteinG: 120, minFatRegularG: 45 },
+          webhookToken: "tok",
+          webhookConnected: false,
+        });
+      }
+      if (url.includes("/assistant/history")) return json({ messages: historyMessages });
+      return json({
+        date: "2026-12-27",
+        dayType: "training",
+        dayStatus: "normal",
+        meals: [],
+        consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+        remaining: { kcal: 2400, proteinG: 145, carbsG: 280, fatG: 65 },
+        targets: { kcal: 2400, proteinG: 145, carbsG: 280, fatG: 65 },
+        progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+        weekBudget: { remainingKcal: 12000, weeklyTargetKcal: 16800, daysRemaining: 5 },
+        suggestion: null,
+        activeRemediation: null,
+      });
+    });
+    return { ctx, page };
+  };
+
+  // State 1: Truly empty live assistant
+  {
+    const { ctx, page } = await makeLiveContext([]);
+    await page.goto(`${BASE_URL}/#/assistant`, { waitUntil: "networkidle" });
+    await page.getByText("一句话或几张图搞定全站").waitFor();
+    const m = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      hasChips: ["记今早体重", "排下周计划", "吃超了怎么补救", "附近高蛋白外食"].every((t) =>
+        document.body.innerText.includes(t)
+      ),
+    }));
+    check(m.scrollW <= 390, `state 1 empty overflow: ${m.scrollW}`);
+    check(m.hasChips, "state 1 empty missing quick capability chips");
+    await page.screenshot({ path: path.join(OUT_DIR, "01-empty.png") });
+    console.log("STATE_1_EMPTY:", JSON.stringify(m));
+    await ctx.close();
+  }
+
+  // State 3: Markdown bold+bullet reply + meal draft card scrolled to bottom
+  {
+    const { ctx, page } = await makeLiveContext([
+      {
+        id: "h1",
+        role: "user",
+        mode: "agent",
+        content: "我吃了1片50克扫码库里的吐司加两个水煮蛋再加一瓶250克牛奶",
+        createdAt: "2026-12-27T06:00:00Z",
+        cardPayload: null,
+      },
+      {
+        id: "h2",
+        role: "assistant",
+        mode: "agent",
+        content:
+          "已按 **扫码食物库** 精准核算，这顿合计 **459 kcal**（蛋白 30g、碳水 33g、脂肪 22g）。\n\n### 接下来建议\n- **晚饭**：瘦牛肉 180g + 熟米饭 220g。\n- **睡前**：无糖酸奶 150g 补足蛋白。",
+        createdAt: "2026-12-27T06:00:05Z",
+        cardPayload: {
+          type: "meal_log_preview",
+          payload: {
+            title: "吐司蛋奶",
+            mealSlot: "breakfast",
+            oilTier: "light",
+            rinsed: false,
+            summary: "已按扫码食物库核算",
+            items: [
+              { id: "i1", name: "酵母蛋白全麦吐司", grams: 50, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 128.8, proteinG: 7.8, carbsG: 19.1, fatG: 0.9, source: "扫码食物库" },
+              { id: "i2", name: "水煮鸡蛋", grams: 100, state: "cooked_boiled", weightBasis: "edible", ediblePct: 100, kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8, source: "cfct" },
+              { id: "i3", name: "全脂灭菌纯牛乳", grams: 250, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 186.5, proteinG: 9, carbsG: 13, fatG: 11, source: "扫码食物库" },
+            ],
+          },
+        },
+      },
+    ]);
+    await page.goto(`${BASE_URL}/#/assistant`, { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="draft-total-kcal"]');
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const cancelBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "取消");
+      const form = document.querySelector("form");
+      const cancelBottom = cancelBtn ? Math.round(cancelBtn.getBoundingClientRect().bottom) : 9999;
+      const composerTop = form ? Math.round(form.getBoundingClientRect().top) : 0;
+      return {
+        scrollW: document.documentElement.scrollWidth,
+        hasRawAsterisks: document.body.innerText.includes("**"),
+        strongCount: document.querySelectorAll('[data-testid="assistant-messages"] strong').length,
+        clearancePx: composerTop - cancelBottom,
+        welcomeCardHidden: !document.body.innerText.includes("一句话或几张图搞定全站"),
+      };
+    });
+    check(m.scrollW <= 390, `state 3 markdown_draft overflow: ${m.scrollW}`);
+    check(!m.hasRawAsterisks, "state 3 raw ** asterisks leaked");
+    check(m.strongCount >= 2, `state 3 expected >=2 <strong> nodes, got ${m.strongCount}`);
+    check(m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 3 bottom clearance too small: ${m.clearancePx}px`);
+    check(m.welcomeCardHidden, "state 3 welcome card leaked mid-chat");
+    await page.screenshot({ path: path.join(OUT_DIR, "03-markdown-draft.png") });
+    console.log("STATE_3_MARKDOWN_DRAFT:", JSON.stringify(m));
+    await ctx.close();
+  }
+
+  // Demo context for states 2, 4, 5, 6
+  const demoCtx = await browser.newContext({
+    viewport: { width: 390, height: 884 },
+    deviceScaleFactor: 2,
+  });
+  const demoPage = await demoCtx.newPage();
+  demoPage.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(`[demo] ${msg.text()}`);
+  });
+  demoPage.on("pageerror", (err) => pageErrors.push(`[demo] ${err.message}`));
+
+  await demoPage.goto(BASE_URL, { waitUntil: "networkidle" });
+  await demoPage.getByRole("button", { name: "演示数据快速预览" }).click();
+  await demoPage.getByRole("heading", { name: "今天" }).waitFor();
+
+  // State 6a: Today page
+  const mToday = await demoPage.evaluate(() => ({ scrollW: document.documentElement.scrollWidth }));
+  check(mToday.scrollW <= 390, `state 6 today overflow: ${mToday.scrollW}`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "06a-today.png") });
+
+  // State 6b: Plan page
+  await demoPage.getByRole("button", { name: "周计划" }).click();
+  await demoPage.getByRole("heading", { name: "周计划" }).waitFor();
+  const mPlan = await demoPage.evaluate(() => ({ scrollW: document.documentElement.scrollWidth }));
+  check(mPlan.scrollW <= 390, `state 6 plan overflow: ${mPlan.scrollW}`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "06b-plan.png") });
+  console.log("STATE_6_TODAY_PLAN:", JSON.stringify({ today: mToday, plan: mPlan }));
+
+  // Enter Assistant -> clear -> State 4 multi-cards stacked
+  await demoPage.goto(`${BASE_URL}/#/assistant`, { waitUntil: "networkidle" });
+  await demoPage.getByRole("button", { name: "新对话" }).click();
+  await demoPage.getByText("一句话或几张图搞定全站").waitFor();
+  await demoPage.getByRole("button", { name: "记今早体重" }).click();
+  await demoPage.getByTestId("weight-log-card").waitFor();
+  await demoPage.getByPlaceholder(/记餐、记体重、改计划/).fill("今晚火锅吃超了 600 大卡怎么恢复");
+  await demoPage.getByRole("button", { name: "发送" }).click();
+  await demoPage.getByTestId("remediation-card").waitFor();
+  await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await demoPage.waitForTimeout(300);
+  const m4 = await demoPage.evaluate(() => {
+    const remBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "采用此方案");
+    const form = document.querySelector("form");
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      bothVisible:
+        Boolean(document.querySelector('[data-testid="weight-log-card"]')) &&
+        Boolean(document.querySelector('[data-testid="remediation-card"]')),
+      clearancePx: form && remBtn ? Math.round(form.getBoundingClientRect().top - remBtn.getBoundingClientRect().bottom) : -1,
+    };
+  });
+  check(m4.scrollW <= 390, `state 4 multi_cards overflow: ${m4.scrollW}`);
+  check(m4.bothVisible, "state 4 expected both weight & remediation cards visible");
+  check(m4.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 4 bottom clearance too small: ${m4.clearancePx}px`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "04-multi-cards.png") });
+  console.log("STATE_4_MULTI_CARDS:", JSON.stringify(m4));
+
+  // State 2: Active mid-chat with cards dismissed (welcome card MUST stay hidden!)
+  await demoPage.getByRole("button", { name: "取消体重卡片" }).click();
+  const remClose = demoPage.locator('[data-testid="remediation-card"] button').first();
+  await remClose.click();
+  await demoPage.waitForTimeout(250);
+  const m2 = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    welcomeCardHidden: !document.body.innerText.includes("一句话或几张图搞定全站"),
+    hasMessages: Boolean(document.querySelector('[data-testid="assistant-messages"]')),
+  }));
+  check(m2.scrollW <= 390, `state 2 mid_chat overflow: ${m2.scrollW}`);
+  check(m2.welcomeCardHidden, "state 2 welcome card leaked in mid-chat no-card state");
+  check(m2.hasMessages, "state 2 expected messages visible");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "02-mid-chat.png") });
+  console.log("STATE_2_MID_CHAT:", JSON.stringify(m2));
+
+  // State 5: Pending multi-image tray (2 real JPEG images)
+  const fileInput = demoPage.locator('input[type="file"]');
+  await fileInput.setInputFiles([
+    path.join(REPO_ROOT, "apps/web/public/demo/cafeteria_stirfry_rice.jpg"),
+    path.join(REPO_ROOT, "apps/web/public/demo/fridge_ingredients.jpg"),
+  ]);
+  await demoPage.waitForSelector('[data-testid="pending-images-tray"]', { timeout: 10000 });
+  await demoPage.waitForTimeout(250);
+  const m5 = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    thumbCount: document.querySelectorAll('[data-testid="pending-images-tray"] img').length,
+  }));
+  check(m5.scrollW <= 390, `state 5 pending_images overflow: ${m5.scrollW}`);
+  check(m5.thumbCount === 2, `state 5 expected 2 image thumbnails, got ${m5.thumbCount}`);
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "05-pending-images.png") });
+  console.log("STATE_5_PENDING_IMAGES:", JSON.stringify(m5));
+
+  await demoCtx.close();
+
+  console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));
+  console.log("PAGE_ERRORS:", JSON.stringify(pageErrors));
+  console.log("FAILURES:", JSON.stringify(failures));
+
+  if (consoleErrors.length > 0 || pageErrors.length > 0 || failures.length > 0) {
+    process.exitCode = 1;
+  }
+} finally {
+  if (browser) await browser.close();
+  server.kill("SIGTERM");
+}

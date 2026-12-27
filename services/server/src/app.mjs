@@ -2939,7 +2939,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         String(request.headers.accept || "").includes("text/event-stream") ||
         fields.stream === undefined);
 
-    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods] = await Promise.all([
+    const turnStartedAt = Date.now();
+    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates] = await Promise.all([
       repository.getProfile(userID),
       buildTodayResponse(userID, requestedDate),
       buildTrendResponse(userID, 20),
@@ -2947,6 +2948,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
       repository.listRecentConversations(userID, 12),
       repository.listTeamFoods(userID),
+      repository.listTemplates(userID),
     ]);
     const thisMonday = getMondayOfWeek(todayContext.date);
     const [weekContext, nextWeekContext] = await Promise.all([
@@ -3105,6 +3107,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           nextWeekContext,
           scannedLabels,
           teamFoods,
+          templates,
           userCoords,
           userMemory: memory.summaryText,
           targetMeal,
@@ -3125,6 +3128,19 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           : result.card
             ? [result.card]
             : [];
+        request.log.info({
+          event: "agent_turn_summary",
+          stream: false,
+          toolCalls: result.toolCalls,
+          cardTypes: allCards.map((c) => c.type),
+          retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
+          usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
+          teamFoodsCount: teamFoods.length,
+          templatesCount: templates.length,
+          todayMealsCount: todayContext.meals?.length ?? 0,
+          historyTurns: recentHistory.length,
+          durationMs: Date.now() - turnStartedAt,
+        });
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "agent",
@@ -3199,6 +3215,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         nextWeekContext,
         scannedLabels,
         teamFoods,
+        templates,
         userCoords,
         userMemory: memory.summaryText,
         targetMeal,
@@ -3221,6 +3238,19 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         : result.card
           ? [result.card]
           : [];
+      request.log.info({
+        event: "agent_turn_summary",
+        stream: true,
+        toolCalls: result.toolCalls,
+        cardTypes: allCards.map((c) => c.type),
+        retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
+        usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
+        teamFoodsCount: teamFoods.length,
+        templatesCount: templates.length,
+        todayMealsCount: todayContext.meals?.length ?? 0,
+        historyTurns: recentHistory.length,
+        durationMs: Date.now() - turnStartedAt,
+      });
       for (const card of allCards) {
         writeSseEvent(reply.raw, "card", card);
       }

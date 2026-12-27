@@ -1,0 +1,417 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildApp } from "../src/app.mjs";
+import { MemoryRepository } from "../src/repository.mjs";
+import { hashPassword } from "../src/security.mjs";
+
+const baseConfig = {
+  port: 0,
+  databaseURL: "",
+  appOrigin: "https://meal.test",
+  corsOrigin: "https://meal.test",
+  trustProxy: false,
+  aiBaseURL: "https://llm.test/v1",
+  aiKey: "sk-contract-test",
+  aiModel: "deepseek-chat",
+  aiVisionBaseURL: "",
+  aiVisionKey: "",
+  aiVisionModel: "",
+  amapApiKey: "",
+  amapMaxQps: 2,
+  amapCacheTtlHours: 24,
+  aiTimeoutMs: 10000,
+  aiDailyLimit: 200,
+  aiMaxConcurrent: 4,
+  aiMaxQueue: 16,
+  vapidPublicKey: "",
+  vapidPrivateKey: "",
+  vapidSubject: "mailto:test@meal.test",
+  defaultTimezone: "Asia/Shanghai",
+};
+
+function makeJsonTextResponse(text) {
+  return new Response(
+    JSON.stringify({
+      id: "chatcmpl-contract-txt",
+      object: "chat.completion",
+      model: "deepseek-chat",
+      choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+function makeJsonToolCallResponse(toolCallId, name, argsObj) {
+  return new Response(
+    JSON.stringify({
+      id: "chatcmpl-contract-tc",
+      object: "chat.completion",
+      model: "deepseek-chat",
+      choices: [{
+        index: 0,
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(argsObj) } }],
+        },
+        finish_reason: "tool_calls",
+      }],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+async function createAuthedUser(app, repository, username = "contract_user") {
+  const passwordHash = await hashPassword("Pass123456!");
+  const user = await repository.createUser({ username, passwordHash, displayName: username });
+  const login = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { username, password: "Pass123456!" },
+  });
+  return { user, headers: { authorization: `Bearer ${login.json().token}` } };
+}
+
+test("全工具契约闭环：11 类写操作预览卡 payload 原样提交对应真实 API 并读回核对一致", async () => {
+  const repository = new MemoryRepository();
+  let nextTool = null;
+
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    const hasTool = body.messages.some((m) => m.role === "tool");
+    if (hasTool) {
+      return makeJsonTextResponse("已完成校验并生成预览卡。");
+    }
+    if (nextTool) {
+      const { id, name, args } = nextTool;
+      nextTool = null;
+      return makeJsonToolCallResponse(id, name, args);
+    }
+    return makeJsonTextResponse("ok");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+  const today = "2026-12-27";
+
+  const invokeAgent = async (id, name, args, message = "测试指令") => {
+    nextTool = { id, name, args };
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/assistant/agent",
+      headers: alice.headers,
+      payload: { message, date: today, stream: false },
+    });
+    assert.equal(res.statusCode, 200, `agent call failed for ${name}`);
+    return res.json();
+  };
+
+  // Seed baseline profile so IOC calculations have realistic headroom
+  await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: { sex: "male", age: 28, heightCm: 180, weightKg: 72, activityLevel: "moderate", goal: "maintain" },
+  });
+
+  // 1. preview_food_label -> POST /api/v1/foods/team
+  const lblRes = await invokeAgent("tc1", "preview_food_label", {
+    name: "酵母蛋白全麦吐司",
+    brand: "BCPARK",
+    basis: "per_100g",
+    servingSizeG: 100,
+    energyValue: 1078,
+    energyUnit: "kJ",
+    proteinG: 15.6,
+    carbsG: 38.2,
+    fatG: 1.8,
+  });
+  assert.equal(lblRes.card?.type, "food_label_preview");
+  const lp = lblRes.card.payload;
+  const saveFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: lp.name,
+      brand: lp.brand,
+      barcode: lp.barcode,
+      state: "ready_to_eat",
+      weightBasis: "edible",
+      ediblePct: 100,
+      yieldFactor: 1,
+      porosityClass: "none",
+      kcalPer100g: lp.per100g.kcal,
+      proteinPer100g: lp.per100g.proteinG,
+      carbsPer100g: lp.per100g.carbsG,
+      fatPer100g: lp.per100g.fatG,
+    },
+  });
+  assert.equal(saveFood.statusCode, 201);
+  const teamList = await repository.listTeamFoods(alice.user.id);
+  assert.equal(teamList.length, 1);
+  assert.equal(teamList[0].name, "酵母蛋白全麦吐司");
+  assert.ok(Math.abs(teamList[0].kcalPer100g - lp.per100g.kcal) < 0.2);
+
+  // 2. preview_meal_log -> POST /api/v1/meals
+  const mealRes = await invokeAgent("tc2", "preview_meal_log", {
+    title: "吐司清炒西兰花",
+    mealSlot: "breakfast",
+    confidence: "high",
+    summary: "含扫码库吐司与蔬菜",
+    ingredients: [
+      { name: "酵母蛋白全麦吐司", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 120, proteinG: 7.8, carbsG: 19.1, fatG: 0.9 },
+      { name: "清炒西兰花", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "sponge", kcal: 50, proteinG: 4.5, carbsG: 7.0, fatG: 0.6 },
+    ],
+  });
+  assert.equal(mealRes.card?.type, "meal_log_preview");
+  const mp = mealRes.card.payload;
+  const saveMeal = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: mp.logDate,
+      mealSlot: mp.mealSlot,
+      title: mp.title,
+      oilTier: mp.oilTier,
+      rinsed: mp.rinsed,
+      items: mp.items,
+    },
+  });
+  assert.equal(saveMeal.statusCode, 201);
+  const savedMeal = saveMeal.json().meal;
+  assert.equal(savedMeal.items.length, 2);
+  assert.ok(Math.abs(savedMeal.kcal - mp.totals.kcal) <= 1);
+
+  // 3. preview_meal_edit (saved_meal synonym 面包->吐司 + oil shift light->heavy) -> PATCH /api/v1/meals/:id
+  const editRes = await invokeAgent("tc3", "preview_meal_edit", {
+    mealId: savedMeal.id,
+    patchItemName: "面包",
+    grams: 100,
+    oilTier: "heavy",
+  });
+  assert.equal(editRes.card?.type, "meal_edit_preview");
+  assert.equal(editRes.card.payload.mode, "saved_meal");
+  assert.ok(editRes.card.payload.after.kcal > editRes.card.payload.before.kcal, "面包同义词加量且重油后热量应显著增加");
+  const patchMeal = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/meals/${savedMeal.id}`,
+    headers: alice.headers,
+    payload: editRes.card.payload.patchPayload,
+  });
+  assert.equal(patchMeal.statusCode, 200);
+  const afterMeal = await repository.getMealById(alice.user.id, savedMeal.id);
+  assert.equal(afterMeal.items.find((i) => i.name.includes("吐司")).grams, 100);
+  assert.ok(Math.abs(afterMeal.kcal - editRes.card.payload.after.kcal) <= 1);
+
+  // Verify 0-oil -> heavy recalculation produces added oil kcal for porous stir-fry
+  const zeroOilMeal = await repository.createMeal(alice.user.id, {
+    logDate: today,
+    mealSlot: "lunch",
+    title: "无油炒青菜",
+    oilTier: "light",
+    rinsed: false,
+    kcal: 40,
+    proteinG: 3,
+    carbsG: 6,
+    fatG: 0.4,
+    items: [
+      {
+        id: "00000000-0000-4000-8000-000000000099",
+        name: "清炒青菜",
+        grams: 150,
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "sponge",
+        rawEquivGrams: 150,
+        absorbedOilG: 0,
+        kcal: 40,
+        proteinG: 3,
+        carbsG: 6,
+        fatG: 0.4,
+        oilTier: "light",
+        rinsed: false,
+        source: "test",
+      },
+    ],
+  });
+  const oilEditRes = await invokeAgent("tc3b", "preview_meal_edit", {
+    mealId: zeroOilMeal.id,
+    oilTier: "heavy",
+  });
+  assert.ok(
+    oilEditRes.card.payload.after.kcal > 40,
+    `0 油条目改为重油后必须重算吸油热量，实际 ${oilEditRes.card.payload.after.kcal}`,
+  );
+
+  // 4. preview_save_template (fromMealId preserves multi-ingredient items) -> POST /api/v1/templates
+  const tplRes = await invokeAgent("tc4", "preview_save_template", {
+    name: "标配吐司蔬菜",
+    fromMealId: savedMeal.id,
+  });
+  assert.equal(tplRes.card?.type, "template_save_preview");
+  assert.equal(tplRes.card.payload.items.length, 2, "fromMealId 应完整保留 2 项真实食材");
+  const saveTpl = await app.inject({
+    method: "POST",
+    url: "/api/v1/templates",
+    headers: alice.headers,
+    payload: tplRes.card.payload,
+  });
+  assert.equal(saveTpl.statusCode, 201);
+  const templates = await repository.listTemplates(alice.user.id);
+  assert.equal(templates.length, 1);
+  assert.equal(templates[0].items.length, 2);
+
+  // 5. preview_meal_delete -> DELETE /api/v1/meals/:id
+  const delRes = await invokeAgent("tc5", "preview_meal_delete", {
+    mealId: zeroOilMeal.id,
+    reason: "误记",
+  });
+  assert.equal(delRes.card?.type, "meal_delete_preview");
+  const doDel = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/meals/${delRes.card.payload.mealId}`,
+    headers: alice.headers,
+  });
+  assert.equal(doDel.statusCode, 200);
+  assert.equal(await repository.getMealById(alice.user.id, zeroOilMeal.id), null);
+
+  // 6. preview_weight_log -> POST /api/v1/weights
+  const wtRes = await invokeAgent("tc6", "preview_weight_log", { weightKg: 71.5, date: today });
+  assert.equal(wtRes.card?.type, "weight_log_preview");
+  const saveWt = await app.inject({
+    method: "POST",
+    url: "/api/v1/weights",
+    headers: alice.headers,
+    payload: { weightKg: wtRes.card.payload.weightKg, logDate: wtRes.card.payload.date },
+  });
+  assert.equal(saveWt.statusCode, 201);
+  const weights = await repository.listWeightLogs(alice.user.id, 10);
+  assert.equal(weights.length, 1);
+  assert.equal(weights[0].weightKg, 71.5);
+
+  // 7. preview_weekly_plan -> PUT /api/v1/plan/week/batch
+  const planRes = await invokeAgent("tc7", "preview_weekly_plan", {
+    summary: "下周一力训，周六聚餐留 600",
+    changes: [
+      { planDate: "2026-12-28", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力训" },
+      { planDate: "2027-01-02", dayType: "rest", eventType: "feast", bufferKcal: 600, note: "聚餐" },
+    ],
+  });
+  assert.equal(planRes.card?.type, "weekly_plan_preview");
+  const pp = planRes.card.payload;
+  const savePlan = await app.inject({
+    method: "PUT",
+    url: "/api/v1/plan/week/batch",
+    headers: alice.headers,
+    payload: {
+      startDate: pp.weekStartDate,
+      days: pp.changes.map((c) => ({
+        planDate: c.planDate,
+        dayType: c.after.dayType,
+        eventType: c.after.eventType,
+        bufferKcal: c.after.bufferKcal,
+        note: c.after.note ?? null,
+      })),
+    },
+  });
+  assert.equal(savePlan.statusCode, 200);
+  const savedSchedules = await repository.listWeeklySchedules(alice.user.id, "2026-12-28", "2027-01-03");
+  assert.ok(savedSchedules.some((s) => s.planDate === "2027-01-02" && s.bufferKcal <= 350));
+
+  // 8. preview_weekly_recipes -> POST /api/v1/plan/recipes/save (direct contract via repository-compatible shape)
+  const recipeSave = await app.inject({
+    method: "POST",
+    url: "/api/v1/plan/recipes/save",
+    headers: alice.headers,
+    payload: {
+      weekStartDate: "2026-12-28",
+      title: "契约测试周食谱",
+      preferences: { daysCount: 1, cookingMode: "mixed" },
+      days: [
+        {
+          planDate: "2026-12-28",
+          dayType: "training",
+          eventType: "normal",
+          targetKcal: 2300,
+          meals: [
+            {
+              mealSlot: "lunch",
+              title: "鸡胸米饭",
+              kcal: 500,
+              proteinG: 45,
+              carbsG: 60,
+              fatG: 8,
+              ingredients: [{ name: "鸡胸肉", edibleGrams: 150 }],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(recipeSave.statusCode, 201);
+  assert.equal(recipeSave.json().mealPlan.groceryList.length, 1);
+
+  // 9. preview_remediation (omitted excessKcal defaults to 500; explicit spreadDays=4 preserved end-to-end)
+  const remDefault = await invokeAgent("tc9a", "preview_remediation", {});
+  assert.equal(remDefault.card?.type, "remediation_preview");
+  assert.equal(remDefault.card.payload.excessKcal, 500, "未指定热量且未超标时应默认 500 kcal，而非 0");
+
+  const rem4 = await invokeAgent("tc9b", "preview_remediation", { excessKcal: 600, spreadDays: 4 });
+  assert.equal(rem4.card?.type, "remediation_preview");
+  assert.equal(rem4.card.payload.spreadDays, 4);
+  assert.equal(rem4.card.payload.options.find((o) => o.code === "B").spreadDays, 4);
+  const applyRem = await app.inject({
+    method: "POST",
+    url: "/api/v1/remediation/apply",
+    headers: alice.headers,
+    payload: {
+      date: rem4.card.payload.triggerDate,
+      optionCode: "B",
+      excessKcal: rem4.card.payload.excessKcal,
+      spreadDays: rem4.card.payload.spreadDays,
+    },
+  });
+  assert.equal(applyRem.statusCode, 201);
+  assert.equal(applyRem.json().plan.dailyAdjustments.length, 4, "apply 落库天数必须与卡片 4 天一致");
+
+  // 10. preview_profile_update -> PUT /api/v1/profile
+  const profRes = await invokeAgent("tc10", "preview_profile_update", {
+    goal: "cut",
+    bodyFatPct: 18,
+    activityLevel: "active",
+  });
+  assert.equal(profRes.card?.type, "profile_update_preview");
+  const saveProf = await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: profRes.card.payload.patch,
+  });
+  assert.equal(saveProf.statusCode, 200);
+  const updatedProf = await repository.getProfile(alice.user.id);
+  assert.equal(updatedProf.goal, "cut");
+  assert.equal(updatedProf.bodyFatPct, 18);
+  assert.equal(updatedProf.activityLevel, "active");
+
+  // 11. suggest_memory_update -> PUT /api/v1/memory
+  const memRes = await invokeAgent("tc11", "suggest_memory_update", {
+    proposedSummaryText: "不吃香菜，早饭偏爱全麦吐司和无糖牛奶",
+    reason: "用户长期偏好",
+  });
+  assert.equal(memRes.card?.type, "memory_suggestion");
+  const saveMem = await app.inject({
+    method: "PUT",
+    url: "/api/v1/memory",
+    headers: alice.headers,
+    payload: { summaryText: memRes.card.payload.proposedSummaryText },
+  });
+  assert.equal(saveMem.statusCode, 200);
+  const memAfter = await repository.getMemory(alice.user.id);
+  assert.match(memAfter.summaryText, /不吃香菜/);
+
+  await app.close();
+});

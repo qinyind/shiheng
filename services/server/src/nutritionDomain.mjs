@@ -923,6 +923,7 @@ export function calculateRemediationPreview({
   return {
     triggerDate,
     excessKcal: safeExcess,
+    spreadDays: safeSpreadDays,
     weeklyImpactPct,
     safetyFloors: floors,
     proteinRescue,

@@ -152,18 +152,20 @@ export function AssistantActionCards({
       optionCode,
       triggerDate,
       excessKcal,
+      spreadDays,
     }: {
       entry: ActionCardEntry;
       optionCode: RemediationOptionCode;
       triggerDate?: string;
       excessKcal?: number;
+      spreadDays?: number;
     }) =>
       api
         .applyRemediation({
           date: triggerDate || selectedDate,
           optionCode,
           excessKcal,
-          spreadDays: 3,
+          spreadDays: spreadDays ?? 3,
         })
         .then(() => entry),
     onSuccess: (entry) => {
@@ -580,6 +582,8 @@ export function AssistantActionCards({
                       optionCode: selectedOpt,
                       triggerDate: p.triggerDate,
                       excessKcal: p.excessKcal,
+                      spreadDays:
+                        p.spreadDays ?? p.options.find((o) => o.code === "B")?.spreadDays ?? 3,
                     })
                   }
                   className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold"

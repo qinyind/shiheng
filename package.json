@@ -19,6 +19,7 @@
     "test:web": "npm run typecheck --workspace @meal-meter/web && npm run test --workspace @meal-meter/web",
     "test:server": "npm --prefix services/server test",
     "test:e2e": "playwright test",
+    "test:ui-matrix": "node scripts/ui-state-matrix-audit.mjs",
     "test:all": "npm run test:domain && npm run test:server && npm run test:web && npm run build",
     "lint": "eslint ."
   },

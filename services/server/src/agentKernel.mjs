@@ -8,6 +8,7 @@ import {
   MEAL_SLOTS,
   POROSITY_CLASSES,
   WEIGHT_BASES,
+  calculateAbsorbedOil,
   calculateDailyTargets,
   calculateRemediationPreview,
   normalizeBmrFormula,
@@ -255,10 +256,14 @@ export function buildWeeklyPlanDiffPreview({
 
 function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier, rinsed) {
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
+  const patchNorm = normalizeLabelKey(patchItemName || "");
   return existingItems.map((item) => {
+    const itemNorm = normalizeLabelKey(item.name || "");
     const matchesName =
-      patchItemName &&
-      String(item.name || "").toLowerCase().includes(String(patchItemName).toLowerCase());
+      Boolean(patchNorm) &&
+      (itemNorm.includes(patchNorm) ||
+        patchNorm.includes(itemNorm) ||
+        matchBySynonymGroup(patchNorm, itemNorm));
     let next = { ...item };
     if (matchesName && Number.isFinite(grams) && grams > 0) {
       const oldG = Math.max(1, Number(item.grams) || 1);
@@ -275,27 +280,23 @@ function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier
       };
     }
     const prevOilG = Math.max(0, Number(next.absorbedOilG) || 0);
-    const hasOilShift =
-      (item.oilTier && item.oilTier !== normalizedOil.oilTier) ||
-      Boolean(item.rinsed) !== Boolean(normalizedOil.rinsed);
-    if (hasOilShift && prevOilG > 0) {
-      const multMap = { light: 0.5, normal: 1.0, heavy: 1.6 };
-      const oldMult = (multMap[item.oilTier || "normal"] || 1) * (item.rinsed ? 0.65 : 1);
-      const newMult = (multMap[normalizedOil.oilTier] || 1) * (normalizedOil.rinsed ? 0.65 : 1);
-      const nextOilG = round1((prevOilG / Math.max(0.1, oldMult)) * newMult);
-      const deltaOilG = nextOilG - prevOilG;
-      next = {
-        ...next,
-        oilTier: normalizedOil.oilTier,
-        rinsed: normalizedOil.rinsed,
-        absorbedOilG: nextOilG,
-        fatG: Math.max(0, round1((Number(next.fatG) || 0) + deltaOilG)),
-        kcal: Math.max(0, round1((Number(next.kcal) || 0) + deltaOilG * 9)),
-      };
-    } else {
-      next = { ...next, oilTier: normalizedOil.oilTier, rinsed: normalizedOil.rinsed };
-    }
-    return next;
+    const baseKcal = Math.max(0, (Number(next.kcal) || 0) - prevOilG * 9);
+    const baseFatG = Math.max(0, (Number(next.fatG) || 0) - prevOilG);
+    const oilCalc = calculateAbsorbedOil({
+      rawEquivGrams: next.rawEquivGrams ?? next.grams,
+      porosityClass: next.porosityClass,
+      state: next.state,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+    });
+    return {
+      ...next,
+      oilTier: oilCalc.oilTier,
+      rinsed: oilCalc.rinsed,
+      absorbedOilG: oilCalc.absorbedOilG,
+      fatG: round1(baseFatG + oilCalc.addedFatG),
+      kcal: round1(baseKcal + oilCalc.addedKcal),
+    };
   });
 }
 
@@ -323,6 +324,7 @@ export async function runMealMeterAgent({
   nextWeekContext = null,
   scannedLabels = [],
   teamFoods = [],
+  templates = [],
   userCoords = null,
   userMemory = "",
   targetMeal = null,
@@ -369,8 +371,11 @@ export async function runMealMeterAgent({
   };
   const liveScannedLabels = Array.isArray(scannedLabels) ? [...scannedLabels] : [];
   const liveTeamFoods = Array.isArray(teamFoods) ? [...teamFoods] : [];
+  const liveTemplates = Array.isArray(templates) ? [...templates] : [];
   const userMessageMentionsLibrary = /(扫码库|食物库|库里|已收录|刚才|这个|那款)/.test(String(message || ""));
   const toolTrace = [];
+  let retriedWithRequired = false;
+  let usedRemediationFallback = false;
 
   const ingredientSchema = z.object({
     name: z.string().min(1).max(60).describe("基础食材名（禁止合并成模糊菜名）"),
@@ -453,11 +458,13 @@ export async function runMealMeterAgent({
             fatPer100g: f.fatPer100g,
           }));
         }
-        if (includeTemplates && (contextLoaders.listTemplates || repository?.listTemplates)) {
-          const templates = contextLoaders.listTemplates
+        if (includeTemplates) {
+          const tplList = contextLoaders.listTemplates
             ? await contextLoaders.listTemplates()
-            : await repository.listTemplates(userID);
-          result.templates = (templates || []).slice(0, 10).map((t) => ({
+            : repository?.listTemplates
+              ? await repository.listTemplates(userID)
+              : liveTemplates;
+          result.templates = (tplList || []).slice(0, 15).map((t) => ({
             id: t.id,
             name: t.name,
             mealSlot: t.mealSlot,
@@ -954,12 +961,17 @@ export async function runMealMeterAgent({
       inputSchema: z.object({
         excessKcal: z.number().nonnegative().max(4000).optional().describe("超出的热量；未指定时默认按今日超出值或 500 估算"),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        spreadDays: z.number().int().min(2).max(5).default(3),
+        spreadDays: z.number().int().min(2).max(4).default(3),
       }),
       execute: async ({ excessKcal, date, spreadDays }) => {
         const triggerDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayContext.date;
         const inferredExcess = Math.max(0, Math.round((todayContext.consumed?.kcal || 0) - (todayContext.targets?.baseKcal || todayContext.targets?.kcal || 2000)));
-        const targetExcess = excessKcal !== undefined && excessKcal > 0 ? Math.round(excessKcal) : inferredExcess;
+        const targetExcess =
+          excessKcal !== undefined && excessKcal > 0
+            ? Math.round(excessKcal)
+            : inferredExcess > 0
+              ? inferredExcess
+              : 500;
         const preview = calculateRemediationPreview({
           profile,
           triggerDate,
@@ -971,6 +983,7 @@ export async function runMealMeterAgent({
         return {
           status: "preview_ready",
           excessKcal: preview.excessKcal,
+          spreadDays: preview.spreadDays,
           weeklyImpactPct: preview.weeklyImpactPct,
           options: preview.options.map((o) => ({ code: o.code, title: o.title, dailyDeltaKcal: o.dailyDeltaKcal })),
         };
@@ -1016,7 +1029,7 @@ export async function runMealMeterAgent({
 
     preview_profile_update: tool({
       description:
-        "当用户口述修改个人档案或目标（如「我体脂 18%」「帮我改成维持重组」「我改成一周 4 练 / 活跃运动」「身高 180 体重 71」）时调用。确定性测算修改前后的每日热量/蛋白目标对比卡（绝不直接写库）。",
+        "当用户口述修改个人档案或目标（如「我体脂 18%」「帮我改成维持重组」「我改成高强度活跃」「身高 180 体重 71」）时调用。确定性测算修改前后的每日热量/蛋白目标对比卡（绝不直接写库）。注意：若用户要求修改每周训练日安排（如改成一周 4 练），请同时调整 activityLevel 或调用 preview_weekly_plan。",
       inputSchema: z.object({
         displayName: z.string().max(40).optional(),
         sex: z.enum(["male", "female"]).optional(),
@@ -1079,28 +1092,86 @@ export async function runMealMeterAgent({
 
     preview_save_template: tool({
       description:
-        "当用户要求把某顿常吃搭配存为模板时调用，生成模板保存确认卡（绝不直接写库）。",
+        "当用户要求把某顿已记餐食或常吃搭配存为模板时调用，生成模板保存确认卡（绝不直接写库）。若来自今日或近期已记餐食，务必传入 fromMealId（UUID）以完整保留多食材明细；否则请尽量传入真实 items 列表。",
       inputSchema: z.object({
         name: z.string().min(1).max(60),
+        fromMealId: z.string().regex(/^[0-9a-f-]{36}$/i).optional().describe("来源餐食 UUID（优先填此项以完整保留所有分项食材）"),
         mealSlot: z.enum(MEAL_SLOTS).default("lunch"),
         oilTier: z.enum(["light", "normal", "heavy"]).default("light"),
         rinsed: z.boolean().default(false),
-        kcal: z.number().positive().max(5000),
-        proteinG: z.number().nonnegative().max(300),
-        carbsG: z.number().nonnegative().max(600),
-        fatG: z.number().nonnegative().max(300),
+        kcal: z.number().positive().max(5000).optional(),
+        proteinG: z.number().nonnegative().max(300).optional(),
+        carbsG: z.number().nonnegative().max(600).optional(),
+        fatG: z.number().nonnegative().max(300).optional(),
+        items: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(60),
+              grams: z.number().positive().max(3000),
+              state: z.enum(FOOD_STATES).default("ready_to_eat"),
+              kcal: z.number().nonnegative().max(5000),
+              proteinG: z.number().nonnegative().max(300),
+              carbsG: z.number().nonnegative().max(600),
+              fatG: z.number().nonnegative().max(300),
+            }),
+          )
+          .min(1)
+          .max(20)
+          .optional(),
       }),
       execute: async (args) => {
-        const payload = {
-          name: args.name.trim(),
-          mealSlot: args.mealSlot,
-          oilTier: args.oilTier,
-          rinsed: args.rinsed,
-          kcal: Math.round(args.kcal),
-          proteinG: round1(args.proteinG),
-          carbsG: round1(args.carbsG),
-          fatG: round1(args.fatG),
-          items: [
+        let resolvedItems = [];
+        let resolvedSlot = args.mealSlot;
+        let resolvedOil = args.oilTier;
+        let resolvedRinsed = args.rinsed;
+
+        if (args.fromMealId && repository?.getMealById) {
+          const sourceMeal = await repository.getMealById(userID, args.fromMealId);
+          if (sourceMeal && Array.isArray(sourceMeal.items) && sourceMeal.items.length > 0) {
+            resolvedItems = sourceMeal.items.map((it, idx) => ({
+              id: it.id || `tpl-${Date.now()}-${idx}`,
+              name: String(it.name || "食材"),
+              grams: Math.max(1, Number(it.grams) || 100),
+              state: FOOD_STATES.includes(it.state) ? it.state : "ready_to_eat",
+              weightBasis: WEIGHT_BASES.includes(it.weightBasis) ? it.weightBasis : "edible",
+              ediblePct: Number(it.ediblePct ?? 100),
+              yieldFactor: Number(it.yieldFactor ?? 1),
+              porosityClass: POROSITY_CLASSES.includes(it.porosityClass) ? it.porosityClass : "none",
+              rawEquivGrams: Number(it.rawEquivGrams ?? it.grams ?? 100),
+              absorbedOilG: Number(it.absorbedOilG ?? 0),
+              kcal: round1(Math.max(0, Number(it.kcal) || 0)),
+              proteinG: round1(Math.max(0, Number(it.proteinG) || 0)),
+              carbsG: round1(Math.max(0, Number(it.carbsG) || 0)),
+              fatG: round1(Math.max(0, Number(it.fatG) || 0)),
+              source: it.source || "user_template",
+            }));
+            resolvedSlot = MEAL_SLOTS.includes(args.mealSlot) ? args.mealSlot : sourceMeal.mealSlot;
+            resolvedOil = sourceMeal.oilTier || resolvedOil;
+            resolvedRinsed = Boolean(sourceMeal.rinsed);
+          }
+        }
+
+        if (resolvedItems.length === 0 && Array.isArray(args.items) && args.items.length > 0) {
+          resolvedItems = args.items.map((it, idx) => ({
+            id: `tpl-${Date.now()}-${idx}`,
+            name: it.name.trim(),
+            grams: Math.max(1, Math.round(it.grams)),
+            state: it.state || "ready_to_eat",
+            weightBasis: "edible",
+            ediblePct: 100,
+            kcal: round1(it.kcal),
+            proteinG: round1(it.proteinG),
+            carbsG: round1(it.carbsG),
+            fatG: round1(it.fatG),
+          }));
+        }
+
+        if (resolvedItems.length === 0) {
+          const fallbackKcal = Math.round(args.kcal ?? 0);
+          if (fallbackKcal <= 0) {
+            return { status: "missing_items", reason: "请提供 fromMealId、真实 items 明细或热量数值" };
+          }
+          resolvedItems = [
             {
               id: `tpl-${Date.now()}`,
               name: args.name.trim(),
@@ -1108,12 +1179,25 @@ export async function runMealMeterAgent({
               state: "ready_to_eat",
               weightBasis: "edible",
               ediblePct: 100,
-              kcal: Math.round(args.kcal),
-              proteinG: round1(args.proteinG),
-              carbsG: round1(args.carbsG),
-              fatG: round1(args.fatG),
+              kcal: fallbackKcal,
+              proteinG: round1(args.proteinG ?? 0),
+              carbsG: round1(args.carbsG ?? 0),
+              fatG: round1(args.fatG ?? 0),
             },
-          ],
+          ];
+        }
+
+        const totals = sumMealItems(resolvedItems);
+        const payload = {
+          name: args.name.trim(),
+          mealSlot: resolvedSlot,
+          oilTier: resolvedOil,
+          rinsed: resolvedRinsed,
+          kcal: round1(totals.kcal),
+          proteinG: round1(totals.proteinG),
+          carbsG: round1(totals.carbsG),
+          fatG: round1(totals.fatG),
+          items: resolvedItems,
         };
         pushCard({ type: "template_save_preview", payload });
         return { status: "preview_ready", ...payload };
@@ -1298,6 +1382,33 @@ export async function runMealMeterAgent({
           .join("\n")}\n`
       : `\n【用户的扫码食物库】\n（暂无已收录的扫码食物）\n`;
 
+  const todayMealsList = Array.isArray(todayContext?.meals) ? todayContext.meals : [];
+  const todayMealsBlock =
+    todayMealsList.length > 0
+      ? `\n【今日已记餐食（共 ${todayMealsList.length} 餐；修改、删除或存为模板时直接使用这里的 UUID）】\n${todayMealsList
+          .slice(0, 15)
+          .map((m, idx) => {
+            const itemStr = (m.items || []).map((i) => `${i.name}${i.grams}g`).join("、");
+            return `${idx + 1}. ID=${m.id} | ${m.mealSlot} | ${m.title}：${Math.round(m.kcal)} kcal（蛋白 ${round1(m.proteinG)}g，油度 ${m.oilTier}${m.rinsed ? "过水" : ""}）${itemStr ? ` [${itemStr}]` : ""}`;
+          })
+          .join("\n")}\n`
+      : `\n【今日已记餐食】\n（今日暂未记餐）\n`;
+
+  const templatesBlock =
+    liveTemplates.length > 0
+      ? `\n【用户的常吃模板（共 ${liveTemplates.length} 项）】\n${liveTemplates
+          .slice(0, 20)
+          .map((t, idx) => {
+            const itemStr = (t.items || []).map((i) => `${i.name}${i.grams}g`).join("、");
+            return `${idx + 1}. ${t.name}（${t.mealSlot}）：${Math.round(t.kcal)} kcal / 蛋白 ${round1(t.proteinG)}g${itemStr ? ` [${itemStr}]` : ""}`;
+          })
+          .join("\n")}\n`
+      : `\n【用户的常吃模板】\n（暂无常吃模板）\n`;
+
+  const activeRemediationLine = todayContext?.activeRemediation
+    ? `- 进行中恢复方案：方案 ${todayContext.activeRemediation.optionCode}（${todayContext.activeRemediation.summary || "温和调整中"}）\n`
+    : "";
+
   const historyLines = recentHistory
     .filter((h) => {
       if (!h || (h.role !== "user" && h.role !== "assistant")) return false;
@@ -1326,7 +1437,7 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${historyBlock}
+${activeRemediationLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${templatesBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
@@ -1344,8 +1455,8 @@ ${nextWeekBlock}
 8. 排本周或下周计划：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。
 9. 生成食谱与采买清单：调 \`preview_weekly_recipes\`。
 10. 附近找高蛋白好店：调 \`search_nearby_places\`。
-11. 修改身高/体重/体脂/目标/活动水平：调 \`preview_profile_update\`。
-12. 存为常吃模板：调 \`preview_save_template\`；要求长期记住饮食习惯：调 \`suggest_memory_update\`。
+11. 修改身高/体重/体脂/目标/活动水平：调 \`preview_profile_update\`（改每周训练天数则配合调整 \`activityLevel\` 或调 \`preview_weekly_plan\`）。
+12. 存为常吃模板：调 \`preview_save_template\`（若来自今日已记餐食，务必传入对应 UUID 到 \`fromMealId\` 以保留多食材明细）；要求长期记住饮食习惯：调 \`suggest_memory_update\`。
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];
@@ -1427,6 +1538,7 @@ ${nextWeekBlock}
     /(已生成.{0,14}(?:预览卡|选择卡|确认卡|对比卡|推荐卡|收录卡)|已调用.{0,12}(?:引擎|工具)|已启动.{0,12}引擎|核对(?:无误)?后(?:点击)?确认即可|确认后即可(?:生效|记入|应用)|核对确认后即可)/;
   if (emittedCards.length === 0 && toolTrace.length === 0 && FALSE_CARD_CLAIM_RE.test(replyText)) {
     try {
+      retriedWithRequired = true;
       const retryRes = await generateText({
         model: languageModel,
         system: instructions,
@@ -1470,7 +1582,7 @@ ${nextWeekBlock}
       : inferredExcess > 0
         ? inferredExcess
         : 500;
-    const daysMatch = userText.match(/([2-5])\s*天/);
+    const daysMatch = userText.match(/([2-4])\s*天/);
     const spreadDays = daysMatch ? Number(daysMatch[1]) : 3;
     const preview = calculateRemediationPreview({
       profile,
@@ -1481,6 +1593,7 @@ ${nextWeekBlock}
     });
     pushCard({ type: "remediation_preview", payload: preview });
     toolTrace.push("preview_remediation_fallback");
+    usedRemediationFallback = true;
     if (!stream) {
       replyText = `已按 IOC 安全底线生成恢复方案选择卡（本次超出约 ${preview.excessKcal} kcal，仅占全周预算 ${preview.weeklyImpactPct}%），请在下方卡片中选择 A/B/C 方案并确认生效。`;
     }
@@ -1488,10 +1601,11 @@ ${nextWeekBlock}
 
   const lastCard = emittedCards[emittedCards.length - 1] ?? null;
   const trimmedReply = replyText.trim();
+  const meta = { retriedWithRequired, usedRemediationFallback };
   if (!trimmedReply) {
     const fallback = buildCardFallbackReply(lastCard);
     if (stream && onDelta) await onDelta(fallback);
-    return { reply: fallback, card: lastCard, cards: emittedCards, toolCalls: toolTrace };
+    return { reply: fallback, card: lastCard, cards: emittedCards, toolCalls: toolTrace, meta };
   }
 
   return {
@@ -1499,5 +1613,6 @@ ${nextWeekBlock}
     card: lastCard,
     cards: emittedCards,
     toolCalls: toolTrace,
+    meta,
   };
 }
