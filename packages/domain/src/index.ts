@@ -176,6 +176,7 @@ export {
   WeightFluctuationSchema,
   WeightLogSchema,
   WeightSourceSchema,
+  YesterdayHandoffSchema,
 } from "./contracts.ts";
 
 export type {
@@ -325,6 +326,7 @@ export type {
   WeightFluctuation,
   WeightLog,
   WeightSource,
+  YesterdayHandoff,
 } from "./contracts.ts";
 
 export {

@@ -35,11 +35,15 @@ import {
   FOOD_STATES,
   KG_PER_LB,
   MEAL_SLOTS,
+  MORNING_HANDOFF_MIN_EXCESS_KCAL,
   OIL_TIERS,
   POROSITY_CLASSES,
+  TODAY_HANDOFF_ACTIONS,
   WEIGHT_BASES,
   addDays,
+  appendDayStatusTag,
   buildDailySuggestion,
+  buildYesterdayHandoff,
   calculateAbsorbedOil,
   calculateDailyTargets,
   calculateRemediationPreview,
@@ -353,7 +357,17 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const weekRangeStart = getMondayOfWeek(date);
     const weekRangeEnd = addDays(weekRangeStart, 6);
-    const [dayStatus, weeklySchedule, weekScheduleRows, meals, activeRemediation, weekMeals, yesterdayMeals] = await Promise.all([
+    const [
+      dayStatus,
+      weeklySchedule,
+      weekScheduleRows,
+      meals,
+      activeRemediation,
+      weekMeals,
+      yesterdayMeals,
+      yesterdayStatus,
+      yesterdaySchedule,
+    ] = await Promise.all([
       repository.getDayStatus(userID, date),
       repository.getWeeklySchedule(userID, date),
       repository.listWeeklySchedules(userID, weekRangeStart, weekRangeEnd),
@@ -361,6 +375,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       repository.getActiveRemediationPlan(userID, date),
       repository.listMealsInRange(userID, weekStart, date),
       repository.listMealsByDate(userID, yesterday),
+      repository.getDayStatus(userID, yesterday),
+      repository.getWeeklySchedule(userID, yesterday),
     ]);
 
     const effectiveDayType = dayStatus.updatedAt == null && weeklySchedule?.dayType
@@ -370,6 +386,28 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const scheduledTrainingDays = weekScheduleRows.length >= 4
       ? weekScheduleRows.filter((d) => d.dayType === "training").length
       : 3;
+
+    const yesterdayEffectiveDayType =
+      yesterdayStatus.updatedAt == null && yesterdaySchedule?.dayType
+        ? yesterdaySchedule.dayType
+        : yesterdayStatus.dayType;
+    const yesterdayTargets = calculateDailyTargets(profile, {
+      dayType: yesterdayEffectiveDayType,
+      trainingDaysPerWeek: scheduledTrainingDays,
+    });
+    const yesterdayConsumedKcal = round1(
+      yesterdayMeals.reduce((sum, m) => sum + m.kcal, 0),
+    );
+    const yesterdayHandoff = buildYesterdayHandoff({
+      profile,
+      yesterdayDate: yesterday,
+      todayDayType: effectiveDayType,
+      yesterdayDayType: yesterdayEffectiveDayType,
+      yesterdayStatus,
+      yesterdayConsumedKcal,
+      yesterdayTargets,
+      activeRemediation,
+    });
 
     const baseTargets = calculateDailyTargets(profile, {
       dayType: effectiveDayType,
@@ -455,6 +493,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       yesterdayLunch,
       suggestion,
       activeRemediation,
+      yesterdayHandoff,
       schedule: {
         eventType: weeklySchedule?.eventType || "normal",
         bufferKcal: preFeastBuffer ? preFeastBuffer.cappedBufferKcal : 0,
@@ -898,6 +937,94 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       }
     }
     return buildTodayResponse(request.identity.userID, date);
+  });
+
+  app.post("/api/v1/today/handoff", async (request, reply) => {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const userID = request.identity.userID;
+    const profile = await repository.getProfile(userID);
+    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+    const targetDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
+    if (!isValidIsoDate(targetDate)) {
+      return reply.code(400).send({ error: "日期格式需为 YYYY-MM-DD" });
+    }
+    const action = String(body.action || "").trim();
+    if (!TODAY_HANDOFF_ACTIONS.includes(action)) {
+      return reply.code(400).send({ error: "无效的衔接操作类型" });
+    }
+
+    const yesterdayDate = addDays(targetDate, -1);
+    const yesterdayStatus = await repository.getDayStatus(userID, yesterdayDate);
+
+    if (action === "dismiss") {
+      await repository.upsertDayStatus(userID, yesterdayDate, {
+        note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
+      });
+    } else if (action === "mark_rough") {
+      await repository.upsertDayStatus(userID, yesterdayDate, {
+        dayStatus: "rough",
+        note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
+      });
+    } else if (action === "flip_page" || action === "gentle_spread") {
+      const yToday = await buildTodayResponse(userID, yesterdayDate);
+      const excessKcal = Math.max(
+        MORNING_HANDOFF_MIN_EXCESS_KCAL,
+        Math.round(yToday.consumed.kcal - yToday.targets.kcal),
+      );
+      const optCode = action === "flip_page" ? "A" : "B";
+      const preview = calculateRemediationPreview({
+        profile,
+        triggerDate: yesterdayDate,
+        excessKcal,
+        spreadDays: 3,
+        baseTargetKcal: yToday.targets.baseKcal,
+      });
+      const chosen = preview.options.find((o) => o.code === optCode);
+      await repository.applyRemediationPlan(userID, {
+        triggerDate: yesterdayDate,
+        excessKcal: preview.excessKcal,
+        optionCode: optCode,
+        dailyAdjustments: chosen.dailyAdjustments,
+        writtenOffKcal: chosen.writtenOffKcal,
+        safetyFloors: preview.safetyFloors,
+        summary: `${chosen.title}：${chosen.description}`,
+      });
+      await repository.upsertDayStatus(userID, yesterdayDate, {
+        ...(optCode === "A" ? { dayStatus: "feast" } : {}),
+        note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
+      });
+    } else if (action === "confirm_trained") {
+      await repository.upsertDayStatus(userID, yesterdayDate, {
+        dayType: "training",
+        note: appendDayStatusTag(yesterdayStatus.note, "[workout:done][handoff:ack]"),
+      });
+    } else if (action === "defer_training_to_today") {
+      await repository.upsertDayStatus(userID, yesterdayDate, {
+        dayType: "rest",
+        note: appendDayStatusTag(yesterdayStatus.note, "[workout:moved][handoff:ack]"),
+      });
+      await repository.upsertDayStatus(userID, targetDate, {
+        dayType: "training",
+      });
+      const [ySched, tSched] = await Promise.all([
+        repository.getWeeklySchedule(userID, yesterdayDate),
+        repository.getWeeklySchedule(userID, targetDate),
+      ]);
+      if (ySched) {
+        await repository.upsertWeeklySchedule(userID, {
+          planDate: yesterdayDate,
+          dayType: "rest",
+        });
+      }
+      if (tSched || ySched) {
+        await repository.upsertWeeklySchedule(userID, {
+          planDate: targetDate,
+          dayType: "training",
+        });
+      }
+    }
+
+    return buildTodayResponse(userID, targetDate);
   });
 
   app.post("/api/v1/meals", async (request, reply) => {

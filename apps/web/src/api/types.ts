@@ -116,6 +116,27 @@ export interface TodaySuggestion {
   targetMode: DecideMode;
 }
 
+export type TodayHandoffAction =
+  | "dismiss"
+  | "mark_rough"
+  | "flip_page"
+  | "gentle_spread"
+  | "confirm_trained"
+  | "defer_training_to_today";
+
+export interface YesterdayHandoff {
+  kind: "incomplete_log" | "excess_budget" | "training_check";
+  yesterdayDate: string;
+  headline: string;
+  description: string;
+  consumedKcal?: number;
+  targetKcal?: number;
+  excessKcal?: number;
+  weeklyImpactPct?: number;
+  spreadDays?: number;
+  dailyDeltaKcal?: number;
+}
+
 export interface TodayResponse {
   date: string;
   dayType: DayType;
@@ -151,6 +172,7 @@ export interface TodayResponse {
   } | null;
   suggestion: TodaySuggestion | null;
   activeRemediation: ActiveRemediation | null;
+  yesterdayHandoff?: YesterdayHandoff | null;
 }
 
 export interface FoodSearchItem {

@@ -917,6 +917,8 @@ class DemoBackendStore {
     };
   }
 
+  private handoffDismissed = false;
+
   login(username: string): LoginResponse {
     return {
       token: "demo_session_token_v2",
@@ -956,6 +958,24 @@ class DemoBackendStore {
         : excessKcal > 0
           ? `今日多出 ${excessKcal} kcal · 去全周恢复温和调整`
           : "今日节奏很稳 · 看看今晚清淡加餐建议";
+
+    const yesterdayDt = parseIsoDateLocal(activeDate);
+    yesterdayDt.setDate(yesterdayDt.getDate() - 1);
+    const yesterdayIso = formatLocalIsoDate(yesterdayDt);
+
+    const yesterdayHandoff =
+      !this.handoffDismissed && !this.activeRemediation && activeDate === this.date
+        ? {
+            kind: "excess_budget" as const,
+            yesterdayDate: yesterdayIso,
+            excessKcal: 460,
+            weeklyImpactPct: 3.1,
+            spreadDays: 3,
+            dailyDeltaKcal: -153,
+            headline: "昨天多摄入 460 kcal（仅占全周 3.1%）",
+            description: "可直接翻篇，或未来 3 天每天温和微调 153 kcal。",
+          }
+        : null;
 
     const todayPlan = this.getWeeklyPlan(activeDate).days.find((d) => d.planDate === activeDate);
     return {
@@ -1008,7 +1028,21 @@ class DemoBackendStore {
         targetMode: "fridge",
       },
       activeRemediation: this.activeRemediation,
+      yesterdayHandoff,
     };
+  }
+
+  resolveTodayHandoff(payload: {
+    date?: string;
+    action: "dismiss" | "mark_rough" | "flip_page" | "gentle_spread" | "confirm_trained" | "defer_training_to_today";
+  }): TodayResponse {
+    this.handoffDismissed = true;
+    if (payload.action === "gentle_spread") {
+      this.applyRemediation("B", 460, 3);
+    } else if (payload.action === "defer_training_to_today") {
+      this.dayType = "training";
+    }
+    return this.getToday(payload.date);
   }
 
   setDayStatus(payload: { dayType?: DayType; dayStatus?: DayStatus }): TodayResponse {

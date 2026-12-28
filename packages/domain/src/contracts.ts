@@ -757,6 +757,20 @@ export const PreFeastBufferSchema = z.object({
 });
 export type PreFeastBuffer = z.infer<typeof PreFeastBufferSchema>;
 
+export const YesterdayHandoffSchema = z.object({
+  kind: z.enum(["incomplete_log", "excess_budget", "training_check"]),
+  yesterdayDate: DateKeySchema,
+  headline: z.string(),
+  description: z.string(),
+  consumedKcal: z.number().min(0).optional(),
+  targetKcal: z.number().min(0).optional(),
+  excessKcal: z.number().min(0).optional(),
+  weeklyImpactPct: z.number().min(0).optional(),
+  spreadDays: z.number().int().min(0).optional(),
+  dailyDeltaKcal: z.number().optional(),
+});
+export type YesterdayHandoff = z.infer<typeof YesterdayHandoffSchema>;
+
 export const TodayResponseSchema = z.object({
   date: DateKeySchema,
   dayType: DayTypeSchema,
@@ -790,6 +804,7 @@ export const TodayResponseSchema = z.object({
   yesterdayLunch: MealRecordSchema.nullable(),
   suggestion: TodaySuggestionSchema.nullable(),
   activeRemediation: ActiveRemediationSummarySchema.nullable(),
+  yesterdayHandoff: YesterdayHandoffSchema.nullable().optional(),
   schedule: z
     .object({
       eventType: ScheduleEventTypeSchema,

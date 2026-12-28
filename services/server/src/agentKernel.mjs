@@ -2033,6 +2033,9 @@ export async function runMealMeterAgent({
   const activeRemediationLine = todayContext?.activeRemediation
     ? `- 进行中恢复方案：方案 ${todayContext.activeRemediation.optionCode}（${todayContext.activeRemediation.summary || "温和调整中"}）\n`
     : "";
+  const yesterdayHandoffLine = todayContext?.yesterdayHandoff
+    ? `- 昨日待衔接事项（${todayContext.yesterdayHandoff.yesterdayDate}）：${todayContext.yesterdayHandoff.headline}（${todayContext.yesterdayHandoff.description}）\n`
+    : "";
 
   const filteredHistory = recentHistory
     .filter((h) => {
@@ -2063,7 +2066,7 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}；校准状态 ${trendContext?.calibration?.status ?? "unknown"}（已记录 ${trendContext?.calibration?.daysTracked ?? 0} 天，推荐基准 ${trendContext?.calibration?.recommendedTdeeKcal ?? "暂无"} kcal，可一键采纳=${trendContext?.calibration?.canApplyCalibration ? "是" : "否"}${trendContext?.calibration?.skipReason ? `，提示：${trendContext.calibration.skipReason}` : ""}）
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${activeRemediationLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
+${activeRemediationLine}${yesterdayHandoffLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}

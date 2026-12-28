@@ -594,6 +594,16 @@ describe("contracts (#12 aligned Zod schemas)", () => {
       yesterdayLunch: null,
       suggestion: null,
       activeRemediation: null,
+      yesterdayHandoff: {
+        kind: "excess_budget",
+        yesterdayDate: "2026-04-09",
+        excessKcal: 460,
+        weeklyImpactPct: 3.2,
+        spreadDays: 3,
+        dailyDeltaKcal: -154,
+        headline: "昨天多摄入 460 kcal（仅占全周 3.2%）",
+        description: "可直接翻篇，或未来 3 天每天温和微调 154 kcal。",
+      },
       schedule: {
         eventType: "feast",
         bufferKcal: 322,

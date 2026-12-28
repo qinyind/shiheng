@@ -59,6 +59,22 @@ export const TDEE_LOW_CONFIDENCE_SHARE_LIMIT = 0.4;
 export const TDEE_MAX_WEEKLY_DELTA_KCAL = 100;
 export const TDEE_MAX_WEEKLY_DELTA_PCT = 0.035;
 
+// Black (2000, Int J Obes 24:1119-1130) / Goldberg et al. (1991, Eur J Clin Nutr 45:569-581):
+// Single-day (n=1) lower 95% confidence limit EI:BMR (~0.76) for implausible dietary under-reporting,
+// further capped at 60% of daily target so intentional aggressive cut days never false-trigger.
+export const GOLDBERG_SINGLE_DAY_EI_BMR_LOWER_CL = 0.76;
+export const INCOMPLETE_LOG_TARGET_SHARE_CAP = 0.6;
+// Minimum single-day excess (> ~12% label/portion variance) where a 3-day spread (>= ~85 kcal/d) is meaningful
+export const MORNING_HANDOFF_MIN_EXCESS_KCAL = 250;
+export const TODAY_HANDOFF_ACTIONS = Object.freeze([
+  "dismiss",
+  "mark_rough",
+  "flip_page",
+  "gentle_spread",
+  "confirm_trained",
+  "defer_training_to_today",
+]);
+
 // Pontzer et al. (2021, Current Biology) constrained total energy expenditure: ~28% compensation -> 72% net retained
 export const PONTZER_NET_RETENTION = 0.72;
 export const EXERCISE_NET_CAP_KCAL = 300;
@@ -1366,6 +1382,98 @@ export function calculateTrendAndCalibration({
 // ---------------------------------------------------------------------------
 // 6. Contextual Daily Suggestion & Meal Aggregation
 // ---------------------------------------------------------------------------
+
+export function appendDayStatusTag(existingNote = "", tag = "") {
+  const base = String(existingNote || "").trim();
+  if (!tag) return base.slice(0, 200);
+  const tokens = tag.match(/\[[^\]]+\]/g) || [tag];
+  let next = base;
+  for (const tk of tokens) {
+    if (!next.includes(tk)) {
+      next = next ? `${next} ${tk}` : tk;
+    }
+  }
+  return next.slice(-200);
+}
+
+export function buildYesterdayHandoff({
+  profile,
+  yesterdayDate,
+  todayDayType,
+  yesterdayDayType,
+  yesterdayStatus,
+  yesterdayConsumedKcal,
+  yesterdayTargets,
+  activeRemediation = null,
+}) {
+  const note = String(yesterdayStatus?.note || "");
+  if (note.includes("[handoff:ack]")) return null;
+
+  const consumed = Math.max(0, Number(yesterdayConsumedKcal) || 0);
+  const targetKcal = Math.max(1, Number(yesterdayTargets?.kcal) || 2000);
+  const status = yesterdayStatus?.dayStatus || "complete";
+
+  // Priority 1: Suspected incomplete / under-reported log (protects 7d/14d dynamic TDEE calibration)
+  const bmrKcal = estimateBmrKcal(profile);
+  const incompleteCutoffKcal = Math.round(
+    Math.min(targetKcal * INCOMPLETE_LOG_TARGET_SHARE_CAP, bmrKcal * GOLDBERG_SINGLE_DAY_EI_BMR_LOWER_CL),
+  );
+  if (status === "complete" && consumed > 0 && consumed < incompleteCutoffKcal) {
+    const roundedConsumed = Math.round(consumed);
+    return {
+      kind: "incomplete_log",
+      yesterdayDate,
+      consumedKcal: roundedConsumed,
+      targetKcal: Math.round(targetKcal),
+      headline: `昨天仅记录 ${roundedConsumed} kcal`,
+      description: "若漏记了餐次，标为漏记可避免拉偏 14 天代谢定标；也可去助手补记。",
+    };
+  }
+
+  // Priority 2: Unresolved yesterday calorie excess (gentle next-morning handoff)
+  const excessKcal = Math.round(consumed - targetKcal);
+  if (status !== "feast" && !activeRemediation && excessKcal >= MORNING_HANDOFF_MIN_EXCESS_KCAL) {
+    const remPreview = calculateRemediationPreview({
+      profile,
+      triggerDate: yesterdayDate,
+      excessKcal,
+      spreadDays: 3,
+      baseTargetKcal: yesterdayTargets?.baseKcal || targetKcal,
+    });
+    const optB = remPreview.options.find((o) => o.code === "B");
+    const perDayAbs = Math.abs(optB?.dailyDeltaKcal ?? 0);
+    return {
+      kind: "excess_budget",
+      yesterdayDate,
+      excessKcal,
+      weeklyImpactPct: remPreview.weeklyImpactPct,
+      spreadDays: optB?.spreadDays ?? 3,
+      dailyDeltaKcal: optB?.dailyDeltaKcal ?? 0,
+      headline: `昨天多摄入 ${excessKcal} kcal（仅占全周 ${remPreview.weeklyImpactPct}%）`,
+      description:
+        perDayAbs > 0
+          ? `可直接翻篇，或未来 ${optB.spreadDays} 天每天温和微调 ${perDayAbs} kcal。`
+          : "已接近生理安全底线，建议直接翻篇保持今日节奏。",
+    };
+  }
+
+  // Priority 3: Scheduled strength training check / deferral to today
+  if (
+    yesterdayDayType === "training" &&
+    todayDayType === "rest" &&
+    !note.includes("[workout:done]") &&
+    !note.includes("[workout:moved]")
+  ) {
+    return {
+      kind: "training_check",
+      yesterdayDate,
+      headline: "昨天按计划完成力训了吗？",
+      description: "若昨日临时未练，可一键顺延到今天并同步上调今日碳水额度。",
+    };
+  }
+
+  return null;
+}
 
 export function buildDailySuggestion({ targets, remaining, meals, activeRemediation }) {
   if (remaining.kcal < -150) {

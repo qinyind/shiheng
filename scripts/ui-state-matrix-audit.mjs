@@ -485,6 +485,47 @@ try {
   await demoPage.screenshot({ path: path.join(OUT_DIR, "10b-profile-goal-entry.png") });
   console.log("STATE_10_DEEP_THINK_GOAL_PLAN:", JSON.stringify({ card: m10Card, profile: m10Profile }));
 
+  // State 11: Next-day morning adaptive handoff strip on TodayPage (render + one-tap gentle spread)
+  await demoPage.goto(`${BASE_URL}/#/`, { waitUntil: "networkidle" });
+  await demoPage.getByRole("heading", { name: "今天" }).waitFor();
+  await demoPage.waitForSelector('[data-testid="morning-handoff-card"]');
+  await demoPage.waitForTimeout(200);
+  const m11Before = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    hasCard: Boolean(document.querySelector('[data-testid="morning-handoff-card"]')),
+  }));
+  check(m11Before.scrollW <= 390, `state 11a today handoff overflow: ${m11Before.scrollW}`);
+  check(m11Before.hasCard, "state 11a missing morning handoff card");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "11a-morning-handoff.png") });
+
+  await demoPage.getByRole("button", { name: "分 3 天温和摊平" }).click();
+  await demoPage.waitForSelector('[data-testid="morning-handoff-card"]', { state: "hidden" });
+  await demoPage.waitForTimeout(250);
+  const m11After = await demoPage.evaluate(() => ({
+    scrollW: document.documentElement.scrollWidth,
+    cardGone: !document.querySelector('[data-testid="morning-handoff-card"]'),
+    hasRemediationPill: document.body.innerText.includes("温和微调"),
+  }));
+  check(m11After.scrollW <= 390, `state 11b today handoff applied overflow: ${m11After.scrollW}`);
+  check(m11After.cardGone && m11After.hasRemediationPill, "state 11b expected card dismissed and active remediation pill shown");
+  await demoPage.screenshot({ path: path.join(OUT_DIR, "11b-morning-handoff-applied.png") });
+  console.log("STATE_11_MORNING_HANDOFF:", JSON.stringify({ before: m11Before, after: m11After }));
+
+  // Desktop shell checks (1280x800 & 1440x900)
+  for (const [vw, vh] of [
+    [1280, 800],
+    [1440, 900],
+  ]) {
+    await demoPage.setViewportSize({ width: vw, height: vh });
+    await demoPage.waitForTimeout(150);
+    const desk = await demoPage.evaluate((expectedW) => ({
+      scrollW: document.documentElement.scrollWidth,
+      fits: document.documentElement.scrollWidth <= expectedW,
+    }), vw);
+    check(desk.fits, `desktop ${vw}x${vh} horizontal overflow: ${desk.scrollW}`);
+    await demoPage.screenshot({ path: path.join(OUT_DIR, `11c-desktop-${vw}x${vh}.png`) });
+  }
+
   await demoCtx.close();
 
   console.log("CONSOLE_ERRORS:", JSON.stringify(consoleErrors));

@@ -1049,3 +1049,148 @@ test("能量定标引擎与闭环校准：US Navy 围度体脂、NEAT 分解、�
 
   await app.close();
 });
+
+test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_page & gentle_spread / 力训确认与顺延 defer_training_to_today）", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, { username: "alice_handoff" });
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+    payload: {
+      sex: "male",
+      age: 28,
+      heightCm: 180,
+      weightKg: 72,
+      activityLevel: "light",
+      goal: "cut",
+      goalRatePct: -15,
+      currentTdeeKcal: 2200,
+      trainingDayCarbSplit: true,
+      onboardingCompleted: true,
+    },
+  });
+
+  // 1. Flow A: Suspected incomplete log (620 kcal on 2026-12-21) -> morning of 2026-12-22 prompts incomplete_log -> mark_rough excludes from calibration
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-21",
+      mealSlot: "breakfast",
+      title: "只记了早饭",
+      oilTier: "light",
+      rinsed: false,
+      items: [{ name: "全麦吐司+鸡蛋", state: "ready_to_eat", grams: 240, kcal: 620, proteinG: 32, carbsG: 68, fatG: 18 }],
+    },
+  });
+  const day22 = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-22", headers: alice.headers });
+  assert.equal(day22.statusCode, 200);
+  assert.equal(day22.json().yesterdayHandoff?.kind, "incomplete_log");
+  assert.equal(day22.json().yesterdayHandoff?.yesterdayDate, "2026-12-21");
+
+  const resolveRough = await app.inject({
+    method: "POST",
+    url: "/api/v1/today/handoff",
+    headers: alice.headers,
+    payload: { date: "2026-12-22", action: "mark_rough" },
+  });
+  assert.equal(resolveRough.statusCode, 200);
+  assert.equal(resolveRough.json().yesterdayHandoff, null);
+  const status21 = await repository.getDayStatus(alice.user.id, "2026-12-21");
+  assert.equal(status21.dayStatus, "rough");
+
+  // 2. Flow B1: Excess budget (2550 kcal on 2026-12-23) -> flip_page resolves and does NOT linger on activeRemediation next day
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-23",
+      mealSlot: "dinner",
+      title: "周末火锅聚餐",
+      oilTier: "heavy",
+      rinsed: false,
+      items: [{ name: "火锅套餐", state: "cooked_boiled", grams: 900, kcal: 2550, proteinG: 120, carbsG: 210, fatG: 130 }],
+    },
+  });
+  const day24 = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-24", headers: alice.headers });
+  assert.equal(day24.json().yesterdayHandoff?.kind, "excess_budget");
+  const flipRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/today/handoff",
+    headers: alice.headers,
+    payload: { date: "2026-12-24", action: "flip_page" },
+  });
+  assert.equal(flipRes.statusCode, 200);
+  assert.equal(flipRes.json().yesterdayHandoff, null);
+  assert.equal(flipRes.json().activeRemediation, null, "方案 A 翻篇不应在次日永久占据 activeRemediation");
+  assert.equal((await repository.getDayStatus(alice.user.id, "2026-12-23")).dayStatus, "feast");
+
+  // 3. Flow B2: Excess budget (2600 kcal on 2026-12-25) -> gentle_spread applies 3-day deduction starting today (2026-12-26)
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-25",
+      mealSlot: "dinner",
+      title: "聚餐大餐",
+      oilTier: "heavy",
+      rinsed: false,
+      items: [{ name: "烤肉大餐", state: "cooked_baked", grams: 850, kcal: 2600, proteinG: 130, carbsG: 180, fatG: 145 }],
+    },
+  });
+  const day26Before = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  assert.equal(day26Before.json().yesterdayHandoff?.kind, "excess_budget");
+  const spreadRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/today/handoff",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", action: "gentle_spread" },
+  });
+  assert.equal(spreadRes.statusCode, 200);
+  assert.equal(spreadRes.json().yesterdayHandoff, null);
+  assert.equal(spreadRes.json().activeRemediation?.optionCode, "B");
+  assert.ok(spreadRes.json().targets.remediationDeltaKcal < 0);
+
+  // 4. Flow C: Scheduled training on 2026-12-30 (no active remediation left by 2026-12-31) + rest on 2026-12-31 -> defer_training_to_today flips both & boosts today carbs
+  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-30", dayType: "training", eventType: "normal", bufferKcal: 0 });
+  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-31", dayType: "rest", eventType: "normal", bufferKcal: 0 });
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-30",
+      mealSlot: "lunch",
+      title: "常规饮食",
+      oilTier: "light",
+      rinsed: false,
+      items: [{ name: "鸡胸米饭", state: "cooked_boiled", grams: 550, kcal: 1850, proteinG: 145, carbsG: 205, fatG: 48 }],
+    },
+  });
+
+  const day31Before = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-31", headers: alice.headers });
+  assert.equal(day31Before.json().dayType, "rest");
+  assert.equal(day31Before.json().yesterdayHandoff?.kind, "training_check");
+  const restCarbs = day31Before.json().targets.carbsG;
+
+  const deferRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/today/handoff",
+    headers: alice.headers,
+    payload: { date: "2026-12-31", action: "defer_training_to_today" },
+  });
+  assert.equal(deferRes.statusCode, 200);
+  assert.equal(deferRes.json().yesterdayHandoff, null);
+  assert.equal(deferRes.json().dayType, "training");
+  assert.ok(deferRes.json().targets.carbsG > restCarbs, "顺延力训到今天后，今日碳水配额应立即上调");
+  assert.equal((await repository.getWeeklySchedule(alice.user.id, "2026-12-30"))?.dayType, "rest");
+  assert.equal((await repository.getWeeklySchedule(alice.user.id, "2026-12-31"))?.dayType, "training");
+
+  await app.close();
+});

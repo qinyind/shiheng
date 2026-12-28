@@ -39,6 +39,7 @@ import type {
   SafetyFloors,
   ScheduleEventType,
   TodayResponse,
+  TodayHandoffAction,
   TranscribeAudioResponse,
   TrendResponse,
   UserMemory,
@@ -238,6 +239,18 @@ export function createApiClient(
     ): Promise<TodayResponse> {
       if (isDemo()) return demoStore.setDayStatus(payload);
       return req<TodayResponse>(`/days/${encodeURIComponent(date)}/status`, {
+        method: "POST",
+        body: payload,
+        token: token(),
+      });
+    },
+
+    async resolveTodayHandoff(payload: {
+      date?: string;
+      action: TodayHandoffAction;
+    }): Promise<TodayResponse> {
+      if (isDemo()) return demoStore.resolveTodayHandoff(payload);
+      return req<TodayResponse>("/today/handoff", {
         method: "POST",
         body: payload,
         token: token(),

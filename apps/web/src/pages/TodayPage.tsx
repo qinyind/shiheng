@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Moon, Sparkles, Utensils } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Moon, Sparkles, Utensils, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
 import { MealDetailSheet } from "../components/MealDetailSheet";
 import { formatChineseMonthDay, formatNumber, formatTimeHm } from "../lib/format";
 import { formatLocalIsoDate, parseIsoDateLocal } from "../lib/weekUtils";
-import type { MealRecord } from "../api/types";
+import type { MealRecord, TodayHandoffAction } from "../api/types";
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
   const dt = parseIsoDateLocal(isoDate);
@@ -58,6 +58,30 @@ export function TodayPage() {
           ? "已切换为力训日，已提高碳水配额"
           : "已切换为休息日，已调整当日预算"
       );
+    },
+  });
+
+  const handoffMutation = useMutation({
+    mutationFn: (action: TodayHandoffAction) =>
+      api.resolveTodayHandoff({ date: selectedDate, action }),
+    onSuccess: (updated, action) => {
+      queryClient.setQueryData(["today", selectedDate], updated);
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
+      if (action === "mark_rough") {
+        showToast("昨日已标为漏记，不计入 14 天代谢定标", "success");
+      } else if (action === "flip_page") {
+        showToast("昨日已直接翻篇，今日按常规节奏执行", "success");
+      } else if (action === "gentle_spread") {
+        showToast("已开启 3 天温和微调，严守蛋白与代谢底线", "success");
+      } else if (action === "confirm_trained") {
+        showToast("已确认昨日完训", "success");
+      } else if (action === "defer_training_to_today") {
+        showToast("已将力训顺延至今日，碳水配额已同步上调", "success");
+      }
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : "处理失败，请重试", "amber");
     },
   });
 
@@ -299,8 +323,112 @@ export function TodayPage() {
         </div>
       </section>
 
-      {/* 3. Single-Line AI Whisper Card + Meal List */}
+      {/* 3. Morning Adaptive Handoff + Single-Line AI Whisper Card + Meal List */}
       <section className="flex flex-col gap-3 mt-1">
+        {isToday && today?.yesterdayHandoff && (
+          <div
+            data-testid="morning-handoff-card"
+            className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    today.yesterdayHandoff.kind === "training_check"
+                      ? "bg-[#10B981]"
+                      : "bg-[#F59E0B]"
+                  }`}
+                />
+                <h2 className="text-[14px] font-bold text-[#111214] tabular-nums leading-snug">
+                  {today.yesterdayHandoff.headline}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="忽略昨日衔接提示"
+                disabled={handoffMutation.isPending}
+                onClick={() => handoffMutation.mutate("dismiss")}
+                className="w-6 h-6 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <p className="text-[12px] text-[#525B69] leading-relaxed tabular-nums">
+              {today.yesterdayHandoff.description}
+            </p>
+
+            {today.yesterdayHandoff.kind === "incomplete_log" && (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate("mark_rough")}
+                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  标为漏记
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const yd = today.yesterdayHandoff!.yesterdayDate;
+                    openAssistant({
+                      tab: "log",
+                      focusInput: true,
+                      prefillPrompt: `补记昨天（${yd}）漏记的餐食：`,
+                    });
+                  }}
+                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform"
+                >
+                  去助手补记
+                </button>
+              </div>
+            )}
+
+            {today.yesterdayHandoff.kind === "excess_budget" && (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate("flip_page")}
+                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  直接翻篇
+                </button>
+                <button
+                  type="button"
+                  disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate("gentle_spread")}
+                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  分 3 天温和摊平
+                </button>
+              </div>
+            )}
+
+            {today.yesterdayHandoff.kind === "training_check" && (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate("confirm_trained")}
+                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  已练完
+                </button>
+                <button
+                  type="button"
+                  disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate("defer_training_to_today")}
+                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                >
+                  没练，顺延到今天
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => {

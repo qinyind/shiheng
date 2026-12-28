@@ -293,6 +293,7 @@ function mapMealRow(meal, items) {
 function mapActiveRemediation(plan, date) {
   if (!plan) return null;
   const adjustments = Array.isArray(plan.dailyAdjustments) ? plan.dailyAdjustments : [];
+  if (adjustments.length === 0 && plan.triggerDate !== date) return null;
   const todayAdj = adjustments.find((adj) => adj.date === date) || null;
   const remainingDays = adjustments.filter((adj) => adj.date >= date).length;
   if (adjustments.length > 0 && remainingDays === 0) return null;
