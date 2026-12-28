@@ -7,12 +7,16 @@ import {
   FOOD_STATES,
   KCAL_PER_KG_BODY_MASS,
   MEAL_SLOTS,
+  OIL_TIER_MULTIPLIERS,
   POROSITY_CLASSES,
+  RINSED_OIL_MULTIPLIER,
   WEIGHT_BASES,
+  buildExplicitCookingOilItem,
   calculateAbsorbedOil,
   calculateDailyTargets,
   calculateRemediationPreview,
   estimateDecomposedTdee,
+  isCookingOilItem,
   normalizeBmrFormula,
   normalizeGoal,
   normalizeOilSelection,
@@ -328,6 +332,11 @@ export function buildWeeklyPlanDiffPreview({
 function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier, rinsed) {
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
   const patchNorm = normalizeLabelKey(patchItemName || "");
+  const hasExplicitOil = existingItems.some((it) => isCookingOilItem(it));
+  const nextMult =
+    (OIL_TIER_MULTIPLIERS[normalizedOil.oilTier] ?? 1.0) *
+    (normalizedOil.rinsed ? RINSED_OIL_MULTIPLIER : 1.0);
+
   return existingItems.map((item) => {
     const itemNorm = normalizeLabelKey(item.name || "");
     const matchesName =
@@ -336,7 +345,7 @@ function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier
         patchNorm.includes(itemNorm) ||
         matchBySynonymGroup(patchNorm, itemNorm));
     let next = { ...item };
-    if (matchesName && Number.isFinite(grams) && grams > 0) {
+    if (matchesName && Number.isFinite(grams) && grams >= 0) {
       const oldG = Math.max(1, Number(item.grams) || 1);
       const ratio = grams / oldG;
       next = {
@@ -350,6 +359,40 @@ function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier
         fatG: round1((Number(item.fatG) || 0) * ratio),
       };
     }
+
+    if (hasExplicitOil) {
+      if (isCookingOilItem(next)) {
+        const prevOil = normalizeOilSelection(item.oilTier ?? "normal", Boolean(item.rinsed));
+        const prevMult =
+          (OIL_TIER_MULTIPLIERS[prevOil.oilTier] ?? 1.0) *
+          (prevOil.rinsed ? RINSED_OIL_MULTIPLIER : 1.0);
+        const oilChanged =
+          prevOil.oilTier !== normalizedOil.oilTier || prevOil.rinsed !== normalizedOil.rinsed;
+        const scaledGrams =
+          !matchesName && oilChanged
+            ? round1(Math.max(0, (Number(next.grams) || 0) * (nextMult / Math.max(prevMult, 0.05))))
+            : round1(Math.max(0, Number(next.grams) || 0));
+        return {
+          ...next,
+          grams: scaledGrams,
+          rawEquivGrams: scaledGrams,
+          oilTier: normalizedOil.oilTier,
+          rinsed: normalizedOil.rinsed,
+          absorbedOilG: 0,
+          fatG: scaledGrams,
+          kcal: round1(scaledGrams * 9),
+          proteinG: 0,
+          carbsG: 0,
+        };
+      }
+      return {
+        ...next,
+        oilTier: normalizedOil.oilTier,
+        rinsed: normalizedOil.rinsed,
+        absorbedOilG: 0,
+      };
+    }
+
     const prevOilG = Math.max(0, Number(next.absorbedOilG) || 0);
     const baseKcal = Math.max(0, (Number(next.kcal) || 0) - prevOilG * 9);
     const baseFatG = Math.max(0, (Number(next.fatG) || 0) - prevOilG);
@@ -468,12 +511,12 @@ export async function runMealMeterAgent({
     porosityClass: z
       .enum(POROSITY_CLASSES)
       .describe(
-        "吸油孔隙分级（必填）：水煮/清蒸/生食/即食/米饭/包装食品填 none；炒/烤/炸菜按质地填：瘦肉/鸡胸/鱼虾/根茎(胡萝卜土豆)/西兰花/青椒=dense，绿叶菜(菜苔青菜)/豆腐/炒蛋/番茄=medium，茄子/油豆泡/干煸豆角/菌菇=sponge",
+        "吸油孔隙分级（必填）：水煮/清蒸/生食/即食/米饭/包装食品填 none；炒/烤/炸菜按质地填：瘦肉/鸡胸/鱼虾/根茎(胡萝卜土豆)/常规绿叶茎菜(菜苔青菜西兰花青椒)=dense，炒蛋/豆腐/番茄=medium，茄子/油豆泡/干煸豆角/菌菇=sponge",
       ),
-    kcal: z.number().nonnegative().max(10000).describe("食材本底热量（不含额外炒菜烹调油，烹调油由后端按油度自动叠加）"),
+    kcal: z.number().nonnegative().max(10000).describe("食材无油本底热量（不含额外炒菜烹调油，烹调油统一由 cookingOilG 单独估算）"),
     proteinG: z.number().nonnegative().max(500),
     carbsG: z.number().nonnegative().max(1000),
-    fatG: z.number().nonnegative().max(500).describe("食材本底脂肪（不含额外炒菜烹调油）"),
+    fatG: z.number().nonnegative().max(500).describe("食材无油本底脂肪（不含额外炒菜烹调油，瘦牛肉约3-5g/100g、蔬菜约0.2-0.5g/100g）"),
     fromScannedLabel: z
       .boolean()
       .optional()
@@ -652,6 +695,14 @@ export async function runMealMeterAgent({
         mealSlot: z.enum(MEAL_SLOTS).optional().describe("早/午/晚/加餐"),
         oilTier: z.enum(["light", "normal", "heavy"]).optional().describe("若用户明确说了少油/重油/偏油则填入，否则留空沿用当前选择"),
         rinsed: z.boolean().optional().describe("若用户明确说了过水去油则填 true"),
+        cookingOilG: z
+          .number()
+          .min(0)
+          .max(120)
+          .optional()
+          .describe(
+            "整顿饭实际吃进肚子的烹调油总克数（不含盘底/盒底未吃掉的残油）：水煮/清蒸/生食/包装餐填 0；家常少油炒菜约 6-10g；常规外食/盒饭约 12-18g；偏油/重油盒饭约 18-26g；干锅/水煮鱼/红烧茄子等极重油约 25-35g。填写后后端会生成一条独立的「烹调油（估算）」明细，绝不再对每道菜重复叠油。",
+          ),
         confidence: z.enum(["low", "medium", "high"]).default("medium"),
         summary: z.string().max(140).describe("一句人话总结"),
         ingredients: z.array(ingredientSchema).min(1).max(20),
@@ -662,6 +713,10 @@ export async function runMealMeterAgent({
           args.oilTier !== undefined || args.rinsed !== undefined
             ? normalizeOilSelection(args.oilTier ?? normalizedOil.oilTier, args.rinsed ?? normalizedOil.rinsed)
             : normalizedOil;
+        const hasExplicitCookingOil =
+          typeof args.cookingOilG === "number" && Number.isFinite(args.cookingOilG);
+        const hasPureOilIngredient = args.ingredients.some((raw) => isCookingOilItem(raw));
+        const skipItemOilOverlay = hasExplicitCookingOil || hasPureOilIngredient;
         const verifiedItems = [];
 
         for (const raw of args.ingredients) {
@@ -802,6 +857,18 @@ export async function runMealMeterAgent({
               yieldFactor: lookup.yieldFactor,
               oilTier: effectiveOil.oilTier,
               rinsed: effectiveOil.rinsed,
+              skipOilAbsorption: skipItemOilOverlay,
+            }),
+          );
+        }
+
+        if (hasExplicitCookingOil && args.cookingOilG > 0 && !hasPureOilIngredient) {
+          verifiedItems.push(
+            buildExplicitCookingOilItem({
+              grams: args.cookingOilG,
+              oilTier: effectiveOil.oilTier,
+              rinsed: effectiveOil.rinsed,
+              source: "ai_oil_estimate",
             }),
           );
         }
@@ -2096,7 +2163,7 @@ ${nextWeekBlock}
 3. 自然单位与扫码食物库精确锁定（「两片吐司」「一盒牛奶」「半瓶」「这片面包」）：
    - 优先查上方【用户的扫码食物库】里的 \`ID\` 和 \`单份规格\`（如 \`1 片 = 45g\`、\`1 盒 = 250g\`），**直接按 数量 × 单份克重 乘算好总克重，并在 \`ingredients[].foodId\` 填入准确 UUID 调用 \`preview_meal_log\`**（同时将 \`labelName\` 填为库内完整品名），不要再反问克重！绝不要把扫码库里无关的食品 \`foodId\` 套用到普通菜品（如皮蛋、青椒）。
    - 若该食品仍显示「尚未填写每片/每盒克重」，先按常见规格出记餐预览卡，并在回复里简短提示「告诉我一片/一盒多少克，我帮你永久补录进扫码库」。
-   - 调用 \`preview_meal_log\` 时务必为每道菜填写准确的 \`porosityClass\`（水煮/清蒸/生食/即食/米饭填 \`none\`；炒/烤/炸肉类与根茎/青椒/西兰花填 \`dense\`；叶菜/豆腐/炒蛋填 \`medium\`；茄子/油豆泡/菌菇填 \`sponge\`），用户说了少油/重油/偏油时同时传 \`oilTier\`。
+   - 调用 \`preview_meal_log\` 时：**各食材一律只填无油本底热量与脂肪**（不要把炒菜油算进肉或菜里），并用 \`cookingOilG\` 结合图片油亮度与中餐常识给出**整顿饭实际吃进肚子的烹调油总克数**（不含盘底残油：蒸煮/包装餐填 \`0\`，家常少油 \`6-10g\`，常规盒饭 \`12-18g\`，偏油/重油盒饭 \`18-26g\`，干锅/红烧茄子等极重油 \`25-35g\`）；同时为每道菜填好准确 \`porosityClass\`（蒸煮/生食/即食/米饭填 \`none\`；瘦肉/鸡胸/鱼虾/根茎/绿叶茎菜如菜苔青菜西兰花青椒填 \`dense\`；炒蛋/豆腐/番茄填 \`medium\`；茄子/油豆泡/菌菇填 \`sponge\`），用户说了少油/重油/偏油时同时传 \`oilTier\`。
 4. 用户问「扫码食物库里面有什么/不是有吗」「我今天/昨天吃了什么」「常吃模板」「常去好店」，直接依据上方对应区块回答并可调 \`lookup_food_and_templates\` / \`query_user_context\` 核实，绝不可把非空库说成空的。
 5. 改/删/补加已记餐食：直接使用上方【今日已记餐食】的准确 UUID，调 \`preview_meal_edit(mealId, patchItemName/grams/addItems/removeItemName)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。

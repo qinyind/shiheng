@@ -48,13 +48,15 @@ test("科学引擎：生熟得率折算、二维吸油矩阵与过水乘数、GB
   const apConv = calculateYieldConversion({ grams: 200, weightBasis: "as_purchased", ediblePct: 64, yieldFactor: 1 });
   assert.equal(apConv.edibleGrams, 128);
 
-  // 2D Oil matrix: sponge stir-fried (20%) normal vs rinsed (0.65x) vs steamed (0%)
+  // 2D Oil matrix: calibrated Bognar (2002) sponge stir-fried (14%) normal vs rinsed (0.65x) vs steamed (0%) + 20% saturation cap
   const spongeNormal = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_stirfried", oilTier: "normal", rinsed: false });
   const spongeRinsed = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_stirfried", oilTier: "rinsed" });
   const spongeSteamed = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_steamed", oilTier: "heavy" });
-  assert.equal(spongeNormal.absorbedOilG, 20);
-  assert.equal(spongeRinsed.absorbedOilG, 13);
+  const friedSpongeHeavy = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_fried", oilTier: "heavy" });
+  assert.equal(spongeNormal.absorbedOilG, 14);
+  assert.equal(spongeRinsed.absorbedOilG, 9.1);
   assert.equal(spongeSteamed.absorbedOilG, 0);
+  assert.equal(friedSpongeHeavy.absorbedOilG, 20);
 
   // GB 28050 auto-detect kJ without explicit unit
   const kjAuto = verifyGb28050Label({

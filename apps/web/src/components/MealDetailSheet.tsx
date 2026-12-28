@@ -10,6 +10,8 @@ import {
   formatFoodStateLabel,
   formatOilNote,
   getOilBaseRate,
+  getOilChoiceMultiplier,
+  isCookingOilItem,
   KCAL_PER_GRAM_FAT,
   mapDomainOilToChoice,
   mapOilChoiceToDomain,
@@ -43,6 +45,28 @@ function inferPorosity(item: MealItemRecord): PorosityClass {
 }
 
 function toEditableItem(item: MealItemRecord, meal: MealRecord): EditableDraftItem {
+  const initialOilTier = item.oilTier ?? meal.oilTier;
+  const initialRinsed = item.rinsed ?? meal.rinsed;
+  const initialMultiplier =
+    OIL_TIER_MULTIPLIER[initialOilTier] * (initialRinsed ? RINSED_OIL_MULTIPLIER : 1);
+
+  if (isCookingOilItem(item)) {
+    const safeOilG = Math.max(0, Number(item.grams) || 0);
+    return {
+      id: item.id,
+      name: item.name,
+      grams: safeOilG,
+      state: "ready_to_eat",
+      weightBasis: "edible",
+      ediblePct: 100,
+      yieldFactor: 1,
+      porosityClass: "none",
+      basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
+      oilAnchorGrams: safeOilG / Math.max(initialMultiplier, 0.05),
+      sourceLabel: item.source || "ai_oil_estimate",
+    };
+  }
+
   const safeGrams = Math.max(1, item.grams);
   const edibleGrams =
     item.weightBasis === "as_purchased" ? (safeGrams * item.ediblePct) / 100 : safeGrams;
@@ -70,10 +94,6 @@ function toEditableItem(item: MealItemRecord, meal: MealRecord): EditableDraftIt
     };
   }
 
-  const initialOilTier = item.oilTier ?? meal.oilTier;
-  const initialRinsed = item.rinsed ?? meal.rinsed;
-  const initialMultiplier =
-    OIL_TIER_MULTIPLIER[initialOilTier] * (initialRinsed ? RINSED_OIL_MULTIPLIER : 1);
   const estimatedInitialOilG =
     typeof item.absorbedOilG === "number" && Number.isFinite(item.absorbedOilG)
       ? item.absorbedOilG
@@ -128,8 +148,11 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
     [draftItems, oilChoice]
   );
 
-  const serializeItems = (): MealItemRecord[] =>
-    computed.items.map((item) => ({
+  const serializeItems = (): MealItemRecord[] => {
+    const nonZeroItems = computed.items.filter(
+      (item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1)
+    );
+    return nonZeroItems.map((item) => ({
       id: item.id,
       name: item.name,
       grams: item.grams,
@@ -147,6 +170,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
       basePer100g: item.basePer100g,
       source: item.sourceLabel,
     }));
+  };
 
   const updateMutation = useMutation({
     mutationFn: () => {
@@ -208,10 +232,24 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
   });
 
   const adjustItemGrams = (id: string, delta: number) => {
+    const currentMult = Math.max(getOilChoiceMultiplier(oilChoice), 0.05);
     setDraftItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, grams: Math.max(10, Math.round(item.grams + delta)) } : item
-      )
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        if (isCookingOilItem(item)) {
+          const currentOilG =
+            typeof item.oilAnchorGrams === "number" && Number.isFinite(item.oilAnchorGrams)
+              ? Math.round(item.oilAnchorGrams * currentMult)
+              : item.grams;
+          const nextOilG = Math.max(0, Math.round(currentOilG + delta));
+          return {
+            ...item,
+            grams: nextOilG,
+            oilAnchorGrams: nextOilG / currentMult,
+          };
+        }
+        return { ...item, grams: Math.max(10, Math.round(item.grams + delta)) };
+      })
     );
   };
 
@@ -284,42 +322,75 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             </div>
           </div>
 
-          {/* Editable Items */}
+          {/* Editable Items with Per-Item Protein / Carbs / Fat Breakdown */}
           <div className="flex flex-col gap-2.5">
-            {computed.items.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between gap-2 py-1.5"
-              >
-                <div className="min-w-0">
-                  <div className="text-[14px] font-semibold text-[#111214] truncate">{item.name}</div>
-                  <div className="text-[11px] font-medium text-[#525B69] tabular-nums">
-                    {formatFoodStateLabel(item.state)} · {Math.round(item.kcal)} kcal · 蛋白 {Math.round(item.proteinG)}g
+            {computed.items.map((item) => {
+              const oilItem = isCookingOilItem(item);
+              const stepG = oilItem ? 5 : 10;
+              return (
+                <div
+                  key={item.id}
+                  data-testid="meal-detail-item-row"
+                  className="flex items-center justify-between gap-2 py-1.5"
+                >
+                  <div className="min-w-0 flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[14px] font-semibold text-[#111214] truncate">
+                        {item.name}
+                      </span>
+                      {oilItem ? (
+                        <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] shrink-0">
+                          烹调油
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium text-[#8E96A3] shrink-0">
+                          {formatFoodStateLabel(item.state)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-medium text-[#525B69] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="font-semibold text-[#111214]">{Math.round(item.kcal)} kcal</span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                        蛋{item.proteinG}g
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                        碳{item.carbsG}g
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                        脂{item.fatG}g
+                      </span>
+                      {item.absorbedOilG > 0 && (
+                        <span className="text-[#B45309]">含油{item.absorbedOilG}g</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`减少${item.name}克重`}
+                      onClick={() => adjustItemGrams(item.id, -stepG)}
+                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="min-w-[44px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
+                      {item.grams}g
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`增加${item.name}克重`}
+                      onClick={() => adjustItemGrams(item.id, stepG)}
+                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    aria-label={`减少${item.name}克重`}
-                    onClick={() => adjustItemGrams(item.id, -10)}
-                    className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="min-w-[48px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
-                    {item.grams}g
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`增加${item.name}克重`}
-                    onClick={() => adjustItemGrams(item.id, 10)}
-                    className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* 4-Way Oil Selector with Live Recalculation Note */}

@@ -37,7 +37,9 @@ import {
   MEAL_SLOTS,
   MORNING_HANDOFF_MIN_EXCESS_KCAL,
   OIL_TIERS,
+  OIL_TIER_MULTIPLIERS,
   POROSITY_CLASSES,
+  RINSED_OIL_MULTIPLIER,
   TODAY_HANDOFF_ACTIONS,
   WEIGHT_BASES,
   addDays,
@@ -52,6 +54,7 @@ import {
   checkAtwaterConsistency,
   clamp,
   formatDateInTimeZone,
+  isCookingOilItem,
   isValidIsoDate,
   normalizeBmrFormula,
   normalizeGoal,
@@ -151,7 +154,42 @@ function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed 
 
 function recalculateItemsForOilChange(items, oilTier, rinsed) {
   const normalized = normalizeOilSelection(oilTier, rinsed);
+  const hasExplicitOil = items.some((item) => isCookingOilItem(item));
+  const nextMult =
+    (OIL_TIER_MULTIPLIERS[normalized.oilTier] ?? 1.0) *
+    (normalized.rinsed ? RINSED_OIL_MULTIPLIER : 1.0);
+
   return items.map((item) => {
+    if (hasExplicitOil) {
+      if (isCookingOilItem(item)) {
+        const prevOil = normalizeOilSelection(item.oilTier ?? "normal", Boolean(item.rinsed));
+        const prevMult =
+          (OIL_TIER_MULTIPLIERS[prevOil.oilTier] ?? 1.0) *
+          (prevOil.rinsed ? RINSED_OIL_MULTIPLIER : 1.0);
+        const scaledGrams = round1(
+          Math.max(0, (Number(item.grams) || 0) * (nextMult / Math.max(prevMult, 0.05))),
+        );
+        return {
+          ...item,
+          grams: scaledGrams,
+          rawEquivGrams: scaledGrams,
+          oilTier: normalized.oilTier,
+          rinsed: normalized.rinsed,
+          absorbedOilG: 0,
+          kcal: round1(scaledGrams * 9),
+          fatG: scaledGrams,
+          proteinG: 0,
+          carbsG: 0,
+        };
+      }
+      return {
+        ...item,
+        oilTier: normalized.oilTier,
+        rinsed: normalized.rinsed,
+        absorbedOilG: 0,
+      };
+    }
+
     const prevOilG = Math.max(0, Number(item.absorbedOilG) || 0);
     const baseKcal = Math.max(0, Number(item.kcal) - prevOilG * 9);
     const baseFatG = Math.max(0, Number(item.fatG) - prevOilG);

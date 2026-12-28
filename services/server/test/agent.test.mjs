@@ -1660,3 +1660,86 @@ test("防模糊误匹配 + 显式 foodId 锁定 + 炒菜重油吸油护栏（复
 
   await app.close();
 });
+
+test("Agent explicit AI cookingOilG creates transparent oil row without double-counting food items, and oil-tier edit scales only oil", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.messages.some((m) => m.role === "tool")) {
+      return makeJsonTextResponse("已生成盒饭预览卡，烹调油已单独列出方便微调。");
+    }
+    return makeJsonToolCallResponse("call_explicit_oil_1", "preview_meal_log", {
+      title: "盒饭：米饭 + 小炒牛肉 + 菜苔",
+      mealSlot: "lunch",
+      oilTier: "heavy",
+      cookingOilG: 20,
+      confidence: "high",
+      summary: "已拆解食材并单独估算烹调油 20g。",
+      ingredients: [
+        { name: "米饭", state: "cooked_steamed", weightBasis: "edible", grams: 250, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8 },
+        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", kcal: 161, proteinG: 30.4, carbsG: 0.3, fatG: 4.0 },
+        { name: "菜苔", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", kcal: 35, proteinG: 2.7, carbsG: 5.4, fatG: 0.6 },
+      ],
+    });
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "explicit_oil_user");
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "记午饭偏油盒饭", date: "2026-12-28", stream: false },
+  });
+  assert.equal(res.statusCode, 200);
+  const card = res.json().cards.find((c) => c.type === "meal_log_preview");
+  assert.ok(card);
+
+  const items = card.payload.items;
+  const beef = items.find((i) => i.name === "牛肉（炒）");
+  const veg = items.find((i) => i.name === "菜苔");
+  const oil = items.find((i) => i.source === "ai_oil_estimate");
+  assert.ok(oil, "应生成独立透明的烹调油条目");
+  assert.equal(oil.grams, 20);
+  assert.equal(oil.fatG, 20);
+  assert.equal(oil.kcal, 180);
+  assert.equal(beef.absorbedOilG, 0, "有显式烹调油条目时，炒牛肉不再隐式叠油");
+  assert.equal(veg.absorbedOilG, 0, "有显式烹调油条目时，炒菜苔不再隐式叠油");
+  assert.equal(veg.fatG, 0.6, "菜苔只保留无油本底脂肪，绝不再算出 24g");
+  assert.equal(beef.source, "cfct+yield", "牛肉（炒）应通过瘦牛肉生食+得率折算锁定无油本底");
+  assert.equal(card.payload.totals.absorbedOilG, 20);
+
+  // Save meal, then PATCH oilTier from heavy -> light and verify only cooking oil scales (no hidden overlay)
+  const createRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-28",
+      mealSlot: "lunch",
+      title: card.payload.title,
+      oilTier: "heavy",
+      rinsed: false,
+      items,
+    },
+  });
+  assert.equal(createRes.statusCode, 201);
+  const savedMeal = createRes.json().meal;
+
+  const patchRes = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/meals/${savedMeal.id}`,
+    headers: alice.headers,
+    payload: { oilTier: "light", rinsed: false },
+  });
+  assert.equal(patchRes.statusCode, 200);
+  const patchedMeal = patchRes.json().meal;
+  const patchedOil = patchedMeal.items.find((i) => i.source === "ai_oil_estimate");
+  const patchedVeg = patchedMeal.items.find((i) => i.name === "菜苔");
+  assert.ok(patchedOil.grams < 12 && patchedOil.grams > 7, `heavy(20g) -> light 应缩放到约 8.9g，实际 ${patchedOil.grams}`);
+  assert.equal(patchedVeg.absorbedOilG, 0);
+  assert.equal(patchedVeg.fatG, 0.6);
+
+  await app.close();
+});

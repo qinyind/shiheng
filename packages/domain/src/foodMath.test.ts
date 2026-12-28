@@ -24,7 +24,7 @@ describe("foodMath (strict state machine, yield+oil calc, 3 physical gates)", ()
     const onlyRawChicken: CanonicalFood[] = seed.filter((f) => f.id === "cfct6-chicken-breast-raw");
     // 150g cooked stir-fried chicken breast -> W_raw = 150 / 0.75 = 200g raw
     // Base raw chicken (200g): 236 kcal, 49.2g P, 3.8g F
-    // Oil (200g raw * 0.045 dense * 1.0 normal): 9g fat -> +81 kcal
+    // Oil (200g raw * 0.035 dense * 1.0 normal): 7g fat -> +63 kcal
     const calc = calculateMealItem({
       name: "去皮鸡胸肉",
       grams: 150,
@@ -35,11 +35,11 @@ describe("foodMath (strict state machine, yield+oil calc, 3 physical gates)", ()
     assert.equal(calc.provenance.conversionMode, "yield_converted");
     assert.equal(calc.provenance.yieldFactor, 0.75);
     assert.equal(calc.provenance.rawEquivGrams, 200);
-    assert.equal(calc.provenance.absorbedOilG, 9);
-    assert.equal(calc.provenance.oilAddedKcal, 81);
+    assert.equal(calc.provenance.absorbedOilG, 7);
+    assert.equal(calc.provenance.oilAddedKcal, 63);
     assert.equal(calc.macros.proteinG, 49.2);
-    assert.equal(calc.macros.fatG, 12.8); // 3.8 + 9
-    assert.equal(calc.macros.kcal, 317); // 236 + 81
+    assert.equal(calc.macros.fatG, 10.8); // 3.8 + 7
+    assert.equal(calc.macros.kcal, 299); // 236 + 63
     assert.equal(calc.provenance.gateResult.passed, true);
   });
 

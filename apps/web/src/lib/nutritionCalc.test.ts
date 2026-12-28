@@ -137,4 +137,58 @@ describe("nutritionCalc", () => {
     expect(heavy.fatG).toBeGreaterThan(normal.fatG);
     expect(heavy.items[0].porosityClass).toBe("dense");
   });
+
+  it("scales only the explicit AI cooking oil item across oil tiers without double-counting food items", () => {
+    const itemsWithExplicitOil: EditableDraftItem[] = [
+      {
+        id: "beef",
+        name: "瘦牛肉",
+        grams: 100,
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 0.7,
+        porosityClass: "dense",
+        basePer100g: { kcal: 161, proteinG: 30.4, carbsG: 0.3, fatG: 4.0 },
+      },
+      {
+        id: "veg",
+        name: "菜苔",
+        grams: 150,
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 0.85,
+        porosityClass: "dense",
+        basePer100g: { kcal: 23, proteinG: 1.8, carbsG: 3.6, fatG: 0.4 },
+      },
+      {
+        id: "oil",
+        name: "烹调油（估算）",
+        grams: 16,
+        state: "ready_to_eat",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "none",
+        basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
+        oilAnchorGrams: 16,
+        sourceLabel: "ai_oil_estimate",
+      },
+    ];
+    const light = calculateDraftNutrition(itemsWithExplicitOil, "light");
+    const rinsed = calculateDraftNutrition(itemsWithExplicitOil, "rinsed");
+    const normal = calculateDraftNutrition(itemsWithExplicitOil, "normal");
+    const heavy = calculateDraftNutrition(itemsWithExplicitOil, "heavy");
+
+    expect(normal.absorbedOilG).toBe(16);
+    expect(light.absorbedOilG).toBe(8); // round(16 * 0.5)
+    expect(rinsed.absorbedOilG).toBe(10); // round(16 * 0.65)
+    expect(heavy.absorbedOilG).toBe(22); // round(16 * 1.35)
+    expect(heavy.items[0].absorbedOilG).toBe(0);
+    expect(heavy.items[1].absorbedOilG).toBe(0);
+    expect(heavy.items[1].fatG).toBe(0.6); // veg keeps pure oil-free base fat
+    expect(heavy.items[2].grams).toBe(22);
+    expect(heavy.fatG).toBe(Math.round(4.0 + 0.6 + 22));
+  });
 });

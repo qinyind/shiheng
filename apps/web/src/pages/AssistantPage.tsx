@@ -39,6 +39,9 @@ import {
   calculateDraftNutrition,
   formatFoodStateLabel,
   formatOilNote,
+  getOilChoiceMultiplier,
+  isCookingOilItem,
+  KCAL_PER_GRAM_FAT,
   mapDomainOilToChoice,
   mapOilChoiceToDomain,
   type EditableDraftItem,
@@ -614,6 +617,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       yieldFactor?: number;
       porosityClass?: EditableDraftItem["porosityClass"];
       rawEquivGrams?: number;
+      absorbedOilG?: number;
       kcal: number;
       proteinG: number;
       carbsG: number;
@@ -627,7 +631,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     setDraftTitle(preview.title);
     setDraftLogDate(preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate);
     setMealSlot(preview.mealSlot);
-    setOilChoice(mapDomainOilToChoice(preview.oilTier, preview.rinsed));
+    const nextOilChoice = mapDomainOilToChoice(preview.oilTier, preview.rinsed);
+    setOilChoice(nextOilChoice);
+    const initialOilMult = Math.max(getOilChoiceMultiplier(nextOilChoice), 0.05);
     if (options?.updateReply !== false && preview.summary) {
       appendMessage({ role: "assistant", content: preview.summary });
     }
@@ -649,23 +655,48 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       );
     }
     setDraftItems(
-      preview.items.map((item) => ({
-        id: item.id,
-        name: item.name,
-        grams: item.grams,
-        state: item.state,
-        weightBasis: item.weightBasis,
-        ediblePct: item.ediblePct,
-        yieldFactor: item.yieldFactor ?? 1,
-        porosityClass: item.porosityClass ?? "none",
-        basePer100g: item.basePer100g ?? {
-          kcal: item.grams > 0 ? Math.round((item.kcal / item.grams) * 100) : 0,
-          proteinG: item.grams > 0 ? Number(((item.proteinG / item.grams) * 100).toFixed(1)) : 0,
-          carbsG: item.grams > 0 ? Number(((item.carbsG / item.grams) * 100).toFixed(1)) : 0,
-          fatG: item.grams > 0 ? Number(((item.fatG / item.grams) * 100).toFixed(1)) : 0,
-        },
-        sourceLabel: item.source,
-      }))
+      preview.items.map((item) => {
+        if (isCookingOilItem(item)) {
+          const safeOilG = Math.max(0, Number(item.grams) || 0);
+          return {
+            id: item.id,
+            name: item.name,
+            grams: safeOilG,
+            state: "ready_to_eat" as const,
+            weightBasis: "edible" as const,
+            ediblePct: 100,
+            yieldFactor: 1,
+            porosityClass: "none" as const,
+            basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
+            oilAnchorGrams: safeOilG / initialOilMult,
+            sourceLabel: item.source || "ai_oil_estimate",
+          };
+        }
+        const safeEdible =
+          item.weightBasis === "as_purchased"
+            ? Math.max(1, (item.grams * (item.ediblePct || 100)) / 100)
+            : Math.max(1, item.grams || 1);
+        const existingOilG = Math.max(0, Number(item.absorbedOilG) || 0);
+        const strippedFat = Math.max(0, item.fatG - existingOilG);
+        const strippedKcal = Math.max(0, item.kcal - existingOilG * KCAL_PER_GRAM_FAT);
+        return {
+          id: item.id,
+          name: item.name,
+          grams: item.grams,
+          state: item.state,
+          weightBasis: item.weightBasis,
+          ediblePct: item.ediblePct,
+          yieldFactor: item.yieldFactor ?? 1,
+          porosityClass: item.porosityClass ?? "none",
+          basePer100g: item.basePer100g ?? {
+            kcal: Math.round((strippedKcal / safeEdible) * 100),
+            proteinG: Number(((item.proteinG / safeEdible) * 100).toFixed(1)),
+            carbsG: Number(((item.carbsG / safeEdible) * 100).toFixed(1)),
+            fatG: Number(((strippedFat / safeEdible) * 100).toFixed(1)),
+          },
+          sourceLabel: item.source,
+        };
+      })
     );
   };
 
@@ -1037,23 +1068,25 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         oilTier,
         rinsed,
         photoUrl: safePhoto,
-        items: computed.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          grams: item.grams,
-          state: item.state,
-          weightBasis: item.weightBasis,
-          ediblePct: item.ediblePct,
-          yieldFactor: item.yieldFactor,
-          porosityClass: item.porosityClass,
-          rawEquivGrams: item.rawEquivG,
-          absorbedOilG: item.absorbedOilG,
-          kcal: item.kcal,
-          proteinG: item.proteinG,
-          carbsG: item.carbsG,
-          fatG: item.fatG,
-          source: item.sourceLabel,
-        })),
+        items: computed.items
+          .filter((item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1))
+          .map((item) => ({
+            id: item.id,
+            name: item.name,
+            grams: item.grams,
+            state: item.state,
+            weightBasis: item.weightBasis,
+            ediblePct: item.ediblePct,
+            yieldFactor: item.yieldFactor,
+            porosityClass: item.porosityClass,
+            rawEquivGrams: item.rawEquivG,
+            absorbedOilG: item.absorbedOilG,
+            kcal: item.kcal,
+            proteinG: item.proteinG,
+            carbsG: item.carbsG,
+            fatG: item.fatG,
+            source: item.sourceLabel,
+          })),
       });
     },
     onSuccess: (meal) => {
@@ -1256,10 +1289,20 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   };
 
   const updateItemGrams = (id: string, nextGrams: number) => {
+    const currentMult = Math.max(getOilChoiceMultiplier(oilChoice), 0.05);
     setDraftItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, grams: Math.max(5, Math.min(2000, Math.round(nextGrams))) } : item
-      )
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        if (isCookingOilItem(item)) {
+          const clamped = Math.max(0, Math.min(150, Math.round(nextGrams)));
+          return {
+            ...item,
+            grams: clamped,
+            oilAnchorGrams: clamped / currentMult,
+          };
+        }
+        return { ...item, grams: Math.max(5, Math.min(2000, Math.round(nextGrams))) };
+      })
     );
   };
 
@@ -1836,30 +1879,63 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </div>
               </div>
 
-              {/* Clean Spacious Ingredient Rows with Editable Gram Pills */}
-              <div className="flex flex-col gap-2 pt-0.5">
+              {/* Clean Spacious Ingredient Rows with Per-Item Macro Breakdown & Editable Gram Pills */}
+              <div className="flex flex-col gap-2.5 pt-0.5">
                 {computed.items.map((item) => {
                   const isEditing = editingItemId === item.id;
+                  const oilItem = isCookingOilItem(item);
+                  const stepG = oilItem ? 5 : 10;
                   return (
-                    <div key={item.id} className="flex items-center justify-between py-1 gap-2">
-                      <span className="text-[14px] font-medium text-[#111214] truncate">
-                        {item.name}
-                      </span>
+                    <div
+                      key={item.id}
+                      data-testid="draft-item-row"
+                      className="flex items-center justify-between py-1 gap-2"
+                    >
+                      <div className="min-w-0 flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[14px] font-medium text-[#111214] truncate">
+                            {item.name}
+                          </span>
+                          {oilItem && (
+                            <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] shrink-0">
+                              烹调油
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-medium text-[#525B69] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-semibold text-[#111214]">{Math.round(item.kcal)} kcal</span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                            蛋 {item.proteinG}g
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                            碳 {item.carbsG}g
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                            脂 {item.fatG}g
+                          </span>
+                          {item.absorbedOilG > 0 && (
+                            <span className="text-[#B45309]">含油 {item.absorbedOilG}g</span>
+                          )}
+                        </div>
+                      </div>
 
                       {isEditing ? (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             aria-label={`减少${item.name}`}
-                            onClick={() => updateItemGrams(item.id, item.grams - 10)}
+                            onClick={() => updateItemGrams(item.id, item.grams - stepG)}
                             className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
                           <input
                             type="number"
-                            min={5}
-                            max={2000}
+                            min={oilItem ? 0 : 5}
+                            max={oilItem ? 150 : 2000}
                             value={item.grams}
                             onChange={(e) => updateItemGrams(item.id, Number(e.target.value) || 0)}
                             aria-label={`${item.name}克重`}
@@ -1868,7 +1944,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           <button
                             type="button"
                             aria-label={`增加${item.name}`}
-                            onClick={() => updateItemGrams(item.id, item.grams + 10)}
+                            onClick={() => updateItemGrams(item.id, item.grams + stepG)}
                             className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1886,7 +1962,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           type="button"
                           onClick={() => setEditingItemId(item.id)}
                           aria-label={`调整${item.name}克重`}
-                          className="rounded-full bg-[#F3F4F6] px-3 py-1 text-[13px] font-semibold text-[#111214] tabular-nums active:scale-95 transition-transform"
+                          className="rounded-full bg-[#F3F4F6] px-3 py-1 text-[13px] font-semibold text-[#111214] tabular-nums shrink-0 active:scale-95 transition-transform"
                         >
                           {item.grams}g
                         </button>

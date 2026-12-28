@@ -23,38 +23,55 @@ export const OIL_KCAL_PER_GRAM = 9;
 
 /**
  * 炒制（cooked_stirfried）四档基础吸油率（相对生重 rawG）：
+ * 依据 Bognár (2002) 煎炒蔬菜/肉类吸油实测（2–10g/100g，茄子等海绵体 ~14–16%）与 CFCT 6th：
  * - none   (蒸煮凉拌/无吸油): 0%
- * - dense  (致密瘦肉与绿叶菜): 4.5%
- * - medium (炒蛋与常规炒菜): 10%
- * - sponge (海绵蔬菜如茄子/豆泡与过油挂糊): 20%
+ * - dense  (致密瘦肉、根茎与常规绿叶/茎菜): 3.5%
+ * - medium (炒蛋、豆腐、番茄等易挂油食材): 7.0%
+ * - sponge (海绵蔬菜如茄子/豆泡/菌菇与干煸): 14.0%
  */
 export const STIRFRY_BASE_OIL_RATES: Readonly<Record<PorosityClass, number>> = {
   none: 0,
-  dense: 0.045,
-  medium: 0.1,
-  sponge: 0.2,
+  dense: 0.035,
+  medium: 0.07,
+  sponge: 0.14,
 };
 
 /**
- * 油炸/过油（cooked_fried）基础吸油率（Bognár 2002 深油炸实测）：
- * 致密未挂糊肉类 ~10%，常规切块 ~15%，海绵/挂糊 ~20%
+ * 刷油烘烤/香煎（cooked_baked + brushedOilOnBake）基础吸油率（相对生重 rawG）
+ */
+export const BAKED_BASE_OIL_RATES: Readonly<Record<PorosityClass, number>> = {
+  none: 0,
+  dense: 0.015,
+  medium: 0.03,
+  sponge: 0.06,
+};
+
+/**
+ * 油炸/过油（cooked_fried）基础吸油率（Bognár 2002 深油炸实测 6–18%）：
+ * 致密未挂糊肉类 ~8%，常规切块 ~12%，海绵/挂糊 ~18%
  */
 export const DEEPFRY_BASE_OIL_RATES: Readonly<Record<PorosityClass, number>> = {
   none: 0,
-  dense: 0.1,
-  medium: 0.15,
-  sponge: 0.2,
+  dense: 0.08,
+  medium: 0.12,
+  sponge: 0.18,
 };
 
-/** 餐馆/家庭烹调油量档位乘数 */
+/** 餐馆/家庭烹调油量档位乘数（以常规 normal=1.0 为锚点） */
 export const OIL_TIER_MULTIPLIERS: Readonly<Record<OilTier, number>> = {
   light: 0.5,
   normal: 1.0,
-  heavy: 1.6,
+  heavy: 1.35,
 };
 
 /** 过水涮油残留乘数（约去除 35% 表面附着浮油，保留 65%） */
 export const RINSED_OIL_MULTIPLIER = 0.65;
+
+/**
+ * 单食材物理吸油饱和上限（相对生重 rawG，Bognár 2002 饱和吸油极限：
+ * 即使重油档也不得线性飙出 30%–40% 反物理吸油率）
+ */
+export const MAX_OIL_ABSORPTION_RATE = 0.2;
 
 /**
  * 根据食材多孔度分级与烹调方式查二维基础吸油率。
@@ -74,8 +91,8 @@ export function getBaseOilAbsorptionRate(
     case "cold_dressed":
       return 0;
     case "cooked_baked":
-      // 干烤/空气炸锅不刷油默认 0%；若显式刷油按同档炒制一半计（表面涂刷）
-      return options?.brushedOilOnBake ? STIRFRY_BASE_OIL_RATES[porosityClass] * 0.5 : 0;
+      // 干烤/空气炸锅不刷油默认 0%；若显式刷油按表面刷油率计
+      return options?.brushedOilOnBake ? BAKED_BASE_OIL_RATES[porosityClass] : 0;
     case "cooked_stirfried":
       return STIRFRY_BASE_OIL_RATES[porosityClass];
     case "cooked_fried":
@@ -117,7 +134,8 @@ export function calculateAbsorbedOil(input: OilAbsorptionInput): OilAbsorptionRe
   const tierMultiplier = OIL_TIER_MULTIPLIERS[normalized.oilTier];
   const rinseMultiplier = normalized.rinsed ? RINSED_OIL_MULTIPLIER : 1.0;
 
-  const absorbedOilG = round(input.rawGrams * baseRate * tierMultiplier * rinseMultiplier, 2);
+  const cappedRate = Math.min(MAX_OIL_ABSORPTION_RATE, baseRate * tierMultiplier) * rinseMultiplier;
+  const absorbedOilG = round(input.rawGrams * cappedRate, 2);
   const addedFatG = absorbedOilG;
   const addedKcal = round(absorbedOilG * OIL_KCAL_PER_GRAM, 1);
 

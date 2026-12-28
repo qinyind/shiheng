@@ -129,7 +129,7 @@ export const MINI_SCOOP_UNIT_MAX_G = 10;
 export const MAX_SINGLE_SITTING_POWDER_G = 45;
 
 // 2D Oil Absorption Matrix base rates (fraction of raw-equivalent food mass)
-// Derived from culinary fat uptake measurements (Bognar 2002; USDA fat absorption guidelines)
+// Strictly aligned 1:1 with packages/domain/src/oilMatrix.ts (Bognar 2002; USDA FSRG; CFCT 6th)
 export const OIL_BASE_RATES = Object.freeze({
   none: {
     raw: 0,
@@ -147,9 +147,9 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.045,
-    cooked_baked: 0.03,
-    cooked_fried: 0.1,
+    cooked_stirfried: 0.035,
+    cooked_baked: 0.015,
+    cooked_fried: 0.08,
   },
   medium: {
     raw: 0,
@@ -157,9 +157,9 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.1,
-    cooked_baked: 0.06,
-    cooked_fried: 0.16,
+    cooked_stirfried: 0.07,
+    cooked_baked: 0.03,
+    cooked_fried: 0.12,
   },
   sponge: {
     raw: 0,
@@ -167,19 +167,22 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.2,
-    cooked_baked: 0.1,
-    cooked_fried: 0.25,
+    cooked_stirfried: 0.14,
+    cooked_baked: 0.06,
+    cooked_fried: 0.18,
   },
 });
 
 export const OIL_TIER_MULTIPLIERS = Object.freeze({
   light: 0.5,
   normal: 1.0,
-  heavy: 1.6,
+  heavy: 1.35,
 });
 
 export const RINSED_OIL_MULTIPLIER = 0.65;
+
+// Bognar (2002) physical saturation cap (fraction of raw-equivalent mass)
+export const MAX_OIL_ABSORPTION_RATE = 0.2;
 
 // Category energy density physical envelopes (kcal per 100g)
 export const CATEGORY_KCAL_ENVELOPES = Object.freeze({
@@ -235,8 +238,90 @@ export const SEED_YIELD_FACTORS = Object.freeze([
   { id: "10000000-0000-4000-8000-000000000030", category: "tuber", label: "薯类蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.95, source: "Bognar 2002 / USDA" },
   { id: "10000000-0000-4000-8000-000000000031", category: "tuber", label: "薯类烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.82, source: "USDA Cooking Yields" },
   { id: "10000000-0000-4000-8000-000000000032", category: "tofu", label: "豆腐煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.9, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000033", category: "mushroom", label: "菌菇炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000034", category: "legume_dry", label: "干豆焖煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.4, source: "USDA Cooking Yields" },
+  { id: "10000000-0000-4000-8000-000000000033", category: "mushroom", label: "菌菇炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.75, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000034", category: "legume_dry", label: "干豆焖煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.3, source: "Bognar 2002 / USDA" },
+  // ---- Full alignment with packages/domain/src/yieldFactors.ts (canonical-foods-seed.json categories) ----
+  { id: "10000000-0000-4000-8000-000000000101", category: "rice_white", label: "大米/白米饭蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.35, source: "Bognar 2002 / CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000102", category: "rice_white", label: "大米/白米饭水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.35, source: "Bognar 2002 / CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000103", category: "rice_brown", label: "糙米/杂粮饭蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.25, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000104", category: "rice_brown", label: "糙米/杂粮饭水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.25, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000105", category: "rice_porridge", label: "大米粥熬煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 6.5, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000106", category: "oats_rolled", label: "燕麦片水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 3.0, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000107", category: "oats_rolled", label: "燕麦片干煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 3.0, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000108", category: "noodles_fresh", label: "鲜湿面条水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 1.6, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000109", category: "vermicelli_dry", label: "干粉丝/米粉水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.8, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000110", category: "wheat_flour_steamed", label: "小麦面粉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 1.45, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000111", category: "dumpling", label: "生饺子水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 1.25, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000112", category: "legumes_dry", label: "干豆类水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.3, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000113", category: "legumes_dry", label: "干豆类蒸煮", fromState: "dried", toState: "cooked_steamed", yieldFactor: 2.3, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000114", category: "poultry_breast_skinless", label: "去皮鸡胸肉水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000115", category: "poultry_breast_skinless", label: "去皮鸡胸肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000116", category: "poultry_breast_skinless", label: "去皮鸡胸肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000117", category: "poultry_breast_skinless", label: "去皮鸡胸肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000118", category: "poultry_thigh_skinless", label: "去皮鸡腿肉水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000119", category: "poultry_thigh_skinless", label: "去皮鸡腿肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000120", category: "poultry_thigh_skinless", label: "去皮鸡腿肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000121", category: "poultry_thigh_skinless", label: "去皮鸡腿肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000122", category: "poultry_wing", label: "鸡翅中烤/卤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000123", category: "poultry_wing", label: "鸡翅中卤煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000124", category: "poultry_wing", label: "鸡翅中煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000125", category: "duck_breast", label: "鸭胸煮/卤", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000126", category: "duck_breast", label: "鸭胸煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000127", category: "duck_breast", label: "鸭胸烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000128", category: "beef_lean", label: "瘦牛肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
+  { id: "10000000-0000-4000-8000-000000000129", category: "beef_lean", label: "瘦牛肉煎烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
+  { id: "10000000-0000-4000-8000-000000000130", category: "beef_lean", label: "瘦牛肉炖卤", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.62, source: "Bognar 2002 / USDA" },
+  { id: "10000000-0000-4000-8000-000000000131", category: "beef_lean", label: "瘦牛肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.62, source: "Bognar 2002 / USDA" },
+  { id: "10000000-0000-4000-8000-000000000132", category: "beef_brisket", label: "牛腩炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.6, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000133", category: "pork_lean", label: "瘦猪肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000134", category: "pork_lean", label: "瘦猪肉煎烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000135", category: "pork_lean", label: "瘦猪肉炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.62, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000136", category: "pork_lean", label: "瘦猪肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.62, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000137", category: "pork_fatty", label: "五花肉/排骨炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000138", category: "pork_fatty", label: "五花肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000139", category: "pork_fatty", label: "五花肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
+  { id: "10000000-0000-4000-8000-000000000140", category: "lamb_lean", label: "瘦羊肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000141", category: "lamb_lean", label: "瘦羊肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000142", category: "lamb_lean", label: "瘦羊肉涮煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.64, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000143", category: "meat_minced", label: "肉丸水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.78, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000144", category: "meat_minced", label: "肉丸蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.78, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000145", category: "meat_fried_battered", label: "挂糊炸肉油炸", fromState: "raw", toState: "cooked_fried", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000146", category: "offal", label: "动物内脏炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000147", category: "offal", label: "动物内脏卤煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.72, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000148", category: "fish", label: "鱼类煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.76, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000149", category: "shrimp", label: "虾仁清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.8, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000150", category: "shrimp", label: "虾仁烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.76, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000151", category: "shellfish_squid", label: "贝类/鱿鱼白灼", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.65, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000152", category: "shellfish_squid", label: "贝类/鱿鱼清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.65, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000153", category: "shellfish_squid", label: "贝类/鱿鱼炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.65, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000154", category: "egg", label: "鸡蛋蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.98, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000155", category: "tofu_firm", label: "老豆腐/豆干煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000156", category: "tofu_firm", label: "老豆腐/豆干烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000157", category: "tofu_soft", label: "嫩豆腐蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.95, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000158", category: "tofu_soft", label: "嫩豆腐水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.95, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000159", category: "dried_tofu_skin", label: "干腐竹泡发水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.4, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000160", category: "dried_tofu_skin", label: "干腐竹泡发炒制", fromState: "dried", toState: "cooked_stirfried", yieldFactor: 2.4, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000161", category: "vegetable_general", label: "常规蔬菜炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000162", category: "vegetable_general", label: "常规蔬菜焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000163", category: "vegetable_general", label: "常规蔬菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.85, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000164", category: "vegetable_leafy", label: "绿叶菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.8, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000165", category: "vegetable_watery", label: "瓜茄类炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.82, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000166", category: "vegetable_watery", label: "瓜茄类炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.82, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000167", category: "vegetable_watery", label: "瓜茄类清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.82, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000168", category: "root_vegetable", label: "根茎蔬菜炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.88, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000169", category: "root_vegetable", label: "根茎蔬菜焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.88, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000170", category: "root_vegetable", label: "根茎蔬菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.88, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000171", category: "sprouts", label: "豆芽类炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.82, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000172", category: "sprouts", label: "豆芽类焯水", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.82, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000173", category: "mushroom", label: "鲜菌菇焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.75, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000174", category: "mushroom", label: "鲜菌菇清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.75, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000175", category: "dried_fungus", label: "干木耳/干香菇泡发煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 4.5, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000176", category: "dried_fungus", label: "干木耳/干香菇泡发炒", fromState: "dried", toState: "cooked_stirfried", yieldFactor: 4.5, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000177", category: "dried_kelp", label: "干海带泡发煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 3.5, source: "CFCT 6th" },
+  { id: "10000000-0000-4000-8000-000000000178", category: "tuber", label: "薯类水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.95, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000179", category: "corn", label: "玉米蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.96, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000180", category: "corn", label: "玉米水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.96, source: "Bognar 2002" },
+  { id: "10000000-0000-4000-8000-000000000181", category: "nuts_seeds", label: "坚果烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.94, source: "Bognar 2002" },
 ]);
 
 // ---------------------------------------------------------------------------
@@ -394,6 +479,63 @@ export function calculateYieldConversion({
   };
 }
 
+export function isCookingOilItem(item) {
+  if (!item || typeof item !== "object") return false;
+  const source = String(item.source || "").toLowerCase();
+  if (source === "ai_oil_estimate" || source === "oil_estimate") return true;
+  const name = String(item.name || "").trim();
+  if (!/^(烹调油|炒菜油|食用油|植物油|花生油|菜籽油|橄榄油|猪油|调和油|香油|麻油)/.test(name)) {
+    return false;
+  }
+  const grams = Number(item.grams) || 0;
+  const fat = Number(item.fatG ?? item.fat) || 0;
+  if (grams > 0 && (fat / grams) * 100 >= 75) return true;
+  return Number(item.basePer100g?.fatG) >= 75;
+}
+
+export function buildExplicitCookingOilItem({
+  grams,
+  oilTier = "normal",
+  rinsed = false,
+  source = "ai_oil_estimate",
+  name = "烹调油（估算）",
+  note = "",
+}) {
+  const normalized = normalizeOilSelection(oilTier, rinsed);
+  const safeGrams = round1(clamp(Number(grams) || 0, 0, 150));
+  const kcal = round1(safeGrams * ATWATER_KCAL.fat);
+  const notes = [];
+  if (note) {
+    notes.push(String(note));
+  } else {
+    notes.push(`AI 结合菜品油度估算实际摄入烹调油约 ${safeGrams}g（+${kcal} kcal），可在确认卡或详情页直接微调`);
+  }
+  return {
+    id: randomUUID(),
+    name: String(name || "烹调油（估算）").trim().slice(0, 80),
+    foodId: null,
+    foodTier: null,
+    state: "ready_to_eat",
+    weightBasis: "edible",
+    grams: safeGrams,
+    rawEquivGrams: safeGrams,
+    yieldFactor: 1.0,
+    ediblePct: 100,
+    porosityClass: "none",
+    oilTier: normalized.oilTier,
+    rinsed: normalized.rinsed,
+    absorbedOilG: 0,
+    kcal,
+    proteinG: 0,
+    carbsG: 0,
+    fatG: safeGrams,
+    basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
+    source,
+    needsConfirmation: false,
+    verificationNotes: notes,
+  };
+}
+
 export function calculateAbsorbedOil({
   rawEquivGrams,
   porosityClass = "none",
@@ -407,7 +549,8 @@ export function calculateAbsorbedOil({
   const baseRate = OIL_BASE_RATES[porosity]?.[foodState] ?? 0;
   const tierMult = OIL_TIER_MULTIPLIERS[normalized.oilTier] ?? 1.0;
   const rinseMult = normalized.rinsed ? RINSED_OIL_MULTIPLIER : 1.0;
-  const absorbedOilG = Math.max(0, (Number(rawEquivGrams) || 0) * baseRate * tierMult * rinseMult);
+  const effectiveRate = Math.min(MAX_OIL_ABSORPTION_RATE, baseRate * tierMult) * rinseMult;
+  const absorbedOilG = Math.max(0, (Number(rawEquivGrams) || 0) * effectiveRate);
   return {
     absorbedOilG: round1(absorbedOilG),
     addedFatG: round1(absorbedOilG),
@@ -439,6 +582,7 @@ export function verifyMealItem({
   yieldFactor = null,
   oilTier = "normal",
   rinsed = false,
+  skipOilAbsorption = false,
 }) {
   const normalizedOil = normalizeOilSelection(rawItem.oilTier ?? oilTier, rawItem.rinsed ?? rinsed);
   const state = FOOD_STATES.includes(rawItem.state) ? rawItem.state : matchedFood?.state || "ready_to_eat";
@@ -524,7 +668,16 @@ export function verifyMealItem({
     effectiveYield = 1.0;
   }
 
-  const isPureOil = category === "oil_fat" || (/油/.test(String(rawItem.name || "")) && porosityClass === "none");
+  const isPureOil =
+    category === "oil_fat" ||
+    isCookingOilItem(rawItem) ||
+    (/油/.test(String(rawItem.name || "")) && porosityClass === "none");
+  const isAlreadyOiledCookedMatch = Boolean(
+    matchedFood &&
+      matchedFood.state === state &&
+      (state === "cooked_stirfried" || state === "cooked_fried") &&
+      Number(matchedFood.fatPer100g) >= 4.0,
+  );
   // Conservative physical guard: stir-fried / baked / fried dishes must never default to 0% oil absorption
   const effectivePorosityClass =
     porosityClass === "none" &&
@@ -537,22 +690,81 @@ export function verifyMealItem({
           ? rawFoodFallback.porosityClass
           : "dense"
       : porosityClass;
-  const oilCalc = isPureOil
-    ? { absorbedOilG: 0, addedFatG: 0, addedKcal: 0, oilTier: normalizedOil.oilTier, rinsed: normalizedOil.rinsed }
-    : calculateAbsorbedOil({
-        rawEquivGrams: conversion.rawEquivGrams,
-        porosityClass: effectivePorosityClass,
-        state,
-        oilTier: normalizedOil.oilTier,
-        rinsed: normalizedOil.rinsed,
-      });
 
-  const finalKcal = round1(baseKcal + oilCalc.addedKcal);
+  let oilCalc;
+  let addedOilFatG = 0;
+  let addedOilKcal = 0;
+
+  if (skipOilAbsorption || isPureOil) {
+    oilCalc = {
+      absorbedOilG: 0,
+      addedFatG: 0,
+      addedKcal: 0,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+    };
+  } else if (isAlreadyOiledCookedMatch) {
+    // Already-cooked stir-fried/fried catalog entries (e.g. 红烧茄子 14g fat/100g, 西红柿炒鸡蛋 8.4g)
+    // already embed baseline normal-tier oil: apply only relative delta vs normal (never double-count!)
+    const selectedOil = calculateAbsorbedOil({
+      rawEquivGrams: conversion.edibleGrams,
+      porosityClass: effectivePorosityClass,
+      state,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+    });
+    const baselineOil = calculateAbsorbedOil({
+      rawEquivGrams: conversion.edibleGrams,
+      porosityClass: effectivePorosityClass,
+      state,
+      oilTier: "normal",
+      rinsed: false,
+    });
+    const deltaG = round1(selectedOil.absorbedOilG - baselineOil.absorbedOilG);
+    const clampedFat = Math.max(0, baseFatG + deltaG);
+    addedOilFatG = round1(clampedFat - baseFatG);
+    addedOilKcal = round1(addedOilFatG * ATWATER_KCAL.fat);
+    // Normalize basePer100g to oil-free baseline so frontend 0ms oil-tier toggles never double-count
+    if (conversion.edibleGrams > 0 && baselineOil.absorbedOilG > 0) {
+      const baseOilPer100g = (baselineOil.absorbedOilG / conversion.edibleGrams) * 100;
+      const strippedFat = Math.max(0, basePer100g.fatG - baseOilPer100g);
+      const removedFat = basePer100g.fatG - strippedFat;
+      basePer100g = {
+        ...basePer100g,
+        fatG: round1(strippedFat),
+        kcal: round1(Math.max(0, basePer100g.kcal - removedFat * ATWATER_KCAL.fat)),
+      };
+    }
+    oilCalc = {
+      absorbedOilG: selectedOil.absorbedOilG,
+      addedFatG: addedOilFatG,
+      addedKcal: addedOilKcal,
+      oilTier: selectedOil.oilTier,
+      rinsed: selectedOil.rinsed,
+    };
+    if (addedOilFatG !== 0) {
+      verificationNotes.push(
+        `成品菜已含常规烹调油，按当前油度微调 ${addedOilFatG > 0 ? `+${addedOilFatG}` : addedOilFatG}g 油`,
+      );
+    }
+  } else {
+    oilCalc = calculateAbsorbedOil({
+      rawEquivGrams: conversion.rawEquivGrams,
+      porosityClass: effectivePorosityClass,
+      state,
+      oilTier: normalizedOil.oilTier,
+      rinsed: normalizedOil.rinsed,
+    });
+    addedOilFatG = oilCalc.addedFatG;
+    addedOilKcal = oilCalc.addedKcal;
+  }
+
+  const finalKcal = round1(Math.max(0, baseKcal + addedOilKcal));
   const finalProteinG = round1(baseProteinG);
   const finalCarbsG = round1(baseCarbsG);
-  const finalFatG = round1(baseFatG + oilCalc.addedFatG);
+  const finalFatG = round1(Math.max(0, baseFatG + addedOilFatG));
 
-  if (oilCalc.absorbedOilG > 0) {
+  if (!isAlreadyOiledCookedMatch && oilCalc.absorbedOilG > 0) {
     verificationNotes.push(
       `二维吸油矩阵计入约 ${oilCalc.absorbedOilG}g 烹调油（+${oilCalc.addedKcal} kcal）`,
     );
@@ -1898,7 +2110,9 @@ export function sumMealItems(items = []) {
       proteinG: round1(acc.proteinG + (Number(item.proteinG ?? item.protein) || 0)),
       carbsG: round1(acc.carbsG + (Number(item.carbsG ?? item.carbs) || 0)),
       fatG: round1(acc.fatG + (Number(item.fatG ?? item.fat) || 0)),
-      absorbedOilG: round1(acc.absorbedOilG + (Number(item.absorbedOilG) || 0)),
+      absorbedOilG: round1(
+        acc.absorbedOilG + (isCookingOilItem(item) ? Number(item.grams) || 0 : Number(item.absorbedOilG) || 0),
+      ),
     }),
     { totalGrams: 0, kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, absorbedOilG: 0 },
   );

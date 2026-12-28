@@ -7,7 +7,9 @@ import {
   MEAL_SLOTS,
   POROSITY_CLASSES,
   WEIGHT_BASES,
+  buildExplicitCookingOilItem,
   clamp,
+  isCookingOilItem,
   normalizeOilSelection,
   round1,
   sumMealItems,
@@ -174,15 +176,16 @@ ${memoryBlock}
 要求：
 1. 每种食材必须给出准确的生熟状态 state，仅限以下 8 枚举之一：${FOOD_STATES.join(" | ")}。
 2. 给出重量基准 weightBasis：edible（可食部净重）或 as_purchased（带皮/带骨毛重）。
-3. 给出吸油孔隙分级 porosityClass：none（米饭/饮品/纯油）、dense（瘦肉/绿叶菜）、medium（炒蛋/常规炒菜）、sponge（茄子/油豆泡/挂糊油炸）。
-4. 给出该份食材的实际克重 grams 与你独立的营养估算（kcal、proteinG、carbsG、fatG），后续程序会回查权威食物库、生熟得率表与二维吸油矩阵做交叉验算。
+3. 给出吸油孔隙分级 porosityClass：none（米饭/蒸煮/生食/饮品/纯油）、dense（瘦肉/根茎/常规绿叶茎菜如菜苔青菜青椒西兰花）、medium（炒蛋/豆腐/番茄）、sponge（茄子/油豆泡/菌菇/挂糊油炸）。
+4. 给出该份食材的实际克重 grams 与无油本底营养估算（kcal、proteinG、carbsG、fatG，不含额外炒菜烹调油）；同时在顶层给出 cookingOilG（整顿饭实际吃进肚子的烹调油总克数：蒸煮/包装餐填 0，少油炒菜 6-10g，常规盒饭 12-18g，重油盒饭 18-26g，不含盒底残油）。
 5. 只返回一个 JSON 对象（无 Markdown 代码块），字段：
 {
   "title": "简短菜名",
   "confidence": "low"|"medium"|"high",
+  "cookingOilG": 14,
   "summary": "一句人话总结（不超过60字）",
   "ingredients": [
-    { "name": "基础食材名", "state": "cooked_stirfried", "weightBasis": "edible", "grams": 150, "porosityClass": "dense", "kcal": 240, "proteinG": 38, "carbsG": 1, "fatG": 8 }
+    { "name": "基础食材名", "state": "cooked_stirfried", "weightBasis": "edible", "grams": 150, "porosityClass": "dense", "kcal": 240, "proteinG": 38, "carbsG": 1, "fatG": 5 }
   ]
 }
 
@@ -213,6 +216,11 @@ ${memoryBlock}
     throw new NoMealIngredientsError();
   }
 
+  const hasExplicitCookingOil =
+    typeof parsed.cookingOilG === "number" && Number.isFinite(parsed.cookingOilG) && parsed.cookingOilG >= 0;
+  const hasPureOilIngredient = rawIngredients.some((raw) => isCookingOilItem(raw));
+  const skipItemOilOverlay = hasExplicitCookingOil || hasPureOilIngredient;
+
   const verifiedItems = [];
   for (const raw of rawIngredients) {
     if (!raw || typeof raw !== "object" || !String(raw.name || "").trim()) continue;
@@ -240,8 +248,20 @@ ${memoryBlock}
       yieldFactor: lookup.yieldFactor,
       oilTier: normalizedOil.oilTier,
       rinsed: normalizedOil.rinsed,
+      skipOilAbsorption: skipItemOilOverlay,
     });
     verifiedItems.push(item);
+  }
+
+  if (hasExplicitCookingOil && parsed.cookingOilG > 0 && !hasPureOilIngredient) {
+    verifiedItems.push(
+      buildExplicitCookingOilItem({
+        grams: parsed.cookingOilG,
+        oilTier: normalizedOil.oilTier,
+        rinsed: normalizedOil.rinsed,
+        source: "ai_oil_estimate",
+      }),
+    );
   }
 
   if (verifiedItems.length === 0) {

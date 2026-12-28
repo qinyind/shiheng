@@ -116,10 +116,42 @@ function normalizeStrictFoodCore(text) {
     .replace(/[\s\-_,.，。·]/g, "");
 }
 
-function isStrictCanonicalMatch(candidate, rawQuery) {
+// Common single-ingredient cooking prefixes that can be stripped ONLY when matching
+// a cooked request against a raw/dried canonical base for yield conversion.
+const COOKING_PREFIX_RE = /^(小炒|清炒|爆炒|干煸|白灼|水煮|清蒸|红烧|香煎|蒜蓉|炒|煎|蒸|煮|烤|卤)/;
+// Safe exact generic-meat aliases -> canonical lean raw base (never triggers substring matches like 肥牛/五花肉)
+const GENERIC_RAW_EQUIVALENTS = Object.freeze({
+  牛肉: "瘦牛肉",
+  猪肉: "瘦猪肉",
+  猪瘦肉: "瘦猪肉",
+  鸡肉: "鸡胸肉",
+});
+
+function expandStrictSegments(field) {
+  const raw = String(field || "").trim();
+  if (!raw) return [];
+  const noParens = raw.replace(/[(（][^()（）]{0,16}[)）]/g, "");
+  const parts = noParens
+    .split(/[/、]/)
+    .map((seg) => normalizeStrictFoodCore(seg))
+    .filter((seg) => seg.length >= 2);
+  const whole = normalizeStrictFoodCore(raw);
+  if (whole.length >= 2 && !parts.includes(whole)) parts.push(whole);
+  return parts;
+}
+
+function isStrictCanonicalMatch(candidate, rawQuery, { allowRawCookingStrip = false } = {}) {
   const normQuery = normalizeFoodMatchText(rawQuery);
   const coreQuery = normalizeStrictFoodCore(rawQuery);
   if (!normQuery) return false;
+  const queryVariants = new Set([coreQuery]);
+  if (allowRawCookingStrip && coreQuery.length >= 2) {
+    const stripped = coreQuery.replace(COOKING_PREFIX_RE, "");
+    if (stripped.length >= 2) queryVariants.add(stripped);
+    for (const q of [...queryVariants]) {
+      if (GENERIC_RAW_EQUIVALENTS[q]) queryVariants.add(GENERIC_RAW_EQUIVALENTS[q]);
+    }
+  }
   const fields = [
     candidate.name,
     candidate.brand ? `${candidate.brand}${candidate.name}` : "",
@@ -127,7 +159,10 @@ function isStrictCanonicalMatch(candidate, rawQuery) {
   ].filter(Boolean);
   for (const field of fields) {
     if (normalizeFoodMatchText(field) === normQuery) return true;
-    if (coreQuery.length >= 2 && normalizeStrictFoodCore(field) === coreQuery) return true;
+    const segments = expandStrictSegments(field);
+    for (const seg of segments) {
+      if (queryVariants.has(seg)) return true;
+    }
   }
   return false;
 }
@@ -1157,13 +1192,20 @@ export class PostgresRepository {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
     if (state && state !== "raw" && state !== "dried" && state !== "ready_to_eat") {
-      const rawCandidates = [
-        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 10 })),
-        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 10 })),
-      ].filter((c) => isStrictCanonicalMatch(c, name));
-      const rawFood = rawCandidates[0] || null;
-      if (rawFood?.yieldCategory) {
-        const yields = await this.listYieldFactors();
+      const strippedCore = normalizeStrictFoodCore(name).replace(COOKING_PREFIX_RE, "");
+      const mappedQuery = GENERIC_RAW_EQUIVALENTS[strippedCore] || strippedCore || name;
+      const rawQueries = [...new Set([name, mappedQuery].filter(Boolean))];
+      const rawPool = [];
+      for (const q of rawQueries) {
+        rawPool.push(...(await this.searchFoods(userID, { q, state: "raw", limit: 10 })));
+        rawPool.push(...(await this.searchFoods(userID, { q, state: "dried", limit: 10 })));
+      }
+      const rawCandidates = rawPool.filter((c) =>
+        isStrictCanonicalMatch(c, name, { allowRawCookingStrip: true }),
+      );
+      const yields = await this.listYieldFactors();
+      for (const rawFood of rawCandidates) {
+        if (!rawFood?.yieldCategory) continue;
         const yf = yields.find(
           (item) =>
             item.category === rawFood.yieldCategory &&
@@ -2397,12 +2439,19 @@ export class MemoryRepository {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
     if (state && state !== "raw" && state !== "dried" && state !== "ready_to_eat") {
-      const rawCandidates = [
-        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 10 })),
-        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 10 })),
-      ].filter((c) => isStrictCanonicalMatch(c, name));
-      const rawFood = rawCandidates[0] || null;
-      if (rawFood?.yieldCategory) {
+      const strippedCore = normalizeStrictFoodCore(name).replace(COOKING_PREFIX_RE, "");
+      const mappedQuery = GENERIC_RAW_EQUIVALENTS[strippedCore] || strippedCore || name;
+      const rawQueries = [...new Set([name, mappedQuery].filter(Boolean))];
+      const rawPool = [];
+      for (const q of rawQueries) {
+        rawPool.push(...(await this.searchFoods(userID, { q, state: "raw", limit: 10 })));
+        rawPool.push(...(await this.searchFoods(userID, { q, state: "dried", limit: 10 })));
+      }
+      const rawCandidates = rawPool.filter((c) =>
+        isStrictCanonicalMatch(c, name, { allowRawCookingStrip: true }),
+      );
+      for (const rawFood of rawCandidates) {
+        if (!rawFood?.yieldCategory) continue;
         const yf = this.yieldFactors.find(
           (item) =>
             item.category === rawFood.yieldCategory &&

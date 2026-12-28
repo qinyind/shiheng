@@ -354,9 +354,11 @@ export {
 export type { YieldFactorEntry } from "./yieldFactors.ts";
 
 export {
+  BAKED_BASE_OIL_RATES,
   calculateAbsorbedOil,
   DEEPFRY_BASE_OIL_RATES,
   getBaseOilAbsorptionRate,
+  MAX_OIL_ABSORPTION_RATE,
   OIL_KCAL_PER_GRAM,
   OIL_TIER_MULTIPLIERS,
   RINSED_OIL_MULTIPLIER,

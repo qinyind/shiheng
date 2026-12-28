@@ -528,13 +528,26 @@ export function TodayPage() {
                     <span className="font-semibold text-[#111214]">
                       {formatNumber(meal.kcal)} kcal
                     </span>
-                    <span className="text-[#D1D5DB]">·</span>
-                    <span>蛋白 {Math.round(meal.proteinG)}g</span>
                     {meal.oilTier === "heavy" && !meal.rinsed && (
                       <span className="inline-flex items-center rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
                         偏油
                       </span>
                     )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 text-[11px] font-medium text-[#5C6470] tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                      蛋 {Math.round(meal.proteinG)}g
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                      碳 {Math.round(meal.carbsG)}g
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
+                      脂 {Math.round(meal.fatG)}g
+                    </span>
                   </div>
                 </div>
               </button>
