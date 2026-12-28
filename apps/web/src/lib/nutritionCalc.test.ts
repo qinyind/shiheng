@@ -70,4 +70,71 @@ describe("nutritionCalc", () => {
     expect(formatOilNote("heavy", 21, 189)).toContain("含估算烹调油 21g (+189 kcal)");
     expect(formatOilNote("rinsed", 9, 81)).toContain("已过水去油，约 9g (+81 kcal)");
   });
+
+  it("keeps boiled/steamed/ready-to-eat items at 0g oil even under heavy tier", () => {
+    const boiled: EditableDraftItem[] = [
+      {
+        id: "chicken",
+        name: "熟鸡胸肉",
+        grams: 200,
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 0.75,
+        porosityClass: "dense",
+        basePer100g: { kcal: 157, proteinG: 31, carbsG: 0.5, fatG: 3.2 },
+      },
+      {
+        id: "broc",
+        name: "西兰花(焯水)",
+        grams: 150,
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 0.92,
+        porosityClass: "dense",
+        basePer100g: { kcal: 35, proteinG: 2.8, carbsG: 6.6, fatG: 0.4 },
+      },
+    ];
+    const light = calculateDraftNutrition(boiled, "light");
+    const heavy = calculateDraftNutrition(boiled, "heavy");
+    expect(light.absorbedOilG).toBe(0);
+    expect(heavy.absorbedOilG).toBe(0);
+    expect(heavy.totalKcal).toBe(light.totalKcal);
+  });
+
+  it("conservatively falls back to dense oil absorption for stir-fried items with legacy porosityClass none", () => {
+    const legacyStirFry: EditableDraftItem[] = [
+      {
+        id: "beef",
+        name: "牛肉（炒）",
+        grams: 100,
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "none",
+        basePer100g: { kcal: 200, proteinG: 20, carbsG: 2, fatG: 12 },
+      },
+      {
+        id: "veg",
+        name: "青椒",
+        grams: 100,
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        ediblePct: 100,
+        yieldFactor: 1,
+        porosityClass: "none",
+        basePer100g: { kcal: 22, proteinG: 1, carbsG: 4.6, fatG: 0.2 },
+      },
+    ];
+    const light = calculateDraftNutrition(legacyStirFry, "light");
+    const normal = calculateDraftNutrition(legacyStirFry, "normal");
+    const heavy = calculateDraftNutrition(legacyStirFry, "heavy");
+    expect(light.absorbedOilG).toBeLessThan(normal.absorbedOilG);
+    expect(normal.absorbedOilG).toBeLessThan(heavy.absorbedOilG);
+    expect(heavy.totalKcal).toBeGreaterThan(normal.totalKcal);
+    expect(heavy.fatG).toBeGreaterThan(normal.fatG);
+    expect(heavy.items[0].porosityClass).toBe("dense");
+  });
 });

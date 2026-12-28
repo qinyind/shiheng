@@ -18,6 +18,11 @@ export const FOOD_STATES = Object.freeze([
 export const WEIGHT_BASES = Object.freeze(["edible", "as_purchased"]);
 export const POROSITY_CLASSES = Object.freeze(["none", "dense", "medium", "sponge"]);
 export const OIL_TIERS = Object.freeze(["light", "normal", "heavy"]);
+export const OIL_COOKING_STATES = Object.freeze([
+  "cooked_stirfried",
+  "cooked_baked",
+  "cooked_fried",
+]);
 export const DAY_TYPES = Object.freeze(["training", "rest"]);
 export const DAY_STATUSES = Object.freeze(["complete", "rough", "skipped", "feast"]);
 export const MEAL_SLOTS = Object.freeze(["breakfast", "lunch", "dinner", "snack"]);
@@ -520,11 +525,23 @@ export function verifyMealItem({
   }
 
   const isPureOil = category === "oil_fat" || (/油/.test(String(rawItem.name || "")) && porosityClass === "none");
+  // Conservative physical guard: stir-fried / baked / fried dishes must never default to 0% oil absorption
+  const effectivePorosityClass =
+    porosityClass === "none" &&
+    OIL_COOKING_STATES.includes(state) &&
+    !isPureOil &&
+    !["grain_cooked", "beverage", "oil_fat"].includes(category)
+      ? matchedFood?.porosityClass && matchedFood.porosityClass !== "none"
+        ? matchedFood.porosityClass
+        : rawFoodFallback?.porosityClass && rawFoodFallback.porosityClass !== "none"
+          ? rawFoodFallback.porosityClass
+          : "dense"
+      : porosityClass;
   const oilCalc = isPureOil
     ? { absorbedOilG: 0, addedFatG: 0, addedKcal: 0, oilTier: normalizedOil.oilTier, rinsed: normalizedOil.rinsed }
     : calculateAbsorbedOil({
         rawEquivGrams: conversion.rawEquivGrams,
-        porosityClass,
+        porosityClass: effectivePorosityClass,
         state,
         oilTier: normalizedOil.oilTier,
         rinsed: normalizedOil.rinsed,
@@ -584,7 +601,7 @@ export function verifyMealItem({
     rawEquivGrams: conversion.rawEquivGrams,
     yieldFactor: round2(effectiveYield),
     ediblePct: conversion.ediblePct,
-    porosityClass,
+    porosityClass: effectivePorosityClass,
     oilTier: oilCalc.oilTier,
     rinsed: oilCalc.rinsed,
     absorbedOilG: oilCalc.absorbedOilG,

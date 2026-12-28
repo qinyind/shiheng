@@ -99,11 +99,37 @@ function toIsoString(value) {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function normalizeFoodMatchText(text) {
   return String(text || "")
     .trim()
     .toLowerCase()
     .replace(/[\s()（）\-_,.，。]/g, "");
+}
+
+function normalizeStrictFoodCore(text) {
+  return String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[(（][^()（）]{0,16}[)）]/g, "")
+    .replace(/[\s\-_,.，。·]/g, "");
+}
+
+function isStrictCanonicalMatch(candidate, rawQuery) {
+  const normQuery = normalizeFoodMatchText(rawQuery);
+  const coreQuery = normalizeStrictFoodCore(rawQuery);
+  if (!normQuery) return false;
+  const fields = [
+    candidate.name,
+    candidate.brand ? `${candidate.brand}${candidate.name}` : "",
+    ...(Array.isArray(candidate.aliases) ? candidate.aliases : []),
+  ].filter(Boolean);
+  for (const field of fields) {
+    if (normalizeFoodMatchText(field) === normQuery) return true;
+    if (coreQuery.length >= 2 && normalizeStrictFoodCore(field) === coreQuery) return true;
+  }
+  return false;
 }
 
 const PACKAGED_SYNONYM_GROUPS = [
@@ -149,12 +175,13 @@ function scoreFoodCandidate(candidate, normalizedQuery) {
       return 50;
     }
   }
+  const uniqueChars = new Set(normalizedQuery);
   let hits = 0;
-  for (const ch of new Set(normalizedQuery)) {
+  for (const ch of uniqueChars) {
     if (fullNorm.includes(ch)) hits += 1;
   }
-  const ratio = hits / Math.max(new Set(normalizedQuery).size, 1);
-  return ratio >= 0.5 ? Math.round(ratio * 45) : 0;
+  const ratio = hits / Math.max(uniqueChars.size, 1);
+  return hits >= 2 && ratio >= 0.67 ? Math.round(ratio * 45) : 0;
 }
 
 function resolveYieldFactor(yieldFactors, yieldCategory, state) {
@@ -1104,16 +1131,36 @@ export class PostgresRepository {
     }));
   }
 
-  async findBestFoodMatch(userID, { name, state }) {
-    const exactCandidates = await this.searchFoods(userID, { q: name, state, limit: 5 });
+  async findBestFoodMatch(userID, { foodId = null, name, state }) {
+    if (foodId && UUID_RE.test(String(foodId))) {
+      const teamHit = await this.getTeamFoodById(userID, String(foodId));
+      if (teamHit) {
+        return { matchedFood: teamHit, rawFoodFallback: null, yieldFactor: null };
+      }
+      const res = await this.pool.query(
+        `SELECT * FROM canonical_foods WHERE id = $1 LIMIT 1`,
+        [String(foodId)],
+      );
+      if (res.rows[0]) {
+        const yieldFactors = await this.listYieldFactors();
+        return {
+          matchedFood: mapCanonicalFoodRow(res.rows[0], yieldFactors),
+          rawFoodFallback: null,
+          yieldFactor: null,
+        };
+      }
+    }
+
+    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 }))
+      .filter((c) => isStrictCanonicalMatch(c, name));
     if (exactCandidates[0]) {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
     if (state && state !== "raw" && state !== "dried" && state !== "ready_to_eat") {
       const rawCandidates = [
-        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 3 })),
-        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 2 })),
-      ];
+        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 10 })),
+        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 10 })),
+      ].filter((c) => isStrictCanonicalMatch(c, name));
       const rawFood = rawCandidates[0] || null;
       if (rawFood?.yieldCategory) {
         const yields = await this.listYieldFactors();
@@ -2328,16 +2375,32 @@ export class MemoryRepository {
     return this.yieldFactors.map((y) => ({ ...y }));
   }
 
-  async findBestFoodMatch(userID, { name, state }) {
-    const exactCandidates = await this.searchFoods(userID, { q: name, state, limit: 5 });
+  async findBestFoodMatch(userID, { foodId = null, name, state }) {
+    if (foodId && UUID_RE.test(String(foodId))) {
+      const teamHit = await this.getTeamFoodById(userID, String(foodId));
+      if (teamHit) {
+        return { matchedFood: teamHit, rawFoodFallback: null, yieldFactor: null };
+      }
+      const canonicalHit = this.canonicalFoods.find((f) => f.id === String(foodId));
+      if (canonicalHit) {
+        return {
+          matchedFood: mapCanonicalFoodRow(canonicalHit, this.yieldFactors),
+          rawFoodFallback: null,
+          yieldFactor: null,
+        };
+      }
+    }
+
+    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 }))
+      .filter((c) => isStrictCanonicalMatch(c, name));
     if (exactCandidates[0]) {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
     if (state && state !== "raw" && state !== "dried" && state !== "ready_to_eat") {
       const rawCandidates = [
-        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 3 })),
-        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 2 })),
-      ];
+        ...(await this.searchFoods(userID, { q: name, state: "raw", limit: 10 })),
+        ...(await this.searchFoods(userID, { q: name, state: "dried", limit: 10 })),
+      ].filter((c) => isStrictCanonicalMatch(c, name));
       const rawFood = rawCandidates[0] || null;
       if (rawFood?.yieldCategory) {
         const yf = this.yieldFactors.find(

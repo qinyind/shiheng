@@ -9,10 +9,11 @@ import {
   calculateDraftNutrition,
   formatFoodStateLabel,
   formatOilNote,
+  getOilBaseRate,
   KCAL_PER_GRAM_FAT,
   mapDomainOilToChoice,
   mapOilChoiceToDomain,
-  OIL_BASE_RATE,
+  OIL_COOKING_STATES,
   OIL_TIER_MULTIPLIER,
   RINSED_OIL_MULTIPLIER,
   type EditableDraftItem,
@@ -34,9 +35,9 @@ const OIL_OPTIONS: Array<{ id: OilUiChoice; label: string }> = [
 ];
 
 function inferPorosity(item: MealItemRecord): PorosityClass {
-  if (item.porosityClass) return item.porosityClass;
-  if (item.state === "cooked_stirfried" || item.state === "cooked_fried") {
-    return "medium";
+  if (item.porosityClass && item.porosityClass !== "none") return item.porosityClass;
+  if (OIL_COOKING_STATES.has(item.state) && !/油/.test(item.name || "")) {
+    return "dense";
   }
   return "none";
 }
@@ -76,9 +77,7 @@ function toEditableItem(item: MealItemRecord, meal: MealRecord): EditableDraftIt
   const estimatedInitialOilG =
     typeof item.absorbedOilG === "number" && Number.isFinite(item.absorbedOilG)
       ? item.absorbedOilG
-      : porosityClass === "none"
-        ? 0
-        : (safeEdible / yieldFactor) * OIL_BASE_RATE[porosityClass] * initialMultiplier;
+      : (safeEdible / yieldFactor) * getOilBaseRate(porosityClass, item.state, item.name) * initialMultiplier;
 
   const baseFat = Math.max(0, item.fatG - estimatedInitialOilG);
   const baseKcal = Math.max(0, item.kcal - estimatedInitialOilG * KCAL_PER_GRAM_FAT);

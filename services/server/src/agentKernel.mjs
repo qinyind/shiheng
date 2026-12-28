@@ -126,7 +126,7 @@ function findMatchingTeamFood(teamFoods, rawName, labelName, allowSynonym = fals
   const targets = [labelName, rawName].map(normalizeLabelKey).filter((s) => s.length >= 2);
   if (targets.length === 0) return null;
 
-  // First pass: exact / substring match against name or brand+name (ignoring food state)
+  // First pass: exact name/brand match (or >=3-char substring inside name) so short words like 皮蛋 never hijack longer packaged names
   for (const food of teamFoods) {
     const nameNorm = normalizeLabelKey(food.name || "");
     const fullNorm = normalizeLabelKey(`${food.brand || ""}${food.name || ""}`);
@@ -135,7 +135,7 @@ function findMatchingTeamFood(teamFoods, rawName, labelName, allowSynonym = fals
       if (
         t === nameNorm ||
         t === fullNorm ||
-        fullNorm.includes(t) ||
+        (t.length >= 3 && nameNorm.includes(t)) ||
         t.includes(nameNorm)
       ) {
         return food;
@@ -456,15 +456,24 @@ export async function runMealMeterAgent({
   let usedRemediationFallback = false;
 
   const ingredientSchema = z.object({
+    foodId: z
+      .string()
+      .regex(/^[0-9a-f-]{36}$/i)
+      .optional()
+      .describe("若命中上方【用户的扫码食物库】某一条目，直接填入其 UUID（精确锁定，避免名称误匹配）"),
     name: z.string().min(1).max(60).describe("基础食材名（禁止合并成模糊菜名）"),
     state: z.enum(FOOD_STATES).describe("准确的生熟状态枚举"),
     weightBasis: z.enum(WEIGHT_BASES).default("edible").describe("edible 可食部净重 / as_purchased 带皮带骨毛重"),
     grams: z.number().positive().max(3000).describe("实际克重（g 或 ml）"),
-    porosityClass: z.enum(POROSITY_CLASSES).default("none").describe("吸油孔隙分级"),
-    kcal: z.number().nonnegative().max(10000),
+    porosityClass: z
+      .enum(POROSITY_CLASSES)
+      .describe(
+        "吸油孔隙分级（必填）：水煮/清蒸/生食/即食/米饭/包装食品填 none；炒/烤/炸菜按质地填：瘦肉/鸡胸/鱼虾/根茎(胡萝卜土豆)/西兰花/青椒=dense，绿叶菜(菜苔青菜)/豆腐/炒蛋/番茄=medium，茄子/油豆泡/干煸豆角/菌菇=sponge",
+      ),
+    kcal: z.number().nonnegative().max(10000).describe("食材本底热量（不含额外炒菜烹调油，烹调油由后端按油度自动叠加）"),
     proteinG: z.number().nonnegative().max(500),
     carbsG: z.number().nonnegative().max(1000),
-    fatG: z.number().nonnegative().max(500),
+    fatG: z.number().nonnegative().max(500).describe("食材本底脂肪（不含额外炒菜烹调油）"),
     fromScannedLabel: z
       .boolean()
       .optional()
@@ -641,12 +650,18 @@ export async function runMealMeterAgent({
         title: z.string().min(1).max(80).describe("简短菜名"),
         logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日；仅当用户明确提到昨天/昨晚/某天吃过时填写对应 YYYY-MM-DD 日期"),
         mealSlot: z.enum(MEAL_SLOTS).optional().describe("早/午/晚/加餐"),
+        oilTier: z.enum(["light", "normal", "heavy"]).optional().describe("若用户明确说了少油/重油/偏油则填入，否则留空沿用当前选择"),
+        rinsed: z.boolean().optional().describe("若用户明确说了过水去油则填 true"),
         confidence: z.enum(["low", "medium", "high"]).default("medium"),
         summary: z.string().max(140).describe("一句人话总结"),
         ingredients: z.array(ingredientSchema).min(1).max(20),
       }),
       execute: async (args) => {
         const slot = MEAL_SLOTS.includes(args.mealSlot) ? args.mealSlot : safeSlot;
+        const effectiveOil =
+          args.oilTier !== undefined || args.rinsed !== undefined
+            ? normalizeOilSelection(args.oilTier ?? normalizedOil.oilTier, args.rinsed ?? normalizedOil.rinsed)
+            : normalizedOil;
         const verifiedItems = [];
 
         for (const raw of args.ingredients) {
@@ -655,13 +670,15 @@ export async function runMealMeterAgent({
           const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : undefined;
           const grams = Math.max(1, Number(raw.grams) || 100);
 
-          // Always prefer saved team_foods (user's canonical library with editable specs) over stale OCR history
-          const matchedTeamFood = findMatchingTeamFood(
-            liveTeamFoods,
-            raw.name,
-            raw.labelName,
-            Boolean(raw.fromScannedLabel || raw.labelName || userMessageMentionsLibrary),
-          );
+          // Always prefer saved team_foods by exact UUID first, then strict/contextual match
+          const matchedTeamFood =
+            (raw.foodId ? liveTeamFoods.find((f) => f.id === raw.foodId) : null) ||
+            findMatchingTeamFood(
+              liveTeamFoods,
+              raw.name,
+              raw.labelName,
+              Boolean(raw.fromScannedLabel || raw.labelName || userMessageMentionsLibrary),
+            );
           if (matchedTeamFood) {
             const matchedState = FOOD_STATES.includes(matchedTeamFood.state)
               ? matchedTeamFood.state
@@ -681,8 +698,8 @@ export async function runMealMeterAgent({
               matchedFood: { ...matchedTeamFood, state: matchedState },
               rawFoodFallback: null,
               yieldFactor: null,
-              oilTier: normalizedOil.oilTier,
-              rinsed: normalizedOil.rinsed,
+              oilTier: effectiveOil.oilTier,
+              rinsed: effectiveOil.rinsed,
             });
             verified.source = "扫码食物库";
             const tfDesc = `${matchedTeamFood.brand ? `${matchedTeamFood.brand} ` : ""}${matchedTeamFood.name}`;
@@ -722,8 +739,8 @@ export async function runMealMeterAgent({
               matchedFood: null,
               rawFoodFallback: null,
               yieldFactor: null,
-              oilTier: normalizedOil.oilTier,
-              rinsed: normalizedOil.rinsed,
+              oilTier: effectiveOil.oilTier,
+              rinsed: effectiveOil.rinsed,
             });
             verified.source = "实拍营养表";
             const labelDesc = `${matchedLabel.brand ? `${matchedLabel.brand} ` : ""}${matchedLabel.name}`;
@@ -751,8 +768,8 @@ export async function runMealMeterAgent({
               matchedFood: null,
               rawFoodFallback: null,
               yieldFactor: null,
-              oilTier: normalizedOil.oilTier,
-              rinsed: normalizedOil.rinsed,
+              oilTier: effectiveOil.oilTier,
+              rinsed: effectiveOil.rinsed,
             });
             verified.source = "实拍营养表";
             verified.verificationNotes = [
@@ -764,7 +781,7 @@ export async function runMealMeterAgent({
           }
 
           const lookup = repository
-            ? await repository.findBestFoodMatch(userID, { name: raw.name, state })
+            ? await repository.findBestFoodMatch(userID, { foodId: raw.foodId || null, name: raw.name, state })
             : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
 
           verifiedItems.push(
@@ -783,8 +800,8 @@ export async function runMealMeterAgent({
               matchedFood: lookup.matchedFood,
               rawFoodFallback: lookup.rawFoodFallback,
               yieldFactor: lookup.yieldFactor,
-              oilTier: normalizedOil.oilTier,
-              rinsed: normalizedOil.rinsed,
+              oilTier: effectiveOil.oilTier,
+              rinsed: effectiveOil.rinsed,
             }),
           );
         }
@@ -806,8 +823,8 @@ export async function runMealMeterAgent({
             mergedItems.map((i) => i.name).join(" + ").slice(0, 100),
           logDate: resolvedLogDate,
           mealSlot: slot,
-          oilTier: normalizedOil.oilTier,
-          rinsed: normalizedOil.rinsed,
+          oilTier: effectiveOil.oilTier,
+          rinsed: effectiveOil.rinsed,
           confidence,
           needsConfirmation,
           summary: String(args.summary || "").trim().slice(0, 140) ||
@@ -2076,9 +2093,10 @@ ${nextWeekBlock}
    - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（如果同一款包装同时拍了正面净含量和背面营养表，请**合并调用 1 次** \`preview_food_label\` 并同时填好 \`servingUnit\` / \`servingUnitG\` / \`netContentG\` 与每 100g 数值；多款不同食品才调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\` 即可，无需重复调用 \`preview_food_label\`；
    - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
    - 若既发了营养表又说了吃了多少，同一轮先调 \`preview_food_label\` 再调 \`preview_meal_log\`，并把对应食材的 \`fromScannedLabel\` 设为 \`true\`。
-3. 自然单位自动换算（「两片吐司」「一盒牛奶」「半瓶」「这片面包」）：
-   - 优先查上方【用户的扫码食物库】里的 \`单份规格\`（如 \`1 片 = 45g\`、\`1 盒 = 250g\`），**直接按 数量 × 单份克重 乘算好总克重调用 \`preview_meal_log\`**（并将 \`labelName\` 填为库内完整品名），不要再反问克重！
+3. 自然单位与扫码食物库精确锁定（「两片吐司」「一盒牛奶」「半瓶」「这片面包」）：
+   - 优先查上方【用户的扫码食物库】里的 \`ID\` 和 \`单份规格\`（如 \`1 片 = 45g\`、\`1 盒 = 250g\`），**直接按 数量 × 单份克重 乘算好总克重，并在 \`ingredients[].foodId\` 填入准确 UUID 调用 \`preview_meal_log\`**（同时将 \`labelName\` 填为库内完整品名），不要再反问克重！绝不要把扫码库里无关的食品 \`foodId\` 套用到普通菜品（如皮蛋、青椒）。
    - 若该食品仍显示「尚未填写每片/每盒克重」，先按常见规格出记餐预览卡，并在回复里简短提示「告诉我一片/一盒多少克，我帮你永久补录进扫码库」。
+   - 调用 \`preview_meal_log\` 时务必为每道菜填写准确的 \`porosityClass\`（水煮/清蒸/生食/即食/米饭填 \`none\`；炒/烤/炸肉类与根茎/青椒/西兰花填 \`dense\`；叶菜/豆腐/炒蛋填 \`medium\`；茄子/油豆泡/菌菇填 \`sponge\`），用户说了少油/重油/偏油时同时传 \`oilTier\`。
 4. 用户问「扫码食物库里面有什么/不是有吗」「我今天/昨天吃了什么」「常吃模板」「常去好店」，直接依据上方对应区块回答并可调 \`lookup_food_and_templates\` / \`query_user_context\` 核实，绝不可把非空库说成空的。
 5. 改/删/补加已记餐食：直接使用上方【今日已记餐食】的准确 UUID，调 \`preview_meal_edit(mealId, patchItemName/grams/addItems/removeItemName)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。

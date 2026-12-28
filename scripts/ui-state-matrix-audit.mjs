@@ -194,6 +194,53 @@ try {
     await ctx.close();
   }
 
+  // State 3c: Live heavy-oil recalculation on stir-fried lunch draft (legacy porosityClass: "none")
+  {
+    const { ctx, page } = await makeLiveContext([
+      {
+        id: "oil-turn",
+        role: "assistant",
+        mode: "agent",
+        content: "已按炒制盒饭拆解食材，切换少油/常规/重油会实时重算热量与脂肪。",
+        createdAt: "2026-12-28T04:15:00Z",
+        cardPayload: {
+          type: "meal_log_preview",
+          payload: {
+            title: "小炒牛肉盒饭",
+            mealSlot: "lunch",
+            oilTier: "light",
+            rinsed: false,
+            summary: "盒饭拆解完成",
+            items: [
+              { id: "o1", name: "牛肉（炒）", grams: 100, state: "cooked_stirfried", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 200, proteinG: 20, carbsG: 2, fatG: 12, source: "ai_estimate" },
+              { id: "o2", name: "菜苔", grams: 150, state: "cooked_stirfried", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 36, proteinG: 2.7, carbsG: 5.4, fatG: 0.6, source: "ai_estimate" },
+              { id: "o3", name: "米饭", grams: 250, state: "cooked_steamed", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8, source: "cfct" },
+            ],
+          },
+        },
+      },
+    ]);
+    await page.goto(`${BASE_URL}/#/assistant`, { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-testid="draft-total-kcal"]');
+    const readTotals = () =>
+      page.evaluate(() => ({
+        kcal: Number(document.querySelector('[data-testid="draft-total-kcal"]')?.textContent?.replace(/,/g, "") || 0),
+        fat: Number(document.querySelector('[data-testid="draft-fat-grams"]')?.textContent || 0),
+        note: document.querySelector('[data-testid="oil-note"]')?.textContent || "",
+      }));
+    const light = await readTotals();
+    await page.getByRole("button", { name: "重油", exact: true }).click();
+    await page.waitForTimeout(200);
+    const heavy = await readTotals();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(200);
+    check(heavy.kcal > light.kcal, `state 3c heavy kcal (${heavy.kcal}) must exceed light (${light.kcal})`);
+    check(heavy.fat > light.fat, `state 3c heavy fat (${heavy.fat}) must exceed light (${light.fat})`);
+    await page.screenshot({ path: path.join(OUT_DIR, "03c-heavy-oil-live.png") });
+    console.log("STATE_3C_HEAVY_OIL_LIVE:", JSON.stringify({ light, heavy }));
+    await ctx.close();
+  }
+
   // State 3b: Scanned food label card with editable serving unit & gram spec
   {
     const { ctx, page } = await makeLiveContext([

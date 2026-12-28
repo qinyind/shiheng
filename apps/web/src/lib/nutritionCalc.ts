@@ -32,6 +32,64 @@ export const OIL_BASE_RATE: Record<PorosityClass, number> = {
   sponge: 0.2,
 };
 
+export const OIL_COOKING_STATES: ReadonlySet<FoodState> = new Set([
+  "cooked_stirfried",
+  "cooked_baked",
+  "cooked_fried",
+]);
+
+/** 完整二维吸油矩阵（与 services/server/src/nutritionDomain.mjs 1:1 对齐：仅炒/烤/炸计入外加烹调油） */
+export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = {
+  none: {
+    raw: 0,
+    dried: 0,
+    ready_to_eat: 0,
+    cooked_boiled: 0,
+    cooked_steamed: 0,
+    cooked_stirfried: 0,
+    cooked_baked: 0,
+    cooked_fried: 0,
+  },
+  dense: {
+    raw: 0,
+    dried: 0,
+    ready_to_eat: 0,
+    cooked_boiled: 0,
+    cooked_steamed: 0,
+    cooked_stirfried: 0.045,
+    cooked_baked: 0.03,
+    cooked_fried: 0.1,
+  },
+  medium: {
+    raw: 0,
+    dried: 0,
+    ready_to_eat: 0,
+    cooked_boiled: 0,
+    cooked_steamed: 0,
+    cooked_stirfried: 0.1,
+    cooked_baked: 0.06,
+    cooked_fried: 0.16,
+  },
+  sponge: {
+    raw: 0,
+    dried: 0,
+    ready_to_eat: 0,
+    cooked_boiled: 0,
+    cooked_steamed: 0,
+    cooked_stirfried: 0.2,
+    cooked_baked: 0.1,
+    cooked_fried: 0.25,
+  },
+};
+
+export function getOilBaseRate(porosityClass: PorosityClass, state: FoodState, itemName = ""): number {
+  if (!OIL_COOKING_STATES.has(state)) return 0;
+  const isPureOil = /油/.test(itemName) && porosityClass === "none";
+  if (isPureOil) return 0;
+  const effectivePorosity: PorosityClass = porosityClass === "none" ? "dense" : porosityClass;
+  return OIL_BASE_RATES[effectivePorosity]?.[state] ?? 0;
+}
+
 export const OIL_TIER_MULTIPLIER: Record<OilTier, number> = {
   light: 0.5,
   normal: 1.0,
@@ -119,10 +177,13 @@ export function calculateDraftNutrition(
     const yieldFactor = item.yieldFactor > 0 ? item.yieldFactor : 1;
     const rawEquivG = edibleGrams / yieldFactor;
 
-    const itemOilG =
-      item.porosityClass === "none"
-        ? 0
-        : rawEquivG * OIL_BASE_RATE[item.porosityClass] * multiplier;
+    const isPureOil = /油/.test(String(item.name || "")) && item.porosityClass === "none";
+    const effectivePorosity: PorosityClass =
+      item.porosityClass === "none" && OIL_COOKING_STATES.has(item.state) && !isPureOil
+        ? "dense"
+        : item.porosityClass;
+    const baseRate = getOilBaseRate(item.porosityClass, item.state, item.name);
+    const itemOilG = rawEquivG * baseRate * multiplier;
 
     const baseKcal = item.basePer100g.kcal * scale;
     const itemProtein = item.basePer100g.proteinG * scale;
@@ -138,6 +199,7 @@ export function calculateDraftNutrition(
 
     return {
       ...item,
+      porosityClass: effectivePorosity,
       grams: Math.round(safeGrams),
       rawEquivG: Math.round(rawEquivG),
       absorbedOilG: Number(itemOilG.toFixed(1)),

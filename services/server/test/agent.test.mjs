@@ -1546,3 +1546,117 @@ test("按需深思考：自动意图分流、手动覆盖、SSE 不泄漏 reason
 
   await app.close();
 });
+
+test("防模糊误匹配 + 显式 foodId 锁定 + 炒菜重油吸油护栏（复现 2026-12-28 午饭场景）", async () => {
+  const repository = new MemoryRepository();
+  repository.canonicalFoods.push({
+    id: "99999999-0000-4000-8000-000000000099",
+    name: "青椒炒牛肉（炒熟）",
+    aliases: [],
+    category: "protein_lean",
+    state: "cooked_stirfried",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 158,
+    proteinPer100g: 15.2,
+    carbsPer100g: 3.5,
+    fatPer100g: 9.2,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 420,
+    source: "cfct6",
+    tier: 1,
+    sourceCode: "CFCT-TEST",
+    yieldCategory: null,
+  });
+
+  let savedToastId = "";
+  let currentOilTier = "light";
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.messages.some((m) => m.role === "tool")) {
+      return makeJsonTextResponse("已生成精准预览卡。");
+    }
+    return makeJsonToolCallResponse("tc-lunch-fix", "preview_meal_log", {
+      title: "盒饭午饭",
+      mealSlot: "lunch",
+      oilTier: currentOilTier,
+      confidence: "medium",
+      summary: "精确核算本底与炒菜吸油",
+      ingredients: [
+        { name: "皮蛋", state: "ready_to_eat", weightBasis: "edible", grams: 30, porosityClass: "none", kcal: 51, proteinG: 4.3, carbsG: 1.4, fatG: 3.2 },
+        { name: "青椒", state: "cooked_stirfried", weightBasis: "edible", grams: 45, porosityClass: "none", kcal: 10, proteinG: 0.4, carbsG: 2.1, fatG: 0.1 },
+        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", kcal: 200, proteinG: 20, carbsG: 2, fatG: 12 },
+        { name: "米饭", state: "cooked_steamed", weightBasis: "edible", grams: 250, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8 },
+        { foodId: savedToastId, name: "全麦吐司加餐", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 100, proteinG: 5, carbsG: 15, fatG: 1 },
+      ],
+    });
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository, "alice_strict");
+  const toast = await repository.createTeamFood(alice.user.id, {
+    name: "酵母蛋白全麦吐司",
+    brand: "BCPARK 碧翠园",
+    state: "ready_to_eat",
+    servingUnit: "袋",
+    servingSizeG: 50,
+    kcalPer100g: 257.6,
+    proteinPer100g: 15.6,
+    carbsPer100g: 38.2,
+    fatPer100g: 1.8,
+  });
+  savedToastId = toast.id;
+
+  // Verify human UI search no longer matches 皮蛋 -> 酵母蛋白全麦吐司 via single char overlap
+  const uiSearch = await repository.searchFoods(alice.user.id, { q: "皮蛋", state: "ready_to_eat" });
+  assert.ok(!uiSearch.some((f) => f.id === toast.id), "搜索皮蛋不应匹配酵母蛋白全麦吐司");
+
+  // 1. Light oil run
+  currentOilTier = "light";
+  const lightRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "记午饭盒饭少油", date: "2026-12-28", stream: false },
+  });
+  assert.equal(lightRes.statusCode, 200);
+  const lightCard = lightRes.json().cards.find((c) => c.type === "meal_log_preview");
+  assert.ok(lightCard);
+
+  // 2. Heavy oil run
+  currentOilTier = "heavy";
+  const heavyRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "记午饭盒饭重油", date: "2026-12-28", stream: false },
+  });
+  assert.equal(heavyRes.statusCode, 200);
+  const heavyCard = heavyRes.json().cards.find((c) => c.type === "meal_log_preview");
+  assert.ok(heavyCard);
+
+  const pidan = heavyCard.payload.items.find((i) => i.name === "皮蛋");
+  const pepper = heavyCard.payload.items.find((i) => i.name === "青椒");
+  const beef = heavyCard.payload.items.find((i) => i.name === "牛肉（炒）");
+  const rice = heavyCard.payload.items.find((i) => i.name === "米饭");
+  const lockedToast = heavyCard.payload.items.find((i) => i.name === "全麦吐司加餐");
+
+  // Strict matching assertions
+  assert.equal(pidan.source, "ai_estimate", "皮蛋绝不能被酵母蛋白全麦吐司覆盖");
+  assert.equal(pidan.absorbedOilG, 0);
+  assert.ok(pidan.carbsG < 3, `皮蛋碳水应保持约 1.4g，实际 ${pidan.carbsG}`);
+  assert.equal(pepper.source, "ai_estimate", "青椒绝不能被复合菜青椒炒牛肉覆盖");
+  assert.equal(lockedToast.source, "扫码食物库", "显式 foodId 必须精确锁定扫码食物库");
+  assert.equal(lockedToast.foodId, toast.id);
+  assert.ok(Math.abs(lockedToast.kcal - 128.8) <= 0.5);
+
+  // Heavy vs light oil assertions
+  assert.equal(rice.absorbedOilG, 0, "蒸米饭即使重油也不额外加炒油");
+  assert.ok(pepper.absorbedOilG > 0, "炒青椒漏填 porosityClass 时必须保守兜底计入吸油");
+  assert.ok(beef.absorbedOilG > 0, "炒牛肉必须计入吸油");
+  assert.ok(heavyCard.payload.totals.absorbedOilG > lightCard.payload.totals.absorbedOilG);
+  assert.ok(heavyCard.payload.totals.kcal > lightCard.payload.totals.kcal);
+  assert.ok(heavyCard.payload.totals.fatG > lightCard.payload.totals.fatG);
+
+  await app.close();
+});
