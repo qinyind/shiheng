@@ -9,7 +9,7 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
   const { navigate, openAssistant, setQuickLogOpen } = useApp();
 
   const itemClass = (isActive: boolean) =>
-    `flex flex-col items-center justify-center gap-0.5 min-h-[46px] min-w-[64px] px-4 py-1.5 rounded-full transition-colors ${
+    `touch-target flex flex-col items-center justify-center gap-0.5 min-w-[64px] h-[48px] px-4 rounded-full transition-colors ${
       isActive ? "bg-[#111214]/[0.06] text-[#111214]" : "text-[#525B69] active:text-[#111214]"
     }`;
 

@@ -20,6 +20,12 @@ import {
 import { useApp } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import {
+  TouchIconButton,
+  TouchPillButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "../components/TouchPrimitives";
+import {
   formatRecordingClock,
   isAudioRecordingSupported,
   MAX_AUDIO_DURATION_SEC,
@@ -581,21 +587,20 @@ export function PlanPage() {
       {/* 1. Minimal Header with Back-to-Today & Clean 2-Segment Pill */}
       <header className="flex items-center justify-between gap-2 pt-1">
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
+          <TouchIconButton
+            variant="surface"
             onClick={() => navigate("today")}
             aria-label="返回今日"
-            className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform shrink-0"
           >
             <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
-          </button>
+          </TouchIconButton>
           <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none whitespace-nowrap">
             周计划
           </h1>
         </div>
 
         <div
-          className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center shrink-0"
+          className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center"
           role="tablist"
           aria-label="周计划分段"
         >
@@ -604,7 +609,7 @@ export function PlanPage() {
             role="tab"
             aria-selected={activeTab === "schedule"}
             onClick={() => setActiveTab("schedule")}
-            className={`min-h-11 rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
+            className={`touch-target rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === "schedule" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
             }`}
           >
@@ -615,7 +620,7 @@ export function PlanPage() {
             role="tab"
             aria-selected={activeTab === "recipes"}
             onClick={() => setActiveTab("recipes")}
-            className={`min-h-11 rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
+            className={`touch-target rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === "recipes" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
             }`}
           >
@@ -626,44 +631,39 @@ export function PlanPage() {
 
       {/* Week Range Switcher (supports browsing/planning last week, this week, next week) */}
       <div className="rounded-full bg-white px-1.5 py-1 diffuse-shadow flex items-center justify-between gap-2">
-        <button
-          type="button"
+        <TouchIconButton
+          variant="muted"
+          visualSize="sm"
           aria-label="上一周"
           onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, -7))}
-          className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
         >
-          <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
-            <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
-          </span>
-        </button>
+          <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+        </TouchIconButton>
 
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[13px] font-bold text-[#111214] tabular-nums whitespace-nowrap">
             {formatWeekRangeLabel(weekStartDate, currentMonday)}
           </span>
           {!isCurrentWeek && (
-            <button
-              type="button"
+            <TouchPillButton
+              variant="solid"
+              compactVisual
               onClick={() => setPlanWeekStart(currentMonday)}
-              className="min-h-11 min-w-11 inline-flex items-center justify-center whitespace-nowrap active:scale-95 transition-transform"
+              pillClassName="px-2.5 py-1 text-[10px]"
             >
-              <span className="rounded-full bg-[#111214] px-2.5 py-1 text-[10px] font-semibold text-white">
-                回本周
-              </span>
-            </button>
+              回本周
+            </TouchPillButton>
           )}
         </div>
 
-        <button
-          type="button"
+        <TouchIconButton
+          variant="muted"
+          visualSize="sm"
           aria-label="下一周"
           onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, 7))}
-          className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
         >
-          <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
-            <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
-          </span>
-        </button>
+          <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+        </TouchIconButton>
       </div>
 
       {activeTab === "schedule" ? (
@@ -673,7 +673,7 @@ export function PlanPage() {
             <div className="grid grid-cols-7 gap-0.5" role="listbox" aria-label="本周7天排班">
               {isLoading
                 ? Array.from({ length: 7 }).map((_, i) => (
-                    <div key={i} className="h-[66px] rounded-2xl bg-[#F3F4F6] animate-pulse" />
+                    <div key={i} className="h-[68px] rounded-2xl bg-[#F3F4F6] animate-pulse" />
                   ))
                 : (weekPlan?.days ?? []).map((day) => {
                     const isSelected = day.planDate === (activeDay?.planDate ?? selectedPlanDate);
@@ -694,7 +694,7 @@ export function PlanPage() {
                         role="option"
                         aria-selected={isSelected}
                         onClick={() => setSelectedPlanDate(day.planDate)}
-                        className={`min-h-[66px] min-w-[44px] rounded-2xl py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
+                        className={`touch-target min-h-[68px] rounded-2xl py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
                           isSelected
                             ? "bg-[#111214] text-white"
                             : isToday
@@ -738,16 +738,15 @@ export function PlanPage() {
                   出差
                 </span>
               </div>
-              <button
-                type="button"
+              <TouchPillButton
+                variant="soft"
+                compactVisual
                 disabled={copyingPrevWeek || isLoading}
                 onClick={() => void handleCopyPreviousWeek()}
-                className="min-h-11 min-w-11 -my-2 -mr-1 inline-flex items-center justify-center whitespace-nowrap active:scale-95 transition-transform disabled:opacity-50"
+                pillClassName="px-2.5 py-1 text-[11px]"
               >
-                <span className="rounded-full bg-[#F3F4F6] px-2.5 py-1.5 text-[11px] font-semibold text-[#111214]">
-                  {copyingPrevWeek ? "读取中…" : "沿用上周排班"}
-                </span>
-              </button>
+                {copyingPrevWeek ? "读取中…" : "沿用上周排班"}
+              </TouchPillButton>
             </div>
           </section>
 
@@ -767,33 +766,26 @@ export function PlanPage() {
                 </div>
 
                 {/* Quick Training / Rest Pill Toggle */}
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant={editDayType === "training" ? "emerald" : "muted"}
+                  compactVisual
                   onClick={() =>
                     setEditDayType((prev) => (prev === "training" ? "rest" : "training"))
                   }
-                  className="min-h-11 min-w-11 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                  pillClassName="gap-1.5 px-3 py-1.5"
                 >
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold transition-colors ${
-                      editDayType === "training"
-                        ? "bg-[#ECFDF5] text-[#047857]"
-                        : "bg-[#ECEEF2] text-[#525B69]"
-                    }`}
-                  >
-                    {editDayType === "training" ? (
-                      <Dumbbell className="w-3.5 h-3.5" />
-                    ) : (
-                      <Moon className="w-3.5 h-3.5" />
-                    )}
-                    <span>{editDayType === "training" ? "力训日" : "休息日"}</span>
-                  </span>
-                </button>
+                  {editDayType === "training" ? (
+                    <Dumbbell className="w-3.5 h-3.5" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5" />
+                  )}
+                  <span>{editDayType === "training" ? "力训日" : "休息日"}</span>
+                </TouchPillButton>
               </div>
 
               {/* Event State 3-Segment Selector */}
-              <div
-                className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1"
+              <TouchSegmentGroup
+                className="grid grid-cols-3 gap-1.5"
                 role="group"
                 aria-label="当日场景"
               >
@@ -806,26 +798,20 @@ export function PlanPage() {
                 ).map((item) => {
                   const selected = editEventType === item.id;
                   return (
-                    <button
+                    <TouchSegmentButton
                       key={item.id}
-                      type="button"
+                      active={selected}
+                      tone={item.id === "feast" ? "amber" : "default"}
                       aria-pressed={selected}
                       onClick={() => setEditEventType(item.id)}
-                      className={`min-h-11 rounded-xl text-[12px] transition-colors flex items-center justify-center gap-1 ${
-                        selected
-                          ? item.id === "feast"
-                            ? "bg-[#FEF3C7] text-[#B45309] font-bold"
-                            : "bg-white text-[#111214] font-bold shadow-xs"
-                          : "text-[#525B69] font-semibold"
-                      }`}
                     >
                       {item.id === "feast" && <UtensilsCrossed className="w-3.5 h-3.5" />}
                       {item.id === "travel" && <Briefcase className="w-3.5 h-3.5" />}
                       <span>{item.label}</span>
-                    </button>
+                    </TouchSegmentButton>
                   );
                 })}
-              </div>
+              </TouchSegmentGroup>
 
               {/* Pre-Feast Buffer Gentle Apricot Block */}
               {editEventType === "feast" && liveBufferPreview && (
@@ -848,7 +834,7 @@ export function PlanPage() {
                           key={kcal}
                           type="button"
                           onClick={() => setEditBufferKcal(kcal)}
-                          className={`min-h-11 rounded-xl text-[12px] font-semibold tabular-nums transition-colors ${
+                          className={`touch-target rounded-xl text-[12px] font-semibold tabular-nums transition-colors ${
                             active ? "bg-[#111214] text-white" : "bg-white/80 text-[#78350F]"
                           }`}
                         >
@@ -867,7 +853,7 @@ export function PlanPage() {
                     step={50}
                     value={editBufferKcal}
                     onChange={(e) => setEditBufferKcal(Number(e.target.value))}
-                    className="w-full min-h-11 accent-[#111214]"
+                    className="touch-target-h w-full accent-[#111214]"
                   />
 
                   {/* Automatic Daytime Pre-saving Targets */}
@@ -903,7 +889,7 @@ export function PlanPage() {
                     <button
                       type="button"
                       onClick={() => setShowSafetyDetail((v) => !v)}
-                      className="inline-flex items-center gap-1 min-h-11 text-[11px] font-semibold text-[#92400E]"
+                      className="touch-target-h inline-flex items-center gap-1 text-[11px] font-semibold text-[#92400E]"
                     >
                       <span>{showSafetyDetail ? "收起安全底线守护说明" : "查看安全底线守护说明"}</span>
                       {showSafetyDetail ? (
@@ -929,7 +915,7 @@ export function PlanPage() {
                 value={editNote}
                 onChange={(e) => setEditNote(e.target.value)}
                 placeholder="备注（选填），例如：周五晚团队聚餐、周三出差"
-                className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+                className="touch-target-h w-full rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
 
               <button
@@ -948,18 +934,16 @@ export function PlanPage() {
             {recording ? (
               <div
                 data-testid="plan-voice-recording-bar"
-                className="rounded-full bg-white pl-1.5 pr-1.5 min-h-[52px] diffuse-shadow flex items-center justify-between gap-2"
+                className="rounded-full bg-white pl-1.5 pr-1.5 h-[56px] diffuse-shadow flex items-center justify-between gap-2"
               >
-                <button
-                  type="button"
+                <TouchIconButton
+                  variant="muted"
+                  visualSize="sm"
                   onClick={() => stopRecording(true)}
                   aria-label="取消排班录音"
-                  className="w-11 h-11 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
-                  <span className="w-8 h-8 rounded-full bg-[#ECEEF2] flex items-center justify-center">
-                    <X className="w-4 h-4" />
-                  </span>
-                </button>
+                  <X className="w-4 h-4" />
+                </TouchIconButton>
                 <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
                   <span className="flex items-center gap-1" aria-hidden="true">
                     <span className="w-1 h-2.5 rounded-full bg-[#10B981] animate-pulse" />
@@ -971,15 +955,15 @@ export function PlanPage() {
                     {formatRecordingClock(recordingSec)} / 00:30
                   </span>
                 </div>
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant="solid"
                   onClick={() => stopRecording(false)}
                   aria-label="完成排班录音并识别"
-                  className="min-h-11 rounded-full bg-[#111214] px-4 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                  className="px-3.5"
                 >
                   <Square className="w-3 h-3 fill-white" />
                   <span>识别</span>
-                </button>
+                </TouchPillButton>
               </div>
             ) : (
               <form
@@ -987,7 +971,7 @@ export function PlanPage() {
                   e.preventDefault();
                   if (commandInput.trim()) commandMutation.mutate(commandInput.trim());
                 }}
-                className="rounded-full bg-white pl-3.5 pr-1 min-h-[52px] diffuse-shadow flex items-center gap-1"
+                className="rounded-full bg-white pl-3.5 pr-1.5 h-[56px] diffuse-shadow flex items-center gap-1"
               >
                 <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
                 <input
@@ -1000,10 +984,11 @@ export function PlanPage() {
                       ? "正在听写语音并解析排班…"
                       : "一句话改排班，如一三五力训…"
                   }
-                  className="flex-1 h-full min-h-11 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
+                  className="touch-target-h flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-[44px]"
                 />
-                <button
-                  type="button"
+                <TouchIconButton
+                  variant="ghost"
+                  visualSize="sm"
                   disabled={transcribePlanMutation.isPending || commandMutation.isPending}
                   onPointerDown={() => {
                     pointerDownAtRef.current = Date.now();
@@ -1021,18 +1006,18 @@ export function PlanPage() {
                     }
                   }}
                   aria-label="语音输入排班指令"
-                  className="w-11 h-11 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none disabled:opacity-40"
+                  className="touch-none select-none"
                 >
                   <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
-                </button>
-                <button
+                </TouchIconButton>
+                <TouchIconButton
                   type="submit"
+                  variant="solid"
                   disabled={commandMutation.isPending || transcribePlanMutation.isPending || !commandInput.trim()}
                   aria-label="解析排班指令"
-                  className="w-11 h-11 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
                 >
                   <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
-                </button>
+                </TouchIconButton>
               </form>
             )}
 
@@ -1133,7 +1118,7 @@ export function PlanPage() {
                     key={n}
                     type="button"
                     onClick={() => setDaysCount(n)}
-                    className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
+                    className={`touch-target rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
                       daysCount === n ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                     }`}
                   >
@@ -1144,38 +1129,32 @@ export function PlanPage() {
             </div>
 
             {/* Cooking Mode 3-Segment */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+            <TouchSegmentGroup className="grid grid-cols-3 gap-1.5">
               {COOKING_MODES.map((m) => (
-                <button
+                <TouchSegmentButton
                   key={m.id}
-                  type="button"
+                  active={cookingMode === m.id}
                   onClick={() => setCookingMode(m.id)}
-                  className={`min-h-11 rounded-xl text-[12px] transition-colors ${
-                    cookingMode === m.id
-                      ? "bg-white text-[#111214] font-bold shadow-xs"
-                      : "text-[#525B69] font-semibold"
-                  }`}
                 >
                   {m.label}
-                </button>
+                </TouchSegmentButton>
               ))}
-            </div>
+            </TouchSegmentGroup>
 
             {/* Budget Pills */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-semibold text-[#525B69]">采买预算</span>
               <div className="flex items-center gap-1.5">
                 {BUDGET_PRESETS.map((b) => (
-                  <button
+                  <TouchPillButton
                     key={b}
-                    type="button"
+                    variant={budgetCny === b ? "solid" : "soft"}
+                    compactVisual
                     onClick={() => setBudgetCny(b)}
-                    className={`min-h-11 min-w-11 rounded-full px-3 text-[12px] font-semibold tabular-nums ${
-                      budgetCny === b ? "bg-[#111214] text-white" : "bg-[#F3F4F6] text-[#525B69]"
-                    }`}
+                    pillClassName="px-3 py-1.5 tabular-nums"
                   >
                     ¥{b}
-                  </button>
+                  </TouchPillButton>
                 ))}
               </div>
             </div>
@@ -1186,7 +1165,7 @@ export function PlanPage() {
               value={dislikesInput}
               onChange={(e) => setDislikesInput(e.target.value)}
               placeholder="忌口食材（逗号分隔），例如：香菜、内脏"
-              className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+              className="touch-target-h w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
             />
 
             <button
@@ -1222,18 +1201,15 @@ export function PlanPage() {
               {/* Day switcher pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {currentMealPlan.days.map((day, idx) => (
-                  <button
+                  <TouchPillButton
                     key={day.planDate}
-                    type="button"
+                    variant={activeRecipeDayIdx === idx ? "solid" : "soft"}
+                    compactVisual
                     onClick={() => setActiveRecipeDayIdx(idx)}
-                    className={`min-h-11 min-w-11 rounded-full px-3 text-[12px] font-semibold whitespace-nowrap tabular-nums transition-colors ${
-                      activeRecipeDayIdx === idx
-                        ? "bg-[#111214] text-white"
-                        : "bg-[#F3F4F6] text-[#525B69]"
-                    }`}
+                    pillClassName="px-3 py-1.5 tabular-nums"
                   >
                     {getChineseWeekdayLabel(day.planDate)}
-                  </button>
+                  </TouchPillButton>
                 ))}
               </div>
 
@@ -1257,8 +1233,9 @@ export function PlanPage() {
                         <div className="text-[14px] font-bold text-[#111214] min-w-0 truncate">
                           {meal.title}
                         </div>
-                        <button
-                          type="button"
+                        <TouchPillButton
+                          variant="solid"
+                          compactVisual
                           disabled={logRecipeMealMutation.isPending}
                           onClick={() =>
                             logRecipeMealMutation.mutate({
@@ -1266,10 +1243,10 @@ export function PlanPage() {
                               meal,
                             })
                           }
-                          className="min-h-11 rounded-full bg-[#111214] px-3 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                          pillClassName="px-2.5 py-1.5 text-[11px]"
                         >
                           照着记一笔
-                        </button>
+                        </TouchPillButton>
                       </div>
                       {meal.ingredients.length > 0 && (
                         <div className="text-[12px] text-[#525B69] tabular-nums">
@@ -1329,7 +1306,7 @@ export function PlanPage() {
                           role="checkbox"
                           aria-checked={item.checked}
                           onClick={() => handleToggleGrocery(item)}
-                          className="w-full rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+                          className="touch-target-h w-full rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span

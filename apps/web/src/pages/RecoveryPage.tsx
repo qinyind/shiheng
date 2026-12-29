@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
 import { useApp } from "../state/AppContext";
+import { TouchIconButton, TouchPillButton } from "../components/TouchPrimitives";
 import type { RemediationOptionCode } from "../api/types";
 import { formatNumber } from "../lib/format";
 
@@ -54,14 +55,13 @@ export function RecoveryPage() {
       <div className="flex flex-col gap-4">
         {/* 1. Minimal Header */}
         <header className="flex items-center gap-3 pt-1">
-          <button
-            type="button"
+          <TouchIconButton
+            variant="surface"
             onClick={() => navigate("today")}
             aria-label="返回今日"
-            className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
           >
             <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
-          </button>
+          </TouchIconButton>
           <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">
             聚餐恢复
           </h1>
@@ -81,13 +81,13 @@ export function RecoveryPage() {
             <p className="text-[13px] leading-[1.55] font-medium text-[#525B69] text-pretty">
               目前尚未超出今日预算，无需任何扣减或补救；如果刚结束一顿还没记账的聚餐，可以先估算超额预览温和方案。
             </p>
-            <button
-              type="button"
+            <TouchPillButton
+              variant="soft"
               onClick={() => setCustomExcessKcal(560)}
-              className="self-start min-h-11 rounded-full bg-[#F3F4F6] px-4 py-2 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+              className="self-start"
             >
               按聚餐多吃约 560 kcal 预览方案
-            </button>
+            </TouchPillButton>
           </section>
         ) : (
           <section className="rounded-[26px] bg-[#FEF7EC] p-5 flex flex-col gap-3">
@@ -173,7 +173,7 @@ export function RecoveryPage() {
           <button
             type="button"
             onClick={() => setShowSafety((v) => !v)}
-            className="inline-flex items-center gap-1 min-h-11 px-3 text-[12px] font-medium text-[#525B69]"
+            className="touch-target inline-flex items-center justify-center gap-1 px-3 text-[12px] font-medium text-[#525B69]"
           >
             <span>{showSafety ? "收起安全底线与折算说明" : "查看安全底线与折算说明"}</span>
             {showSafety ? (
@@ -224,7 +224,7 @@ export function RecoveryPage() {
             <button
               type="button"
               onClick={() => navigate("today")}
-              className="w-full min-h-11 rounded-2xl text-[#525B69] text-[14px] font-medium"
+              className="w-full h-[44px] rounded-2xl text-[#525B69] text-[14px] font-medium"
             >
               先这样
             </button>

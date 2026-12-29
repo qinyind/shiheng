@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   aiConversations,
   aiUserDailyUsage,
@@ -49,6 +49,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
 const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
 const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql");
+const phase4SqlPath = join(__dirname, "../drizzle/0004_v2_isolate_team_foods.sql");
 
 function defaultProfile(userId, timezone = "Asia/Shanghai", displayName = "") {
   const now = new Date().toISOString();
@@ -482,6 +483,8 @@ export class PostgresRepository {
     await this.pool.query(phase2Ddl);
     const phase3Ddl = await readFile(phase3SqlPath, "utf8");
     await this.pool.query(phase3Ddl);
+    const phase4Ddl = await readFile(phase4SqlPath, "utf8");
+    await this.pool.query(phase4Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -1001,7 +1004,7 @@ export class PostgresRepository {
         .from(teamFoods)
         .where(
           and(
-            or(eq(teamFoods.userId, userID), eq(teamFoods.sharedWithTeam, true)),
+            eq(teamFoods.userId, userID),
             ...(stateFilter ? [eq(teamFoods.state, stateFilter)] : []),
           ),
         ),
@@ -1060,11 +1063,12 @@ export class PostgresRepository {
       .where(
         and(
           eq(teamFoods.barcode, clean),
-          or(eq(teamFoods.userId, userID), eq(teamFoods.sharedWithTeam, true)),
+          eq(teamFoods.userId, userID),
         ),
-      );
+      )
+      .orderBy(desc(teamFoods.updatedAt))
+      .limit(1);
     if (rows.length === 0) return null;
-    rows.sort((a, b) => (a.userId === userID ? 0 : 1) - (b.userId === userID ? 0 : 1));
     return mapTeamFoodRow(rows[0]);
   }
 
@@ -1093,7 +1097,7 @@ export class PostgresRepository {
         fiberPer100g: payload.fiberPer100g ?? 0,
         sodiumMgPer100g: payload.sodiumMgPer100g ?? 0,
         source: payload.source || "user_custom",
-        sharedWithTeam: Boolean(payload.sharedWithTeam),
+        sharedWithTeam: false,
         createdAt: now,
         updatedAt: now,
       })
@@ -2311,7 +2315,7 @@ export class MemoryRepository {
     const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
     const teamList = [...this.teamFoods.values()]
-      .filter((f) => (f.userId === userID || f.sharedWithTeam) && (!stateFilter || f.state === stateFilter))
+      .filter((f) => f.userId === userID && (!stateFilter || f.state === stateFilter))
       .map(mapTeamFoodRow);
     const canonicalList = this.canonicalFoods
       .filter((f) => !stateFilter || f.state === stateFilter)
@@ -2333,10 +2337,9 @@ export class MemoryRepository {
     const clean = String(barcode || "").trim();
     if (!clean) return null;
     const matches = [...this.teamFoods.values()].filter(
-      (f) => f.barcode === clean && (f.userId === userID || f.sharedWithTeam),
+      (f) => f.barcode === clean && f.userId === userID,
     );
     if (matches.length === 0) return null;
-    matches.sort((a, b) => (a.userId === userID ? 0 : 1) - (b.userId === userID ? 0 : 1));
     return mapTeamFoodRow(matches[0]);
   }
 
@@ -2363,7 +2366,7 @@ export class MemoryRepository {
       fiberPer100g: payload.fiberPer100g ?? 0,
       sodiumMgPer100g: payload.sodiumMgPer100g ?? 0,
       source: payload.source || "user_custom",
-      sharedWithTeam: Boolean(payload.sharedWithTeam),
+      sharedWithTeam: false,
       createdAt: now,
       updatedAt: now,
     };

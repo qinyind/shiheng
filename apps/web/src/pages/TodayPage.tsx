@@ -5,6 +5,7 @@ import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
 import { MealDetailSheet } from "../components/MealDetailSheet";
+import { TouchIconButton, TouchPillButton } from "../components/TouchPrimitives";
 import { formatChineseMonthDay, formatNumber, formatTimeHm } from "../lib/format";
 import { formatLocalIsoDate, parseIsoDateLocal } from "../lib/weekUtils";
 import type { MealRecord, TodayHandoffAction } from "../api/types";
@@ -95,22 +96,20 @@ export function TodayPage() {
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
       {/* 1. Ultra-clean minimal top bar with date stepper */}
       <header className="flex items-center justify-between gap-1 pt-1 pb-1">
-        <div className="flex items-center gap-0 min-w-0 -ml-2">
-          <button
-            type="button"
+        <div className="flex items-center gap-0.5 min-w-0">
+          <TouchIconButton
+            variant="surface"
+            visualSize="sm"
             onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
             aria-label="前一天"
-            className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
           >
-            <span className="w-8 h-8 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center">
-              <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
-            </span>
-          </button>
+            <ChevronLeft className="w-4 h-4 text-[#525B69]" strokeWidth={2.2} />
+          </TouchIconButton>
 
-          <div className="flex flex-col items-center justify-center leading-tight min-w-[48px]">
+          <div className="flex flex-col items-center justify-center leading-tight px-0.5 min-w-[48px]">
             <h1
               className={`${
-                isToday || isYesterday ? "text-[22px]" : "text-[18px]"
+                isToday || isYesterday ? "text-[22px]" : "text-[16px]"
               } font-extrabold tracking-tight text-[#111214] leading-none whitespace-nowrap`}
             >
               {dayLabel}
@@ -120,71 +119,65 @@ export function TodayPage() {
                 {formatChineseMonthDay(selectedDate)}
               </span>
             ) : (
-              <button
-                type="button"
+              <TouchPillButton
+                variant="solid"
+                compactVisual
                 onClick={() => setSelectedDate(todayDate)}
-                className="-my-2.5 min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform whitespace-nowrap"
+                pillClassName="px-2 py-0.5 text-[10px] leading-none"
+                className="-my-2"
               >
-                <span className="rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white leading-none">
-                  回今天
-                </span>
-              </button>
+                回今天
+              </TouchPillButton>
             )}
           </div>
 
-          <button
-            type="button"
+          <TouchIconButton
+            variant="surface"
+            visualSize="sm"
             disabled={!canGoNext}
             onClick={() => setSelectedDate(shiftIsoDate(selectedDate, 1))}
             aria-label="后一天"
-            className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform disabled:opacity-35 shrink-0"
           >
-            <span className="w-8 h-8 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center">
-              <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
-            </span>
-          </button>
+            <ChevronRight className="w-4 h-4 text-[#525B69]" strokeWidth={2.2} />
+          </TouchIconButton>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 -mr-1">
-          <button
-            type="button"
+        <div className="flex items-center gap-1 shrink-0">
+          <TouchPillButton
+            variant="surface"
+            compactVisual
             onClick={() => navigate("plan")}
             aria-label="周计划"
-            className="min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+            pillClassName="px-2.5 py-1.5"
           >
-            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214]">
-              <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
-              <span>周计划</span>
-            </span>
-          </button>
+            <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+            <span>周计划</span>
+          </TouchPillButton>
 
-          <button
-            type="button"
+          <TouchPillButton
+            variant="muted"
+            compactVisual
             disabled={toggleDayTypeMutation.isPending}
             onClick={() => toggleDayTypeMutation.mutate()}
             aria-label="切换力训日或休息日"
-            className="min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+            pillClassName="px-2.5 py-1.5"
           >
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214]">
-              {isTraining ? (
-                <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
-              ) : (
-                <Moon className="w-3.5 h-3.5 text-[#525B69]" strokeWidth={2.1} />
-              )}
-              <span>{isTraining ? "力训日" : "休息日"}</span>
-            </span>
-          </button>
+            {isTraining ? (
+              <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-[#525B69]" strokeWidth={2.1} />
+            )}
+            <span>{isTraining ? "力训日" : "休息日"}</span>
+          </TouchPillButton>
 
-          <button
-            type="button"
+          <TouchIconButton
+            variant="surface"
             onClick={() => navigate("profile")}
             aria-label="个人主页"
-            className="w-11 h-11 flex items-center justify-center active:scale-95 transition-transform shrink-0"
+            className="text-[13px] font-bold"
           >
-            <span className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214]">
-              {avatarChar}
-            </span>
-          </button>
+            {avatarChar}
+          </TouchIconButton>
         </div>
       </header>
 
@@ -216,26 +209,26 @@ export function TodayPage() {
               {today ? formatNumber(today.consumed.kcal) : "—"}
             </span>
             {today?.activeRemediation && (
-              <button
-                type="button"
+              <TouchPillButton
+                variant="amber"
+                compactVisual
                 onClick={() => navigate("recovery")}
-                className="-my-1.5 self-start min-h-11 inline-flex items-center"
+                pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
+                className="-my-1.5 self-start"
               >
-                <span className="inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] tabular-nums">
-                  {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
-                </span>
-              </button>
+                {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
+              </TouchPillButton>
             )}
             {today?.schedule?.eventType === "feast" && today.schedule.preFeastBuffer && (
-              <button
-                type="button"
+              <TouchPillButton
+                variant="amber"
+                compactVisual
                 onClick={() => navigate("plan")}
-                className="-my-1.5 self-start min-h-11 inline-flex items-center"
+                pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
+                className="-my-1.5 self-start"
               >
-                <span className="inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] tabular-nums">
-                  聚餐已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
-                </span>
-              </button>
+                聚餐已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
+              </TouchPillButton>
             )}
           </div>
 
@@ -359,17 +352,16 @@ export function TodayPage() {
                   {today.yesterdayHandoff.headline}
                 </h2>
               </div>
-              <button
-                type="button"
+              <TouchIconButton
+                variant="muted"
+                visualSize="sm"
                 aria-label="忽略昨日衔接提示"
                 disabled={handoffMutation.isPending}
                 onClick={() => handoffMutation.mutate("dismiss")}
-                className="w-11 h-11 -mr-2 -mt-2 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
+                className="-mr-1.5 -mt-1.5"
               >
-                <span className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center">
-                  <X className="w-3.5 h-3.5" />
-                </span>
-              </button>
+                <X className="w-3.5 h-3.5" />
+              </TouchIconButton>
             </div>
 
             <p className="text-[12px] text-[#525B69] leading-relaxed tabular-nums">
@@ -382,7 +374,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("mark_rough")}
-                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   标为漏记
                 </button>
@@ -396,7 +388,7 @@ export function TodayPage() {
                       prefillPrompt: `补记昨天（${yd}）漏记的餐食：`,
                     });
                   }}
-                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform"
+                  className="h-[44px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform"
                 >
                   去助手补记
                 </button>
@@ -409,7 +401,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("flip_page")}
-                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   直接翻篇
                 </button>
@@ -417,7 +409,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("gentle_spread")}
-                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="h-[44px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   分 3 天温和摊平
                 </button>
@@ -430,7 +422,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("confirm_trained")}
-                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   已练完
                 </button>
@@ -438,7 +430,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("defer_training_to_today")}
-                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="h-[44px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   没练，顺延到今天
                 </button>

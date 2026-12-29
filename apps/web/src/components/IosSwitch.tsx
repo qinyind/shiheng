@@ -14,10 +14,10 @@ export function IosSwitch({ checked, onChange, label, disabled = false }: IosSwi
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="relative inline-flex items-center justify-center min-w-12 min-h-11 shrink-0 disabled:opacity-50"
+      className="touch-target inline-flex items-center justify-center min-w-[48px] min-h-[44px] shrink-0 disabled:opacity-50"
     >
       <span
-        className={`relative w-12 h-7 rounded-full transition-colors ${
+        className={`relative block w-12 h-7 rounded-full transition-colors ${
           checked ? "bg-[#10B981]" : "bg-[#D1D5DB]"
         }`}
       >

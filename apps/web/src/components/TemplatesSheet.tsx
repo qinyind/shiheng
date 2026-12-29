@@ -1,10 +1,16 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Plus, X } from "lucide-react";
+import { Bookmark, Plus } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber } from "../lib/format";
 import type { MealSlot } from "../api/types";
+import {
+  SheetCloseButton,
+  TouchPillButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "./TouchPrimitives";
 
 export function TemplatesSheet() {
   const { templatesOpen, setTemplatesOpen, api, selectedDate, showToast } = useApp();
@@ -89,27 +95,21 @@ export function TemplatesSheet() {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               常吃模板
             </Drawer.Title>
-            <div className="flex items-center gap-1 -mr-1.5">
-              <button
-                type="button"
+            <div className="flex items-center gap-1">
+              <TouchPillButton
+                variant="surface"
+                compactVisual
                 onClick={() => setCreating((v) => !v)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center"
+                pillClassName="px-3"
               >
-                <span className="rounded-full bg-white px-3.5 py-2 diffuse-shadow text-[12px] font-semibold text-[#111214] flex items-center gap-1">
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{creating ? "返回列表" : "新建"}</span>
-                </span>
-              </button>
-              <button
-                type="button"
+                <Plus className="w-3.5 h-3.5" />
+                <span>{creating ? "返回列表" : "新建"}</span>
+              </TouchPillButton>
+              <SheetCloseButton
+                label="关闭模板"
+                surface="white"
                 onClick={() => setTemplatesOpen(false)}
-                aria-label="关闭模板"
-                className="w-11 h-11 flex items-center justify-center text-[#525B69]"
-              >
-                <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
-                  <X className="w-4 h-4" />
-                </span>
-              </button>
+              />
             </div>
           </div>
 
@@ -127,57 +127,54 @@ export function TemplatesSheet() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="模板名称，例如：练后鸡胸土豆泥"
-                className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[14px] font-semibold text-[#111214] outline-none"
+                className="w-full touch-target-h rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[14px] font-semibold text-[#111214] outline-none"
               />
-              <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+              <TouchSegmentGroup className="grid grid-cols-4 gap-1.5">
                 {(["breakfast", "lunch", "dinner", "snack"] as MealSlot[]).map((slot) => (
-                  <button
+                  <TouchSegmentButton
                     key={slot}
-                    type="button"
+                    active={mealSlot === slot}
                     onClick={() => setMealSlot(slot)}
-                    className={`min-h-11 rounded-xl text-[12px] font-semibold ${
-                      mealSlot === slot ? "bg-white text-[#111214] shadow-sm" : "text-[#525B69]"
-                    }`}
                   >
                     {formatMealSlotLabel(slot)}
-                  </button>
+                  </TouchSegmentButton>
                 ))}
-              </div>
+              </TouchSegmentGroup>
               <div className="grid grid-cols-2 gap-2.5">
-                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex flex-col gap-0.5">
+                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2 flex flex-col gap-0.5">
                   <span className="text-[11px] font-medium text-[#525B69]">总热量 (kcal)</span>
                   <input
                     type="number"
                     value={kcal}
                     onChange={(e) => setKcal(e.target.value)}
-                    className="bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
+                    className="touch-target-h bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
                   />
                 </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex flex-col gap-0.5">
+                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2 flex flex-col gap-0.5">
                   <span className="text-[11px] font-medium text-[#525B69]">蛋白质 (g)</span>
                   <input
                     type="number"
                     value={proteinG}
                     onChange={(e) => setProteinG(e.target.value)}
-                    className="bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
+                    className="touch-target-h bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
                   />
                 </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex flex-col gap-0.5">
+                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2 flex flex-col gap-0.5">
                   <span className="text-[11px] font-medium text-[#525B69]">碳水 (g)</span>
                   <input
                     type="number"
                     value={carbsG}
                     onChange={(e) => setCarbsG(e.target.value)}
-                    className="bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
+                    className="touch-target-h bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
                   />
                 </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex flex-col gap-0.5">
+                <label className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2 flex flex-col gap-0.5">
                   <span className="text-[11px] font-medium text-[#525B69]">脂肪 (g)</span>
                   <input
                     type="number"
                     value={fatG}
                     onChange={(e) => setFatG(e.target.value)}
-                    className="bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
+                    className="touch-target-h bg-transparent text-[16px] font-bold text-[#111214] outline-none tabular-nums"
                   />
                 </label>
               </div>
@@ -209,7 +206,7 @@ export function TemplatesSheet() {
                   <button
                     type="button"
                     onClick={() => setCreating(true)}
-                    className="min-h-11 px-5 rounded-full bg-[#111214] text-white text-[13px] font-semibold active:scale-95 transition-transform"
+                    className="h-[44px] px-5 rounded-full bg-[#111214] text-white text-[13px] font-semibold active:scale-95 transition-transform"
                   >
                     新建第一个模板
                   </button>
@@ -233,14 +230,15 @@ export function TemplatesSheet() {
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
+                    <TouchPillButton
+                      variant="solid"
+                      compactVisual
                       disabled={applyMutation.isPending}
                       onClick={() => applyMutation.mutate(tpl.id)}
-                      className="min-h-11 min-w-11 rounded-full bg-[#111214] px-4 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform"
+                      pillClassName="px-3.5"
                     >
                       记一笔
-                    </button>
+                    </TouchPillButton>
                   </div>
                 ))
               )}

@@ -14,6 +14,13 @@ import {
   type OilUiChoice,
 } from "../lib/nutritionCalc";
 import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
+import {
+  SheetCloseButton,
+  TouchIconButton,
+  TouchPillButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "./TouchPrimitives";
 
 const STATE_FILTERS: Array<{ id: string; label: string }> = [
   { id: "all", label: "全部" },
@@ -184,45 +191,37 @@ export function FoodSearchSheet() {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               搜索食物库
             </Drawer.Title>
-            <button
-              type="button"
+            <SheetCloseButton
+              label="关闭食物库"
+              surface="white"
               onClick={() => handleClose(false)}
-              aria-label="关闭食物库"
-              className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
-            >
-              <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
-                <X className="w-4 h-4" />
-              </span>
-            </button>
+            />
           </div>
 
           {/* Search Bar */}
-          <div className="rounded-full bg-white px-4 min-h-11 diffuse-shadow flex items-center gap-2.5 shrink-0">
+          <div className="rounded-full bg-white px-4 h-12 diffuse-shadow flex items-center gap-2.5 shrink-0">
             <Search className="w-4 h-4 text-[#525B69] shrink-0" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜食材名、品牌或条码…"
-              className="flex-1 h-full min-h-11 bg-transparent text-[14px] text-[#111214] placeholder-[#8E96A3] outline-none"
+              className="flex-1 touch-target-h bg-transparent text-[14px] text-[#111214] placeholder-[#8E96A3] outline-none"
             />
           </div>
 
           {/* Strict State Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 shrink-0">
             {STATE_FILTERS.map((sf) => (
-              <button
+              <TouchPillButton
                 key={sf.id}
-                type="button"
+                variant={stateFilter === sf.id ? "solid" : "surface"}
+                compactVisual
                 onClick={() => setStateFilter(sf.id)}
-                className={`min-h-11 min-w-11 rounded-full px-3.5 text-[12px] font-semibold shrink-0 transition-colors ${
-                  stateFilter === sf.id
-                    ? "bg-[#111214] text-white"
-                    : "bg-white text-[#525B69] diffuse-shadow"
-                }`}
+                pillClassName="px-3"
               >
                 {sf.label}
-              </button>
+              </TouchPillButton>
             ))}
           </div>
 
@@ -236,83 +235,75 @@ export function FoodSearchSheet() {
                     {formatFoodStateLabel(selectedFood.state)} · {selectedFood.source}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant="ghost"
+                  compactVisual
                   onClick={() => setSelectedFood(null)}
-                  className="min-h-11 min-w-11 -my-2 -mr-2 px-2 text-[12px] font-semibold text-[#525B69]"
                 >
                   重选
-                </button>
+                </TouchPillButton>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+              <TouchSegmentGroup className="grid grid-cols-4 gap-1.5">
                 {(["breakfast", "lunch", "dinner", "snack"] as MealSlot[]).map((slot) => (
-                  <button
+                  <TouchSegmentButton
                     key={slot}
-                    type="button"
+                    active={mealSlot === slot}
                     onClick={() => setMealSlot(slot)}
-                    className={`min-h-11 rounded-xl text-[12px] font-semibold ${
-                      mealSlot === slot ? "bg-white text-[#111214] shadow-sm" : "text-[#525B69]"
-                    }`}
                   >
                     {formatMealSlotLabel(slot)}
-                  </button>
+                  </TouchSegmentButton>
                 ))}
-              </div>
+              </TouchSegmentGroup>
 
               <div className="flex items-center justify-between rounded-2xl bg-[#F7F8FA] px-4 py-2">
                 <span className="text-[13px] font-semibold text-[#525B69]">重量（克）</span>
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
+                  <TouchIconButton
+                    variant="surface"
+                    visualSize="sm"
                     aria-label="减少克重"
                     onClick={() => setGrams((g) => Math.max(10, g - 20))}
-                    className="w-11 h-11 flex items-center justify-center text-[#111214]"
                   >
-                    <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
-                      <Minus className="w-4 h-4" />
-                    </span>
-                  </button>
+                    <Minus className="w-4 h-4" />
+                  </TouchIconButton>
                   <input
                     type="number"
                     min={1}
                     max={2000}
                     value={grams}
                     onChange={(e) => setGrams(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-16 min-h-11 text-center text-[18px] font-extrabold text-[#111214] bg-transparent outline-none tabular-nums"
+                    className="w-16 touch-target-h text-center text-[18px] font-extrabold text-[#111214] bg-transparent outline-none tabular-nums"
                   />
-                  <button
-                    type="button"
+                  <TouchIconButton
+                    variant="surface"
+                    visualSize="sm"
                     aria-label="增加克重"
                     onClick={() => setGrams((g) => Math.min(2000, g + 20))}
-                    className="w-11 h-11 flex items-center justify-center text-[#111214]"
                   >
-                    <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
-                      <Plus className="w-4 h-4" />
-                    </span>
-                  </button>
+                    <Plus className="w-4 h-4" />
+                  </TouchIconButton>
                 </div>
               </div>
 
               {selectedFood.servingSizeG &&
                 (Math.abs(selectedFood.servingSizeG - 100) > 0.1 ||
                   (selectedFood.servingUnit && selectedFood.servingUnit !== "份")) && (
-                  <div className="flex items-center gap-1.5 flex-wrap px-1">
+                  <div className="flex items-center flex-wrap gap-1 px-1">
                     {[0.5, 1, 1.5, 2].map((mult) => {
                       const unitLabel = selectedFood.servingUnit || "份";
                       const targetG = Math.max(5, Math.round((selectedFood.servingSizeG || 100) * mult));
                       return (
-                        <button
+                        <TouchPillButton
                           key={mult}
-                          type="button"
+                          variant={grams === targetG ? "solid" : "soft"}
+                          compactVisual
                           onClick={() => setGrams(targetG)}
-                          className={`min-h-11 min-w-11 rounded-full px-3 text-[11px] font-semibold tabular-nums ${
-                            grams === targetG ? "bg-[#111214] text-white" : "bg-[#F3F4F6] text-[#525B69]"
-                          }`}
+                          pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
                         >
                           {mult}
                           {unitLabel} ({targetG}g)
-                        </button>
+                        </TouchPillButton>
                       );
                     })}
                   </div>
@@ -449,57 +440,52 @@ export function FoodSearchSheet() {
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1">
                     {basket.map((it) => (
-                      <button
+                      <TouchPillButton
                         key={it.id}
-                        type="button"
+                        variant="soft"
+                        compactVisual
                         onClick={() => setBasket((prev) => prev.filter((x) => x.id !== it.id))}
-                        className="min-h-11 inline-flex items-center gap-1 rounded-full bg-[#F3F4F6] px-3 text-[11px] font-semibold text-[#111214] tabular-nums"
+                        pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
                       >
                         <span>
                           {it.name} {it.grams}g
                         </span>
                         <X className="w-3 h-3 text-[#525B69]" />
-                      </button>
+                      </TouchPillButton>
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3F4F6] p-0.5">
+                  <TouchSegmentGroup className="grid grid-cols-4 gap-1">
                     {OIL_OPTIONS.map((opt) => (
-                      <button
+                      <TouchSegmentButton
                         key={opt.id}
-                        type="button"
+                        active={oilChoice === opt.id}
+                        tone={opt.id === "heavy" ? "amber" : "default"}
                         onClick={() => setOilChoice(opt.id)}
-                        className={`min-h-11 rounded-lg text-[11px] font-semibold ${
-                          oilChoice === opt.id
-                            ? opt.id === "heavy"
-                              ? "bg-[#FEF3C7] text-[#B45309]"
-                              : "bg-white text-[#111214] shadow-xs"
-                            : "text-[#525B69]"
-                        }`}
                       >
                         {opt.label}
-                      </button>
+                      </TouchSegmentButton>
                     ))}
-                  </div>
+                  </TouchSegmentGroup>
 
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#525B69] tabular-nums px-0.5">
-                    <span className="truncate">{formatOilNote(oilChoice, basketTotals.absorbedOilG, basketTotals.oilKcal)}</span>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                  <div className="flex flex-col gap-1.5 px-0.5">
+                    <span className="text-[11px] font-medium text-[#525B69] tabular-nums">
+                      {formatOilNote(oilChoice, basketTotals.absorbedOilG, basketTotals.oilKcal)}
+                    </span>
+                    <TouchSegmentGroup className="grid grid-cols-4 gap-1">
                       {(["breakfast", "lunch", "dinner", "snack"] as MealSlot[]).map((slot) => (
-                        <button
+                        <TouchSegmentButton
                           key={slot}
-                          type="button"
+                          active={mealSlot === slot}
+                          tone="solid"
                           onClick={() => setMealSlot(slot)}
-                          className={`min-h-11 min-w-11 rounded-lg text-[11px] font-semibold ${
-                            mealSlot === slot ? "bg-[#111214] text-white" : "text-[#525B69]"
-                          }`}
                         >
-                          {formatMealSlotLabel(slot).slice(0, 1)}
-                        </button>
+                          {formatMealSlotLabel(slot)}
+                        </TouchSegmentButton>
                       ))}
-                    </div>
+                    </TouchSegmentGroup>
                   </div>
 
                   <button
