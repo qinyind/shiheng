@@ -2,16 +2,23 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as domain from "./index.ts";
 import {
+  AssistantChatCardSchema,
   AssistantChatSseEventSchema,
   AudioParseFallbackResponseSchema,
   AudioParseResponseSchema,
+  DateKeySchema,
   FOOD_STATES,
   FoodSearchResponseSchema,
   GroceryItemSchema,
+  IanaTimezoneSchema,
+  IsoTimestampSchema,
+  MealPhotoUrlInputSchema,
   MealRecordSchema,
   NearbyPlaceSchema,
   NearbyPlacesResponseSchema,
   normalizeOilInput,
+  OcrLabelRequestSchema,
+  PhotoUrlSchema,
   PlaceDishSchema,
   PlanCommandPreviewSchema,
   PlanCommandResponseSchema,
@@ -23,6 +30,7 @@ import {
   TodayResponseSchema,
   UpdateGroceryChecklistRequestSchema,
   UpdateMemoryRequestSchema,
+  UpdateRemindersRequestSchema,
   UpdateScheduleDayRequestSchema,
   UserProfileSchema,
   WeeklyInsightsResponseSchema,
@@ -632,5 +640,75 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(typeof domain.rankNearbyPlaces, "function");
     assert.equal(typeof domain.computeWeeklyAdherence, "function");
     assert.equal(typeof domain.detectHiddenPatterns, "function");
+  });
+
+  it("enforces strict photoUrl, ISO timestamp, IANA timezone, OCR rawText cap, reminder bounds, and assistant card schemas", () => {
+    // PhotoUrlSchema & MealPhotoUrlInputSchema
+    assert.equal(PhotoUrlSchema.safeParse("https://cdn.example.com/meal.jpg").success, true);
+    assert.equal(PhotoUrlSchema.safeParse("/demo/cafeteria_stirfry_rice.jpg").success, true);
+    assert.equal(PhotoUrlSchema.safeParse("data:image/jpeg;base64,/9j/4AAQSkZJRg==").success, true);
+    for (const bad of [
+      "javascript:alert(1)",
+      "http://example.com/a.jpg",
+      "//evil.example/a.jpg",
+      "data:text/html,<script>alert(1)</script>",
+      "data:image/svg+xml;base64,PHN2Zy8+",
+      "https://user:pass@example.com/a.jpg",
+    ]) {
+      assert.equal(PhotoUrlSchema.safeParse(bad).success, false, `Expected PhotoUrlSchema to reject ${bad}`);
+      assert.equal(MealPhotoUrlInputSchema.safeParse(bad).success, false, `Expected MealPhotoUrlInputSchema to reject ${bad}`);
+    }
+    assert.equal(MealPhotoUrlInputSchema.parse("blob:https://meal.test/abc"), null);
+    assert.equal(MealPhotoUrlInputSchema.parse(""), null);
+
+    // DateKeySchema & IsoTimestampSchema & IanaTimezoneSchema
+    assert.equal(DateKeySchema.safeParse("2026-02-30").success, false);
+    assert.equal(DateKeySchema.safeParse("2026-02-28").success, true);
+    assert.equal(IsoTimestampSchema.safeParse("2026-12-28T12:00:00Z").success, true);
+    assert.equal(IsoTimestampSchema.safeParse("2026-12-28T20:00:00+08:00").success, true);
+    assert.equal(IsoTimestampSchema.safeParse("not-a-timestamp").success, false);
+    assert.equal(IanaTimezoneSchema.safeParse("Asia/Shanghai").success, true);
+    assert.equal(IanaTimezoneSchema.safeParse("Mars/Olympus").success, false);
+
+    // OCR rawText 4000 char cap
+    assert.equal(OcrLabelRequestSchema.safeParse({ rawText: "x".repeat(4000) }).success, true);
+    assert.equal(OcrLabelRequestSchema.safeParse({ rawText: "x".repeat(4001) }).success, false);
+
+    // Reminder bounds
+    assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: 2, timezone: "Asia/Shanghai" }).success, true);
+    assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: 3 }).success, false);
+    assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: -1 }).success, false);
+    assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: "abc" }).success, false);
+    assert.equal(UpdateRemindersRequestSchema.safeParse({ timezone: "Invalid/Zone" }).success, false);
+
+    // AssistantChatCardSchema discriminated union
+    assert.equal(
+      AssistantChatCardSchema.safeParse({
+        type: "meal_edit_preview",
+        payload: { oilTier: "light", rinsed: false, note: "少油" },
+      }).success,
+      true,
+    );
+    assert.equal(
+      AssistantChatCardSchema.safeParse({
+        type: "weight_insight",
+        payload: { latestWeightKg: 70.2, deltaKg: 0.4, likelyWaterRetention: true, takeaway: "盐分波动导致水分滞留" },
+      }).success,
+      true,
+    );
+    assert.equal(
+      AssistantChatCardSchema.safeParse({
+        type: "memory_suggestion",
+        payload: { proposedSummaryText: "习惯少油", reason: "便于估算" },
+      }).success,
+      true,
+    );
+    assert.equal(AssistantChatCardSchema.safeParse({ type: "meal_edit_preview", payload: {} }).success, false);
+    assert.equal(AssistantChatCardSchema.safeParse({ type: "weight_insight", payload: {} }).success, false);
+    assert.equal(
+      AssistantChatCardSchema.safeParse({ type: "memory_suggestion", payload: { proposedSummaryText: "" } }).success,
+      false,
+    );
+    assert.equal(AssistantChatCardSchema.safeParse({ type: "other", payload: {} }).success, false);
   });
 });

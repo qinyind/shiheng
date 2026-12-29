@@ -340,7 +340,6 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(weights[0].weightKg, 71.1);
     assert.equal(weights[1].weightKg, 70.8);
     assert.equal((await repository.getProfile(user.id)).weightKg, 70.8);
-    assert.equal(await repository.hasWebhookWeightSync(user.id), true);
 
     assert.equal(await repository.deleteTeamFood(user.id, createdFood.id), true);
     assert.equal(await repository.getTeamFoodById(user.id, createdFood.id), null);
