@@ -94,18 +94,20 @@ export function TodayPage() {
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-28 flex flex-col gap-4">
       {/* 1. Ultra-clean minimal top bar with date stepper */}
-      <header className="flex items-center justify-between gap-2 pt-1 pb-1">
-        <div className="flex items-center gap-1.5 min-w-0">
+      <header className="flex items-center justify-between gap-1 pt-1 pb-1">
+        <div className="flex items-center gap-0 min-w-0 -ml-2">
           <button
             type="button"
             onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
             aria-label="前一天"
-            className="w-7 h-7 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+            className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
           >
-            <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+            <span className="w-8 h-8 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center">
+              <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+            </span>
           </button>
 
-          <div className="flex flex-col items-center justify-center leading-tight px-0.5 min-w-[56px]">
+          <div className="flex flex-col items-center justify-center leading-tight min-w-[48px]">
             <h1
               className={`${
                 isToday || isYesterday ? "text-[22px]" : "text-[18px]"
@@ -121,9 +123,11 @@ export function TodayPage() {
               <button
                 type="button"
                 onClick={() => setSelectedDate(todayDate)}
-                className="mt-1 rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white leading-none active:scale-95 transition-transform whitespace-nowrap"
+                className="-my-2.5 min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform whitespace-nowrap"
               >
-                回今天
+                <span className="rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white leading-none">
+                  回今天
+                </span>
               </button>
             )}
           </div>
@@ -133,21 +137,25 @@ export function TodayPage() {
             disabled={!canGoNext}
             onClick={() => setSelectedDate(shiftIsoDate(selectedDate, 1))}
             aria-label="后一天"
-            className="w-7 h-7 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center text-[#525B69] active:scale-95 transition-transform disabled:opacity-35 shrink-0"
+            className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform disabled:opacity-35 shrink-0"
           >
-            <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+            <span className="w-8 h-8 rounded-full bg-white/85 diffuse-shadow flex items-center justify-center">
+              <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+            </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 -mr-1">
           <button
             type="button"
             onClick={() => navigate("plan")}
             aria-label="周计划"
-            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+            className="min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform shrink-0 whitespace-nowrap"
           >
-            <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
-            <span>周计划</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214]">
+              <CalendarDays className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+              <span>周计划</span>
+            </span>
           </button>
 
           <button
@@ -155,23 +163,27 @@ export function TodayPage() {
             disabled={toggleDayTypeMutation.isPending}
             onClick={() => toggleDayTypeMutation.mutate()}
             aria-label="切换力训日或休息日"
-            className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+            className="min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform shrink-0 whitespace-nowrap"
           >
-            {isTraining ? (
-              <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
-            ) : (
-              <Moon className="w-3.5 h-3.5 text-[#525B69]" strokeWidth={2.1} />
-            )}
-            <span>{isTraining ? "力训日" : "休息日"}</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#E8EAEE] px-2.5 py-1.5 text-[12px] font-semibold text-[#111214]">
+              {isTraining ? (
+                <Dumbbell className="w-3.5 h-3.5 text-[#111214]" strokeWidth={2.1} />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-[#525B69]" strokeWidth={2.1} />
+              )}
+              <span>{isTraining ? "力训日" : "休息日"}</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => navigate("profile")}
             aria-label="个人主页"
-            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214] active:scale-95 transition-transform shrink-0"
+            className="w-11 h-11 flex items-center justify-center active:scale-95 transition-transform shrink-0"
           >
-            {avatarChar}
+            <span className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214]">
+              {avatarChar}
+            </span>
           </button>
         </div>
       </header>
@@ -207,18 +219,22 @@ export function TodayPage() {
               <button
                 type="button"
                 onClick={() => navigate("recovery")}
-                className="mt-1 self-start inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E] tabular-nums"
+                className="-my-1.5 self-start min-h-11 inline-flex items-center"
               >
-                {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
+                <span className="inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] tabular-nums">
+                  {today.activeRemediation.title}（{today.activeRemediation.dailyDeltaKcal} kcal/日）
+                </span>
               </button>
             )}
             {today?.schedule?.eventType === "feast" && today.schedule.preFeastBuffer && (
               <button
                 type="button"
                 onClick={() => navigate("plan")}
-                className="mt-1 self-start inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E] tabular-nums"
+                className="-my-1.5 self-start min-h-11 inline-flex items-center"
               >
-                聚餐已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
+                <span className="inline-flex items-center rounded-full bg-[#FEF7EC] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] tabular-nums">
+                  聚餐已预留 {today.schedule.preFeastBuffer.cappedBufferKcal} kcal 缓冲
+                </span>
               </button>
             )}
           </div>
@@ -348,9 +364,11 @@ export function TodayPage() {
                 aria-label="忽略昨日衔接提示"
                 disabled={handoffMutation.isPending}
                 onClick={() => handoffMutation.mutate("dismiss")}
-                className="w-6 h-6 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
+                className="w-11 h-11 -mr-2 -mt-2 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
               >
-                <X className="w-3.5 h-3.5" />
+                <span className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                  <X className="w-3.5 h-3.5" />
+                </span>
               </button>
             </div>
 
@@ -364,7 +382,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("mark_rough")}
-                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   标为漏记
                 </button>
@@ -378,7 +396,7 @@ export function TodayPage() {
                       prefillPrompt: `补记昨天（${yd}）漏记的餐食：`,
                     });
                   }}
-                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform"
+                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform"
                 >
                   去助手补记
                 </button>
@@ -391,7 +409,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("flip_page")}
-                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   直接翻篇
                 </button>
@@ -399,7 +417,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("gentle_spread")}
-                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   分 3 天温和摊平
                 </button>
@@ -412,7 +430,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("confirm_trained")}
-                  className="h-[40px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   已练完
                 </button>
@@ -420,7 +438,7 @@ export function TodayPage() {
                   type="button"
                   disabled={handoffMutation.isPending}
                   onClick={() => handoffMutation.mutate("defer_training_to_today")}
-                  className="h-[40px] rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
+                  className="min-h-11 rounded-2xl bg-[#111214] text-white text-[13px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
                 >
                   没练，顺延到今天
                 </button>

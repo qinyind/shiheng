@@ -580,22 +580,22 @@ export function PlanPage() {
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-12 safe-pb flex flex-col gap-4">
       {/* 1. Minimal Header with Back-to-Today & Clean 2-Segment Pill */}
       <header className="flex items-center justify-between gap-2 pt-1">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => navigate("today")}
             aria-label="返回今日"
-            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+            className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform shrink-0"
           >
             <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
           </button>
-          <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">
+          <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none whitespace-nowrap">
             周计划
           </h1>
         </div>
 
         <div
-          className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center"
+          className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center shrink-0"
           role="tablist"
           aria-label="周计划分段"
         >
@@ -604,7 +604,7 @@ export function PlanPage() {
             role="tab"
             aria-selected={activeTab === "schedule"}
             onClick={() => setActiveTab("schedule")}
-            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+            className={`min-h-11 rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === "schedule" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
             }`}
           >
@@ -615,7 +615,7 @@ export function PlanPage() {
             role="tab"
             aria-selected={activeTab === "recipes"}
             onClick={() => setActiveTab("recipes")}
-            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+            className={`min-h-11 rounded-full px-3 text-[12px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === "recipes" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
             }`}
           >
@@ -625,17 +625,19 @@ export function PlanPage() {
       </header>
 
       {/* Week Range Switcher (supports browsing/planning last week, this week, next week) */}
-      <div className="rounded-full bg-white px-2 py-1.5 diffuse-shadow flex items-center justify-between gap-2">
+      <div className="rounded-full bg-white px-1.5 py-1 diffuse-shadow flex items-center justify-between gap-2">
         <button
           type="button"
           aria-label="上一周"
           onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, -7))}
-          className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+          className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
         >
-          <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+          <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+            <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+          </span>
         </button>
 
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[13px] font-bold text-[#111214] tabular-nums whitespace-nowrap">
             {formatWeekRangeLabel(weekStartDate, currentMonday)}
           </span>
@@ -643,9 +645,11 @@ export function PlanPage() {
             <button
               type="button"
               onClick={() => setPlanWeekStart(currentMonday)}
-              className="rounded-full bg-[#111214] px-2 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap active:scale-95 transition-transform"
+              className="min-h-11 min-w-11 inline-flex items-center justify-center whitespace-nowrap active:scale-95 transition-transform"
             >
-              回本周
+              <span className="rounded-full bg-[#111214] px-2.5 py-1 text-[10px] font-semibold text-white">
+                回本周
+              </span>
             </button>
           )}
         </div>
@@ -654,17 +658,19 @@ export function PlanPage() {
           type="button"
           aria-label="下一周"
           onClick={() => setPlanWeekStart(shiftIsoDate(weekStartDate, 7))}
-          className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
+          className="w-11 h-11 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform shrink-0"
         >
-          <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+          <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+            <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+          </span>
         </button>
       </div>
 
       {activeTab === "schedule" ? (
         <>
           {/* 2. 7-Day Horizontal Schedule Strip */}
-          <section className="rounded-[26px] bg-white p-4 diffuse-shadow flex flex-col gap-3">
-            <div className="grid grid-cols-7 gap-1" role="listbox" aria-label="本周7天排班">
+          <section className="rounded-[26px] bg-white px-2.5 py-4 diffuse-shadow flex flex-col gap-3">
+            <div className="grid grid-cols-7 gap-0.5" role="listbox" aria-label="本周7天排班">
               {isLoading
                 ? Array.from({ length: 7 }).map((_, i) => (
                     <div key={i} className="h-[66px] rounded-2xl bg-[#F3F4F6] animate-pulse" />
@@ -688,7 +694,7 @@ export function PlanPage() {
                         role="option"
                         aria-selected={isSelected}
                         onClick={() => setSelectedPlanDate(day.planDate)}
-                        className={`rounded-2xl py-2.5 flex flex-col items-center gap-1.5 transition-colors active:scale-95 ${
+                        className={`min-h-[66px] min-w-[44px] rounded-2xl py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
                           isSelected
                             ? "bg-[#111214] text-white"
                             : isToday
@@ -713,8 +719,8 @@ export function PlanPage() {
             </div>
 
             {/* Quiet inline dot legend + copy previous week */}
-            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#525B69] pt-0.5">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-2 px-1.5 text-[11px] font-medium text-[#525B69]">
+              <div className="flex items-center gap-2.5">
                 <span className="inline-flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
                   力训
@@ -736,9 +742,11 @@ export function PlanPage() {
                 type="button"
                 disabled={copyingPrevWeek || isLoading}
                 onClick={() => void handleCopyPreviousWeek()}
-                className="rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#111214] whitespace-nowrap active:scale-95 transition-transform disabled:opacity-50"
+                className="min-h-11 min-w-11 -my-2 -mr-1 inline-flex items-center justify-center whitespace-nowrap active:scale-95 transition-transform disabled:opacity-50"
               >
-                {copyingPrevWeek ? "读取中…" : "沿用上周排班"}
+                <span className="rounded-full bg-[#F3F4F6] px-2.5 py-1.5 text-[11px] font-semibold text-[#111214]">
+                  {copyingPrevWeek ? "读取中…" : "沿用上周排班"}
+                </span>
               </button>
             </div>
           </section>
@@ -764,18 +772,22 @@ export function PlanPage() {
                   onClick={() =>
                     setEditDayType((prev) => (prev === "training" ? "rest" : "training"))
                   }
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors active:scale-95 ${
-                    editDayType === "training"
-                      ? "bg-[#ECFDF5] text-[#047857]"
-                      : "bg-[#ECEEF2] text-[#525B69]"
-                  }`}
+                  className="min-h-11 min-w-11 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 >
-                  {editDayType === "training" ? (
-                    <Dumbbell className="w-3.5 h-3.5" />
-                  ) : (
-                    <Moon className="w-3.5 h-3.5" />
-                  )}
-                  <span>{editDayType === "training" ? "力训日" : "休息日"}</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold transition-colors ${
+                      editDayType === "training"
+                        ? "bg-[#ECFDF5] text-[#047857]"
+                        : "bg-[#ECEEF2] text-[#525B69]"
+                    }`}
+                  >
+                    {editDayType === "training" ? (
+                      <Dumbbell className="w-3.5 h-3.5" />
+                    ) : (
+                      <Moon className="w-3.5 h-3.5" />
+                    )}
+                    <span>{editDayType === "training" ? "力训日" : "休息日"}</span>
+                  </span>
                 </button>
               </div>
 
@@ -799,7 +811,7 @@ export function PlanPage() {
                       type="button"
                       aria-pressed={selected}
                       onClick={() => setEditEventType(item.id)}
-                      className={`rounded-xl py-2 text-[12px] transition-colors flex items-center justify-center gap-1 ${
+                      className={`min-h-11 rounded-xl text-[12px] transition-colors flex items-center justify-center gap-1 ${
                         selected
                           ? item.id === "feast"
                             ? "bg-[#FEF3C7] text-[#B45309] font-bold"
@@ -836,7 +848,7 @@ export function PlanPage() {
                           key={kcal}
                           type="button"
                           onClick={() => setEditBufferKcal(kcal)}
-                          className={`rounded-xl py-1.5 text-[12px] font-semibold tabular-nums transition-colors ${
+                          className={`min-h-11 rounded-xl text-[12px] font-semibold tabular-nums transition-colors ${
                             active ? "bg-[#111214] text-white" : "bg-white/80 text-[#78350F]"
                           }`}
                         >
@@ -855,7 +867,7 @@ export function PlanPage() {
                     step={50}
                     value={editBufferKcal}
                     onChange={(e) => setEditBufferKcal(Number(e.target.value))}
-                    className="w-full accent-[#111214]"
+                    className="w-full min-h-11 accent-[#111214]"
                   />
 
                   {/* Automatic Daytime Pre-saving Targets */}
@@ -891,7 +903,7 @@ export function PlanPage() {
                     <button
                       type="button"
                       onClick={() => setShowSafetyDetail((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#92400E]"
+                      className="inline-flex items-center gap-1 min-h-11 text-[11px] font-semibold text-[#92400E]"
                     >
                       <span>{showSafetyDetail ? "收起安全底线守护说明" : "查看安全底线守护说明"}</span>
                       {showSafetyDetail ? (
@@ -917,7 +929,7 @@ export function PlanPage() {
                 value={editNote}
                 onChange={(e) => setEditNote(e.target.value)}
                 placeholder="备注（选填），例如：周五晚团队聚餐、周三出差"
-                className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+                className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
 
               <button
@@ -936,15 +948,17 @@ export function PlanPage() {
             {recording ? (
               <div
                 data-testid="plan-voice-recording-bar"
-                className="rounded-full bg-white pl-2.5 pr-1.5 h-[52px] diffuse-shadow flex items-center justify-between gap-2.5"
+                className="rounded-full bg-white pl-1.5 pr-1.5 min-h-[52px] diffuse-shadow flex items-center justify-between gap-2"
               >
                 <button
                   type="button"
                   onClick={() => stopRecording(true)}
                   aria-label="取消排班录音"
-                  className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                  className="w-11 h-11 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
-                  <X className="w-4 h-4" />
+                  <span className="w-8 h-8 rounded-full bg-[#ECEEF2] flex items-center justify-center">
+                    <X className="w-4 h-4" />
+                  </span>
                 </button>
                 <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
                   <span className="flex items-center gap-1" aria-hidden="true">
@@ -961,7 +975,7 @@ export function PlanPage() {
                   type="button"
                   onClick={() => stopRecording(false)}
                   aria-label="完成排班录音并识别"
-                  className="h-9 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                  className="min-h-11 rounded-full bg-[#111214] px-4 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
                 >
                   <Square className="w-3 h-3 fill-white" />
                   <span>识别</span>
@@ -973,7 +987,7 @@ export function PlanPage() {
                   e.preventDefault();
                   if (commandInput.trim()) commandMutation.mutate(commandInput.trim());
                 }}
-                className="rounded-full bg-white pl-3.5 pr-1.5 h-[52px] diffuse-shadow flex items-center gap-1.5"
+                className="rounded-full bg-white pl-3.5 pr-1 min-h-[52px] diffuse-shadow flex items-center gap-1"
               >
                 <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
                 <input
@@ -986,7 +1000,7 @@ export function PlanPage() {
                       ? "正在听写语音并解析排班…"
                       : "一句话改排班，如一三五力训…"
                   }
-                  className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
+                  className="flex-1 h-full min-h-11 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none min-w-0"
                 />
                 <button
                   type="button"
@@ -1007,7 +1021,7 @@ export function PlanPage() {
                     }
                   }}
                   aria-label="语音输入排班指令"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none disabled:opacity-40"
+                  className="w-11 h-11 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none disabled:opacity-40"
                 >
                   <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
                 </button>
@@ -1015,7 +1029,7 @@ export function PlanPage() {
                   type="submit"
                   disabled={commandMutation.isPending || transcribePlanMutation.isPending || !commandInput.trim()}
                   aria-label="解析排班指令"
-                  className="w-9 h-9 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
+                  className="w-11 h-11 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
                 >
                   <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
                 </button>
@@ -1111,15 +1125,15 @@ export function PlanPage() {
         <>
           {/* Preferences Configuration Card */}
           <section className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-[16px] font-bold text-[#111214]">本周食谱偏好</h2>
-              <div className="flex items-center gap-1 rounded-full bg-[#F3F4F6] p-0.5">
+              <div className="flex items-center gap-0.5 rounded-full bg-[#F3F4F6] p-0.5">
                 {[3, 5, 7].map((n) => (
                   <button
                     key={n}
                     type="button"
                     onClick={() => setDaysCount(n)}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                    className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
                       daysCount === n ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                     }`}
                   >
@@ -1136,7 +1150,7 @@ export function PlanPage() {
                   key={m.id}
                   type="button"
                   onClick={() => setCookingMode(m.id)}
-                  className={`rounded-xl py-2 text-[12px] transition-colors ${
+                  className={`min-h-11 rounded-xl text-[12px] transition-colors ${
                     cookingMode === m.id
                       ? "bg-white text-[#111214] font-bold shadow-xs"
                       : "text-[#525B69] font-semibold"
@@ -1156,7 +1170,7 @@ export function PlanPage() {
                     key={b}
                     type="button"
                     onClick={() => setBudgetCny(b)}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold tabular-nums ${
+                    className={`min-h-11 min-w-11 rounded-full px-3 text-[12px] font-semibold tabular-nums ${
                       budgetCny === b ? "bg-[#111214] text-white" : "bg-[#F3F4F6] text-[#525B69]"
                     }`}
                   >
@@ -1172,7 +1186,7 @@ export function PlanPage() {
               value={dislikesInput}
               onChange={(e) => setDislikesInput(e.target.value)}
               placeholder="忌口食材（逗号分隔），例如：香菜、内脏"
-              className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+              className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
             />
 
             <button
@@ -1212,7 +1226,7 @@ export function PlanPage() {
                     key={day.planDate}
                     type="button"
                     onClick={() => setActiveRecipeDayIdx(idx)}
-                    className={`rounded-full px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap tabular-nums transition-colors ${
+                    className={`min-h-11 min-w-11 rounded-full px-3 text-[12px] font-semibold whitespace-nowrap tabular-nums transition-colors ${
                       activeRecipeDayIdx === idx
                         ? "bg-[#111214] text-white"
                         : "bg-[#F3F4F6] text-[#525B69]"
@@ -1252,7 +1266,7 @@ export function PlanPage() {
                               meal,
                             })
                           }
-                          className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                          className="min-h-11 rounded-full bg-[#111214] px-3 text-[11px] font-semibold text-white whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-50"
                         >
                           照着记一笔
                         </button>

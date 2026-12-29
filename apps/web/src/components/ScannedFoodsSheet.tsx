@@ -228,25 +228,29 @@ export function ScannedFoodsSheet() {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               扫码食物库
             </Drawer.Title>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 -mr-1.5">
               <button
                 type="button"
                 onClick={() => {
                   handleOpenChange(false);
                   openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
                 }}
-                className="rounded-full bg-[#111214] px-3 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center"
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span>拍营养表</span>
+                <span className="rounded-full bg-[#111214] px-3.5 py-2 text-[12px] font-semibold text-white flex items-center gap-1">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>拍营养表</span>
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenChange(false)}
                 aria-label="关闭扫码食物库"
-                className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
+                className="w-11 h-11 flex items-center justify-center text-[#525B69]"
               >
-                <X className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </span>
               </button>
             </div>
           </div>
@@ -258,7 +262,7 @@ export function ScannedFoodsSheet() {
                 e.preventDefault();
                 if (barcodeInput.trim()) lookupMutation.mutate(barcodeInput.trim());
               }}
-              className="rounded-full bg-white pl-4 pr-1.5 h-11 diffuse-shadow flex items-center gap-2 shrink-0"
+              className="rounded-full bg-white pl-4 pr-1 min-h-[48px] diffuse-shadow flex items-center gap-2 shrink-0"
             >
               <ScanBarcode className="w-4 h-4 text-[#525B69] shrink-0" />
               <input
@@ -266,11 +270,11 @@ export function ScannedFoodsSheet() {
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
                 placeholder="输入 13 位包装条码查询…"
-                className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+                className="flex-1 h-full min-h-11 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums min-w-0"
               />
               <button
                 type="submit"
-                className="h-8 px-3 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center gap-1"
+                className="min-h-11 min-w-11 px-3.5 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center justify-center gap-1 shrink-0"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>查询</span>
@@ -299,7 +303,7 @@ export function ScannedFoodsSheet() {
                   <button
                     type="button"
                     onClick={resetForm}
-                    className="text-[12px] font-semibold text-[#525B69]"
+                    className="min-h-11 min-w-11 -my-2 -mr-2 px-2 text-[12px] font-semibold text-[#525B69]"
                   >
                     取消
                   </button>
@@ -311,7 +315,7 @@ export function ScannedFoodsSheet() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="食品名称，例如：黑椒低温鸡胸肉"
-                  className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
+                  className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -319,14 +323,14 @@ export function ScannedFoodsSheet() {
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
                     placeholder="品牌（选填）"
-                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
+                    className="min-h-11 rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
                   />
                   <input
                     type="text"
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
                     placeholder="条码（选填）"
-                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
+                    className="min-h-11 rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
                   />
                 </div>
 
@@ -406,7 +410,7 @@ export function ScannedFoodsSheet() {
               <button
                 type="button"
                 onClick={startAdding}
-                className="w-full rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
+                className="w-full min-h-11 rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
               >
                 <Plus className="w-4 h-4" />
                 <span>手动添加常买包装食品</span>
@@ -456,7 +460,7 @@ export function ScannedFoodsSheet() {
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-0.5 -mr-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -467,30 +471,38 @@ export function ScannedFoodsSheet() {
                                 setLogGrams(String(sz));
                               }
                             }}
-                            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
-                              isLogging
-                                ? "bg-[#F3F4F6] text-[#525B69]"
-                                : "bg-[#111214] text-white"
-                            }`}
+                            className="min-h-11 min-w-11 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                           >
-                            {isLogging ? "收起" : "记一笔"}
+                            <span
+                              className={`rounded-full px-3 py-1.5 text-[12px] font-semibold ${
+                                isLogging
+                                  ? "bg-[#F3F4F6] text-[#525B69]"
+                                  : "bg-[#111214] text-white"
+                              }`}
+                            >
+                              {isLogging ? "收起" : "记一笔"}
+                            </span>
                           </button>
                           <button
                             type="button"
                             aria-label={`编辑${item.name}`}
                             onClick={() => startEditing(item)}
-                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#111214] active:scale-95 transition-transform"
+                            className="w-11 h-11 flex items-center justify-center text-[#525B69] hover:text-[#111214] active:scale-95 transition-transform"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                              <Pencil className="w-3.5 h-3.5" />
+                            </span>
                           </button>
                           <button
                             type="button"
                             aria-label={`删除${item.name}`}
                             disabled={deleteFoodMutation.isPending}
                             onClick={() => deleteFoodMutation.mutate(item.id)}
-                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#DC2626]"
+                            className="w-11 h-11 flex items-center justify-center text-[#525B69] hover:text-[#DC2626]"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -498,7 +510,7 @@ export function ScannedFoodsSheet() {
                       {isLogging && (
                         <div className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-1 flex-wrap">
                               {hasCustomSpec
                                 ? [0.5, 1, 1.5, 2].map((mult) => {
                                     const g = Math.max(5, Math.round(sz * mult));
@@ -507,7 +519,7 @@ export function ScannedFoodsSheet() {
                                         key={mult}
                                         type="button"
                                         onClick={() => setLogGrams(String(g))}
-                                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                                        className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
                                           numericGrams === g
                                             ? "bg-[#111214] text-white"
                                             : "bg-white text-[#525B69]"
@@ -523,7 +535,7 @@ export function ScannedFoodsSheet() {
                                       key={g}
                                       type="button"
                                       onClick={() => setLogGrams(String(g))}
-                                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                                      className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
                                         numericGrams === g
                                           ? "bg-[#111214] text-white"
                                           : "bg-white text-[#525B69]"
@@ -533,7 +545,7 @@ export function ScannedFoodsSheet() {
                                     </button>
                                   ))}
                             </div>
-                            <label className="flex items-center gap-1 rounded-xl bg-white px-2 py-1">
+                            <label className="flex items-center gap-1 rounded-xl bg-white px-2 min-h-11 shrink-0">
                               <input
                                 type="number"
                                 min={5}
@@ -541,7 +553,7 @@ export function ScannedFoodsSheet() {
                                 value={logGrams}
                                 onChange={(e) => setLogGrams(e.target.value)}
                                 aria-label={`${item.name}克重`}
-                                className="w-12 bg-transparent text-right text-[12px] font-bold text-[#111214] outline-none tabular-nums"
+                                className="w-12 h-full min-h-11 bg-transparent text-right text-[12px] font-bold text-[#111214] outline-none tabular-nums"
                               />
                               <span className="text-[11px] text-[#525B69]">g</span>
                             </label>
@@ -558,7 +570,7 @@ export function ScannedFoodsSheet() {
                               onClick={() =>
                                 logFoodMutation.mutate({ food: item, grams: numericGrams })
                               }
-                              className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white active:scale-95 transition-transform disabled:opacity-50"
+                              className="min-h-11 rounded-full bg-[#111214] px-4 text-[12px] font-semibold text-white active:scale-95 transition-transform disabled:opacity-50"
                             >
                               {logFoodMutation.isPending ? "记录中…" : "确认记入"}
                             </button>

@@ -221,23 +221,27 @@ export function TrendPage() {
           趋势
         </h1>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 -mr-1">
           <button
             type="button"
             onClick={() => setWeightSheetOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 diffuse-shadow text-[12px] font-medium text-[#525B69] active:scale-95 transition-transform"
+            className="min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-            <span>{trend?.syncedToday ? "今早体重已同步" : "记录今早体重"}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 diffuse-shadow text-[12px] font-medium text-[#525B69]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+              <span>{trend?.syncedToday ? "今早体重已同步" : "记录今早体重"}</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => navigate("profile")}
             aria-label="个人主页"
-            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214] active:scale-95 transition-transform"
+            className="w-11 h-11 flex items-center justify-center active:scale-95 transition-transform"
           >
-            {avatarChar}
+            <span className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[13px] font-bold text-[#111214]">
+              {avatarChar}
+            </span>
           </button>
         </div>
       </header>
@@ -297,9 +301,11 @@ export function TrendPage() {
               <button
                 type="button"
                 onClick={() => setShowSpikeNote((v) => !v)}
-                className="absolute right-2 top-0 rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#525B69] tabular-nums active:scale-95 transition-transform"
+                className="absolute right-0 -top-2 min-h-11 min-w-11 inline-flex items-center justify-center active:scale-95 transition-transform"
               >
-                {trend.fluctuation.label}
+                <span className="rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#525B69] tabular-nums">
+                  {trend.fluctuation.label}
+                </span>
               </button>
             )}
 
@@ -365,7 +371,7 @@ export function TrendPage() {
             <button
               type="button"
               onClick={() => setWeightSheetOpen(true)}
-              className="rounded-full bg-[#111214] px-4 py-1.5 text-[12px] font-semibold text-white"
+              className="min-h-11 rounded-full bg-[#111214] px-5 text-[12px] font-semibold text-white"
             >
               记一次今早体重
             </button>
@@ -389,9 +395,11 @@ export function TrendPage() {
                 type="button"
                 disabled={applyCalibrationMutation.isPending}
                 onClick={() => applyCalibrationMutation.mutate()}
-                className="rounded-full bg-[#111214] px-3 py-1 text-[11px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                className="min-h-11 min-w-11 -my-2 -mr-1 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-50"
               >
-                {applyCalibrationMutation.isPending ? "更新中…" : "采纳新基准"}
+                <span className="rounded-full bg-[#111214] px-3 py-1.5 text-[11px] font-semibold text-white">
+                  {applyCalibrationMutation.isPending ? "更新中…" : "采纳新基准"}
+                </span>
               </button>
             </div>
           )}
@@ -409,7 +417,7 @@ export function TrendPage() {
                 prefillPrompt: "帮我结合档案和最近体重饮食复盘并校准每日热量基准",
               })
             }
-            className="text-[11px] font-semibold text-[#111214] shrink-0 active:opacity-70"
+            className="min-h-11 min-w-11 -my-2.5 -mr-2 px-2 inline-flex items-center justify-end text-[11px] font-semibold text-[#111214] shrink-0 active:opacity-70"
           >
             AI 帮我定标 ›
           </button>
@@ -445,9 +453,11 @@ export function TrendPage() {
               disabled={dismissInsightsMutation.isPending}
               onClick={() => dismissInsightsMutation.mutate()}
               aria-label="忽略本周复盘"
-              className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
+              className="w-11 h-11 -mr-2 -mt-2 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
             >
-              <X className="w-3.5 h-3.5" />
+              <span className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                <X className="w-3.5 h-3.5" />
+              </span>
             </button>
           </div>
 
@@ -554,7 +564,7 @@ export function TrendPage() {
             <button
               type="button"
               onClick={startEditingMemory}
-              className="text-[13px] font-semibold text-[#525B69] active:text-[#111214]"
+              className="min-h-11 min-w-11 -my-2.5 -mr-2 px-2 inline-flex items-center justify-end text-[13px] font-semibold text-[#525B69] active:text-[#111214]"
             >
               编辑
             </button>
@@ -562,7 +572,7 @@ export function TrendPage() {
             <button
               type="button"
               onClick={() => setEditingMemory(false)}
-              className="text-[13px] font-semibold text-[#525B69]"
+              className="min-h-11 min-w-11 -my-2.5 -mr-2 px-2 inline-flex items-center justify-end text-[13px] font-semibold text-[#525B69]"
             >
               取消
             </button>
@@ -584,7 +594,7 @@ export function TrendPage() {
                 value={utensils}
                 onChange={(e) => setUtensils(e.target.value)}
                 placeholder="例如：家用小碗装满约 150g 熟米饭"
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+                className="min-h-11 rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -594,7 +604,7 @@ export function TrendPage() {
                 value={staples}
                 onChange={(e) => setStaples(e.target.value)}
                 placeholder="例如：鸡胸肉、全麦吐司、无糖豆浆"
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+                className="min-h-11 rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -604,7 +614,7 @@ export function TrendPage() {
                 value={preferences}
                 onChange={(e) => setPreferences(e.target.value)}
                 placeholder="例如：外食偏爱少油、不吃香菜"
-                className="rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
+                className="min-h-11 rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] font-medium text-[#111214] placeholder-[#8E96A3] outline-none"
               />
             </label>
             <button

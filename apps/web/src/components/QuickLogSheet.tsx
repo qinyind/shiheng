@@ -75,9 +75,11 @@ export function QuickLogSheet() {
               type="button"
               onClick={() => handleOpenChange(false)}
               aria-label="关闭面板"
-              className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform"
+              className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69] active:scale-95 transition-transform"
             >
-              <X className="w-4 h-4" strokeWidth={2.2} />
+              <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center">
+                <X className="w-4 h-4" strokeWidth={2.2} />
+              </span>
             </button>
           </div>
 
@@ -177,7 +179,7 @@ export function QuickLogSheet() {
                 type="button"
                 disabled={repeatMutation.isPending}
                 onClick={() => repeatMutation.mutate()}
-                className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                className="min-h-11 min-w-11 rounded-full bg-[#111214] px-4 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
               >
                 {repeatMutation.isPending ? "记录中" : "复用"}
               </button>

@@ -271,9 +271,11 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
               type="button"
               onClick={onClose}
               aria-label="关闭餐次详情"
-              className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
+              className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
             >
-              <X className="w-4 h-4" />
+              <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </span>
             </button>
           </div>
 
@@ -283,7 +285,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               aria-label="餐次名称"
-              className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[15px] font-bold text-[#111214] outline-none"
+              className="w-full min-h-11 rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[15px] font-bold text-[#111214] outline-none"
             />
 
             <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
@@ -292,7 +294,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
                   key={slot}
                   type="button"
                   onClick={() => setMealSlot(slot)}
-                  className={`rounded-xl py-2 text-[12px] font-semibold transition-colors ${
+                  className={`min-h-11 rounded-xl text-[12px] font-semibold transition-colors ${
                     mealSlot === slot
                       ? "bg-white text-[#111214] shadow-sm"
                       : "text-[#525B69]"
@@ -367,25 +369,29 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-0.5 -mr-1.5 shrink-0">
                     <button
                       type="button"
                       aria-label={`减少${item.name}克重`}
                       onClick={() => adjustItemGrams(item.id, -stepG)}
-                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                      className="w-11 h-11 flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
                     >
-                      <Minus className="w-3.5 h-3.5" />
+                      <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                        <Minus className="w-3.5 h-3.5" />
+                      </span>
                     </button>
-                    <span className="min-w-[44px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
+                    <span className="min-w-[40px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
                       {item.grams}g
                     </span>
                     <button
                       type="button"
                       aria-label={`增加${item.name}克重`}
                       onClick={() => adjustItemGrams(item.id, stepG)}
-                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                      className="w-11 h-11 flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -403,7 +409,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
                     key={opt.id}
                     type="button"
                     onClick={() => setOilChoice(opt.id)}
-                    className={`rounded-xl py-2 text-[12px] transition-colors ${
+                    className={`min-h-11 rounded-xl text-[12px] transition-colors ${
                       active
                         ? opt.id === "heavy"
                           ? "bg-[#FEF3C7] text-[#B45309] font-bold"
@@ -429,7 +435,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             <button
               type="button"
               onClick={() => setShowProvenance((v) => !v)}
-              className="flex items-center gap-1 text-[12px] font-medium text-[#525B69] py-1"
+              className="flex items-center gap-1 min-h-11 text-[12px] font-medium text-[#525B69]"
             >
               <span>{showProvenance ? "收起生熟折算与成分依据" : "查看生熟折算与成分依据"}</span>
               {showProvenance ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}

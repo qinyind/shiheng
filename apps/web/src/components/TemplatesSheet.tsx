@@ -89,22 +89,26 @@ export function TemplatesSheet() {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               常吃模板
             </Drawer.Title>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 -mr-1.5">
               <button
                 type="button"
                 onClick={() => setCreating((v) => !v)}
-                className="rounded-full bg-white px-3 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] flex items-center gap-1"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{creating ? "返回列表" : "新建"}</span>
+                <span className="rounded-full bg-white px-3.5 py-2 diffuse-shadow text-[12px] font-semibold text-[#111214] flex items-center gap-1">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{creating ? "返回列表" : "新建"}</span>
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setTemplatesOpen(false)}
                 aria-label="关闭模板"
-                className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
+                className="w-11 h-11 flex items-center justify-center text-[#525B69]"
               >
-                <X className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </span>
               </button>
             </div>
           </div>
@@ -131,7 +135,7 @@ export function TemplatesSheet() {
                     key={slot}
                     type="button"
                     onClick={() => setMealSlot(slot)}
-                    className={`rounded-xl py-2 text-[12px] font-semibold ${
+                    className={`min-h-11 rounded-xl text-[12px] font-semibold ${
                       mealSlot === slot ? "bg-white text-[#111214] shadow-sm" : "text-[#525B69]"
                     }`}
                   >
@@ -205,7 +209,7 @@ export function TemplatesSheet() {
                   <button
                     type="button"
                     onClick={() => setCreating(true)}
-                    className="h-[42px] px-5 rounded-full bg-[#111214] text-white text-[13px] font-semibold active:scale-95 transition-transform"
+                    className="min-h-11 px-5 rounded-full bg-[#111214] text-white text-[13px] font-semibold active:scale-95 transition-transform"
                   >
                     新建第一个模板
                   </button>
@@ -233,7 +237,7 @@ export function TemplatesSheet() {
                       type="button"
                       disabled={applyMutation.isPending}
                       onClick={() => applyMutation.mutate(tpl.id)}
-                      className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform"
+                      className="min-h-11 min-w-11 rounded-full bg-[#111214] px-4 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform"
                     >
                       记一笔
                     </button>

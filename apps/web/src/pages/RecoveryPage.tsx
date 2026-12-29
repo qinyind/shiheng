@@ -58,7 +58,7 @@ export function RecoveryPage() {
             type="button"
             onClick={() => navigate("today")}
             aria-label="返回今日"
-            className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+            className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
           >
             <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
           </button>
@@ -84,7 +84,7 @@ export function RecoveryPage() {
             <button
               type="button"
               onClick={() => setCustomExcessKcal(560)}
-              className="self-start rounded-full bg-[#F3F4F6] px-3.5 py-1.5 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
+              className="self-start min-h-11 rounded-full bg-[#F3F4F6] px-4 py-2 text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"
             >
               按聚餐多吃约 560 kcal 预览方案
             </button>
@@ -173,7 +173,7 @@ export function RecoveryPage() {
           <button
             type="button"
             onClick={() => setShowSafety((v) => !v)}
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-[#525B69] py-1"
+            className="inline-flex items-center gap-1 min-h-11 px-3 text-[12px] font-medium text-[#525B69]"
           >
             <span>{showSafety ? "收起安全底线与折算说明" : "查看安全底线与折算说明"}</span>
             {showSafety ? (
@@ -224,7 +224,7 @@ export function RecoveryPage() {
             <button
               type="button"
               onClick={() => navigate("today")}
-              className="w-full h-[42px] rounded-2xl text-[#525B69] text-[14px] font-medium"
+              className="w-full min-h-11 rounded-2xl text-[#525B69] text-[14px] font-medium"
             >
               先这样
             </button>

@@ -14,15 +14,19 @@ export function IosSwitch({ checked, onChange, label, disabled = false }: IosSwi
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 disabled:opacity-50 ${
-        checked ? "bg-[#10B981]" : "bg-[#D1D5DB]"
-      }`}
+      className="relative inline-flex items-center justify-center min-w-12 min-h-11 shrink-0 disabled:opacity-50"
     >
       <span
-        className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-          checked ? "translate-x-5" : "translate-x-0"
+        className={`relative w-12 h-7 rounded-full transition-colors ${
+          checked ? "bg-[#10B981]" : "bg-[#D1D5DB]"
         }`}
-      />
+      >
+        <span
+          className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+            checked ? "translate-x-5" : "translate-x-0"
+          }`}
+        />
+      </span>
     </button>
   );
 }

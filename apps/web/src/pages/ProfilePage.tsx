@@ -204,7 +204,7 @@ export function ProfilePage() {
           type="button"
           onClick={() => navigate("today")}
           aria-label="返回今日"
-          className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+          className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
         >
           <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
         </button>
@@ -231,9 +231,11 @@ export function ProfilePage() {
         <button
           type="button"
           onClick={openProfileEditor}
-          className="rounded-full bg-[#ECEEF2] px-3.5 py-1.5 text-[12px] font-semibold text-[#111214] shrink-0 active:scale-95 transition-transform"
+          className="min-h-11 min-w-11 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform"
         >
-          编辑
+          <span className="rounded-full bg-[#ECEEF2] px-3.5 py-1.5 text-[12px] font-semibold text-[#111214]">
+            编辑
+          </span>
         </button>
       </section>
 
@@ -274,7 +276,7 @@ export function ProfilePage() {
             <button
               type="button"
               onClick={() => setRomGuideOpen(true)}
-              className="flex flex-col gap-0.5 min-w-0 text-left"
+              className="flex flex-col justify-center gap-0.5 min-h-11 min-w-0 text-left"
             >
               <span className="text-[15px] font-semibold text-[#111214]">智能提醒</span>
               <span className="text-[12px] font-medium text-[#525B69]">
@@ -292,7 +294,7 @@ export function ProfilePage() {
           <button
             type="button"
             onClick={() => setShortcutOpen(true)}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="w-full min-h-11 flex items-center justify-between gap-3 text-left"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">体重自动同步</span>
@@ -336,7 +338,7 @@ export function ProfilePage() {
           <button
             type="button"
             onClick={openSafetyEditor}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="w-full min-h-11 flex items-center justify-between gap-3 text-left"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">恢复安全底线</span>
@@ -366,7 +368,7 @@ export function ProfilePage() {
           <button
             type="button"
             onClick={() => setPrivacyOpen(true)}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="w-full min-h-11 flex items-center justify-between gap-3 text-left"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">导出与隐私</span>
@@ -384,7 +386,7 @@ export function ProfilePage() {
         <button
           type="button"
           onClick={() => void signOut()}
-          className="px-6 py-2.5 text-[14px] font-medium text-[#525B69] active:text-[#111214]"
+          className="min-h-11 px-6 text-[14px] font-medium text-[#525B69] active:text-[#111214]"
         >
           退出登录
         </button>
@@ -412,9 +414,11 @@ export function ProfilePage() {
                 type="button"
                 onClick={() => setEditProfileOpen(false)}
                 aria-label="关闭编辑资料"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
+                className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
               >
-                <X className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </span>
               </button>
             </div>
 
@@ -502,7 +506,7 @@ export function ProfilePage() {
                       setGoal(g);
                       setGoalRatePct(g === "cut" ? "-15" : g === "gain" ? "10" : "0");
                     }}
-                    className={`rounded-xl py-2 text-[12px] font-semibold ${
+                    className={`min-h-11 rounded-xl text-[12px] font-semibold ${
                       goal === g ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                     }`}
                   >
@@ -524,7 +528,7 @@ export function ProfilePage() {
                         step={1}
                         value={goalRatePct}
                         onChange={(e) => setGoalRatePct(e.target.value)}
-                        className="w-12 rounded-lg bg-[#F3F4F6] px-1.5 py-0.5 text-center text-[12px] font-bold text-[#111214] outline-none"
+                        className="w-14 min-h-11 rounded-xl bg-[#F3F4F6] px-2 text-center text-[12px] font-bold text-[#111214] outline-none"
                       />
                       <span className="text-[#525B69]">%</span>
                     </label>
@@ -539,7 +543,7 @@ export function ProfilePage() {
                         key={opt.rate}
                         type="button"
                         onClick={() => setGoalRatePct(opt.rate)}
-                        className={`rounded-xl py-1.5 text-[11px] font-semibold tabular-nums ${
+                        className={`min-h-11 rounded-xl text-[11px] font-semibold tabular-nums ${
                           String(Number(goalRatePct)) === opt.rate
                             ? "bg-[#111214] text-white"
                             : "bg-[#F3F4F6] text-[#525B69]"
@@ -706,9 +710,11 @@ export function ProfilePage() {
                 type="button"
                 onClick={() => setSafetyOpen(false)}
                 aria-label="关闭安全底线"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
+                className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
               >
-                <X className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </span>
               </button>
             </div>
 
@@ -790,9 +796,11 @@ export function ProfilePage() {
                 type="button"
                 onClick={() => setPrivacyOpen(false)}
                 aria-label="关闭导出与隐私"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
+                className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
               >
-                <X className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </span>
               </button>
             </div>
 

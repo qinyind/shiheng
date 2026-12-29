@@ -1340,28 +1340,28 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
       {/* 1. Fixed Frosted Top Header (keeps 新对话 & 返回今日 reachable at any scroll depth) */}
       <header className="fixed top-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-[430px] px-5 pt-[calc(env(safe-area-inset-top)+14px)] pb-3 bg-[#F3F4F6]/92 backdrop-blur-xl flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => navigate("today")}
               aria-label="返回今日"
-              className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
+              className="w-11 h-11 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform shrink-0"
             >
               <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
             </button>
-            <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">
+            <h1 className="text-[20px] font-bold tracking-tight text-[#111214] leading-none whitespace-nowrap">
               {flow === "decide" ? "此刻吃什么" : "助手"}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Compact dual-flow switch pill */}
             <div className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center">
               <button
                 type="button"
                 onClick={() => setFlow("log")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   flow === "log" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                 }`}
               >
@@ -1370,7 +1370,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               <button
                 type="button"
                 onClick={() => setFlow("decide")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={`min-h-11 min-w-11 rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   flow === "decide" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                 }`}
               >
@@ -1389,13 +1389,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   disabled={clearHistoryMutation.isPending || streamingChat}
                   onClick={() => clearHistoryMutation.mutate()}
                   aria-label="开启新对话"
-                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[11px] font-semibold text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                  className="min-h-11 min-w-11 inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-50"
                 >
-                  <RotateCcw className="w-3 h-3" strokeWidth={2.2} />
-                  <span>新对话</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-2 diffuse-shadow text-[11px] font-semibold text-[#525B69] hover:text-[#111214] whitespace-nowrap">
+                    <RotateCcw className="w-3 h-3" strokeWidth={2.2} />
+                    <span>新对话</span>
+                  </span>
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
                   <span>已载入记忆</span>
                 </span>
@@ -1419,7 +1421,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setDecideMode(m.id)}
-                  className={`rounded-full py-2 px-1 text-[11px] whitespace-nowrap transition-colors ${
+                  className={`min-h-11 rounded-full px-1 text-[11px] whitespace-nowrap transition-colors ${
                     selected
                       ? "bg-[#111214] font-semibold text-white"
                       : "font-medium text-[#525B69]"
@@ -1476,7 +1478,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           <button
             type="button"
             onClick={() => setDictationBanner(false)}
-            className="text-[11px] font-semibold text-[#111214] ml-2 shrink-0"
+            className="min-h-11 min-w-11 -my-2 -mr-2 px-2 text-[11px] font-semibold text-[#111214] ml-2 shrink-0"
           >
             知道了
           </button>
@@ -1572,7 +1574,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   setMemorySuggestion(null);
                   showToast("已同步至饮食记忆", "success");
                 }}
-                className="rounded-full bg-[#111214] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                className="min-h-11 min-w-11 rounded-full bg-[#111214] px-3.5 text-[11px] font-semibold text-white shrink-0"
               >
                 记住
               </button>
@@ -1613,7 +1615,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                         appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                      className="min-h-11 min-w-11 inline-flex items-center gap-1 rounded-full bg-white px-3 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>改字重排</span>
@@ -1706,7 +1708,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       }
                       navigate("plan");
                     }}
-                    className="h-[42px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
+                    className="min-h-11 rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
                   >
                     去周计划细调
                   </button>
@@ -1718,7 +1720,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       setPlanCommandPreview(null);
                       setAudioTranscript(null);
                     }}
-                    className="h-[42px] rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
+                    className="min-h-11 rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
                   >
                     取消
                   </button>
@@ -1766,7 +1768,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       appendMessage({ role: "user", content: chip.prompt });
                       void runAgentTurn({ message: chip.prompt, deepThink: chip.deepThink });
                     }}
-                    className="rounded-full bg-[#F3F4F6] hover:bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-medium text-[#111214] active:scale-95 transition-transform"
+                    className="min-h-11 rounded-full bg-[#F3F4F6] hover:bg-[#E8EAEE] px-3.5 text-[12px] font-medium text-[#111214] active:scale-95 transition-transform"
                   >
                     {chip.label}
                   </button>
@@ -1794,7 +1796,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                         appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                      className="min-h-11 min-w-11 inline-flex items-center gap-1 rounded-full bg-white px-3 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>改字重算</span>
@@ -1811,14 +1813,14 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               )}
 
               {/* Meal slot & date quick selector inside confirmation card */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3F4F6] p-0.5 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="grid grid-cols-4 gap-0.5 rounded-xl bg-[#F3F4F6] p-0.5 flex-1">
                   {MEAL_SLOTS_UI.map((slot) => (
                     <button
                       key={slot}
                       type="button"
                       onClick={() => setMealSlot(slot)}
-                      className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                      className={`min-h-11 min-w-11 rounded-lg text-[11px] font-semibold transition-colors ${
                         mealSlot === slot
                           ? "bg-white text-[#111214] shadow-xs"
                           : "text-[#525B69]"
@@ -1828,7 +1830,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-0.5 rounded-xl bg-[#F3F4F6] p-0.5 shrink-0">
+                <div className="grid grid-cols-2 gap-0.5 rounded-xl bg-[#F3F4F6] p-0.5 shrink-0">
                   {[
                     { label: "今天", value: todayDate },
                     { label: "昨天", value: shiftIsoDate(todayDate, -1) },
@@ -1837,7 +1839,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       key={d.value}
                       type="button"
                       onClick={() => setDraftLogDate(d.value)}
-                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap ${
+                      className={`min-h-11 min-w-11 rounded-lg px-2 text-[11px] font-semibold whitespace-nowrap ${
                         draftLogDate === d.value
                           ? "bg-white text-[#111214] shadow-xs"
                           : "text-[#525B69]"
@@ -1889,7 +1891,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     <div
                       key={item.id}
                       data-testid="draft-item-row"
-                      className="flex items-center justify-between py-1 gap-2"
+                      className={`flex py-1 gap-2 ${
+                        isEditing ? "flex-col" : "items-center justify-between"
+                      }`}
                     >
                       <div className="min-w-0 flex flex-col gap-0.5">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1923,14 +1927,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       </div>
 
                       {isEditing ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center justify-end gap-1.5 shrink-0">
                           <button
                             type="button"
                             aria-label={`减少${item.name}`}
                             onClick={() => updateItemGrams(item.id, item.grams - stepG)}
-                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                            className="w-11 h-11 flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
                           >
-                            <Minus className="w-3.5 h-3.5" />
+                            <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                              <Minus className="w-3.5 h-3.5" />
+                            </span>
                           </button>
                           <input
                             type="number"
@@ -1939,20 +1945,22 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                             value={item.grams}
                             onChange={(e) => updateItemGrams(item.id, Number(e.target.value) || 0)}
                             aria-label={`${item.name}克重`}
-                            className="w-14 rounded-full bg-[#F3F4F6] py-1 text-center text-[13px] font-bold text-[#111214] tabular-nums outline-none"
+                            className="w-16 min-h-11 rounded-full bg-[#F3F4F6] text-center text-[13px] font-bold text-[#111214] tabular-nums outline-none"
                           />
                           <button
                             type="button"
                             aria-label={`增加${item.name}`}
                             onClick={() => updateItemGrams(item.id, item.grams + stepG)}
-                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
+                            className="w-11 h-11 flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            <span className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center">
+                              <Plus className="w-3.5 h-3.5" />
+                            </span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditingItemId(null)}
-                            className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white"
+                            className="min-h-11 min-w-11 rounded-full bg-[#111214] px-3.5 text-[12px] font-semibold text-white active:scale-95 transition-transform"
                           >
                             好
                           </button>
@@ -1962,9 +1970,11 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           type="button"
                           onClick={() => setEditingItemId(item.id)}
                           aria-label={`调整${item.name}克重`}
-                          className="rounded-full bg-[#F3F4F6] px-3 py-1 text-[13px] font-semibold text-[#111214] tabular-nums shrink-0 active:scale-95 transition-transform"
+                          className="min-h-11 min-w-11 inline-flex items-center justify-end shrink-0 active:scale-95 transition-transform"
                         >
-                          {item.grams}g
+                          <span className="rounded-full bg-[#F3F4F6] px-3 py-1.5 text-[13px] font-semibold text-[#111214] tabular-nums">
+                            {item.grams}g
+                          </span>
                         </button>
                       )}
                     </div>
@@ -1987,7 +1997,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setOilChoice(seg.id)}
-                        className={`rounded-xl py-2 text-[12px] transition-colors ${
+                        className={`min-h-11 rounded-xl text-[12px] transition-colors ${
                           active
                             ? seg.id === "heavy"
                               ? "bg-[#FEF3C7] text-[#B45309] font-bold"
@@ -2013,7 +2023,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowProvenance((v) => !v)}
-                  className="w-full text-left text-[12px] font-medium text-[#525B69] py-1 flex items-center justify-between"
+                  className="w-full min-h-11 text-left text-[12px] font-medium text-[#525B69] flex items-center justify-between"
                 >
                   <span>
                     {showProvenance
@@ -2286,9 +2296,11 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   type="button"
                   onClick={() => stopRecording(true)}
                   aria-label="取消录音"
-                  className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                  className="w-11 h-11 flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
-                  <X className="w-4 h-4" />
+                  <span className="w-8 h-8 rounded-full bg-[#ECEEF2] flex items-center justify-center">
+                    <X className="w-4 h-4" />
+                  </span>
                 </button>
 
                 <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
@@ -2308,7 +2320,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   type="button"
                   onClick={() => stopRecording(false)}
                   aria-label="完成录音并识别"
-                  className="h-10 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                  className="min-h-11 rounded-full bg-[#111214] px-4 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
                 >
                   <Square className="w-3 h-3 fill-white" />
                   <span>识别</span>
@@ -2317,7 +2329,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             ) : (
               <form
                 onSubmit={(e) => void handleComposerSend(e)}
-                className="glass-composer h-[56px] rounded-full pl-3 pr-2 flex items-center gap-1.5"
+                className="glass-composer min-h-[58px] rounded-full pl-1.5 pr-1.5 flex items-center gap-0.5"
               >
                 <button
                   type="button"
@@ -2330,7 +2342,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     fileInputRef.current?.click();
                   }}
                   aria-label="拍照或识图"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
+                  className="w-11 h-11 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
                 >
                   <Camera className="w-[19px] h-[19px]" strokeWidth={1.9} />
                 </button>
@@ -2356,7 +2368,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                         }
                       }}
                       aria-label="按住或点击说话记餐"
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
+                      className="w-11 h-11 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
                     >
                       <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
                     </button>
@@ -2368,13 +2380,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       aria-label={deepThinkEnabled ? "已开启深度思考，点击关闭" : "开启深度思考"}
                       title={deepThinkEnabled ? "深度思考已开启" : "按需开启深度思考"}
                       onClick={() => setDeepThinkEnabled((v) => !v)}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-colors ${
-                        deepThinkEnabled
-                          ? "bg-[#111214] text-white"
-                          : "text-[#525B69] hover:text-[#111214]"
-                      }`}
+                      className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-colors"
                     >
-                      <Brain className="w-[17px] h-[17px]" strokeWidth={1.9} />
+                      <span
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                          deepThinkEnabled
+                            ? "bg-[#111214] text-white"
+                            : "text-[#525B69] hover:text-[#111214]"
+                        }`}
+                      >
+                        <Brain className="w-[17px] h-[17px]" strokeWidth={1.9} />
+                      </span>
                     </button>
                   </>
                 )}
@@ -2393,13 +2409,13 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           ? "深度思考：问策略或定目标…"
                           : "记餐、记体重、改计划…"
                   }
-                  className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
+                  className="flex-1 h-full min-h-11 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
                 />
 
                 <button
                   type="submit"
                   aria-label="发送"
-                  className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                  className="w-11 h-11 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 >
                   <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
                 </button>

@@ -188,21 +188,23 @@ export function FoodSearchSheet() {
               type="button"
               onClick={() => handleClose(false)}
               aria-label="关闭食物库"
-              className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
+              className="w-11 h-11 -mr-1.5 flex items-center justify-center text-[#525B69]"
             >
-              <X className="w-4 h-4" />
+              <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </span>
             </button>
           </div>
 
           {/* Search Bar */}
-          <div className="rounded-full bg-white px-4 h-11 diffuse-shadow flex items-center gap-2.5 shrink-0">
+          <div className="rounded-full bg-white px-4 min-h-11 diffuse-shadow flex items-center gap-2.5 shrink-0">
             <Search className="w-4 h-4 text-[#525B69] shrink-0" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜食材名、品牌或条码…"
-              className="flex-1 bg-transparent text-[14px] text-[#111214] placeholder-[#8E96A3] outline-none"
+              className="flex-1 h-full min-h-11 bg-transparent text-[14px] text-[#111214] placeholder-[#8E96A3] outline-none"
             />
           </div>
 
@@ -213,7 +215,7 @@ export function FoodSearchSheet() {
                 key={sf.id}
                 type="button"
                 onClick={() => setStateFilter(sf.id)}
-                className={`rounded-full px-3 py-1.5 text-[12px] font-semibold shrink-0 transition-colors ${
+                className={`min-h-11 min-w-11 rounded-full px-3.5 text-[12px] font-semibold shrink-0 transition-colors ${
                   stateFilter === sf.id
                     ? "bg-[#111214] text-white"
                     : "bg-white text-[#525B69] diffuse-shadow"
@@ -237,7 +239,7 @@ export function FoodSearchSheet() {
                 <button
                   type="button"
                   onClick={() => setSelectedFood(null)}
-                  className="text-[12px] font-semibold text-[#525B69]"
+                  className="min-h-11 min-w-11 -my-2 -mr-2 px-2 text-[12px] font-semibold text-[#525B69]"
                 >
                   重选
                 </button>
@@ -249,7 +251,7 @@ export function FoodSearchSheet() {
                     key={slot}
                     type="button"
                     onClick={() => setMealSlot(slot)}
-                    className={`rounded-xl py-2 text-[12px] font-semibold ${
+                    className={`min-h-11 rounded-xl text-[12px] font-semibold ${
                       mealSlot === slot ? "bg-white text-[#111214] shadow-sm" : "text-[#525B69]"
                     }`}
                   >
@@ -258,15 +260,18 @@ export function FoodSearchSheet() {
                 ))}
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl bg-[#F7F8FA] px-4 py-3">
+              <div className="flex items-center justify-between rounded-2xl bg-[#F7F8FA] px-4 py-2">
                 <span className="text-[13px] font-semibold text-[#525B69]">重量（克）</span>
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    aria-label="减少克重"
                     onClick={() => setGrams((g) => Math.max(10, g - 20))}
-                    className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214]"
+                    className="w-11 h-11 flex items-center justify-center text-[#111214]"
                   >
-                    <Minus className="w-4 h-4" />
+                    <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
+                      <Minus className="w-4 h-4" />
+                    </span>
                   </button>
                   <input
                     type="number"
@@ -274,14 +279,17 @@ export function FoodSearchSheet() {
                     max={2000}
                     value={grams}
                     onChange={(e) => setGrams(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-16 text-center text-[18px] font-extrabold text-[#111214] bg-transparent outline-none tabular-nums"
+                    className="w-16 min-h-11 text-center text-[18px] font-extrabold text-[#111214] bg-transparent outline-none tabular-nums"
                   />
                   <button
                     type="button"
+                    aria-label="增加克重"
                     onClick={() => setGrams((g) => Math.min(2000, g + 20))}
-                    className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214]"
+                    className="w-11 h-11 flex items-center justify-center text-[#111214]"
                   >
-                    <Plus className="w-4 h-4" />
+                    <span className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center">
+                      <Plus className="w-4 h-4" />
+                    </span>
                   </button>
                 </div>
               </div>
@@ -289,7 +297,7 @@ export function FoodSearchSheet() {
               {selectedFood.servingSizeG &&
                 (Math.abs(selectedFood.servingSizeG - 100) > 0.1 ||
                   (selectedFood.servingUnit && selectedFood.servingUnit !== "份")) && (
-                  <div className="flex items-center gap-1.5 px-1">
+                  <div className="flex items-center gap-1.5 flex-wrap px-1">
                     {[0.5, 1, 1.5, 2].map((mult) => {
                       const unitLabel = selectedFood.servingUnit || "份";
                       const targetG = Math.max(5, Math.round((selectedFood.servingSizeG || 100) * mult));
@@ -298,7 +306,7 @@ export function FoodSearchSheet() {
                           key={mult}
                           type="button"
                           onClick={() => setGrams(targetG)}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                          className={`min-h-11 min-w-11 rounded-full px-3 text-[11px] font-semibold tabular-nums ${
                             grams === targetG ? "bg-[#111214] text-white" : "bg-[#F3F4F6] text-[#525B69]"
                           }`}
                         >
@@ -447,7 +455,7 @@ export function FoodSearchSheet() {
                         key={it.id}
                         type="button"
                         onClick={() => setBasket((prev) => prev.filter((x) => x.id !== it.id))}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-semibold text-[#111214] tabular-nums"
+                        className="min-h-11 inline-flex items-center gap-1 rounded-full bg-[#F3F4F6] px-3 text-[11px] font-semibold text-[#111214] tabular-nums"
                       >
                         <span>
                           {it.name} {it.grams}g
@@ -463,7 +471,7 @@ export function FoodSearchSheet() {
                         key={opt.id}
                         type="button"
                         onClick={() => setOilChoice(opt.id)}
-                        className={`rounded-lg py-1.5 text-[11px] font-semibold ${
+                        className={`min-h-11 rounded-lg text-[11px] font-semibold ${
                           oilChoice === opt.id
                             ? opt.id === "heavy"
                               ? "bg-[#FEF3C7] text-[#B45309]"
@@ -476,15 +484,15 @@ export function FoodSearchSheet() {
                     ))}
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[#525B69] tabular-nums px-0.5">
-                    <span>{formatOilNote(oilChoice, basketTotals.absorbedOilG, basketTotals.oilKcal)}</span>
-                    <div className="flex items-center gap-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#525B69] tabular-nums px-0.5">
+                    <span className="truncate">{formatOilNote(oilChoice, basketTotals.absorbedOilG, basketTotals.oilKcal)}</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
                       {(["breakfast", "lunch", "dinner", "snack"] as MealSlot[]).map((slot) => (
                         <button
                           key={slot}
                           type="button"
                           onClick={() => setMealSlot(slot)}
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`min-h-11 min-w-11 rounded-lg text-[11px] font-semibold ${
                             mealSlot === slot ? "bg-[#111214] text-white" : "text-[#525B69]"
                           }`}
                         >
