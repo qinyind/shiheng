@@ -87,6 +87,7 @@ interface AppContextValue {
   todayDate: string;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
+  syncDayRollover: () => void;
   planWeekStart: string;
   setPlanWeekStart: (weekStart: string) => void;
   nearbyCoords: NearbyCoords | null;
@@ -239,34 +240,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [mode, token, user]);
 
-  // Midnight rollover when iOS PWA resumes next morning
+  // Midnight rollover when iOS PWA resumes next morning (handles pageshow, visibility, focus, timer & navigation)
+  const syncDayRollover = useCallback(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const freshToday = getTodayIsoDate();
+    const prevToday = lastTodayRef.current;
+    if (freshToday !== prevToday) {
+      lastTodayRef.current = freshToday;
+      setTodayDate(freshToday);
+      if (selectedDateRef.current === prevToday) {
+        setSelectedDate(freshToday);
+      }
+      if (planWeekStartRef.current === getWeekStartIsoDate(prevToday)) {
+        setPlanWeekStart(getWeekStartIsoDate(freshToday));
+      }
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["trend"] });
+      void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
+    }
+  }, [queryClient]);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const syncDayRollover = () => {
-      if (document.visibilityState === "hidden") return;
-      const freshToday = getTodayIsoDate();
-      const prevToday = lastTodayRef.current;
-      if (freshToday !== prevToday) {
-        lastTodayRef.current = freshToday;
-        setTodayDate(freshToday);
-        if (selectedDateRef.current === prevToday) {
-          setSelectedDate(freshToday);
-        }
-        if (planWeekStartRef.current === getWeekStartIsoDate(prevToday)) {
-          setPlanWeekStart(getWeekStartIsoDate(freshToday));
-        }
-        void queryClient.invalidateQueries({ queryKey: ["today"] });
-        void queryClient.invalidateQueries({ queryKey: ["trend"] });
-        void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
-      }
-    };
     document.addEventListener("visibilitychange", syncDayRollover);
     window.addEventListener("focus", syncDayRollover);
+    window.addEventListener("pageshow", syncDayRollover);
+    const intervalId = window.setInterval(syncDayRollover, 60_000);
     return () => {
       document.removeEventListener("visibilitychange", syncDayRollover);
       window.removeEventListener("focus", syncDayRollover);
+      window.removeEventListener("pageshow", syncDayRollover);
+      window.clearInterval(intervalId);
     };
-  }, [queryClient]);
+  }, [syncDayRollover]);
 
   // Sync route on browser back/forward or iOS edge-swipe hashchange
   useEffect(() => {
@@ -279,6 +284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const navigate = useCallback((next: AppRoute) => {
+    syncDayRollover();
     setRoute(next);
     if (typeof window !== "undefined") {
       const targetHash = next === "today" ? "" : `#/${next}`;
@@ -287,14 +293,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     }
-  }, []);
+  }, [syncDayRollover]);
 
   const openAssistant = useCallback(
     (intent: Omit<AssistantLaunchIntent, "nonce">) => {
+      syncDayRollover();
       setAssistantIntent({ ...intent, nonce: Date.now() });
       navigate("assistant");
     },
-    [navigate]
+    [navigate, syncDayRollover]
   );
 
   const clearPendingPhotoUpload = useCallback((nonce?: number) => {
@@ -398,6 +405,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todayDate,
       selectedDate,
       setSelectedDate,
+      syncDayRollover,
       planWeekStart,
       setPlanWeekStart,
       nearbyCoords,

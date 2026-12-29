@@ -13,13 +13,18 @@ if (typeof window !== "undefined" && "serviceWorker" in navigator) {
     reloading = true;
     window.location.reload();
   });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+  const checkSwUpdate = () => {
     void navigator.serviceWorker
       .getRegistration()
       .then((reg) => reg?.update().catch(() => undefined))
       .catch(() => undefined);
+  };
+  checkSwUpdate();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkSwUpdate();
   });
+  window.addEventListener("pageshow", checkSwUpdate);
+  window.addEventListener("focus", checkSwUpdate);
 }
 
 const queryClient = new QueryClient({

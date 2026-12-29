@@ -91,7 +91,7 @@ test("健康检查、登录、me、登出及旧版 /v1/sync 与注册接口不�
   const { token, user } = ok.json();
   assert.ok(token.startsWith("mm_"));
   assert.equal(user.displayName, "爱丽丝");
-  assert.ok(user.webhookToken.startsWith("wh_"));
+  assert.equal("webhookToken" in user, false);
 
   const headers = { authorization: `Bearer ${token}` };
   const me = await app.inject({ method: "GET", url: "/api/v1/auth/me", headers });
@@ -367,7 +367,7 @@ test("食物库搜索按 Tier 0 > Tier 1 > Tier 2 排序且严格按 state 过�
   await app.close();
 });
 
-test("体重记录、iOS 快捷指令免登 Webhook（支持 lb 转换与令牌轮换）、20 日 EMA 趋势与数据导出", async () => {
+test("体重记录、20 日 EMA 趋势与数据导出", async () => {
   const repository = new MemoryRepository();
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   const alice = await createAuthedUser(app, repository);
@@ -382,31 +382,27 @@ test("体重记录、iOS 快捷指令免登 Webhook（支持 lb 转换与令牌�
   assert.equal(w1.statusCode, 201);
   assert.equal(w1.json().weightLog.logDate, "2026-12-24");
 
-  // Unauthenticated Apple Health iOS Shortcut webhook (in lb!)
-  const hookRes = await app.inject({
+  const w2 = await app.inject({
     method: "POST",
-    url: `/api/v1/webhooks/weight/${alice.user.webhookToken}`,
-    payload: { weight: 160, unit: "lb", date: "2026-12-26", bodyFatPct: 16.5 },
+    url: "/api/v1/weights",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", weightKg: 72.5, bodyFatPct: 16.5 },
   });
-  assert.equal(hookRes.statusCode, 200);
-  assert.equal(hookRes.json().ok, true);
-  assert.equal(hookRes.json().weightLog.source, "apple_health_shortcut");
-  assert.ok(Math.abs(hookRes.json().weightLog.weightKg - 72.57) < 0.05);
+  assert.equal(w2.statusCode, 201);
 
-  // Profile shows webhookConnected: true
+  // Profile does not expose removed webhook fields
   const profileRes = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
-  assert.equal(profileRes.json().webhookConnected, true);
   assert.ok(profileRes.json().safetyFloors.minKcal >= 1500);
+  assert.equal("webhookToken" in profileRes.json(), false);
+  assert.equal("webhookConnected" in profileRes.json(), false);
 
-  // Rotate webhook token invalidates old token
-  const rotated = await app.inject({ method: "POST", url: "/api/v1/profile/webhook-token/rotate", headers: alice.headers });
-  assert.equal(rotated.statusCode, 200);
-  const oldTokenTry = await app.inject({
+  // Legacy weight webhook endpoint is removed (guarded by auth)
+  const legacyHook = await app.inject({
     method: "POST",
-    url: `/api/v1/webhooks/weight/${alice.user.webhookToken}`,
+    url: "/api/v1/webhooks/weight/any-token",
     payload: { weightKg: 72.0 },
   });
-  assert.equal(oldTokenTry.statusCode, 401);
+  assert.equal(legacyHook.statusCode, 401);
 
   // Trend endpoint
   const trend = await app.inject({ method: "GET", url: "/api/v1/trend?days=20", headers: alice.headers });
@@ -436,9 +432,7 @@ test("确定性聚餐安全补救预览与应用：守住 IOC 底线、每日扣
     payload: { sex: "male", age: 28, heightCm: 178, weightKg: 75, activityLevel: "active", goal: "cut", goalRatePct: -18 },
   });
   assert.equal(putProfileRes.statusCode, 200);
-  assert.equal(putProfileRes.json().webhookToken, alice.user.webhookToken);
-  assert.ok(putProfileRes.json().webhookUrl.includes(alice.user.webhookToken));
-  assert.equal(typeof putProfileRes.json().webhookConnected, "boolean");
+  assert.ok(putProfileRes.json().safetyFloors.minKcal >= 1500);
 
   const previewRes = await app.inject({
     method: "POST",

@@ -487,14 +487,6 @@ export function createApiClient(
       });
     },
 
-    async rotateWebhookToken(): Promise<{ webhookToken: string }> {
-      if (isDemo()) return (await loadDemoStore()).rotateWebhookToken();
-      return req<{ webhookToken: string }>("/profile/webhook-token/rotate", {
-        method: "POST",
-        token: token(),
-      });
-    },
-
     async getReminders(): Promise<RemindersResponse> {
       if (isDemo()) return (await loadDemoStore()).getReminders();
       return req<RemindersResponse>("/reminders", { token: token() });
@@ -1100,6 +1092,7 @@ export function createApiClient(
         lat?: number | null;
         lng?: number | null;
         date?: string;
+        viewingDate?: string;
         mealSlot?: MealSlot;
         oilTier?: OilTier;
         rinsed?: boolean;
@@ -1143,6 +1136,7 @@ export function createApiClient(
           }
           if (input.message) form.append("message", input.message);
           if (input.date) form.append("date", input.date);
+          if (input.viewingDate) form.append("viewingDate", input.viewingDate);
           if (input.mealSlot) form.append("mealSlot", input.mealSlot);
           if (input.oilTier) form.append("oilTier", input.oilTier);
           if (typeof input.rinsed === "boolean") form.append("rinsed", String(input.rinsed));
@@ -1164,6 +1158,7 @@ export function createApiClient(
           body = JSON.stringify({
             message: input.message ?? "",
             date: input.date,
+            viewingDate: input.viewingDate,
             mealSlot: input.mealSlot,
             oilTier: input.oilTier,
             rinsed: input.rinsed,

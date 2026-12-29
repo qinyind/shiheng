@@ -175,4 +175,21 @@ describe("foodMath (strict state machine, yield+oil calc, 3 physical gates)", ()
     assert.equal(total.fiberG, 0.3);
     assert.equal(total.sodiumMg, 120);
   });
+
+  it("flags boiled/steamed dry-matter hydration mismatch via conservation of mass even without category", () => {
+    const mismatch = runPhysicalGates({
+      macros: { kcal: 350, proteinG: 11, carbsG: 72, fatG: 1.5 },
+      edibleGrams: 100,
+      state: "cooked_boiled",
+    });
+    assert.equal(mismatch.needsConfirmation, true);
+    assert.ok(mismatch.warnings.some((w) => w.code === "DENSITY_OUT_OF_ENVELOPE"));
+
+    const legitBoiled = runPhysicalGates({
+      macros: { kcal: 120, proteinG: 4, carbsG: 25, fatG: 0.5 },
+      edibleGrams: 100,
+      state: "cooked_boiled",
+    });
+    assert.equal(legitBoiled.needsConfirmation, false);
+  });
 });

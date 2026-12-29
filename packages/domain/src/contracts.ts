@@ -330,7 +330,6 @@ export const UserSummarySchema = z.object({
   id: z.string().min(1),
   username: z.string().min(1),
   displayName: z.string().min(1),
-  webhookToken: z.string().min(1),
   onboardingCompleted: z.boolean(),
 });
 export type UserSummary = z.infer<typeof UserSummarySchema>;
@@ -719,9 +718,6 @@ export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;
 export const ProfileResponseSchema = z.object({
   profile: UserProfileSchema,
   safetyFloors: RemediationSafetyFloorsSchema,
-  webhookToken: z.string(),
-  webhookUrl: z.string(),
-  webhookConnected: z.boolean(),
 });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
@@ -914,7 +910,7 @@ export const ApplyMealTemplateRequestSchema = z.object({
 });
 export type ApplyMealTemplateRequest = z.infer<typeof ApplyMealTemplateRequestSchema>;
 
-// Trend & Weights & Webhook
+// Trend & Weights
 export const WeightFluctuationSchema = z.object({
   date: DateKeySchema,
   deltaKg: z.number(),
@@ -946,20 +942,6 @@ export const CreateWeightLogRequestSchema = z.object({
   note: z.string().max(200).nullable().optional(),
 });
 export type CreateWeightLogRequest = z.infer<typeof CreateWeightLogRequestSchema>;
-
-export const WebhookWeightRequestSchema = z
-  .object({
-    weightKg: z.number().positive().optional(),
-    weight: z.number().positive().optional(),
-    bodyFatPct: z.number().min(3).max(65).nullable().optional(),
-    logDate: DateKeySchema.optional(),
-    date: DateKeySchema.optional(),
-    unit: z.enum(["kg", "lb"]).default("kg"),
-  })
-  .refine((v) => v.weightKg !== undefined || v.weight !== undefined, {
-    message: "Either weightKg or weight is required",
-  });
-export type WebhookWeightRequest = z.infer<typeof WebhookWeightRequestSchema>;
 
 // Remediation
 export const RemediationPreviewRequestSchema = z.object({

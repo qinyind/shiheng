@@ -388,7 +388,6 @@ test("PUT /api/v1/profile 支持 sex/age/activityLevel 并重算代谢护栏", a
   assert.equal(body.profile.sex, "female");
   assert.equal(body.profile.age, 30);
   assert.equal(body.profile.activityLevel, "very_active");
-  assert.equal(body.webhookConnected, false);
   await app.close();
 });
 
@@ -1742,4 +1741,176 @@ test("Agent explicit AI cookingOilG creates transparent oil row without double-c
   assert.equal(patchedVeg.fatG, 0.6);
 
   await app.close();
+});
+
+test("草稿优先护栏：存在未保存草稿时说「苹果去掉」强制改草稿而非误改已记餐；显式改已记餐时自动清理标题并带出 logDate；失败不留孤立用户消息", async () => {
+  const repository = new MemoryRepository();
+  let callIndex = 0;
+  let savedMealIdForHallucination = "";
+  let shouldFailUpstream = false;
+
+  const fetchImpl = async () => {
+    if (shouldFailUpstream) {
+      return new Response("upstream failure", { status: 500 });
+    }
+    callIndex += 1;
+    if (callIndex === 1) {
+      // Simulate LLM hallucinating saved mealId even though user only said "苹果去掉" with active draft!
+      return makeJsonToolCallResponse("tc_draft_guard", "preview_meal_edit", {
+        mealId: savedMealIdForHallucination,
+        removeItemName: "苹果",
+      });
+    }
+    if (callIndex === 2) {
+      return makeJsonTextResponse("已从当前早餐草稿中去掉苹果。");
+    }
+    if (callIndex === 3) {
+      // User explicitly asks to edit saved breakfast -> allowed to edit saved_meal
+      return makeJsonToolCallResponse("tc_saved_edit", "preview_meal_edit", {
+        mealId: savedMealIdForHallucination,
+        removeItemName: "苹果",
+      });
+    }
+    return makeJsonTextResponse("已生成修改已记早餐的确认卡。");
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-28",
+      mealSlot: "breakfast",
+      title: "早餐：吐司+牛奶+2个水煮蛋+苹果",
+      oilTier: "normal",
+      rinsed: false,
+      items: [
+        { name: "酵母蛋白全麦吐司", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 129, proteinG: 7.8, carbsG: 19.1, fatG: 0.9 },
+        { name: "鸡蛋", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8 },
+        { name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.5, carbsG: 20.7, fatG: 0.3 },
+      ],
+    },
+  });
+  assert.equal(created.statusCode, 201);
+  savedMealIdForHallucination = created.json().meal.id;
+
+  // 1. Active unsaved draft + casual "苹果去掉" -> deterministic guard MUST force mode="draft"
+  const draftRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "苹果去掉",
+      date: "2026-12-28",
+      draftSummary: "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
+      stream: false,
+    },
+  });
+  assert.equal(draftRes.statusCode, 200);
+  const draftCard = draftRes.json().card;
+  assert.equal(draftCard.type, "meal_edit_preview");
+  assert.equal(draftCard.payload.mode, "draft", "有未保存草稿时绝不能误改已入库餐食");
+  assert.equal(draftCard.payload.mealId, null);
+  assert.equal(draftCard.payload.removeItemName, "苹果");
+
+  // 2. Explicit saved meal edit -> allowed, strips +苹果 from title, includes logDate
+  const savedRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: {
+      message: "把已记的早餐里的苹果去掉",
+      date: "2026-12-28",
+      draftSummary: "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
+      stream: false,
+    },
+  });
+  assert.equal(savedRes.statusCode, 200);
+  const savedCard = savedRes.json().card;
+  assert.equal(savedCard.type, "meal_edit_preview");
+  assert.equal(savedCard.payload.mode, "saved_meal");
+  assert.equal(savedCard.payload.logDate, "2026-12-28");
+  assert.equal(savedCard.payload.after.title, "早餐：吐司+牛奶+2个水煮蛋");
+  assert.equal(savedCard.payload.patchPayload.title, "早餐：吐司+牛奶+2个水煮蛋");
+  assert.equal(savedCard.payload.patchPayload.items.length, 2);
+
+  // 3. Upstream failure leaves ZERO orphan user message in conversation history
+  const beforeHistory = await repository.listRecentConversations(alice.user.id, 20);
+  shouldFailUpstream = true;
+  const failRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "这条失败消息不该孤立落库", date: "2026-12-29", stream: false },
+  });
+  assert.equal(failRes.statusCode, 502);
+  const afterHistory = await repository.listRecentConversations(alice.user.id, 20);
+  assert.equal(afterHistory.length, beforeHistory.length);
+
+  await app.close();
+});
+
+test("服务端防双重叠油与生产环境真实今日护栏：旧缓存前端传回叠油项自动剥离，生产环境忽略过期 date", async () => {
+  const repository = new MemoryRepository();
+  let capturedSystem = "";
+  const fetchImpl = async (_url, opts) => {
+    const reqBody = JSON.parse(opts.body);
+    const sysMsg = reqBody.messages.find((m) => m.role === "system");
+    capturedSystem = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+    return makeJsonTextResponse("收到");
+  };
+
+  const prodApp = await buildApp({
+    config: { ...baseConfig, nodeEnv: "production" },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(prodApp, repository);
+
+  // 1. Old cached frontend submits explicit cooking oil (18g) + stir-fried items carrying duplicate absorbedOilG
+  const createRes = await prodApp.inject({
+    method: "POST",
+    url: "/api/v1/meals",
+    headers: alice.headers,
+    payload: {
+      date: "2026-12-29",
+      mealSlot: "lunch",
+      title: "盒饭测试",
+      oilTier: "normal",
+      rinsed: false,
+      items: [
+        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", absorbedOilG: 6.4, kcal: 219, proteinG: 30.4, carbsG: 0, fatG: 10.4 },
+        { name: "菜苔", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", absorbedOilG: 6.8, kcal: 95, proteinG: 2.4, carbsG: 5.6, fatG: 7.2 },
+        { name: "烹调油（估算）", state: "ready_to_eat", weightBasis: "edible", grams: 18, porosityClass: "none", absorbedOilG: 0, kcal: 162, proteinG: 0, carbsG: 0, fatG: 18, source: "ai_oil_estimate" },
+      ],
+    },
+  });
+  assert.equal(createRes.statusCode, 201);
+  const saved = createRes.json().meal;
+  const beef = saved.items.find((i) => i.name === "牛肉（炒）");
+  const veg = saved.items.find((i) => i.name === "菜苔");
+  assert.equal(beef.absorbedOilG, 0);
+  assert.equal(beef.fatG, 4);
+  assert.equal(beef.kcal, 161.4);
+  assert.equal(veg.absorbedOilG, 0);
+  assert.equal(veg.fatG, 0.4);
+  assert.equal(veg.kcal, 33.8);
+  assert.equal(saved.fatG, 22.4);
+
+  // 2. Production agent endpoint ignores stale client date (e.g. 2020-01-01) as "今天" and keeps it only as viewingDate
+  const agentRes = await prodApp.inject({
+    method: "POST",
+    url: "/api/v1/assistant/agent",
+    headers: alice.headers,
+    payload: { message: "今天吃了啥", date: "2020-01-01", stream: false },
+  });
+  assert.equal(agentRes.statusCode, 200);
+  assert.ok(!capturedSystem.includes("今日：2020-01-01"), "生产环境绝不能把旧缓存客户端的过期日期当今天");
+  assert.ok(capturedSystem.includes("查看历史日期 2020-01-01"), "过期日期应仅作为 viewingDate 提示");
+
+  await prodApp.close();
 });
