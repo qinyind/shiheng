@@ -954,14 +954,22 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   assert.equal(subRes.statusCode, 201);
   assert.equal(subRes.json().vapidPublicKey, "BTestVapidPublicKey123");
 
-  const putRem = await app.inject({
+  const putRemInvalid = await app.inject({
     method: "PUT",
     url: "/api/v1/reminders",
     headers: alice.headers,
     payload: { enabled: true, maxPerDay: 9, lunchTime: "12:15", dinnerTime: "18:45" },
   });
+  assert.equal(putRemInvalid.statusCode, 400);
+
+  const putRem = await app.inject({
+    method: "PUT",
+    url: "/api/v1/reminders",
+    headers: alice.headers,
+    payload: { enabled: true, maxPerDay: 2, lunchTime: "12:15", dinnerTime: "18:45" },
+  });
   assert.equal(putRem.statusCode, 200);
-  assert.equal(putRem.json().rule.maxPerDay, 2); // Hard-clamped to <= 2
+  assert.equal(putRem.json().rule.maxPerDay, 2);
   assert.equal(putRem.json().vapidPublicKey, "BTestVapidPublicKey123");
   assert.equal(putRem.json().pushSubscribed, true);
   assert.equal(putRem.json().subscriptionCount, 1);

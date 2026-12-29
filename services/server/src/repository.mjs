@@ -34,7 +34,7 @@ import {
 } from "./schema.mjs";
 import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
-import { normalizeFoodSource, resolveCanonicalChainItemId } from "@diet/domain";
+import { isValidIanaTimeZone, normalizeFoodSource, resolveCanonicalChainItemId } from "@diet/domain";
 import { DEFAULT_DB_POOL_MAX } from "./config.mjs";
 import {
   FOOD_STATES,
@@ -53,6 +53,38 @@ const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
 const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
 const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql");
 const phase4SqlPath = join(__dirname, "../drizzle/0004_v2_isolate_team_foods.sql");
+
+function parseSafeDate(value, fallback = new Date(), fieldName = "timestamp") {
+  if (value === undefined || value === null || value === "") return fallback;
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    const err = new Error(`${fieldName} 时间戳格式无效`);
+    err.statusCode = 400;
+    throw err;
+  }
+  return parsed;
+}
+
+function parseSafeMaxPerDay(value, fallback) {
+  if (value === undefined) return fallback;
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(num) || num < 0 || num > 2) {
+    const err = new Error("maxPerDay 需为 0-2 的整数");
+    err.statusCode = 400;
+    throw err;
+  }
+  return num;
+}
+
+function parseSafeTimezone(value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !isValidIanaTimeZone(value)) {
+    const err = new Error("timezone 需为合法的 IANA 时区名称");
+    err.statusCode = 400;
+    throw err;
+  }
+  return value.trim();
+}
 
 function defaultProfile(userId, timezone = "Asia/Shanghai", displayName = "") {
   const now = new Date().toISOString();
@@ -863,7 +895,7 @@ export class PostgresRepository {
   async createMeal(userID, payload) {
     const mealID = payload.id || randomUUID();
     const now = new Date();
-    const loggedAt = payload.loggedAt ? new Date(payload.loggedAt) : now;
+    const loggedAt = parseSafeDate(payload.loggedAt, now, "loggedAt");
 
     await this.db.transaction(async (tx) => {
       await tx.insert(mealLogs).values({
@@ -1320,7 +1352,7 @@ export class PostgresRepository {
 
   async upsertWeightLog(userID, { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt }) {
     const id = randomUUID();
-    const measured = measuredAt ? new Date(measuredAt) : new Date();
+    const measured = parseSafeDate(measuredAt, new Date(), "measuredAt");
     const rows = await this.db
       .insert(weightLogs)
       .values({
@@ -1521,7 +1553,8 @@ export class PostgresRepository {
 
   async updateReminderRule(userID, patch) {
     const existing = await this.getReminderRule(userID);
-    const maxPerDay = Math.min(2, Math.max(0, Number(patch.maxPerDay ?? existing.maxPerDay)));
+    const maxPerDay = parseSafeMaxPerDay(patch.maxPerDay, existing.maxPerDay);
+    const timezone = parseSafeTimezone(patch.timezone, existing.timezone);
     const next = {
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
       maxPerDay,
@@ -1530,7 +1563,7 @@ export class PostgresRepository {
       quietStart: patch.quietStart ?? existing.quietStart,
       quietEnd: patch.quietEnd ?? existing.quietEnd,
       skipIfLogged: patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
-      timezone: patch.timezone ?? existing.timezone,
+      timezone,
       updatedAt: new Date(),
     };
     const rows = await this.db
@@ -2262,14 +2295,16 @@ export class MemoryRepository {
 
   async createMeal(userID, payload) {
     const id = payload.id || randomUUID();
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const loggedAt = parseSafeDate(payload.loggedAt, nowDate, "loggedAt").toISOString();
     const stored = {
       id,
       userId: userID,
       logDate: payload.logDate,
       mealSlot: payload.mealSlot,
       title: payload.title,
-      loggedAt: payload.loggedAt || now,
+      loggedAt,
       source: payload.source,
       confidence: payload.confidence,
       oilTier: payload.oilTier,
@@ -2564,7 +2599,9 @@ export class MemoryRepository {
   async upsertWeightLog(userID, { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt }) {
     const key = `${userID}:${logDate}`;
     const existing = this.weightLogs.get(key);
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const safeMeasuredAt = parseSafeDate(measuredAt, nowDate, "measuredAt").toISOString();
     const entry = {
       id: existing?.id || randomUUID(),
       userId: userID,
@@ -2573,7 +2610,7 @@ export class MemoryRepository {
       bodyFatPct: bodyFatPct != null ? Number(bodyFatPct) : null,
       source,
       note,
-      measuredAt: measuredAt || now,
+      measuredAt: safeMeasuredAt,
       createdAt: existing?.createdAt || now,
     };
     this.weightLogs.set(key, entry);
@@ -2705,7 +2742,8 @@ export class MemoryRepository {
 
   async updateReminderRule(userID, patch) {
     const existing = await this.getReminderRule(userID);
-    const maxPerDay = Math.min(2, Math.max(0, Number(patch.maxPerDay ?? existing.maxPerDay)));
+    const maxPerDay = parseSafeMaxPerDay(patch.maxPerDay, existing.maxPerDay);
+    const timezone = parseSafeTimezone(patch.timezone, existing.timezone);
     const next = {
       ...existing,
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
@@ -2715,7 +2753,7 @@ export class MemoryRepository {
       quietStart: patch.quietStart ?? existing.quietStart,
       quietEnd: patch.quietEnd ?? existing.quietEnd,
       skipIfLogged: patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
-      timezone: patch.timezone ?? existing.timezone,
+      timezone,
       updatedAt: new Date().toISOString(),
     };
     this.reminderRules.set(userID, next);
