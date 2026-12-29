@@ -42,11 +42,14 @@ import {
   REMEDIATION_OPTIONS,
   SEED_CANONICAL_FOODS,
   SEED_YIELD_FACTORS,
-  formatDateInTimeZone,
   normalizeBmrFormula,
   normalizeGoal,
   round1,
 } from "./nutritionDomain.mjs";
+
+export function getUtcQuotaDate(now = new Date()) {
+  return now.toISOString().slice(0, 10);
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
@@ -1641,8 +1644,8 @@ export class PostgresRepository {
     return rows.length;
   }
 
-  async consumeAIQuota(userID, dailyLimit, timezone = "Asia/Shanghai") {
-    const usageDate = formatDateInTimeZone(new Date(), timezone);
+  async consumeAIQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
     const result = await this.pool.query(
       `INSERT INTO ai_user_daily_usage (user_id, usage_date, request_count)
        VALUES ($1, $2, 1)
@@ -1660,8 +1663,8 @@ export class PostgresRepository {
     return { allowed: true, dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
   }
 
-  async peekAIQuota(userID, dailyLimit, timezone = "Asia/Shanghai") {
-    const usageDate = formatDateInTimeZone(new Date(), timezone);
+  async peekAIQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
     const rows = await this.db
       .select({ requestCount: aiUserDailyUsage.requestCount })
       .from(aiUserDailyUsage)
@@ -2786,8 +2789,8 @@ export class MemoryRepository {
     return cleared;
   }
 
-  async consumeAIQuota(userID, dailyLimit, timezone = "Asia/Shanghai") {
-    const usageDate = formatDateInTimeZone(new Date(), timezone);
+  async consumeAIQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
     const key = `${userID}:${usageDate}`;
     const count = this.usage.get(key) || 0;
     if (count >= dailyLimit) {
@@ -2798,8 +2801,8 @@ export class MemoryRepository {
     return { allowed: true, dailyLimit, usedToday: next, remaining: Math.max(0, dailyLimit - next) };
   }
 
-  async peekAIQuota(userID, dailyLimit, timezone = "Asia/Shanghai") {
-    const usageDate = formatDateInTimeZone(new Date(), timezone);
+  async peekAIQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
     const key = `${userID}:${usageDate}`;
     const usedToday = this.usage.get(key) || 0;
     return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };

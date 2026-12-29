@@ -299,6 +299,59 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
   await app3.close();
 });
 
+function buildMinimalWav(durationSec = 4.2, sampleRate = 16000) {
+  const byteRate = sampleRate * 2;
+  const dataSize = Math.max(2, Math.round(durationSec * byteRate));
+  const buf = Buffer.alloc(44 + Math.min(dataSize, 4096), 1);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(byteRate, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
+
+function buildMinimalMp4(durationSec = 8) {
+  const ftyp = Buffer.alloc(20);
+  ftyp.writeUInt32BE(20, 0);
+  ftyp.write("ftyp", 4, "ascii");
+  ftyp.write("M4A ", 8, "ascii");
+  ftyp.write("isom", 16, "ascii");
+
+  const mvhd = Buffer.alloc(28);
+  mvhd.writeUInt32BE(28, 0);
+  mvhd.write("mvhd", 4, "ascii");
+  mvhd[8] = 0; // version 0
+  mvhd.writeUInt32BE(1000, 20); // timescale
+  mvhd.writeUInt32BE(Math.round(durationSec * 1000), 24); // duration
+
+  const moov = Buffer.alloc(8 + mvhd.length);
+  moov.writeUInt32BE(moov.length, 0);
+  moov.write("moov", 4, "ascii");
+  mvhd.copy(moov, 8);
+  return Buffer.concat([ftyp, moov]);
+}
+
+function buildMinimalWebm(durationSec = 8.5) {
+  const ebml = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 0x01]);
+  const durVal = Buffer.alloc(8);
+  durVal.writeDoubleBE(durationSec * 1000, 0);
+  const tsScale = Buffer.from([0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40]);
+  const durElem = Buffer.concat([Buffer.from([0x44, 0x89, 0x88]), durVal]);
+  const infoPayload = Buffer.concat([tsScale, durElem]);
+  const info = Buffer.concat([Buffer.from([0x15, 0x49, 0xa9, 0x66, 0x80 | infoPayload.length]), infoPayload]);
+  const segment = Buffer.concat([Buffer.from([0x18, 0x53, 0x80, 0x67, 0x80 | info.length]), info]);
+  return Buffer.concat([ebml, segment]);
+}
+
 test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡、2MB/30s 上限校验、不支持时优雅 422 fallback='dictation'", async () => {
   const repository = new MemoryRepository();
   let mode = "ok";
@@ -336,7 +389,7 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   // 1) Valid audio/webm;codecs=opus upload
   const mpOk = buildMultipartPayload({
     fields: { durationSec: "8.5", mealSlot: "lunch" },
-    file: { field: "audio", filename: "voice.webm", mime: "audio/webm;codecs=opus", buffer: Buffer.alloc(4096, 7) },
+    file: { field: "audio", filename: "voice.webm", mime: "audio/webm;codecs=opus", buffer: buildMinimalWebm(8.5) },
   });
   const okRes = await app.inject({
     method: "POST",
@@ -356,7 +409,7 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   // 2) >30s rejected with 400
   const mpTooLong = buildMultipartPayload({
     fields: { durationSec: "45" },
-    file: { field: "audio", filename: "long.mp4", mime: "audio/mp4", buffer: Buffer.alloc(1024, 3) },
+    file: { field: "audio", filename: "long.mp4", mime: "audio/mp4", buffer: buildMinimalMp4(45) },
   });
   const tooLongRes = await app.inject({
     method: "POST",
@@ -383,7 +436,7 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   mode = "unsupported";
   const mpFallback = buildMultipartPayload({
     fields: { mealSlot: "dinner" },
-    file: { field: "audio", filename: "voice.mp4", mime: "audio/mp4", buffer: Buffer.alloc(2048, 5) },
+    file: { field: "audio", filename: "voice.mp4", mime: "audio/mp4", buffer: buildMinimalMp4(8) },
   });
   const fallbackRes = await app.inject({
     method: "POST",
@@ -450,7 +503,7 @@ test("DeepSeek 原生 ASR 两步语音解析：/v1/tools/asr 转写 WAV 后串�
   // 1) Valid WAV upload -> /tools/asr -> /chat/completions -> 200
   const mpWav = buildMultipartPayload({
     fields: { mealSlot: "lunch" },
-    file: { field: "audio", filename: "meal.wav", mime: "audio/wav", buffer: Buffer.alloc(4096, 1) },
+    file: { field: "audio", filename: "meal.wav", mime: "audio/wav", buffer: buildMinimalWav(4.2) },
   });
   const okRes = await app.inject({
     method: "POST",
@@ -481,7 +534,7 @@ test("DeepSeek 原生 ASR 两步语音解析：/v1/tools/asr 转写 WAV 后串�
   // 3) Unsupported container (mp4 without client WAV transcode) -> 422 fallback: 'dictation'
   const mpRawMp4 = buildMultipartPayload({
     fields: { mealSlot: "dinner" },
-    file: { field: "audio", filename: "raw.m4a", mime: "audio/mp4", buffer: Buffer.alloc(1024, 2) },
+    file: { field: "audio", filename: "raw.m4a", mime: "audio/mp4", buffer: buildMinimalMp4(6) },
   });
   const mp4Res = await app.inject({
     method: "POST",

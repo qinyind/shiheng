@@ -1,7 +1,12 @@
 import { ToolLoopAgent, generateText, isStepCount, tool } from "ai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { z } from "zod";
-import { DEFAULT_AI_TIMEOUT_MS } from "./config.mjs";
+import {
+  DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+  DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS,
+  DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
+  DEFAULT_AI_TIMEOUT_MS,
+} from "./config.mjs";
 import {
   DAY_TYPES,
   FOOD_STATES,
@@ -485,6 +490,30 @@ export function pruneImagePartsFromMessages(messages) {
   });
 }
 
+function normalizePositiveTokenCap(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.max(1, Math.floor(n));
+}
+
+export function resolveAgentMaxOutputTokens({
+  deepThink = false,
+  maxOutputTokens = DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS,
+  deepThinkMaxOutputTokens = DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+  retryMaxOutputTokens = DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
+} = {}) {
+  const standardCap = normalizePositiveTokenCap(maxOutputTokens, DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS);
+  const deepThinkCap = normalizePositiveTokenCap(
+    deepThinkMaxOutputTokens,
+    DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+  );
+  const retryCap = normalizePositiveTokenCap(retryMaxOutputTokens, DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS);
+  return {
+    stepMaxOutputTokens: deepThink ? deepThinkCap : standardCap,
+    retryMaxOutputTokens: retryCap,
+  };
+}
+
 /**
  * Unified Meal Meter v2 AI-Native Hub Agent powered by Vercel AI SDK 7 `ToolLoopAgent`.
  *
@@ -527,6 +556,9 @@ export async function runMealMeterAgent({
   signal,
   stream = true,
   deepThink = undefined,
+  maxOutputTokens = DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS,
+  deepThinkMaxOutputTokens = DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+  retryMaxOutputTokens = DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
   onDelta = null,
   onStatus = null,
   onImagesReleased = null,
@@ -535,6 +567,12 @@ export async function runMealMeterAgent({
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
   const safeSlot = MEAL_SLOTS.includes(mealSlot) ? mealSlot : "lunch";
   const useDeepThink = resolveDeepThinkMode({ deepThink, message });
+  const tokenCaps = resolveAgentMaxOutputTokens({
+    deepThink: useDeepThink,
+    maxOutputTokens,
+    deepThinkMaxOutputTokens,
+    retryMaxOutputTokens,
+  });
 
   const imageList = Array.isArray(images) && images.length > 0
     ? images.slice(0, 4)
@@ -569,6 +607,7 @@ export async function runMealMeterAgent({
   const toolTrace = [];
   let retriedWithRequired = false;
   let usedRemediationFallback = false;
+  let weeklyRecipeCalls = 0;
 
   const ingredientSchema = z.object({
     foodId: z
@@ -1373,6 +1412,13 @@ export async function runMealMeterAgent({
         if (!contextLoaders.generateWeeklyRecipes) {
           return { status: "unavailable", reason: "食谱生成能力暂不可用" };
         }
+        if (weeklyRecipeCalls >= 1) {
+          return {
+            status: "limit_reached",
+            reason: "单次对话最多生成 1 次周食谱预览，请先查看已生成的食谱卡片或开启新一轮对话。",
+          };
+        }
+        weeklyRecipeCalls += 1;
         const targetWeek = weekTarget === "next_week" && nextWeekContext ? nextWeekContext : weekContext;
         const plan = await contextLoaders.generateWeeklyRecipes({
           week: targetWeek,
@@ -1381,6 +1427,12 @@ export async function runMealMeterAgent({
           cookingMode,
           dislikes: dislikes || [],
         });
+        if (!plan || plan.quotaExhausted || plan.status === "quota_exhausted") {
+          return {
+            status: "quota_exhausted",
+            reason: plan?.reason || "今日 AI 助手额度已用完，暂时无法生成周食谱预览",
+          };
+        }
         pushCard({ type: "weekly_recipes_preview", payload: plan });
         return {
           status: "preview_ready",
@@ -2356,6 +2408,7 @@ ${nextWeekBlock}
     model: languageModel,
     instructions,
     tools,
+    maxOutputTokens: tokenCaps.stepMaxOutputTokens,
     stopWhen: isStepCount(6),
     include: { requestBody: false, requestMessages: false, responseBody: false },
     onStepFinish: () => {
@@ -2434,6 +2487,7 @@ ${nextWeekBlock}
         system: instructions,
         tools,
         toolChoice: "required",
+        maxOutputTokens: tokenCaps.retryMaxOutputTokens,
         messages: [
           ...initialTextOnlyMessages,
           { role: "assistant", content: replyText.slice(0, 800) },

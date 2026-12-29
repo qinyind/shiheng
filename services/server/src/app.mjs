@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
+import { getMaxAudioBytesForMime, inspectAudioBuffer, isWavAudioMime } from "./audioParser.mjs";
 import {
   AudioFallbackError,
   NoMealIngredientsError,
@@ -27,7 +28,6 @@ import {
   DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
   MAX_AUDIO_DURATION_SEC,
-  MAX_AUDIO_UPLOAD_BYTES,
   MAX_IMAGE_UPLOAD_BYTES,
   resolveAiEndpoint,
 } from "./config.mjs";
@@ -357,17 +357,18 @@ async function readAudioMultipart(request) {
       const baseMime = String(part.mimetype || "").split(";")[0].trim().toLowerCase();
       if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
         part.file.resume();
-        const err = new Error("音频仅支持 audio/mp4、audio/webm、audio/ogg 或 audio/wav 格式");
+        const err = new Error("音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式");
         err.statusCode = 400;
         throw err;
       }
+      const maxAudioBytes = getMaxAudioBytesForMime(baseMime);
       const chunks = [];
       let totalBytes = 0;
       for await (const chunk of part.file) {
         totalBytes += chunk.length;
-        if (totalBytes > MAX_AUDIO_UPLOAD_BYTES) {
+        if (totalBytes > maxAudioBytes) {
           part.file.resume();
-          const err = new Error("音频文件不能超过 2MB");
+          const err = new Error(isWavAudioMime(baseMime) ? "音频文件不能超过 2MB" : "压缩音频文件不能超过 512KB");
           err.statusCode = 413;
           throw err;
         }
@@ -379,7 +380,12 @@ async function readAudioMultipart(request) {
       fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
     }
   }
-  return { fields, audioBuffer, audioMime };
+  let parsedDurationSec = null;
+  if (audioBuffer && audioBuffer.length > 0) {
+    const inspected = inspectAudioBuffer(audioBuffer, audioMime);
+    parsedDurationSec = inspected.durationSec;
+  }
+  return { fields, audioBuffer, audioMime, parsedDurationSec };
 }
 
 function sanitizePhotoUrl(raw) {
@@ -2344,11 +2350,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!preAcquired.ok) return;
     let releasePreSlot = preAcquired.releaseSlot;
     try {
-      const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+      const { fields, audioBuffer, audioMime, parsedDurationSec } = await readAudioMultipart(request);
       if (!audioBuffer || audioBuffer.length === 0) {
         return reply.code(400).send({ error: "请上传有效音频文件" });
       }
-      let durationSec = null;
+      if (!Number.isFinite(parsedDurationSec) || parsedDurationSec <= 0 || parsedDurationSec > MAX_AUDIO_DURATION_SEC) {
+        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+      }
+      let durationSec = round1(parsedDurationSec);
       if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
         const parsedDuration = Number(fields.durationSec);
         if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
@@ -2418,11 +2427,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!preAcquired.ok) return;
     let releasePreSlot = preAcquired.releaseSlot;
     try {
-      const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+      const { fields, audioBuffer, audioMime, parsedDurationSec } = await readAudioMultipart(request);
       if (!audioBuffer || audioBuffer.length === 0) {
         return reply.code(400).send({ error: "请上传有效音频文件" });
       }
-      let durationSec = null;
+      if (!Number.isFinite(parsedDurationSec) || parsedDurationSec <= 0 || parsedDurationSec > MAX_AUDIO_DURATION_SEC) {
+        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+      }
+      let durationSec = round1(parsedDurationSec);
       if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
         const parsedDuration = Number(fields.durationSec);
         if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
@@ -3804,6 +3816,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       ]);
       const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
 
+      let latestQuota = null;
+
       const contextLoaders = {
         listSavedPlaces: () => repository.listSavedPlaces(userID),
         listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
@@ -3811,8 +3825,22 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         listTeamFoods: () => repository.listTeamFoods(userID),
         searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
         getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
-        generateWeeklyRecipes: ({ week, daysCount, budgetCny, cookingMode, dislikes }) =>
-          generateWeeklyRecipesWithAI({
+        generateWeeklyRecipes: async ({ week, daysCount, budgetCny, cookingMode, dislikes }) => {
+          const nestedQuota = await repository.consumeAIQuota(userID, config.aiDailyLimit);
+          if (!nestedQuota.allowed) {
+            latestQuota = {
+              dailyLimit: nestedQuota.dailyLimit,
+              usedToday: nestedQuota.usedToday,
+              remaining: nestedQuota.remaining,
+            };
+            return {
+              quotaExhausted: true,
+              status: "quota_exhausted",
+              reason: "今日 AI 助手额度已用完，暂时无法生成周食谱预览",
+            };
+          }
+          latestQuota = nestedQuota;
+          return generateWeeklyRecipesWithAI({
             weekStartDate: week.weekStartDate,
             scheduleDays: week.days,
             preferences: {
@@ -3830,7 +3858,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             timeoutMs: aiTimeoutMs,
             fetchImpl,
             signal: controller.signal,
-          }),
+          });
+        },
         searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
           const savedRecords = await repository.listSavedPlaces(userID);
           if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
@@ -3925,6 +3954,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       if (!quota.allowed) {
         return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
       }
+      latestQuota = quota;
 
       if (!wantsStream) {
         try {
@@ -3963,6 +3993,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             signal: controller.signal,
             stream: false,
             deepThink,
+            maxOutputTokens: config.aiAgentMaxOutputTokens,
+            deepThinkMaxOutputTokens: config.aiAgentDeepThinkMaxOutputTokens,
+            retryMaxOutputTokens: config.aiAgentRetryMaxOutputTokens,
             onImagesReleased: releaseBufferedImages,
           });
           releaseLaneSlot();
@@ -3999,7 +4032,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             cards: allCards,
             toolCalls: result.toolCalls,
             deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-            quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+            quota: {
+              dailyLimit: latestQuota.dailyLimit,
+              usedToday: latestQuota.usedToday,
+              remaining: latestQuota.remaining,
+            },
           };
         } catch (error) {
           if (error?.name === "AbortError" || controller.signal.aborted) {
@@ -4060,6 +4097,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           signal: controller.signal,
           stream: true,
           deepThink,
+          maxOutputTokens: config.aiAgentMaxOutputTokens,
+          deepThinkMaxOutputTokens: config.aiAgentDeepThinkMaxOutputTokens,
+          retryMaxOutputTokens: config.aiAgentRetryMaxOutputTokens,
           onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
           onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
           onImagesReleased: releaseBufferedImages,
@@ -4098,7 +4138,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           messageId: saved.id,
           toolCalls: result.toolCalls,
           deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-          quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+          quota: {
+            dailyLimit: latestQuota.dailyLimit,
+            usedToday: latestQuota.usedToday,
+            remaining: latestQuota.remaining,
+          },
         });
       } catch (error) {
         if (!controller.signal.aborted) {
