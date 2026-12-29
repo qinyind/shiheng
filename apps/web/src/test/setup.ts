@@ -40,6 +40,11 @@ if (typeof window !== "undefined") {
     if (!style.transform) {
       Object.defineProperty(style, "transform", { value: "none", configurable: true });
     }
+    // JSDOM 31 resolves CSS animation-name rules (e.g. Vaul's slideToBottom)
+    // but never runs CSS animations or fires animationend, leaving Radix Presence stuck.
+    if (style.animationName && style.animationName !== "none") {
+      Object.defineProperty(style, "animationName", { value: "none", configurable: true });
+    }
     return style;
   }) as typeof window.getComputedStyle;
 }

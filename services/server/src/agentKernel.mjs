@@ -16,6 +16,7 @@ import {
   POROSITY_CLASSES,
   RINSED_OIL_MULTIPLIER,
   WEIGHT_BASES,
+  addDays,
   buildExplicitCookingOilItem,
   calculateAbsorbedOil,
   calculateDailyTargets,
@@ -146,6 +147,23 @@ function matchBySynonymGroup(a, b) {
     }
   }
   return false;
+}
+
+function stripRemovedItemFromTitle(title, removeItemName) {
+  const cleanTitle = String(title || "").trim();
+  const remNorm = normalizeLabelKey(removeItemName || "");
+  if (!cleanTitle || !remNorm) return cleanTitle;
+  const colonMatch = cleanTitle.match(/^([^：:]+[：:])\s*(.+)$/);
+  const prefix = colonMatch ? colonMatch[1] : "";
+  const body = colonMatch ? colonMatch[2] : cleanTitle;
+  const parts = body.split(/\s*[+＋、,，]\s*/).filter(Boolean);
+  if (parts.length <= 1) return cleanTitle;
+  const remaining = parts.filter((part) => {
+    const pNorm = normalizeLabelKey(part);
+    return !(pNorm.includes(remNorm) || remNorm.includes(pNorm) || matchBySynonymGroup(remNorm, pNorm));
+  });
+  if (remaining.length === 0 || remaining.length === parts.length) return cleanTitle;
+  return `${prefix}${remaining.join("+")}`;
 }
 
 function findMatchingScannedLabel(labels, rawName, labelName) {
@@ -531,6 +549,7 @@ export async function runMealMeterAgent({
   oilTier = "normal",
   rinsed = false,
   draftSummary = "",
+  viewingDate = null,
   profile,
   todayContext,
   trendContext,
@@ -616,9 +635,17 @@ export async function runMealMeterAgent({
       .optional()
       .describe("若命中上方【用户的扫码食物库】某一条目，直接填入其 UUID（精确锁定，避免名称误匹配）"),
     name: z.string().min(1).max(60).describe("基础食材名（禁止合并成模糊菜名）"),
-    state: z.enum(FOOD_STATES).describe("准确的生熟状态枚举"),
+    state: z
+      .enum(FOOD_STATES)
+      .describe(
+        "准确的生熟干湿状态：干重计填 dried，吸水煮熟/蒸熟后按熟重计填 cooked_boiled/cooked_steamed，未吸水即食填 ready_to_eat；必须与 grams 和 kcal/fatG 保持同一干湿口径",
+      ),
     weightBasis: z.enum(WEIGHT_BASES).default("edible").describe("edible 可食部净重 / as_purchased 带皮带骨毛重"),
-    grams: z.number().positive().max(3000).describe("实际克重（g 或 ml）"),
+    grams: z
+      .number()
+      .positive()
+      .max(3000)
+      .describe("与 state 和 kcal/fatG 同一干湿口径的实际克重（g 或 ml），严禁用吸水增重后的湿重乘干态热量"),
     porosityClass: z
       .enum(POROSITY_CLASSES)
       .describe(
@@ -792,7 +819,7 @@ export async function runMealMeterAgent({
           .max(120)
           .optional()
           .describe(
-            "整顿饭实际吃进肚子的烹调油总克数（不含盘底/盒底未吃掉的残油）：水煮/清蒸/生食/包装餐填 0；家常少油炒菜约 6-10g；常规外食/盒饭约 12-18g；偏油/重油盒饭约 18-26g；干锅/水煮鱼/红烧茄子等极重油约 25-35g。填写后后端会生成一条独立的「烹调油（估算）」明细，绝不再对每道菜重复叠油。",
+            "整顿饭实际吃进肚子的烹调油总克数（不含盘底残油与未喝掉的汤油）：蒸煮/生食/包装餐填 0；少油炒菜或清汤/微辣烫煮不喝汤约 6-12g；常规外食炒菜/盒饭或红油汤底不喝汤约 12-20g；偏油/重油菜约 20-30g。填写后后端会生成一条独立的「烹调油（估算）」明细，绝不再对每道菜重复叠油。",
           ),
         confidence: z.enum(["low", "medium", "high"]).default("medium"),
         summary: z.string().max(140).describe("一句人话总结"),
@@ -1114,9 +1141,9 @@ export async function runMealMeterAgent({
 
     preview_meal_edit: tool({
       description:
-        "口语微调当前草稿 OR 修改一条已记入数据库的餐食（传 mealId，支持改克重、改油度、删某样菜 removeItemName 或补加菜 addItems）。只生成确认卡，绝不直接写库。",
+        "口语微调当前页面草稿 OR 修改一条已记入数据库的餐食（传 mealId，支持改克重、改油度、删某样菜 removeItemName 或补加菜 addItems）。重要：若页面上存在未保存的【当前页面草稿】且用户只是说「苹果去掉」「米饭改150g」「改少油」等未明确指明修改已记餐食的话，必须留空 mealId 修改当前草稿，绝不要传已记餐食的 mealId！只生成确认卡，绝不直接写库。",
       inputSchema: z.object({
-        mealId: z.string().optional().describe("已记餐食的 UUID（若只是改当前草稿则留空）"),
+        mealId: z.string().optional().describe("已记餐食的 UUID（若当前页面存在未保存草稿且用户未明确要求改已记餐食，必须留空！）"),
         title: z.string().max(100).optional(),
         logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         mealSlot: z.enum(MEAL_SLOTS).optional(),
@@ -1143,7 +1170,30 @@ export async function runMealMeterAgent({
         note: z.string().max(120).optional(),
       }),
       execute: async (args) => {
-        const requestedMealId = args.mealId && UUID_PATTERN.test(args.mealId) ? args.mealId : targetMeal?.id ?? null;
+        // Deterministic draft-first guard: when an unsaved draft is on screen and user didn't
+        // explicitly ask to modify a saved/historical meal, never let an LLM-hallucinated mealId
+        // overwrite an already-saved meal in the database.
+        const hasActiveDraft = Boolean(draftSummary && draftSummary.trim());
+        const explicitlyTargetsSavedMeal =
+          /(已记|已保存|记好的|存好的|记录里|库里|历史|昨天|前天|刚才记|之前记|那顿已)/.test(String(message || ""));
+        const draftMatchesEditTarget = (() => {
+          if (!hasActiveDraft) return false;
+          const normDraft = normalizeLabelKey(draftSummary);
+          const itemTarget = args.removeItemName || args.patchItemName;
+          if (itemTarget) {
+            const normTarget = normalizeLabelKey(itemTarget);
+            return Boolean(normTarget) && (normDraft.includes(normTarget) || matchBySynonymGroup(normTarget, normDraft));
+          }
+          return true;
+        })();
+        const forceDraftEdit =
+          hasActiveDraft && !targetMeal && !explicitlyTargetsSavedMeal && draftMatchesEditTarget;
+        const requestedMealId =
+          !forceDraftEdit && args.mealId && UUID_PATTERN.test(args.mealId)
+            ? args.mealId
+            : !forceDraftEdit
+              ? targetMeal?.id ?? null
+              : null;
         if (requestedMealId && repository?.getMealById) {
           const existing = await repository.getMealById(userID, requestedMealId);
           if (!existing) {
@@ -1225,11 +1275,16 @@ export async function runMealMeterAgent({
             }
           }
           const totals = sumMealItems(patchedItems);
+          const nextTitle =
+            args.title ||
+            (args.removeItemName ? stripRemovedItemFromTitle(existing.title, args.removeItemName) : existing.title);
           const payload = {
             mode: "saved_meal",
             mealId: existing.id,
-            title: args.title || existing.title,
+            logDate: existing.logDate,
+            title: nextTitle,
             before: {
+              logDate: existing.logDate,
               title: existing.title,
               mealSlot: existing.mealSlot,
               oilTier: existing.oilTier,
@@ -1238,7 +1293,7 @@ export async function runMealMeterAgent({
               proteinG: existing.proteinG,
             },
             after: {
-              title: args.title || existing.title,
+              title: nextTitle,
               mealSlot: args.mealSlot || existing.mealSlot,
               oilTier: resolvedOil.oilTier,
               rinsed: resolvedOil.rinsed,
@@ -1246,7 +1301,7 @@ export async function runMealMeterAgent({
               proteinG: totals.proteinG,
             },
             patchPayload: {
-              title: args.title || existing.title,
+              title: nextTitle,
               mealSlot: args.mealSlot || existing.mealSlot,
               oilTier: resolvedOil.oilTier,
               rinsed: resolvedOil.rinsed,
@@ -2333,12 +2388,12 @@ export async function runMealMeterAgent({
 - 趋势：最新体重 ${trendContext?.latestWeightKg ?? "暂无"} kg，20日EMA ${trendContext?.latestEmaKg ?? "暂无"} kg${trendContext?.fluctuation ? `（${trendContext.fluctuation.label}）` : ""}；校准状态 ${trendContext?.calibration?.status ?? "unknown"}（已记录 ${trendContext?.calibration?.daysTracked ?? 0} 天，推荐基准 ${trendContext?.calibration?.recommendedTdeeKcal ?? "暂无"} kcal，可一键采纳=${trendContext?.calibration?.canApplyCalibration ? "是" : "否"}${trendContext?.calibration?.skipReason ? `，提示：${trendContext.calibration.skipReason}` : ""}）
 - 定位：${userCoords ? `已授权（可调用 search_nearby_places 检索周边）` : "未获取 GPS（调用 search_nearby_places 仅返回好店白名单）"}
 - 个人饮食记忆：${userMemory || "（空）"}
-${activeRemediationLine}${yesterdayHandoffLine}${draftSummary ? `- 当前页面草稿：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
+${viewingDate && viewingDate !== todayContext.date ? `- 页面浏览提示：用户刚在首页查看历史日期 ${viewingDate}，但「今天」始终指 ${todayContext.date}，「昨天」指 ${addDays(todayContext.date, -1)}\n` : ""}${activeRemediationLine}${yesterdayHandoffLine}${draftSummary ? `- 当前页面草稿（未保存，口语微调默认优先改这份草稿，mealId 必须留空）：${draftSummary}\n` : ""}${targetMeal ? `- 当前选中餐食（ID: ${targetMeal.id}）：${targetMeal.title}（${targetMeal.kcal} kcal，油度 ${targetMeal.oilTier}，过水 ${targetMeal.rinsed ? "是" : "否"}）\n` : ""}${scannedLabelsBlock}${teamFoodsBlock}${todayMealsBlock}${yesterdayMealsBlock}${templatesBlock}${savedPlacesBlock}${historyBlock}
 【本周 7 天现状（周起始 ${weekContext?.weekStartDate || todayContext.date}）】
 ${weekLines}
 ${nextWeekBlock}
 【全站工具使用准则】
-1. 营养/减脂/增肌/身体重组/饮水/咖啡等普通提问：用简洁自然人话回答（需要历史数据时先调 \`query_user_context\`），不要强行调记餐工具。
+1. 营养/减脂/增肌/身体重组/饮水/咖啡等普通提问，以及用户追问某餐或某项营养素为什么偏高（如「脂肪/碳水为什么这么多」）：直接基于上方已记明细用简洁自然人话逐项拆解回答（需要历史数据时先调 \`query_user_context\`），不要擅自塞入未请求的记餐或补餐卡片。
 2. 发来图片时自主判断图片类型：
    - 仅当本轮新上传了包装营养成分表照片时才调用 \`preview_food_label\`（如果同一款包装同时拍了正面净含量和背面营养表，请**合并调用 1 次** \`preview_food_label\` 并同时填好 \`servingUnit\` / \`servingUnitG\` / \`netContentG\` 与每 100g 数值；多款不同食品才调多次）；如果该包装营养表已在上方【用户刚刚实拍识别的包装营养成分表】中列出，直接调用 \`preview_meal_log\` 即可，无需重复调用 \`preview_food_label\`；
    - 若为餐盘/食物照且用户在记餐，调 \`preview_meal_log\`；
@@ -2346,9 +2401,14 @@ ${nextWeekBlock}
 3. 自然单位与扫码食物库精确锁定（「两片吐司」「一盒牛奶」「半瓶」「这片面包」）：
    - 优先查上方【用户的扫码食物库】里的 \`ID\` 和 \`单份规格\`（如 \`1 片 = 45g\`、\`1 盒 = 250g\`），**直接按 数量 × 单份克重 乘算好总克重，并在 \`ingredients[].foodId\` 填入准确 UUID 调用 \`preview_meal_log\`**（同时将 \`labelName\` 填为库内完整品名），不要再反问克重！绝不要把扫码库里无关的食品 \`foodId\` 套用到普通菜品（如皮蛋、青椒）。
    - 若该食品仍显示「尚未填写每片/每盒克重」，先按常见规格出记餐预览卡，并在回复里简短提示「告诉我一片/一盒多少克，我帮你永久补录进扫码库」。
-   - 调用 \`preview_meal_log\` 时：**各食材一律只填无油本底热量与脂肪**（不要把炒菜油算进肉或菜里），并用 \`cookingOilG\` 结合图片油亮度与中餐常识给出**整顿饭实际吃进肚子的烹调油总克数**（不含盘底残油：蒸煮/包装餐填 \`0\`，家常少油 \`6-10g\`，常规盒饭 \`12-18g\`，偏油/重油盒饭 \`18-26g\`，干锅/红烧茄子等极重油 \`25-35g\`）；同时为每道菜填好准确 \`porosityClass\`（蒸煮/生食/即食/米饭填 \`none\`；瘦肉/鸡胸/鱼虾/根茎/绿叶茎菜如菜苔青菜西兰花青椒填 \`dense\`；炒蛋/豆腐/番茄填 \`medium\`；茄子/油豆泡/菌菇填 \`sponge\`），用户说了少油/重油/偏油时同时传 \`oilTier\`。
+   - 调用 \`preview_meal_log\` 时：**各食材一律只填无油本底热量与脂肪**（不要把炒菜油算进肉或菜里），并用 \`cookingOilG\` 给出**整顿饭实际吃进肚子的烹调油总克数**（不含盘底残油与未喝掉的汤油：蒸煮/包装 \`0\`，少油炒或清汤/微辣烫煮不喝汤 \`6-12g\`，常规外食炒菜/盒饭或红油汤底不喝汤 \`12-20g\`，偏油重油 \`20-30g\`）；同时为每道菜填好准确 \`porosityClass\`（蒸煮/生食/即食/米饭填 \`none\`；瘦肉/禽鱼虾/根茎/绿叶茎菜填 \`dense\`；炒蛋/豆腐/番茄填 \`medium\`；海绵吸油类如茄子/油豆泡/菌菇填 \`sponge\`），用户说了少油/重油/偏油时同时传 \`oilTier\`。
+   - **两条通用物理估算原则（防虚高）**：
+     * **干湿口径守恒（水分 = 0 kcal）**：任何干制、脱水或空心食材煮熟/泡汤后增加的重量都是水（0 kcal），热量只取决于干物质净重；\`state\`（\`dried\` 干重 / \`cooked_boiled\` 熟重 / \`ready_to_eat\` 未吸水净重）必须与 \`grams\` 和 \`kcal/fatG\` 同一口径，严禁用吸水湿重乘以干态能量密度，也严禁把干料热量标成水煮熟态。
+     * **反叠加偏差（中位数 + 整餐常识复核）**：无图无秤的多配菜外食一律按市售常见中位数估重，不要每项都取偏大上限导致叠加虚高；出卡前结合单人正常食量与消费金额复核整餐总热量是否合理。
 4. 用户问「扫码食物库里面有什么/不是有吗」「我今天/昨天吃了什么」「常吃模板」「常去好店」，直接依据上方对应区块回答并可调 \`lookup_food_and_templates\` / \`query_user_context\` 核实，绝不可把非空库说成空的。
-5. 改/删/补加已记餐食：直接使用上方【今日已记餐食】的准确 UUID，调 \`preview_meal_edit(mealId, patchItemName/grams/addItems/removeItemName)\` 或 \`preview_meal_delete(mealId)\`。
+5. 改/删/补加餐食（草稿优先护栏）：
+   - 当上方存在【当前页面草稿】（未保存的记餐预览卡）且用户只说「苹果去掉」「米饭改 150g」「少油」「过水」等微调指令而未明确点名「已记/已保存/昨天」时，**必须留空 \`mealId\` 调 \`preview_meal_edit\` 修改当前草稿**，绝不可擅自传入【今日已记餐食】的 \`mealId\`！
+   - 仅当页面没有未保存草稿，或用户明确要求修改/删除已入库的某顿餐食时，才使用上方【今日已记餐食】的准确 UUID 调 \`preview_meal_edit(mealId, ...)\` 或 \`preview_meal_delete(mealId)\`。
 6. 口述体重（如「今早 71.5kg」）：调 \`preview_weight_log\`。
 7. 聚餐/火锅/外卖吃超了、超标或问接下来几天怎么恢复/补救：第一动作必须直接调用 \`preview_remediation\`（从用户话里提取超标大卡数填入 \`excessKcal\`），绝不口头编造 A/B/C 方案或手算三日扣减。
 8. 排本周/下周计划或切换今日力训/休息日：调 \`preview_weekly_plan\`（严格核对上方 14 天对照表的准确 YYYY-MM-DD 含跨年日期）。

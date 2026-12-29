@@ -241,8 +241,6 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               fatGPerKg: 0.65,
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
-            webhookToken: "",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -397,8 +395,6 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               fatGPerKg: 0.65,
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
-            webhookToken: "",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -596,8 +592,6 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               fatGPerKg: 0.65,
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
-            webhookToken: "",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -880,7 +874,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     expect(screen.getByRole("button", { name: "存为常吃模板" })).toBeInTheDocument();
   });
 
-  it("strips literal 未填写 when editing empty memory in TrendPage and shows 去配置 for disconnected webhook", async () => {
+  it("strips literal 未填写 when editing empty memory in TrendPage and hides removed webhook sync in ProfilePage", async () => {
     window.localStorage.clear();
     persistAuth("live-token", "live");
 
@@ -911,8 +905,6 @@ describe("UX Continuity Fixes (10-item batch)", () => {
               fatGPerKg: 0.7,
             },
             safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
-            webhookToken: "tok",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -973,9 +965,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     // Navigate to Profile via avatar button
     await user.click(screen.getByRole("button", { name: "个人主页" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument());
-    const badge = screen.getByText("去配置");
-    expect(badge.className).toContain("bg-[#F3F4F6]");
-    expect(badge.className).not.toContain("bg-[#ECFDF5]");
+    expect(screen.queryByText("体重自动同步")).not.toBeInTheDocument();
   });
 });
 
@@ -1089,8 +1079,6 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
               onboardingCompleted: false,
             },
             safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
-            webhookToken: "tok",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -1196,5 +1184,43 @@ describe("AI Deep Hub Components & Flows", () => {
 
     await waitFor(() => expect(screen.getByTestId("weight-log-card")).toBeInTheDocument());
     expect(screen.getByText("71.5")).toBeInTheDocument();
+  });
+
+  it("shows target logDate on saved_meal edit confirmation card", () => {
+    const entries: ActionCardEntry[] = [
+      {
+        id: "edit-saved-1",
+        historyId: "hist-edit-1",
+        status: "pending",
+        card: {
+          type: "meal_edit_preview",
+          payload: {
+            mode: "saved_meal",
+            mealId: "meal-123",
+            logDate: "2026-12-28",
+            before: { title: "早餐：吐司+苹果", kcal: 538, proteinG: 30 },
+            after: { title: "早餐：吐司", kcal: 460, proteinG: 29.6 },
+            patchPayload: { title: "早餐：吐司" },
+          },
+        },
+      },
+    ];
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AppProvider>
+          <AssistantActionCards
+            entries={entries}
+            onDismiss={vi.fn()}
+            onMarkApplied={vi.fn()}
+          />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+    expect(screen.getByText("确认修改已记餐食")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-28")).toBeInTheDocument();
+    expect(screen.getByText(/早餐：吐司 · 460 kcal/)).toBeInTheDocument();
   });
 });

@@ -140,16 +140,10 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     expect(screen.getByText("今日 AI 额度")).toBeInTheDocument();
     expect(screen.getByText("导出与隐私")).toBeInTheDocument();
 
-    // Strictly zero 邀请码 or 副驾驶
+    // Strictly zero 邀请码, 副驾驶, or removed 体重自动同步
     expect(document.body.textContent).not.toContain("邀请码");
     expect(document.body.textContent).not.toContain("副驾驶");
-
-    // Open iOS Shortcuts Webhook modal
-    await user.click(screen.getByText("体重自动同步"));
-    await waitFor(() => {
-      expect(screen.getByText("iOS 快捷指令 3 步配置")).toBeInTheDocument();
-      expect(screen.getByText(/\/api\/v1\/webhooks\/weight\//)).toBeInTheDocument();
-    });
+    expect(document.body.textContent).not.toContain("体重自动同步");
   });
 
   it("handles live-mode new-user empty states safely without fake demo fallbacks", async () => {
@@ -262,8 +256,6 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
               fatGPerKg: 0.65,
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
-            webhookToken: "",
-            webhookConnected: false,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );

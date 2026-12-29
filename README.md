@@ -9,7 +9,7 @@
   - **今日与周计划（`/plan`）**：热量与三大营养素进度环、力训日/休息日切换、单行情境建议、悬浮 `+` 快捷记录；顶部「周计划」入口支持 7 天排班、一句话改排班（先预览后确认写库）、符合 IOC 2023 安全底线的聚餐提前蓄水（单日上限 `≤ min(18%, 350 kcal)`，与今日预算实时联动），以及 AI 周食谱生成与按可食部 `ediblePct` 折算的毛重采买清单。
   - **助手**：拍照 / 一句话 / 按住说话语音（`≤ 512KB / ≤ 30s`，返回可编辑听写原文，上游不支持时优雅降级为输入法听写）算餐、四档油量与过水实时重算、折叠成分折算依据抽屉；「此刻吃什么」提供冰箱凑一顿 / 拍菜单点菜 / 快捷外食 / **附近找店**四流推荐（高德 `poi_id` 周边探索 + 常去好店白名单与实测菜一键复点记账）。所有写库均需用户显式确认。
   - **趋势、复盘与恢复**：20 日 EMA 平滑趋势体重、14 天动态 TDEE 熔断护栏、低压力「本周节奏与发现」（默认 `5/7` 天弹性达标与满 14 天解锁的 4 类确定性跨周模式发现）、好店白名单管理、饮食记忆编辑，以及确定性聚餐恢复方案。
-- **视觉模型分流与免登同步**：配置 `AI_VISION_*` 时含图请求自动分流至视觉模型；每账号独立 Webhook 令牌接收 Apple Health 体重（自动兼容 kg / lb）；支持 Web Push 低打扰餐次提醒。
+- **视觉模型分流与低打扰提醒**：配置 `AI_VISION_*` 时含图请求自动分流至视觉模型；支持 Web Push 低打扰餐次提醒。
 - **私有账号体系**：仅通过后端 CLI 创建账号（`node:crypto` 内置 `scrypt` 加盐哈希），不开放公开自助注册，全部业务表强制按 `user_id` 隔离。
 
 ## 技术栈
@@ -26,7 +26,7 @@
 ```text
 apps/web/              # React 19 + Vite 6 移动优先 PWA（Capacitor 7 就绪）
 packages/domain/       # 共享科学营养与数学领域层（含 data/canonical-foods-seed.json）
-services/server/       # Fastify 5 + PostgreSQL 17 API、SSE 助手、Webhook 与低打扰提醒调度
+services/server/       # Fastify 5 + PostgreSQL 17 API、SSE 助手与低打扰提醒调度
 scripts/               # 多源食物库 ETL 脚本（import-food-catalog.mjs）
 e2e/                   # Playwright Web PWA 端到端冒烟测试
 .github/workflows/     # GitHub Actions CI（domain / server / web / lint / e2e）

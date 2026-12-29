@@ -133,10 +133,89 @@ export const CHAT_CARD_TYPES = ["meal_edit_preview", "weight_insight", "memory_s
 export const ChatCardTypeSchema = z.enum(CHAT_CARD_TYPES);
 export type ChatCardType = z.infer<typeof ChatCardTypeSchema>;
 
-export const DateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
+export function isValidDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export const DateKeySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
+  .refine(isValidDateKey, "Invalid calendar date");
 export type DateKey = z.infer<typeof DateKeySchema>;
 
 export const TimeHHMMSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM");
+
+export const IsoTimestampSchema = z
+  .string()
+  .trim()
+  .pipe(z.iso.datetime({ offset: true }))
+  .refine((value) => Number.isFinite(Date.parse(value)), "Expected valid ISO-8601 timestamp");
+export type IsoTimestamp = z.infer<typeof IsoTimestampSchema>;
+
+export function isValidIanaTimeZone(value: string): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const IanaTimezoneSchema = z
+  .string()
+  .trim()
+  .min(1, "Timezone is required")
+  .max(64, "Timezone is too long")
+  .refine(isValidIanaTimeZone, "Invalid IANA timezone");
+export type IanaTimezone = z.infer<typeof IanaTimezoneSchema>;
+
+export const PHOTO_URL_MAX_LENGTH = 2048;
+export const PHOTO_DATA_URL_MAX_LENGTH = 32_768;
+const PHOTO_DATA_URL_PATTERN = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isValidPhotoUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (PHOTO_DATA_URL_PATTERN.test(trimmed)) {
+    return trimmed.length <= PHOTO_DATA_URL_MAX_LENGTH;
+  }
+  if (trimmed.length > PHOTO_URL_MAX_LENGTH) return false;
+  // Allow single-slash app-relative paths (reject protocol-relative // and backslashes/whitespace/control chars)
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) return false;
+    return !/[\u0000-\u001f\u007f\s]/.test(trimmed);
+  }
+  // Allow strict HTTPS URLs only (no http:, javascript:, file:, data:, etc.)
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    return Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export const PhotoUrlSchema = z
+  .string()
+  .trim()
+  .refine(isValidPhotoUrl, "photoUrl must be an HTTPS URL, app-relative path, or bounded JPEG/PNG/WebP data URL");
+export type PhotoUrl = z.infer<typeof PhotoUrlSchema>;
+
+export const MealPhotoUrlInputSchema = z.preprocess((raw) => {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") return raw;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("blob:")) return null;
+  return trimmed;
+}, PhotoUrlSchema.nullable());
+export type MealPhotoUrlInput = z.infer<typeof MealPhotoUrlInputSchema>;
 
 export const OilInputSchema = z.object({
   oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
@@ -269,26 +348,30 @@ export type MealItemProvenance = z.infer<typeof MealItemProvenanceSchema>;
 
 /** 餐食条目平铺营养素字段（对齐 #12） */
 export const MealItemInputSchema = z.object({
-  name: z.string().min(1),
+  id: z.string().max(128).optional(),
+  name: z.string().trim().min(1).max(120),
   foodId: z.string().nullable().optional(),
   foodTier: FoodSourceTierSchema.nullable().optional(),
   category: FoodCategorySchema.optional(),
-  state: FoodStateSchema,
+  state: FoodStateSchema.default("ready_to_eat"),
   weightBasis: WeightBasisSchema.default("edible"),
-  grams: z.number().positive().max(10000),
-  rawEquivGrams: z.number().min(0).optional(),
-  yieldFactor: z.number().positive().default(1),
-  ediblePct: z.number().min(1).max(100).default(100),
+  grams: z.coerce.number().finite().positive().max(10000),
+  rawEquivGrams: z.coerce.number().finite().min(0).nullable().optional(),
+  yieldFactor: z.coerce.number().finite().positive().nullable().optional(),
+  ediblePct: z.coerce.number().finite().min(1).max(100).default(100),
   porosityClass: PorosityClassSchema.default("none"),
   oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
   rinsed: z.boolean().default(false),
-  absorbedOilG: z.number().min(0).default(0),
-  kcal: z.number().min(0),
-  proteinG: z.number().min(0),
-  carbsG: z.number().min(0),
-  fatG: z.number().min(0),
+  absorbedOilG: z.coerce.number().finite().min(0).default(0),
+  kcal: z.coerce.number().finite().min(0).max(20000),
+  proteinG: z.coerce.number().finite().min(0).max(20000).optional(),
+  carbsG: z.coerce.number().finite().min(0).max(20000).optional(),
+  fatG: z.coerce.number().finite().min(0).max(20000).optional(),
+  protein: z.coerce.number().finite().min(0).max(20000).optional(),
+  carbs: z.coerce.number().finite().min(0).max(20000).optional(),
+  fat: z.coerce.number().finite().min(0).max(20000).optional(),
   basePer100g: MacrosSchema.optional(),
-  source: z.string().default("manual"),
+  source: z.string().max(40).default("manual"),
   needsConfirmation: z.boolean().default(false),
   verificationNotes: z.array(z.string()).default([]),
 });
@@ -298,6 +381,9 @@ export const MealItemSchema = MealItemInputSchema.extend({
   id: z.string().min(1),
   oilTier: OilTierSchema,
   rawEquivGrams: z.number().min(0),
+  proteinG: z.number().min(0),
+  carbsG: z.number().min(0),
+  fatG: z.number().min(0),
 });
 export type MealItem = z.infer<typeof MealItemSchema>;
 
@@ -330,7 +416,6 @@ export const UserSummarySchema = z.object({
   id: z.string().min(1),
   username: z.string().min(1),
   displayName: z.string().min(1),
-  webhookToken: z.string().min(1),
   onboardingCompleted: z.boolean(),
 });
 export type UserSummary = z.infer<typeof UserSummarySchema>;
@@ -353,10 +438,33 @@ export const UserProfileSchema = z.object({
   proteinGPerKg: z.number().min(1.6).max(3.0).optional(),
   fatGPerKg: z.number().min(0.6).max(2.0).optional(),
   currentTdeeKcal: z.number().min(1000).max(6500).optional(),
-  timezone: z.string().default("Asia/Shanghai"),
+  timezone: IanaTimezoneSchema.default("Asia/Shanghai"),
   onboardingCompleted: z.boolean().default(true),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;
+
+export const UpdateProfileRequestSchema = z.object({
+  displayName: z.string().trim().max(80).optional(),
+  sex: SexSchema.optional(),
+  age: z.coerce.number().int().min(14).max(95).optional(),
+  heightCm: z.coerce.number().finite().min(120).max(230).optional(),
+  weightKg: z.coerce.number().finite().min(30).max(250).optional(),
+  currentTdeeKcal: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(1000).max(6000)]).optional(),
+  bodyFatPct: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(4).max(60)]).optional(),
+  activityLevel: ActivityLevelSchema.optional(),
+  goal: z.string().min(1).max(32).optional(),
+  goalRatePct: z.coerce.number().finite().min(-25).max(15).optional(),
+  bmrFormula: z.string().min(1).max(32).optional(),
+  trainingDayCarbSplit: z.boolean().optional(),
+  trainingDaySplit: z.boolean().optional(),
+  trainingDayCarbSplitEnabled: z.boolean().optional(),
+  trainingDaysPerWeek: z.coerce.number().int().min(0).max(7).optional(),
+  proteinGPerKg: z.coerce.number().finite().min(1.2).max(3.5).optional(),
+  fatGPerKg: z.coerce.number().finite().min(0.5).max(1.8).optional(),
+  timezone: IanaTimezoneSchema.optional(),
+  onboardingCompleted: z.boolean().optional(),
+});
+export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
 export const UserMemorySchema = z.object({
   summaryText: z.string().max(300),
@@ -672,7 +780,7 @@ export const ReminderRuleSchema = z.object({
   quietStart: TimeHHMMSchema.default("22:30"),
   quietEnd: TimeHHMMSchema.default("07:30"),
   skipIfLogged: z.boolean().default(true),
-  timezone: z.string().default("Asia/Shanghai"),
+  timezone: IanaTimezoneSchema.default("Asia/Shanghai"),
   sentCountToday: z.number().int().min(0).default(0),
   sentSlotsToday: z.array(MealSlotSchema).default([]),
 });
@@ -719,9 +827,6 @@ export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;
 export const ProfileResponseSchema = z.object({
   profile: UserProfileSchema,
   safetyFloors: RemediationSafetyFloorsSchema,
-  webhookToken: z.string(),
-  webhookUrl: z.string(),
-  webhookConnected: z.boolean(),
 });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
@@ -830,19 +935,38 @@ export type TodayResponse = z.infer<typeof TodayResponseSchema>;
 export const CreateMealRequestSchema = z.object({
   logDate: DateKeySchema.optional(),
   date: DateKeySchema.optional(),
-  mealSlot: MealSlotSchema,
-  title: z.string().min(1).max(120),
-  photoUrl: z.string().nullable().optional(),
+  mealSlot: MealSlotSchema.default("lunch"),
+  title: z.string().max(120).optional(),
+  loggedAt: IsoTimestampSchema.optional(),
+  source: z.string().max(40).optional(),
+  photoUrl: MealPhotoUrlInputSchema.optional(),
   oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
   rinsed: z.boolean().default(false),
   confidence: ConfidenceLevelSchema.default("high"),
-  items: z.array(MealItemInputSchema).min(1),
+  items: z.array(MealItemInputSchema).min(1).max(30),
   note: z.string().max(300).nullable().optional(),
 });
 export type CreateMealRequest = z.infer<typeof CreateMealRequestSchema>;
 
 export const UpdateMealRequestSchema = CreateMealRequestSchema.partial();
 export type UpdateMealRequest = z.infer<typeof UpdateMealRequestSchema>;
+
+export const TODAY_HANDOFF_ACTIONS = [
+  "flip_page",
+  "gentle_spread",
+  "dismiss",
+  "mark_rough",
+  "confirm_trained",
+  "defer_training_to_today",
+] as const;
+export const TodayHandoffActionSchema = z.enum(TODAY_HANDOFF_ACTIONS);
+export type TodayHandoffAction = z.infer<typeof TodayHandoffActionSchema>;
+
+export const TodayHandoffRequestSchema = z.object({
+  date: DateKeySchema.optional(),
+  action: TodayHandoffActionSchema,
+});
+export type TodayHandoffRequest = z.infer<typeof TodayHandoffRequestSchema>;
 
 export const MealMutationResponseSchema = z.object({
   meal: MealRecordSchema,
@@ -914,7 +1038,7 @@ export const ApplyMealTemplateRequestSchema = z.object({
 });
 export type ApplyMealTemplateRequest = z.infer<typeof ApplyMealTemplateRequestSchema>;
 
-// Trend & Weights & Webhook
+// Trend & Weights
 export const WeightFluctuationSchema = z.object({
   date: DateKeySchema,
   deltaKg: z.number(),
@@ -939,27 +1063,15 @@ export const TrendResponseSchema = z.object({
 export type TrendResponse = z.infer<typeof TrendResponseSchema>;
 
 export const CreateWeightLogRequestSchema = z.object({
+  logDate: DateKeySchema.optional(),
   date: DateKeySchema.optional(),
-  weightKg: z.number().min(30).max(300),
-  bodyFatPct: z.number().min(3).max(65).nullable().optional(),
+  weightKg: z.coerce.number().finite().min(25).max(300),
+  bodyFatPct: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(3).max(70)]).optional(),
   source: WeightSourceSchema.default("manual"),
   note: z.string().max(200).nullable().optional(),
+  measuredAt: IsoTimestampSchema.optional(),
 });
 export type CreateWeightLogRequest = z.infer<typeof CreateWeightLogRequestSchema>;
-
-export const WebhookWeightRequestSchema = z
-  .object({
-    weightKg: z.number().positive().optional(),
-    weight: z.number().positive().optional(),
-    bodyFatPct: z.number().min(3).max(65).nullable().optional(),
-    logDate: DateKeySchema.optional(),
-    date: DateKeySchema.optional(),
-    unit: z.enum(["kg", "lb"]).default("kg"),
-  })
-  .refine((v) => v.weightKg !== undefined || v.weight !== undefined, {
-    message: "Either weightKg or weight is required",
-  });
-export type WebhookWeightRequest = z.infer<typeof WebhookWeightRequestSchema>;
 
 // Remediation
 export const RemediationPreviewRequestSchema = z.object({
@@ -980,12 +1092,17 @@ export const RemediationPreviewResponseSchema = z.object({
 });
 export type RemediationPreviewResponse = z.infer<typeof RemediationPreviewResponseSchema>;
 
-export const RemediationApplyRequestSchema = z.object({
-  date: DateKeySchema.optional(),
-  optionCode: RemediationOptionCodeSchema,
-  excessKcal: z.number().min(0).optional(),
-  spreadDays: z.number().int().min(2).max(4).optional(),
-});
+export const RemediationApplyRequestSchema = z
+  .object({
+    date: DateKeySchema.optional(),
+    optionCode: RemediationOptionCodeSchema.optional(),
+    optionKey: RemediationOptionKeySchema.optional(),
+    excessKcal: z.number().min(0).optional(),
+    spreadDays: z.number().int().min(2).max(4).optional(),
+  })
+  .refine((v) => v.optionCode !== undefined || v.optionKey !== undefined, {
+    message: "optionCode or optionKey is required",
+  });
 export type RemediationApplyRequest = z.infer<typeof RemediationApplyRequestSchema>;
 
 export const RemediationApplyResponseSchema = z.object({
@@ -994,11 +1111,23 @@ export const RemediationApplyResponseSchema = z.object({
 export type RemediationApplyResponse = z.infer<typeof RemediationApplyResponseSchema>;
 
 // Assistant (parse-meal / ocr-label / decide / chat)
+export const OCR_RAW_TEXT_MAX_LENGTH = 4000;
+
+export const OcrLabelRequestSchema = z.object({
+  rawText: z.string().max(OCR_RAW_TEXT_MAX_LENGTH).optional(),
+  text: z.string().max(OCR_RAW_TEXT_MAX_LENGTH).optional(),
+  barcode: z.string().max(64).nullable().optional(),
+  productName: z.string().max(100).optional(),
+  name: z.string().max(100).optional(),
+});
+export type OcrLabelRequest = z.infer<typeof OcrLabelRequestSchema>;
+
 export const ParseMealRequestSchema = z.object({
-  description: z.string().max(1000).optional(),
+  description: z.string().max(2000).optional(),
+  text: z.string().max(2000).optional(),
   mealSlot: MealSlotSchema.optional(),
   oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
-  rinsed: z.boolean().default(false),
+  rinsed: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).default(false),
   date: DateKeySchema.optional(),
 });
 export type ParseMealRequest = z.infer<typeof ParseMealRequestSchema>;
@@ -1039,8 +1168,9 @@ export const OcrLabelResponseSchema = z.object({
 export type OcrLabelResponse = z.infer<typeof OcrLabelResponseSchema>;
 
 export const AssistantDecideRequestSchema = z.object({
-  mode: AssistantDecideModeSchema,
+  mode: AssistantDecideModeSchema.default("fridge"),
   prompt: z.string().max(1000).optional(),
+  text: z.string().max(1000).optional(),
   date: DateKeySchema.optional(),
 });
 export type AssistantDecideRequest = z.infer<typeof AssistantDecideRequestSchema>;
@@ -1074,12 +1204,101 @@ export const AssistantDecideResponseSchema = z.object({
 export type AssistantDecideResponse = z.infer<typeof AssistantDecideResponseSchema>;
 
 export const AssistantChatRequestSchema = z.object({
-  message: z.string().min(1).max(2000),
+  message: z.string().trim().min(1).max(2000),
   date: DateKeySchema.optional(),
   mealId: z.string().optional(),
-  stream: z.boolean().default(true),
+  stream: z.boolean().optional(),
 });
 export type AssistantChatRequest = z.infer<typeof AssistantChatRequestSchema>;
+
+export const ASSISTANT_CARD_MAX_BYTES = 16_384;
+
+export const MealEditPreviewItemSchema = z.object({
+  id: z.string().max(128).optional(),
+  name: z.string().trim().min(1).max(120),
+  foodId: z.string().max(128).nullable().optional(),
+  state: FoodStateSchema.default("ready_to_eat"),
+  weightBasis: WeightBasisSchema.default("edible"),
+  grams: z.number().finite().positive().max(10_000),
+  kcal: z.number().finite().min(0).max(20_000),
+  proteinG: z.number().finite().min(0).max(2_000).default(0),
+  carbsG: z.number().finite().min(0).max(5_000).default(0),
+  fatG: z.number().finite().min(0).max(2_000).default(0),
+  oilTier: z.union([OilTierSchema, z.literal("rinsed")]).optional(),
+  rinsed: z.boolean().optional(),
+  porosityClass: PorosityClassSchema.optional(),
+  ediblePct: z.number().finite().min(1).max(100).optional(),
+  yieldFactor: z.number().finite().positive().max(20).optional(),
+  absorbedOilG: z.number().finite().min(0).max(500).optional(),
+  source: z.string().max(40).optional(),
+});
+export type MealEditPreviewItem = z.infer<typeof MealEditPreviewItemSchema>;
+
+export const MealEditPreviewCardPayloadSchema = z
+  .object({
+    mealId: z.string().min(1).max(128).optional(),
+    mode: z.string().max(40).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    mealSlot: MealSlotSchema.optional(),
+    oilTier: z.union([OilTierSchema, z.literal("rinsed")]).optional(),
+    rinsed: z.boolean().optional(),
+    note: z.string().max(300).nullable().optional(),
+    items: z.array(MealEditPreviewItemSchema).min(1).max(30).optional(),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      v.mealId !== undefined ||
+      v.title !== undefined ||
+      v.mealSlot !== undefined ||
+      v.oilTier !== undefined ||
+      v.rinsed !== undefined ||
+      v.note !== undefined ||
+      v.items !== undefined,
+    { message: "meal_edit_preview payload must contain at least one editable field" },
+  );
+export type MealEditPreviewCardPayload = z.infer<typeof MealEditPreviewCardPayloadSchema>;
+
+export const WeightInsightCardPayloadSchema = z
+  .object({
+    latestWeightKg: z.number().finite().min(20).max(350).nullable().optional(),
+    latestEmaKg: z.number().finite().min(20).max(350).nullable().optional(),
+    deltaKg: z.number().finite().min(-50).max(50).nullable().optional(),
+    likelyWaterRetention: z.boolean().optional(),
+    takeaway: z.string().trim().min(1).max(500),
+  })
+  .strict();
+export type WeightInsightCardPayload = z.infer<typeof WeightInsightCardPayloadSchema>;
+
+export const MemorySuggestionCardPayloadSchema = z
+  .object({
+    proposedSummaryText: z.string().trim().min(1).max(300),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+export type MemorySuggestionCardPayload = z.infer<typeof MemorySuggestionCardPayloadSchema>;
+
+export const AssistantChatCardSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("meal_edit_preview"),
+      payload: MealEditPreviewCardPayloadSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("weight_insight"),
+      payload: WeightInsightCardPayloadSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("memory_suggestion"),
+      payload: MemorySuggestionCardPayloadSchema,
+    })
+    .strict(),
+]);
+export type AssistantChatCard = z.infer<typeof AssistantChatCardSchema>;
 
 export const AssistantChatSseEventSchema = z.discriminatedUnion("event", [
   z.object({
@@ -1088,10 +1307,7 @@ export const AssistantChatSseEventSchema = z.discriminatedUnion("event", [
   }),
   z.object({
     event: z.literal("card"),
-    data: z.object({
-      type: ChatCardTypeSchema,
-      payload: z.record(z.string(), z.unknown()),
-    }),
+    data: AssistantChatCardSchema,
   }),
   z.object({
     event: z.literal("done"),

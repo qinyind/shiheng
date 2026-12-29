@@ -85,7 +85,7 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(canonicalCountRes.rows[0].cnt, SEED_CANONICAL_FOODS.length);
   });
 
-  test("user creation, webhook rotation, device authentication, profile, memory, and day status", async () => {
+  test("user creation, device authentication, profile, memory, and day status", async () => {
     const passwordHash = await hashPassword("pg-test-pass-123");
     const username = `alice_${runId}`;
     const created = await repository.createUser({
@@ -97,21 +97,13 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
 
     assert.equal(created.username, username);
     assert.equal(created.displayName, "Alice PG");
-    assert.ok(created.webhookToken.startsWith("wh_"));
+    assert.equal("webhookToken" in created, false);
 
     const byUsername = await repository.findUserByUsername(username.toUpperCase());
     assert.equal(byUsername?.id, created.id);
 
     const byId = await repository.findUserById(created.id);
     assert.equal(byId?.username, username);
-
-    const byWebhook = await repository.findUserByWebhookToken(created.webhookToken);
-    assert.equal(byWebhook?.id, created.id);
-
-    const rotatedToken = await repository.rotateWebhookToken(created.id);
-    assert.ok(rotatedToken && rotatedToken !== created.webhookToken);
-    assert.equal(await repository.findUserByWebhookToken(created.webhookToken), null);
-    assert.equal((await repository.findUserByWebhookToken(rotatedToken))?.id, created.id);
 
     // Device token creation, authentication, listing, and revocation.
     const rawToken = createDeviceToken();
@@ -348,7 +340,6 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(weights[0].weightKg, 71.1);
     assert.equal(weights[1].weightKg, 70.8);
     assert.equal((await repository.getProfile(user.id)).weightKg, 70.8);
-    assert.equal(await repository.hasWebhookWeightSync(user.id), true);
 
     assert.equal(await repository.deleteTeamFood(user.id, createdFood.id), true);
     assert.equal(await repository.getTeamFoodById(user.id, createdFood.id), null);

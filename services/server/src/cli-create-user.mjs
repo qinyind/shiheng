@@ -67,7 +67,6 @@ async function main() {
       id: created.id,
       username: created.username,
       displayName: created.displayName,
-      webhookToken: created.webhookToken,
     }, null, 2));
   } finally {
     await repository.close();
