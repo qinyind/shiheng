@@ -48,7 +48,7 @@ import {
   type OilUiChoice,
 } from "../lib/nutritionCalc";
 import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
-import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
+import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
 import type {
   AssistantChatCardEvent,
   DayType,
@@ -114,6 +114,20 @@ function matchesDraftIngredient(itemName: string, targetName: string): boolean {
   return DRAFT_SYNONYM_GROUPS.some(
     (g) => g.some((kw) => a.includes(kw)) && g.some((kw) => b.includes(kw))
   );
+}
+
+function stripItemFromTitle(title: string, removeName: string): string {
+  const cleanTitle = title.trim();
+  const rm = removeName.trim();
+  if (!cleanTitle || !rm) return cleanTitle;
+  const colonMatch = cleanTitle.match(/^([^：:]+[：:])\s*(.+)$/);
+  const prefix = colonMatch ? colonMatch[1] : "";
+  const body = colonMatch ? colonMatch[2] : cleanTitle;
+  const parts = body.split(/\s*[+＋、,，]\s*/).filter(Boolean);
+  if (parts.length <= 1) return cleanTitle;
+  const remaining = parts.filter((part) => !matchesDraftIngredient(part, rm));
+  if (remaining.length === 0 || remaining.length === parts.length) return cleanTitle;
+  return `${prefix}${remaining.join("+")}`;
 }
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
@@ -213,6 +227,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     todayDate,
     selectedDate,
     setSelectedDate,
+    syncDayRollover,
     setPlanWeekStart,
     nearbyCoords,
     setNearbyCoords,
@@ -387,12 +402,18 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       ) {
         setMealSlot(p.mealSlot);
       }
+      if (typeof p.title === "string" && p.title.trim()) {
+        setDraftTitle(p.title.trim());
+      }
       if (typeof p.removeItemName === "string" && p.removeItemName.trim()) {
         const rm = p.removeItemName.trim();
         setDraftItems((prev) => {
           const filtered = prev.filter((it) => !matchesDraftIngredient(it.name, rm));
           return filtered.length > 0 ? filtered : prev;
         });
+        if (!(typeof p.title === "string" && p.title.trim())) {
+          setDraftTitle((prev) => stripItemFromTitle(prev, rm));
+        }
       }
       if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
         const nextTier =
@@ -511,10 +532,19 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         }
       }
 
+      const isLastTurnFromToday =
+        !lastTurn?.createdAt ||
+        formatLocalIsoDate(new Date(lastTurn.createdAt)) === getTodayIsoDate();
+      const lastCardType = lastTurn?.cardPayload?.type;
+      const skipStaleDraftCard =
+        !isLastTurnFromToday &&
+        (lastCardType === "meal_log_preview" || lastCardType === "meal_edit_preview");
+
       if (
         lastTurn?.role === "assistant" &&
         lastTurn.cardPayload &&
-        !dismissedIds.has(lastTurn.id)
+        !dismissedIds.has(lastTurn.id) &&
+        !skipStaleDraftCard
       ) {
         applyCardPayload(lastTurn.cardPayload, { updateReply: false, historyId: lastTurn.id });
       }
@@ -811,6 +841,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     images?: File[];
     deepThink?: boolean;
   }) => {
+    syncDayRollover();
+    const liveToday = getTodayIsoDate();
     const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
     const effectiveDeepThink = payload.deepThink ?? (deepThinkEnabled ? true : undefined);
     const draftSummary =
@@ -832,7 +864,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           images: payload.images,
           lat: nearbyCoords?.lat ?? null,
           lng: nearbyCoords?.lng ?? null,
-          date: selectedDate,
+          date: liveToday,
+          viewingDate: selectedDate !== liveToday ? selectedDate : undefined,
           mealSlot,
           oilTier,
           rinsed,

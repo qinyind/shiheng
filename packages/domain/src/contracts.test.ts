@@ -25,7 +25,6 @@ import {
   UpdateMemoryRequestSchema,
   UpdateScheduleDayRequestSchema,
   UserProfileSchema,
-  WebhookWeightRequestSchema,
   WeeklyInsightsResponseSchema,
   WeeklyPlanResponseSchema,
   WeeklyScheduleDaySchema,
@@ -220,9 +219,6 @@ describe("contracts (#12 aligned Zod schemas)", () => {
         maxDailyDeductionKcal: 300,
         safeDailyDeductionKcal: 300,
       },
-      webhookToken: "tok_abc123",
-      webhookUrl: "https://example.com/api/v1/webhooks/weight/tok_abc123",
-      webhookConnected: false,
     });
     assert.equal(profileRes.safetyFloors.minKcal, 1738);
 
@@ -255,10 +251,7 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(searchRes.foods.length, 1);
   });
 
-  it("validates webhook weight payload and SSE chat events", () => {
-    assert.equal(WebhookWeightRequestSchema.safeParse({ weight: 74.2, unit: "kg" }).success, true);
-    assert.equal(WebhookWeightRequestSchema.safeParse({ unit: "kg" }).success, false);
-
+  it("validates SSE chat events", () => {
     assert.equal(
       AssistantChatSseEventSchema.safeParse({ event: "delta", data: { text: "已为你计算" } }).success,
       true,

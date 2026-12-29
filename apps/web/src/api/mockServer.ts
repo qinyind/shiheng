@@ -51,7 +51,6 @@ const DEMO_USER: AuthUser = {
   id: "demo-user-chenmo",
   username: "chenmo",
   displayName: "陈默",
-  webhookToken: "mm_wh_demo_9f4c2a8e1b6d",
   onboardingCompleted: true,
 };
 
@@ -91,7 +90,7 @@ function buildInitialTrendSeries(endIso: string): TrendPoint[] {
       winsorized: Boolean(winsorized),
       interpolated: raw === null,
       bodyFatPct: null,
-      source: raw === null ? null : "ios_shortcut",
+      source: raw === null ? null : "manual",
     };
   });
 }
@@ -124,8 +123,6 @@ class DemoBackendStore {
     onboardingCompleted: true,
   };
 
-  private webhookToken = DEMO_USER.webhookToken;
-  private webhookConnected = true;
   private assistantHistory: AssistantHistoryItem[] = [];
 
   private memory: UserMemory = {
@@ -1307,9 +1304,6 @@ class DemoBackendStore {
     return {
       profile: { ...this.profile },
       safetyFloors: this.computeSafetyFloors(),
-      webhookToken: this.webhookToken,
-      webhookUrl: `/api/v1/webhooks/weight/${this.webhookToken}`,
-      webhookConnected: this.webhookConnected,
     };
   }
 
@@ -1320,11 +1314,6 @@ class DemoBackendStore {
     }
     this.profile = next;
     return this.getProfile();
-  }
-
-  rotateWebhookToken(): { webhookToken: string } {
-    this.webhookToken = `mm_wh_${Math.random().toString(36).slice(2, 14)}`;
-    return { webhookToken: this.webhookToken };
   }
 
   getReminders(): RemindersResponse {

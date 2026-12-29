@@ -184,6 +184,13 @@ export const RINSED_OIL_MULTIPLIER = 0.65;
 // Bognar (2002) physical saturation cap (fraction of raw-equivalent mass)
 export const MAX_OIL_ABSORPTION_RATE = 0.2;
 
+// Mass conservation & hydration bounds for water/steam-cooked foods (USDA FoodData Central / Bognar 2002):
+// Water + Protein + Carbs + Fat <= 100 g/100g (allowing +5g GB 28050 analytical tolerance).
+// Water-boiled foods retain >=40% moisture (P+C+F <= 60 g/100g); steamed foods including dense doughs (~55 g/100g) retain >=35% moisture (P+C+F <= 65 g/100g).
+export const MAX_DRY_MACRO_G_PER_100G_BOILED = 60;
+export const MAX_DRY_MACRO_G_PER_100G_STEAMED = 65;
+export const MAX_DRY_MACRO_G_PER_100G_PHYSICAL = 105;
+
 // Category energy density physical envelopes (kcal per 100g)
 export const CATEGORY_KCAL_ENVELOPES = Object.freeze({
   grain_cooked: [70, 220],
@@ -783,11 +790,30 @@ export function verifyMealItem({
     needsConfirmation = true;
   }
 
-  // Gate 2: Category energy density envelope
+  // Gate 2: Category energy density envelope + mass-conservation hydration check
   const envelope = CATEGORY_KCAL_ENVELOPES[category] || CATEGORY_KCAL_ENVELOPES.other;
   const kcalPer100g = conversion.edibleGrams > 0 ? (finalKcal / conversion.edibleGrams) * 100 : 0;
   if (kcalPer100g > envelope[1] * 1.15 || (kcalPer100g > 0 && kcalPer100g < envelope[0] * 0.7)) {
     verificationNotes.push(`能量密度 ${round1(kcalPer100g)} kcal/100g 超出常见区间`);
+    needsConfirmation = true;
+  }
+
+  const dryMacroPer100g =
+    conversion.edibleGrams > 0
+      ? ((finalProteinG + finalCarbsG + finalFatG) / conversion.edibleGrams) * 100
+      : 0;
+  if (dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_PHYSICAL) {
+    verificationNotes.push(
+      `每 100g 宏量营养素合计 ${round1(dryMacroPer100g)}g 超过 100g 质量守恒上限，请复核克重或营养值`,
+    );
+    needsConfirmation = true;
+  } else if (
+    (state === "cooked_boiled" && dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_BOILED) ||
+    (state === "cooked_steamed" && dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_STEAMED)
+  ) {
+    verificationNotes.push(
+      `每 100g 干物质合计 ${round1(dryMacroPer100g)}g，含水率低于水煮/清蒸食物物理下限，疑似将干重热量误标为熟态`,
+    );
     needsConfirmation = true;
   }
 

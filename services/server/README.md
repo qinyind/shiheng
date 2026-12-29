@@ -1,6 +1,6 @@
 # 食衡 Meal Meter v2 后端服务
 
-基于 **Fastify 5 + Drizzle ORM + PostgreSQL 17** 的个人/小圈子饮食营养记录后端，采用同域 `/api/v1` REST + SSE + Webhook 架构，所有业务表强制按 `user_id` 隔离，仅通过后端 CLI 创建账号，不开放公开自助注册。
+基于 **Fastify 5 + Drizzle ORM + PostgreSQL 17** 的个人/小圈子饮食营养记录后端，采用同域 `/api/v1` REST + SSE 架构，所有业务表强制按 `user_id` 隔离，仅通过后端 CLI 创建账号，不开放公开自助注册。
 
 ## 快速启动与账号创建
 
@@ -28,7 +28,6 @@ NODE_OPTIONS="--max-old-space-size=2048" npm --prefix services/server test
   - GB 28050 营养标签 OCR 自动识别 kJ/kcal 并按 `÷ 4.184` 换算，超 25% 偏差或串列自动阻断落库。
   - 20 日 EMA 趋势体重（`±2.0 kg` Winsorize + 缺失日线性插值）与 4 条动态 TDEE 熔断护栏。
   - 100% 确定性聚餐恢复引擎（IOC 2023 热量底线、蛋白/脂肪底线、单日扣减 `≤ min(15%, 300 kcal)`、最多分摊 3-4 天、ACSM 净耗 `× 0.72 ≤ 300 kcal`）。
-- **免登 iOS 快捷指令同步**：每账号独立 `webhookToken`，支持 `POST /api/v1/webhooks/weight/:webhookToken` 自动写入 Apple Health 体重（自动兼容 `kg` / `lb`）。
 - **低打扰智能提醒**：`src/reminderScheduler.mjs` 每日最多推送 2 次，发送前查库（已记当餐自动跳过），遇 `410 Gone` 自动清理失效订阅。
 
 ### Phase 2 场景闭环

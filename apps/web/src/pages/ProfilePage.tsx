@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { IosSwitch } from "../components/IosSwitch";
-import { ShortcutModal } from "../components/ShortcutModal";
 import { RomGuideSheet } from "../components/RomGuideSheet";
 import { goalLabel } from "../lib/format";
 import {
@@ -24,7 +23,6 @@ export function ProfilePage() {
   const queryClient = useQueryClient();
 
   const [editProfileOpen, setEditProfileOpen] = useState(false);
-  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [romGuideOpen, setRomGuideOpen] = useState(false);
@@ -105,14 +103,6 @@ export function ProfilePage() {
     },
     onError: (err) => {
       showToast(err instanceof Error ? err.message : "保存失败", "amber");
-    },
-  });
-
-  const rotateTokenMutation = useMutation({
-    mutationFn: () => api.rotateWebhookToken(),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["profile"] });
-      showToast("同步令牌已重置，请更新快捷指令链接", "success");
     },
   });
 
@@ -265,9 +255,9 @@ export function ProfilePage() {
         <ChevronRight className="w-4 h-4 text-[#525B69] shrink-0" />
       </button>
 
-      {/* 3. Group 1: 提醒与同步 */}
+      {/* 3. Group 1: 提醒与偏好 */}
       <section className="flex flex-col gap-2.5">
-        <h3 className="text-[12px] font-semibold text-[#525B69] px-2">提醒与同步</h3>
+        <h3 className="text-[12px] font-semibold text-[#525B69] px-2">提醒与偏好</h3>
         <div className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-4">
           {/* Row 1: 智能提醒 */}
           <div className="flex items-center justify-between gap-3">
@@ -288,30 +278,7 @@ export function ProfilePage() {
             />
           </div>
 
-          {/* Row 2: 体重自动同步 */}
-          <button
-            type="button"
-            onClick={() => setShortcutOpen(true)}
-            className="w-full flex items-center justify-between gap-3 text-left"
-          >
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[15px] font-semibold text-[#111214]">体重自动同步</span>
-              <span className="text-[12px] font-medium text-[#525B69]">
-                iOS 快捷指令 · 点此配置链接
-              </span>
-            </div>
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold shrink-0 ${
-                Boolean(profileData?.webhookConnected)
-                  ? "bg-[#ECFDF5] text-[#047857]"
-                  : "bg-[#F3F4F6] text-[#525B69]"
-              }`}
-            >
-              {Boolean(profileData?.webhookConnected) ? "已连接" : "去配置"}
-            </span>
-          </button>
-
-          {/* Row 3: 训练日分餐 */}
+          {/* Row 2: 训练日分餐 */}
           <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">训练日分餐</span>
@@ -853,16 +820,6 @@ export function ProfilePage() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
-
-      <ShortcutModal
-        open={shortcutOpen}
-        onOpenChange={setShortcutOpen}
-        webhookToken={profileData?.webhookToken ?? ""}
-        onRotateToken={async () => {
-          await rotateTokenMutation.mutateAsync();
-        }}
-        rotating={rotateTokenMutation.isPending}
-      />
 
       <RomGuideSheet open={romGuideOpen} onOpenChange={setRomGuideOpen} />
     </div>

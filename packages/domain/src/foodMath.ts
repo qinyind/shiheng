@@ -250,6 +250,16 @@ export function sumMacros(items: readonly Macros[]): Macros {
   };
 }
 
+/**
+ * 质量守恒与水煮/清蒸含水率物理边界（USDA FoodData Central / Bognár 2002）：
+ * - 任意食物每 100g 中 P+C+F 不能超过 100g（兼容 GB 28050 5% 测定允差 -> 105g）；
+ * - 水煮态（cooked_boiled）保留 ≥40% 水分（干物质 P+C+F ≤ 60 g/100g）；
+ * - 清蒸态（cooked_steamed，含致密面点如馒头 ~55 g/100g）保留 ≥35% 水分（P+C+F ≤ 65 g/100g）。
+ */
+const MAX_DRY_MACRO_G_PER_100G_BOILED = 60;
+const MAX_DRY_MACRO_G_PER_100G_STEAMED = 65;
+const MAX_DRY_MACRO_G_PER_100G_PHYSICAL = 105;
+
 export interface PhysicalGateInput {
   macros: Macros;
   edibleGrams: number;
@@ -307,6 +317,36 @@ export function runPhysicalGates(input: PhysicalGateInput): PhysicalGateResult {
         message: `能量密度 ${densityKcalPer100g} kcal/100g 超出该品类与烹调态常规区间 [${min}, ${max}]，请检查生熟状态或克重`,
         measured: densityKcalPer100g,
         expected: round((min + max) / 2, 0),
+      });
+      needsConfirmation = true;
+    }
+  }
+
+  // Gate 2b: Mass-conservation & boiled/steamed hydration bound (works even when category is unknown)
+  if (input.edibleGrams > 0 && !warnings.some((w) => w.code === "DENSITY_OUT_OF_ENVELOPE")) {
+    const dryMacroPer100g = round(
+      ((input.macros.proteinG + input.macros.carbsG + input.macros.fatG) / input.edibleGrams) * 100,
+      1,
+    );
+    if (dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_PHYSICAL) {
+      warnings.push({
+        code: "DENSITY_OUT_OF_ENVELOPE",
+        severity: "warning",
+        message: `每 100g 宏量营养素合计 ${dryMacroPer100g}g 超过质量守恒上限，请复核克重或营养值`,
+        measured: dryMacroPer100g,
+        expected: 100,
+      });
+      needsConfirmation = true;
+    } else if (
+      (input.state === "cooked_boiled" && dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_BOILED) ||
+      (input.state === "cooked_steamed" && dryMacroPer100g > MAX_DRY_MACRO_G_PER_100G_STEAMED)
+    ) {
+      warnings.push({
+        code: "DENSITY_OUT_OF_ENVELOPE",
+        severity: "warning",
+        message: `每 100g 干物质合计 ${dryMacroPer100g}g，含水率低于水煮/清蒸食物物理下限，疑似将干重热量误标为熟态`,
+        measured: dryMacroPer100g,
+        expected: input.state === "cooked_boiled" ? MAX_DRY_MACRO_G_PER_100G_BOILED : MAX_DRY_MACRO_G_PER_100G_STEAMED,
       });
       needsConfirmation = true;
     }
