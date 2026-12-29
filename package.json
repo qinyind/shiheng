@@ -28,7 +28,10 @@
   },
   "overrides": {
     "react": "19.2.6",
-    "react-dom": "19.2.6"
+    "react-dom": "19.2.6",
+    "workbox-build": {
+      "glob": "^15.0.19"
+    }
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",

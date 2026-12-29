@@ -2,9 +2,31 @@ import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
+import {
+  AssistantChatRequestSchema,
+  AssistantDecideRequestSchema,
+  CreateMealRequestSchema,
+  CreateWeightLogRequestSchema,
+  DateKeySchema,
+  LoginRequestSchema,
+  OcrLabelRequestSchema,
+  ParseMealRequestSchema,
+  RemediationApplyRequestSchema,
+  RemediationPreviewRequestSchema,
+  RepeatYesterdayRequestSchema,
+  TodayHandoffRequestSchema,
+  UpdateDayStatusRequestSchema,
+  UpdateMealRequestSchema,
+  UpdateMemoryRequestSchema,
+  UpdateProfileRequestSchema,
+  UpdateRemindersRequestSchema,
+  UpdateScheduleDayRequestSchema,
+} from "@diet/domain/contracts";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
+import { validateAndSanitizeImageBuffer } from "./imageSanitizer.mjs";
+import { parseWithSchema } from "./validation.mjs";
 import {
   AudioFallbackError,
   NoMealIngredientsError,
@@ -32,9 +54,7 @@ import {
   resolveAiEndpoint,
 } from "./config.mjs";
 import {
-  DAY_STATUSES,
   DAY_TYPES,
-  DECIDE_MODES,
   FOOD_STATES,
   MEAL_SLOTS,
   MORNING_HANDOFF_MIN_EXCESS_KCAL,
@@ -42,7 +62,6 @@ import {
   OIL_TIER_MULTIPLIERS,
   POROSITY_CLASSES,
   RINSED_OIL_MULTIPLIER,
-  TODAY_HANDOFF_ACTIONS,
   WEIGHT_BASES,
   addDays,
   appendDayStatusTag,
@@ -88,7 +107,6 @@ import { validatePushEndpoint } from "./pushSecurity.mjs";
 import { mapActiveRemediation } from "./repository.mjs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_WEEK_KEY_PATTERN = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
 const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const ALLOWED_AUDIO_MIMES = new Set([
@@ -326,8 +344,9 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
             throw err;
           }
           if (partBytes > 0) {
-            const buffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
-            images.push({ buffer, mime: part.mimetype });
+            const rawBuffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+            const sanitized = validateAndSanitizeImageBuffer(rawBuffer, part.mimetype);
+            images.push({ buffer: sanitized.buffer, mime: sanitized.mime });
           }
         } else {
           fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
@@ -390,19 +409,6 @@ async function readAudioMultipart(request) {
     }
   }
   return { fields, audioBuffer, audioMime };
-}
-
-function sanitizePhotoUrl(raw) {
-  if (!raw) return null;
-  const val = String(raw).trim();
-  if (!val || val.startsWith("blob:")) return null;
-  if (/^data:image\/(jpeg|png|webp);base64,/.test(val)) {
-    return val.length <= 32768 ? val : null;
-  }
-  if (/^(https?:\/\/|\/)/.test(val)) {
-    return val.slice(0, 2048);
-  }
-  return null;
 }
 
 function writeSseEvent(rawResponse, event, data) {
@@ -1058,12 +1064,20 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     bodyLimit: 16_384,
     config: { rateLimit: { max: 10, timeWindow: "15 minutes", groupId: "auth-login" } },
   }, async (request, reply) => {
-    const username = String(request.body?.username || "").trim().toLowerCase();
-    const password = String(request.body?.password || "");
-    const deviceName = String(request.body?.deviceName || "Web PWA").trim().slice(0, 80) || "Web PWA";
-    if (!username || !password) {
-      return reply.code(400).send({ error: "请填写用户名与密码" });
-    }
+    const rawBody = request.body && typeof request.body === "object" ? request.body : {};
+    const parsed = parseWithSchema(
+      LoginRequestSchema,
+      {
+        username: typeof rawBody.username === "string" ? rawBody.username.trim().toLowerCase() : rawBody.username,
+        password: rawBody.password,
+        deviceName: typeof rawBody.deviceName === "string" ? rawBody.deviceName.trim().slice(0, 80) : rawBody.deviceName,
+      },
+      { reply, fallbackMessage: "请填写用户名与密码" },
+    );
+    if (!parsed.ok) return;
+    const username = parsed.data.username;
+    const password = parsed.data.password;
+    const deviceName = parsed.data.deviceName || "Web PWA";
     const user = await repository.findUserByUsername(username);
     const dummyHash = await DUMMY_PASSWORD_HASH_PROMISE;
     const valid = await verifyPassword(password, user ? user.passwordHash : dummyHash);
@@ -1157,22 +1171,31 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.get("/api/v1/today", async (request, reply) => {
     const requestedDate = request.query?.date;
-    if (requestedDate && !isValidIsoDate(String(requestedDate))) {
-      return reply.code(400).send({ error: "日期格式需为 YYYY-MM-DD" });
+    if (requestedDate !== undefined && requestedDate !== "") {
+      const parsedDate = parseWithSchema(DateKeySchema, String(requestedDate), {
+        reply,
+        fallbackMessage: "日期格式需为 YYYY-MM-DD",
+      });
+      if (!parsedDate.ok) return;
+      return buildTodayResponse(request.identity.userID, parsedDate.data);
     }
-    return buildTodayResponse(request.identity.userID, requestedDate ? String(requestedDate) : undefined);
+    return buildTodayResponse(request.identity.userID, undefined);
   });
 
   app.post("/api/v1/days/:date/status", async (request, reply) => {
-    const date = String(request.params.date || "");
-    if (!isValidIsoDate(date)) return reply.code(400).send({ error: "日期格式需为 YYYY-MM-DD" });
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    if (body.dayType !== undefined && !DAY_TYPES.includes(body.dayType)) {
-      return reply.code(400).send({ error: "dayType 仅支持 training 或 rest" });
-    }
-    if (body.dayStatus !== undefined && !DAY_STATUSES.includes(body.dayStatus)) {
-      return reply.code(400).send({ error: "dayStatus 仅支持 complete、rough、skipped 或 feast" });
-    }
+    const parsedDate = parseWithSchema(DateKeySchema, String(request.params.date || ""), {
+      reply,
+      fallbackMessage: "日期格式需为 YYYY-MM-DD",
+    });
+    if (!parsedDate.ok) return;
+    const date = parsedDate.data;
+    const parsedBody = parseWithSchema(
+      UpdateDayStatusRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "日状态参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     await repository.upsertDayStatus(request.identity.userID, date, {
       dayType: body.dayType,
       dayStatus: body.dayStatus,
@@ -1191,18 +1214,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/today/handoff", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      TodayHandoffRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "衔接操作参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const userID = request.identity.userID;
     const profile = await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const targetDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(targetDate)) {
-      return reply.code(400).send({ error: "日期格式需为 YYYY-MM-DD" });
-    }
-    const action = String(body.action || "").trim();
-    if (!TODAY_HANDOFF_ACTIONS.includes(action)) {
-      return reply.code(400).send({ error: "无效的衔接操作类型" });
-    }
+    const targetDate = body.date ?? formatDateInTimeZone(new Date(), tz);
+    const action = body.action;
 
     const yesterdayDate = addDays(targetDate, -1);
 
@@ -1324,20 +1347,20 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/meals", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      CreateMealRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "餐次参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const rawLogDate = body.logDate ?? body.date;
-    const logDate = rawLogDate ? String(rawLogDate) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
+    const logDate = body.logDate ?? body.date ?? formatDateInTimeZone(new Date(), tz);
 
-    const mealSlot = MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : "lunch";
+    const mealSlot = body.mealSlot;
     const oil = normalizeOilSelection(body.oilTier, body.rinsed);
-    const rawItems = Array.isArray(body.items) ? body.items : [];
-    if (rawItems.length === 0 || rawItems.length > 30) {
-      return reply.code(400).send({ error: "请提供 1-30 条有效食材记录" });
-    }
-    const normalizedItems = rawItems.map((item) => normalizeInboundMealItem(item, oil.oilTier, oil.rinsed));
+    const normalizedItems = body.items.map((item) => normalizeInboundMealItem(item, oil.oilTier, oil.rinsed));
     if (normalizedItems.some((item) => !item)) {
       return reply.code(400).send({ error: "食材克重或营养数值格式无效" });
     }
@@ -1345,7 +1368,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const totals = sumMealItems(items);
     const title = String(body.title || "").trim().slice(0, 100) || items.map((i) => i.name).join(" + ").slice(0, 100);
-    const confidence = ["low", "medium", "high"].includes(body.confidence) ? body.confidence : "high";
+    const confidence = body.confidence;
     const source = String(body.source || "manual").trim().slice(0, 40);
 
     const meal = await repository.createMeal(request.identity.userID, {
@@ -1363,7 +1386,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       carbsG: totals.carbsG,
       fatG: totals.fatG,
       note: String(body.note || "").trim().slice(0, 300),
-      photoUrl: sanitizePhotoUrl(body.photoUrl),
+      photoUrl: body.photoUrl ?? null,
       items,
     });
     return reply.code(201).send({ meal });
@@ -1372,23 +1395,23 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   app.patch("/api/v1/meals/:id", async (request, reply) => {
     const mealID = String(request.params.id || "");
     if (!UUID_PATTERN.test(mealID)) return reply.code(400).send({ error: "餐次 ID 格式无效" });
+    const parsedBody = parseWithSchema(
+      UpdateMealRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "餐次更新参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const existing = await repository.getMealById(request.identity.userID, mealID);
     if (!existing) return reply.code(404).send({ error: "餐次记录不存在" });
 
-    const body = request.body && typeof request.body === "object" ? request.body : {};
     const patchLogDate = body.logDate ?? body.date;
-    if (patchLogDate !== undefined && !isValidIsoDate(String(patchLogDate))) {
-      return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
-    }
     const nextOil = body.oilTier !== undefined || body.rinsed !== undefined
       ? normalizeOilSelection(body.oilTier ?? existing.oilTier, body.rinsed ?? existing.rinsed)
       : { oilTier: existing.oilTier, rinsed: existing.rinsed };
 
     let nextItems = null;
     if (Array.isArray(body.items)) {
-      if (body.items.length === 0 || body.items.length > 30) {
-        return reply.code(400).send({ error: "请提供 1-30 条有效食材记录" });
-      }
       const normalized = body.items.map((item) => normalizeInboundMealItem(item, nextOil.oilTier, nextOil.rinsed));
       if (normalized.some((i) => !i)) return reply.code(400).send({ error: "食材数据格式无效" });
       nextItems = stripDoubleCountedOil(normalized);
@@ -1398,10 +1421,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const totals = sumMealItems(nextItems ?? existing.items);
     const updated = await repository.updateMeal(request.identity.userID, mealID, {
-      logDate: patchLogDate !== undefined ? String(patchLogDate) : existing.logDate,
-      mealSlot: MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : existing.mealSlot,
+      logDate: patchLogDate !== undefined ? patchLogDate : existing.logDate,
+      mealSlot: body.mealSlot ?? existing.mealSlot,
       title: body.title !== undefined ? String(body.title).trim().slice(0, 100) || existing.title : existing.title,
-      confidence: ["low", "medium", "high"].includes(body.confidence) ? body.confidence : existing.confidence,
+      confidence: body.confidence ?? existing.confidence,
       oilTier: nextOil.oilTier,
       rinsed: nextOil.rinsed,
       totalGrams: totals.totalGrams,
@@ -1410,7 +1433,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       carbsG: totals.carbsG,
       fatG: totals.fatG,
       note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 300) : existing.note,
-      photoUrl: body.photoUrl !== undefined ? sanitizePhotoUrl(body.photoUrl) : existing.photoUrl,
+      photoUrl: body.photoUrl !== undefined ? body.photoUrl : existing.photoUrl,
       ...(nextItems ? { items: nextItems } : {}),
     });
     return { meal: updated };
@@ -1425,12 +1448,20 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/meals/repeat-yesterday", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const rawBody = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      RepeatYesterdayRequestSchema,
+      {
+        date: rawBody.date ?? rawBody.logDate,
+        mealSlot: rawBody.mealSlot === "" ? undefined : rawBody.mealSlot,
+      },
+      { reply, fallbackMessage: "复用昨日餐次参数无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const rawRepeatDate = body.date ?? body.logDate;
-    const targetDate = rawRepeatDate ? String(rawRepeatDate) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(targetDate)) return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+    const targetDate = body.date ?? formatDateInTimeZone(new Date(), tz);
 
     const yesterday = addDays(targetDate, -1);
     const yesterdayMeals = await repository.listMealsByDate(request.identity.userID, yesterday);
@@ -1438,10 +1469,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       return reply.code(404).send({ error: "昨天没有可复用的餐食记录" });
     }
 
-    const requestedSlot = body.mealSlot ? String(body.mealSlot) : "";
-    if (requestedSlot && !MEAL_SLOTS.includes(requestedSlot)) {
-      return reply.code(400).send({ error: "无效的餐次类型 mealSlot" });
-    }
+    const requestedSlot = body.mealSlot || "";
     let sourceMeals = [];
     if (requestedSlot) {
       sourceMeals = yesterdayMeals.filter((m) => m.mealSlot === requestedSlot);
@@ -1747,26 +1775,23 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/weights", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const weightKg = Number(body.weightKg);
-    if (!Number.isFinite(weightKg) || weightKg < 25 || weightKg > 300) {
-      return reply.code(400).send({ error: "体重需在 25-300 kg 之间" });
-    }
+    const parsedBody = parseWithSchema(
+      CreateWeightLogRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "体重记录参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const bodyFatPct = body.bodyFatPct != null && body.bodyFatPct !== "" ? Number(body.bodyFatPct) : null;
-    if (bodyFatPct != null && (!Number.isFinite(bodyFatPct) || bodyFatPct < 3 || bodyFatPct > 70)) {
-      return reply.code(400).send({ error: "体脂率需在 3-70% 之间" });
-    }
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const rawWeightDate = body.logDate ?? body.date;
-    const logDate = rawWeightDate ? String(rawWeightDate) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
+    const logDate = body.logDate ?? body.date ?? formatDateInTimeZone(new Date(), tz);
 
     const weightLog = await repository.upsertWeightLog(request.identity.userID, {
       logDate,
-      weightKg: Math.round(weightKg * 100) / 100,
+      weightKg: Math.round(body.weightKg * 100) / 100,
       bodyFatPct,
-      source: "manual",
+      source: body.source,
       note: String(body.note || "").trim().slice(0, 160),
       measuredAt: body.measuredAt || new Date().toISOString(),
     });
@@ -1779,15 +1804,17 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.put("/api/v1/memory", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const raw = body.summaryText !== undefined ? body.summaryText : body.content;
-    if (typeof raw !== "string") {
-      return reply.code(400).send({ error: "请提供 summaryText 文本内容" });
-    }
-    const trimmed = raw.trim();
-    if (trimmed.length > 300) {
-      return reply.code(400).send({ error: "个人饮食记忆卡不能超过 300 字" });
-    }
+    const rawBody = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      UpdateMemoryRequestSchema,
+      {
+        summaryText: typeof rawBody.summaryText === "string" ? rawBody.summaryText.trim() : rawBody.summaryText,
+        content: typeof rawBody.content === "string" ? rawBody.content.trim() : rawBody.content,
+      },
+      { reply, fallbackMessage: "个人饮食记忆卡格式无效（不能超过 300 字）" },
+    );
+    if (!parsedBody.ok) return;
+    const trimmed = (parsedBody.data.summaryText ?? parsedBody.data.content ?? "").trim();
     const saved = await repository.updateMemory(request.identity.userID, trimmed);
     return { ...saved, maxLength: 300 };
   });
@@ -1803,76 +1830,34 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.put("/api/v1/profile", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      UpdateProfileRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "个人档案参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const patch = {};
-    if (body.displayName !== undefined) patch.displayName = String(body.displayName).trim().slice(0, 80);
-    if (body.sex !== undefined) {
-      if (!["male", "female"].includes(body.sex)) return reply.code(400).send({ error: "sex 仅支持 male 或 female" });
-      patch.sex = body.sex;
-    }
-    if (body.age !== undefined) {
-      const age = Number(body.age);
-      if (!Number.isInteger(age) || age < 14 || age > 95) return reply.code(400).send({ error: "年龄需为 14-95 整数" });
-      patch.age = age;
-    }
-    if (body.heightCm !== undefined) {
-      const h = Number(body.heightCm);
-      if (!Number.isFinite(h) || h < 120 || h > 230) return reply.code(400).send({ error: "身高需在 120-230 cm 之间" });
-      patch.heightCm = h;
-    }
-    if (body.weightKg !== undefined) {
-      const w = Number(body.weightKg);
-      if (!Number.isFinite(w) || w < 30 || w > 250) return reply.code(400).send({ error: "体重需在 30-250 kg 之间" });
-      patch.weightKg = w;
-    }
+    if (body.displayName !== undefined) patch.displayName = body.displayName;
+    if (body.sex !== undefined) patch.sex = body.sex;
+    if (body.age !== undefined) patch.age = body.age;
+    if (body.heightCm !== undefined) patch.heightCm = body.heightCm;
+    if (body.weightKg !== undefined) patch.weightKg = body.weightKg;
     if (body.currentTdeeKcal !== undefined) {
-      if (body.currentTdeeKcal === null || body.currentTdeeKcal === "") {
-        patch.currentTdeeKcal = null;
-      } else {
-        const t = Number(body.currentTdeeKcal);
-        if (!Number.isFinite(t) || t < 1000 || t > 6000) {
-          return reply.code(400).send({ error: "currentTdeeKcal 需在 1000-6000 kcal 之间" });
-        }
-        patch.currentTdeeKcal = Math.round(t);
-      }
+      patch.currentTdeeKcal = body.currentTdeeKcal === null || body.currentTdeeKcal === "" ? null : Math.round(body.currentTdeeKcal);
     }
     if (body.bodyFatPct !== undefined) {
-      if (body.bodyFatPct === null || body.bodyFatPct === "") {
-        patch.bodyFatPct = null;
-      } else {
-        const bf = Number(body.bodyFatPct);
-        if (!Number.isFinite(bf) || bf < 4 || bf > 60) return reply.code(400).send({ error: "体脂率需在 4-60% 之间" });
-        patch.bodyFatPct = bf;
-      }
+      patch.bodyFatPct = body.bodyFatPct === null || body.bodyFatPct === "" ? null : body.bodyFatPct;
     }
-    if (body.activityLevel !== undefined) {
-      if (!["sedentary", "light", "moderate", "active", "very_active"].includes(body.activityLevel)) {
-        return reply.code(400).send({ error: "activityLevel 无效" });
-      }
-      patch.activityLevel = body.activityLevel;
-    }
+    if (body.activityLevel !== undefined) patch.activityLevel = body.activityLevel;
     if (body.goal !== undefined) patch.goal = normalizeGoal(body.goal);
-    if (body.goalRatePct !== undefined) {
-      const rate = Number(body.goalRatePct);
-      if (!Number.isFinite(rate) || rate < -25 || rate > 15) {
-        return reply.code(400).send({ error: "goalRatePct 需为 -25 至 15 的百分点" });
-      }
-      patch.goalRatePct = rate;
-    }
+    if (body.goalRatePct !== undefined) patch.goalRatePct = body.goalRatePct;
     if (body.bmrFormula !== undefined) patch.bmrFormula = normalizeBmrFormula(body.bmrFormula);
     const splitVal = body.trainingDayCarbSplit ?? body.trainingDaySplit ?? body.trainingDayCarbSplitEnabled;
     if (splitVal !== undefined) patch.trainingDayCarbSplit = Boolean(splitVal);
-    if (body.proteinGPerKg !== undefined) {
-      const p = Number(body.proteinGPerKg);
-      if (!Number.isFinite(p) || p < 1.2 || p > 3.5) return reply.code(400).send({ error: "proteinGPerKg 需在 1.2-3.5 之间" });
-      patch.proteinGPerKg = p;
-    }
-    if (body.fatGPerKg !== undefined) {
-      const f = Number(body.fatGPerKg);
-      if (!Number.isFinite(f) || f < 0.5 || f > 1.8) return reply.code(400).send({ error: "fatGPerKg 需在 0.5-1.8 之间" });
-      patch.fatGPerKg = f;
-    }
-    if (body.timezone !== undefined) patch.timezone = String(body.timezone).trim().slice(0, 64) || "Asia/Shanghai";
+    if (body.proteinGPerKg !== undefined) patch.proteinGPerKg = body.proteinGPerKg;
+    if (body.fatGPerKg !== undefined) patch.fatGPerKg = body.fatGPerKg;
+    if (body.timezone !== undefined) patch.timezone = body.timezone;
     if (body.onboardingCompleted !== undefined) patch.onboardingCompleted = Boolean(body.onboardingCompleted);
 
     const profile = await repository.updateProfile(request.identity.userID, patch);
@@ -1951,18 +1936,23 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   // -------------------------------------------------------------------------
 
   app.post("/api/v1/remediation/preview", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      RemediationPreviewRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "补救预览参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const triggerDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(triggerDate)) return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+    const triggerDate = body.date ?? formatDateInTimeZone(new Date(), tz);
 
     const today = await buildTodayResponse(request.identity.userID, triggerDate);
     const excessKcal = body.excessKcal !== undefined
-      ? Math.max(0, Number(body.excessKcal) || 0)
+      ? Math.max(0, body.excessKcal)
       : Math.max(0, Math.round(today.consumed.kcal - today.targets.baseKcal));
     const proteinDeficitG = body.proteinDeficitG !== undefined
-      ? Math.max(0, Number(body.proteinDeficitG) || 0)
+      ? Math.max(0, body.proteinDeficitG)
       : Math.max(0, round1(today.targets.proteinG - today.consumed.proteinG));
 
     return calculateRemediationPreview({
@@ -1976,18 +1966,20 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/remediation/apply", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      RemediationApplyRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "补救方案参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const triggerDate = body.date ? String(body.date) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(triggerDate)) return reply.code(400).send({ error: "date 格式需为 YYYY-MM-DD" });
+    const triggerDate = body.date ?? formatDateInTimeZone(new Date(), tz);
 
-    const rawCode = String(body.optionCode || body.optionKey || "").trim();
+    const rawCode = body.optionCode ?? body.optionKey;
     const codeMap = { A: "A", B: "B", C: "C", flip_page: "A", gentle_spread: "B", eat_move_combo: "C" };
     const optionCode = codeMap[rawCode];
-    if (!optionCode) {
-      return reply.code(400).send({ error: "optionCode 仅支持 A、B 或 C" });
-    }
 
     const today = await buildTodayResponse(request.identity.userID, triggerDate);
     const excessKcal = body.excessKcal !== undefined
@@ -2042,20 +2034,22 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       });
       releaseImageBudget = parsed.releaseImageBudget;
       const { fields, imageBuffer, imageMime } = parsed;
-      const description = String(fields.description ?? fields.text ?? "").trim();
+      const validated = parseWithSchema(ParseMealRequestSchema, fields, {
+        reply,
+        fallbackMessage: "餐食解析参数格式无效",
+      });
+      if (!validated.ok) return;
+      const description = String(validated.data.description ?? validated.data.text ?? "").trim();
       if (!description && !imageBuffer) {
         return reply.code(400).send({ error: "请上传菜品照片或输入食物描述" });
-      }
-      if (description.length > 2000) {
-        return reply.code(400).send({ error: "食物描述不能超过 2000 字" });
       }
       const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
       if (aiEndpoint.visionUnsupported) {
         return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
       }
 
-      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+      const mealSlot = validated.data.mealSlot ?? "lunch";
+      const oil = normalizeOilSelection(validated.data.oilTier, validated.data.rinsed);
       const memory = await repository.getMemory(request.identity.userID);
 
       const inputHash = buildInputHash("parse_meal", [
@@ -2131,9 +2125,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       });
       releaseImageBudget = parsed.releaseImageBudget;
       const { fields, imageBuffer, imageMime } = parsed;
-      const rawText = String(fields.rawText ?? fields.text ?? "").trim();
-      const barcode = fields.barcode ? String(fields.barcode).trim().slice(0, 64) : null;
-      const productName = String(fields.productName ?? fields.name ?? "").trim().slice(0, 100);
+      const validated = parseWithSchema(OcrLabelRequestSchema, fields, {
+        reply,
+        fallbackMessage: "营养标签 OCR 参数格式无效（标签文字不能超过 4000 字）",
+      });
+      if (!validated.ok) return;
+      const rawText = String(validated.data.rawText ?? validated.data.text ?? "").trim();
+      const barcode = validated.data.barcode ? validated.data.barcode.trim() : null;
+      const productName = String(validated.data.productName ?? validated.data.name ?? "").trim();
       if (!imageBuffer && !rawText) {
         return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
       }
@@ -2224,16 +2223,24 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       });
       releaseImageBudget = parsed.releaseImageBudget;
       const { fields, imageBuffer, imageMime } = parsed;
-      const mode = String(fields.mode || "fridge").trim();
-      if (!DECIDE_MODES.includes(mode)) {
-        return reply.code(400).send({ error: "mode 仅支持 fridge、menu 或 compare" });
-      }
+      const validated = parseWithSchema(
+        AssistantDecideRequestSchema,
+        {
+          mode: fields.mode === "" ? undefined : fields.mode,
+          prompt: fields.prompt,
+          text: fields.text,
+          date: fields.date === "" ? undefined : fields.date,
+        },
+        { reply, fallbackMessage: "点餐决策参数格式无效" },
+      );
+      if (!validated.ok) return;
+      const mode = validated.data.mode;
       const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
       if (aiEndpoint.visionUnsupported) {
         return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
       }
-      const prompt = String(fields.prompt ?? fields.text ?? "").trim().slice(0, 1000);
-      const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+      const prompt = String(validated.data.prompt ?? validated.data.text ?? "").trim();
+      const requestedDate = validated.data.date;
       const [today, memory] = await Promise.all([
         buildTodayResponse(request.identity.userID, requestedDate),
         repository.getMemory(request.identity.userID),
@@ -2423,15 +2430,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!config.aiKey) {
       return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
     }
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const message = String(body.message || "").trim();
-    if (!message || message.length > 2000) {
-      return reply.code(400).send({ error: "请输入 1-2000 字的问题" });
-    }
+    const parsedBody = parseWithSchema(
+      AssistantChatRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "请输入 1-2000 字的问题" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
+    const message = body.message;
 
     const userID = request.identity.userID;
-    const requestedDate = body.date && isValidIsoDate(String(body.date)) ? String(body.date) : undefined;
-    const mealId = body.mealId && UUID_PATTERN.test(String(body.mealId)) ? String(body.mealId) : null;
+    const requestedDate = body.date;
+    const mealId = body.mealId && UUID_PATTERN.test(body.mealId) ? body.mealId : null;
     const wantsStream =
       body.stream !== false &&
       (body.stream === true || String(request.headers.accept || "").includes("text/event-stream") || body.stream === undefined);
@@ -2642,12 +2652,13 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.put("/api/v1/reminders", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    for (const key of ["lunchTime", "dinnerTime", "quietStart", "quietEnd"]) {
-      if (body[key] !== undefined && !HHMM_PATTERN.test(String(body[key]))) {
-        return reply.code(400).send({ error: `${key} 格式需为 HH:MM` });
-      }
-    }
+    const parsedBody = parseWithSchema(
+      UpdateRemindersRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "提醒规则参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const [updated, subs] = await Promise.all([
       repository.updateReminderRule(request.identity.userID, {
         enabled: body.enabled,
@@ -2760,10 +2771,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return buildWeeklyPlanResponse(request.identity.userID, rawStart);
   });
 
-  app.put("/api/v1/plan/week/day", async (request) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+  app.put("/api/v1/plan/week/day", async (request, reply) => {
+    const parsedBody = parseWithSchema(
+      UpdateScheduleDayRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "排班参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
     const profile = await repository.getProfile(request.identity.userID);
-    const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, body);
+    const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, parsedBody.data);
     const refTargets = calculateDailyTargets(profile, { dayType: day.dayType });
     const safetyFloors = calculateSafetyFloors(profile, refTargets.baseKcal);
     const today = await buildTodayResponse(request.identity.userID, day.planDate);
@@ -2775,17 +2791,30 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!Array.isArray(body.days) || body.days.length === 0 || body.days.length > 14) {
       return reply.code(400).send({ error: "请提供 1-14 条有效的周排班变更" });
     }
+    const validatedDays = [];
+    for (const item of body.days) {
+      const parsedDay = parseWithSchema(UpdateScheduleDayRequestSchema, item, {
+        reply,
+        fallbackMessage: "排班条目格式无效",
+      });
+      if (!parsedDay.ok) return;
+      validatedDays.push(parsedDay.data);
+    }
+    let weekStartOverride = null;
+    if (body.startDate !== undefined && body.startDate !== "") {
+      const parsedStart = parseWithSchema(DateKeySchema, String(body.startDate), {
+        reply,
+        fallbackMessage: "startDate 格式需为 YYYY-MM-DD",
+      });
+      if (!parsedStart.ok) return;
+      weekStartOverride = parsedStart.data;
+    }
     const profile = await repository.getProfile(request.identity.userID);
     const updatedDays = [];
-    for (const item of body.days) {
-      if (!item || typeof item !== "object") {
-        return reply.code(400).send({ error: "排班条目格式无效" });
-      }
+    for (const item of validatedDays) {
       updatedDays.push(await applySingleScheduleDayUpdate(request.identity.userID, profile, item));
     }
-    const weekStart = body.startDate && isValidIsoDate(String(body.startDate))
-      ? String(body.startDate)
-      : getMondayOfWeek(updatedDays[0].planDate);
+    const weekStart = weekStartOverride ?? getMondayOfWeek(updatedDays[0].planDate);
     const week = await buildWeeklyPlanResponse(request.identity.userID, weekStart);
     return { updatedDays, week };
   });
