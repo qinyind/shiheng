@@ -102,9 +102,9 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await user.click(screen.getByText("聚餐吃超了？去恢复"));
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "聚餐恢复" })).toBeInTheDocument());
-    expect(screen.getByText(/全周预算仅多出/)).toBeInTheDocument();
+    expect(await screen.findByText(/全周预算仅多出/)).toBeInTheDocument();
 
-    const radios = screen.getAllByRole("radio");
+    const radios = await screen.findAllByRole("radio");
     expect(radios).toHaveLength(3);
     expect(radios[0]).toHaveAttribute("aria-checked", "true");
 
@@ -124,7 +124,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     // Trend page
     await user.click(screen.getByRole("button", { name: "趋势" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "趋势" })).toBeInTheDocument());
-    expect(screen.getByRole("img", { name: "20日平滑趋势体重曲线" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "20日平滑趋势体重曲线" })).toBeInTheDocument();
     expect(screen.getByText("饮食记忆")).toBeInTheDocument();
 
     // Edit memory

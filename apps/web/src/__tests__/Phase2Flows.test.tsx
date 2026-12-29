@@ -46,7 +46,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
 
     // 7-day strip renders 7 day options
-    const dayOptions = screen.getAllByRole("option");
+    const dayOptions = await screen.findAllByRole("option");
     expect(dayOptions).toHaveLength(7);
 
     // Select Friday (index 4, feast day in demo) and verify IOC safety cap on 600 kcal request
@@ -1037,7 +1037,7 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "记一笔" }));
-    await user.click(screen.getByText("搜索食物库"));
+    await user.click(await screen.findByText("搜索食物库"));
     await waitFor(() => expect(screen.getByRole("heading", { name: "搜索食物库" })).toBeInTheDocument());
 
     const matches = await screen.findAllByText(/熟米饭|鸡胸肉|牛肉|鸡蛋/);
