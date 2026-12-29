@@ -17,7 +17,7 @@ import {
   Utensils,
   X,
 } from "lucide-react";
-import { useApp } from "../state/AppContext";
+import { useApp, type PendingPhotoUpload } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import { NearbyPlacesPanel } from "../components/NearbyPlacesPanel";
 import { FormattedAssistantText } from "../components/FormattedAssistantText";
@@ -53,7 +53,7 @@ import {
   type EditableDraftItem,
   type OilUiChoice,
 } from "../lib/nutritionCalc";
-import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
+import { compressImageFile } from "../lib/imageCompress";
 import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
 import type {
   AssistantChatCardEvent,
@@ -223,6 +223,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     nearbyCoords,
     setNearbyCoords,
     assistantIntent,
+    pendingPhotoUpload,
+    clearPendingPhotoUpload,
+    triggerPhotoPicker,
     showToast,
   } = useApp();
   const queryClient = useQueryClient();
@@ -233,7 +236,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [inputText, setInputText] = useState("");
   const [dictationBanner, setDictationBanner] = useState(false);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
-  const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode | "agent_multi">("agent_multi");
   const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
   const [compressing, setCompressing] = useState(false);
 
@@ -288,6 +290,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
   const hydratedHistoryRef = useRef(false);
   const lastIntentNonceRef = useRef(0);
+  const lastPhotoNonceRef = useRef(0);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
   // Hold-to-talk audio recording state (direct 16kHz PCM WAV capture on iOS PWA)
@@ -314,7 +317,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [activeRecIndex, setActiveRecIndex] = useState(0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const { data: today } = useQuery({
     queryKey: ["today", selectedDate],
@@ -549,10 +551,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     } else if (assistantIntent.focusInput) {
       setDictationBanner(Boolean(assistantIntent.dictationHint));
       setTimeout(() => inputRef.current?.focus(), 60);
-    }
-    if (assistantIntent.autoPickPhotoMode) {
-      setPendingUploadMode(assistantIntent.autoPickPhotoMode);
-      setPhotoMenuOpen(true);
     }
   }, [assistantIntent, isActive]);
 
@@ -1188,15 +1186,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = Array.from(e.target.files ?? []);
-    e.target.value = "";
+  const processPhotoUpload = async (upload: PendingPhotoUpload) => {
+    const fileList = upload.files.length > 0 ? upload.files : [upload.file];
     if (fileList.length === 0) return;
 
+    setFlow(upload.targetTab);
     setPhotoMenuOpen(false);
     setCompressing(true);
     try {
-      if (flow === "decide") {
+      if (upload.targetTab === "decide") {
         const compressed = await compressImageFile(fileList[0], "dish");
         setDecidePhoto(compressed.previewUrl);
         setDecidePromptBubble(
@@ -1207,7 +1205,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               : "已拍冰箱食材，按今晚剩额凑一顿"
         );
         decideMutation.mutate({ mode: decideMode, image: compressed.file });
-      } else if (pendingUploadMode === "label_ocr" && fileList.length === 1) {
+      } else if (upload.mode === "label_ocr" && fileList.length === 1) {
         const compressed = await compressImageFile(fileList[0], "label_ocr");
         const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
         setUserPhoto(displayPhoto);
@@ -1218,6 +1216,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           photoUrl: displayPhoto,
         });
         ocrMutation.mutate({ image: compressed.file });
+      } else if (upload.mode === "dish" && fileList.length === 1) {
+        const compressed = await compressImageFile(fileList[0], "dish");
+        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+        setUserPhoto(displayPhoto);
+        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
+        appendMessage({
+          role: "user",
+          content: "识别这张餐食照片的克重与热量",
+          photoUrl: displayPhoto,
+        });
+        parseMealMutation.mutate({ image: compressed.file });
       } else {
         const remainingSlots = Math.max(0, MAX_PENDING_IMAGES - pendingImages.length);
         if (remainingSlots <= 0) {
@@ -1248,6 +1257,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       setCompressing(false);
     }
   };
+
+  useEffect(() => {
+    if (!isActive || !pendingPhotoUpload) return;
+    if (pendingPhotoUpload.nonce === lastPhotoNonceRef.current) return;
+    lastPhotoNonceRef.current = pendingPhotoUpload.nonce;
+    const upload = pendingPhotoUpload;
+    clearPendingPhotoUpload(upload.nonce);
+    void processPhotoUpload(upload);
+  }, [isActive, pendingPhotoUpload]);
 
   const handleComposerSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1334,16 +1352,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           : "pt-[calc(env(safe-area-inset-top)+72px)]"
       }`}
     >
-      {/* Hidden native camera/gallery file input (multi-image enabled) */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        className="hidden"
-        onChange={(e) => void handleFileSelected(e)}
-      />
-
       {/* 1. Fixed Frosted Top Header (keeps 新对话 & 返回今日 reachable at any scroll depth) */}
       <header className="fixed top-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-[430px] px-5 pt-[calc(env(safe-area-inset-top)+14px)] pb-3 bg-[#F3F4F6]/92 backdrop-blur-xl flex flex-col gap-3">
         <div className="flex items-center justify-between gap-1.5">
@@ -1439,14 +1447,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         )}
       </header>
 
-      {/* Photo Mode Quick Picker Popover */}
+      {/* Photo Mode Quick Picker Popover (in-page uploads only) */}
       {photoMenuOpen && (
-        <div className="rounded-[22px] bg-white p-3 diffuse-shadow grid grid-cols-2 gap-2">
+        <div
+          data-testid="assistant-photo-mode-popover"
+          className="rounded-[22px] bg-white p-3 diffuse-shadow grid grid-cols-2 gap-2"
+        >
           <button
             type="button"
             onClick={() => {
-              setPendingUploadMode("dish");
-              fileInputRef.current?.click();
+              setPhotoMenuOpen(false);
+              triggerPhotoPicker("dish", "log");
             }}
             className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
           >
@@ -1459,8 +1470,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           <button
             type="button"
             onClick={() => {
-              setPendingUploadMode("label_ocr");
-              fileInputRef.current?.click();
+              setPhotoMenuOpen(false);
+              triggerPhotoPicker("label_ocr", "log");
             }}
             className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
           >
@@ -1744,10 +1755,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingUploadMode("agent_multi");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("agent_multi", "log")}
                   className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" />
@@ -1755,10 +1763,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingUploadMode("label_ocr");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("label_ocr", "log")}
                   className="h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold flex items-center justify-center gap-1.5"
                 >
                   <ScanBarcode className="w-4 h-4" />
@@ -2270,10 +2275,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <button
                   type="button"
                   aria-label="继续添加图片"
-                  onClick={() => {
-                    setPendingUploadMode("agent_multi");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("agent_multi", "log")}
                   className="w-14 h-14 rounded-2xl bg-white/90 diffuse-shadow flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
                   <Plus className="w-5 h-5" />
@@ -2328,14 +2330,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <TouchIconButton
                   variant="ghost"
                   visualSize="sm"
-                  onClick={() => {
-                    if (flow === "decide") {
-                      setPendingUploadMode("dish");
-                    } else {
-                      setPendingUploadMode("agent_multi");
-                    }
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() =>
+                    triggerPhotoPicker(flow === "decide" ? "dish" : "agent_multi", flow)
+                  }
                   aria-label="拍照或识图"
                 >
                   <Camera className="w-[19px] h-[19px]" strokeWidth={1.9} />
