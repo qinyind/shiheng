@@ -19,6 +19,7 @@
     "test:domain": "npm run build:domain && node --test --experimental-test-coverage \"packages/domain/src/**/*.test.ts\"",
     "test:web": "npm run build:domain && npm run typecheck --workspace @meal-meter/web && npm run test --workspace @meal-meter/web",
     "test:server": "npm run build:domain && npm --prefix services/server test",
+    "test:server:pg": "npm run build:domain && npm --prefix services/server run test:pg",
     "test:parity": "npm run build:domain && node --test scripts/cross-layer-parity.test.mjs",
     "test:e2e": "playwright test",
     "test:ui-matrix": "node scripts/ui-state-matrix-audit.mjs",

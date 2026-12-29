@@ -10,7 +10,8 @@
     "dev": "node --watch src/index.mjs",
     "start": "node src/index.mjs",
     "user:create": "node src/cli-create-user.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:pg": "node --test test/postgres-repository.pg.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.112",
