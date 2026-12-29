@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildApp } from "../src/app.mjs";
 import { createUserAccount } from "../src/cli-create-user.mjs";
@@ -1194,3 +1195,167 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
 
   await app.close();
 });
+
+test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam: true，且迁移脚本幂等重置旧数据", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, { username: "alice_iso", displayName: "Alice Iso" });
+  const bob = await createAuthedUser(app, repository, { username: "bob_iso", displayName: "Bob Iso" });
+
+  // 1. User A posts a food with sharedWithTeam: true and forceSave: true (mismatched macros allowed for own private food)
+  const createAliceFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: "熟鸡胸肉",
+      brand: "PoisonBrand",
+      barcode: "699999000111",
+      state: "cooked_boiled",
+      kcalPer100g: 999,
+      proteinPer100g: 1,
+      carbsPer100g: 1,
+      fatPer100g: 1,
+      forceSave: true,
+      sharedWithTeam: true,
+    },
+  });
+  assert.equal(createAliceFood.statusCode, 201);
+  const aliceFood = createAliceFood.json().food;
+  assert.equal(aliceFood.sharedWithTeam, false, "POST /api/v1/foods/team must always persist sharedWithTeam: false");
+
+  // Direct repository.createTeamFood with sharedWithTeam: true also persists false
+  const directFood = await repository.createTeamFood(alice.user.id, {
+    name: "Alice 直写食品",
+    barcode: "699999000222",
+    state: "ready_to_eat",
+    kcalPer100g: 200,
+    proteinPer100g: 20,
+    carbsPer100g: 20,
+    fatPer100g: 4,
+    sharedWithTeam: true,
+  });
+  assert.equal(directFood.sharedWithTeam, false);
+
+  // Even if a pre-migration legacy row has sharedWithTeam: true in storage, read paths must still isolate by userId
+  const rawLegacy = repository.teamFoods.get(aliceFood.id);
+  rawLegacy.sharedWithTeam = true;
+
+  // User B creates one private food of their own
+  const createBobFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: bob.headers,
+    payload: {
+      name: "Bob 自用酸奶",
+      barcode: "698888000111",
+      state: "ready_to_eat",
+      kcalPer100g: 80,
+      proteinPer100g: 6,
+      carbsPer100g: 8,
+      fatPer100g: 2.5,
+      sharedWithTeam: true,
+    },
+  });
+  assert.equal(createBobFood.statusCode, 201);
+  const bobFood = createBobFood.json().food;
+  assert.equal(bobFood.sharedWithTeam, false);
+
+  // 2. User A still sees their own food at tier 0 via search, barcode, and findBestFoodMatch
+  const aliceSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=PoisonBrand",
+    headers: alice.headers,
+  });
+  assert.equal(aliceSearch.statusCode, 200);
+  assert.equal(aliceSearch.json().foods[0]?.id, aliceFood.id);
+  assert.equal(aliceSearch.json().foods[0]?.tier, 0);
+
+  const aliceBarcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/699999000111",
+    headers: alice.headers,
+  });
+  assert.equal(aliceBarcode.statusCode, 200);
+  assert.equal(aliceBarcode.json().food.id, aliceFood.id);
+
+  // 3. User B NEVER sees User A's foods in search, ScannedFoodsSheet list, barcode lookup, or findBestFoodMatch
+  const bobSearchPoison = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=PoisonBrand",
+    headers: bob.headers,
+  });
+  assert.equal(bobSearchPoison.statusCode, 200);
+  assert.equal(bobSearchPoison.json().foods.some((f) => f.id === aliceFood.id), false);
+
+  // ScannedFoodsSheet.tsx calls api.searchFoods("", "all") -> GET /api/v1/foods/search? and filters tier === 0 || Boolean(barcode)
+  const bobSheetRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?",
+    headers: bob.headers,
+  });
+  assert.equal(bobSheetRes.statusCode, 200);
+  const bobSheetFoods = bobSheetRes.json().foods.filter((f) => f.tier === 0 || Boolean(f.barcode));
+  assert.equal(bobSheetFoods.length, 1);
+  assert.equal(bobSheetFoods[0].id, bobFood.id);
+  assert.equal(bobSheetFoods.some((f) => f.id === aliceFood.id || f.id === directFood.id), false);
+
+  // User B can edit & delete every item in their ScannedFoodsSheet list, but gets 404 on User A's food
+  const bobPatchAlice = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/foods/team/${aliceFood.id}`,
+    headers: bob.headers,
+    payload: { name: "Tampered" },
+  });
+  assert.equal(bobPatchAlice.statusCode, 404);
+  const bobDeleteAlice = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${aliceFood.id}`,
+    headers: bob.headers,
+  });
+  assert.equal(bobDeleteAlice.statusCode, 404);
+
+  const bobPatchOwn = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/foods/team/${bobFood.id}`,
+    headers: bob.headers,
+    payload: { servingSizeG: 150 },
+  });
+  assert.equal(bobPatchOwn.statusCode, 200);
+  assert.equal(bobPatchOwn.json().food.servingSizeG, 150);
+
+  const bobDeleteOwn = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${bobFood.id}`,
+    headers: bob.headers,
+  });
+  assert.equal(bobDeleteOwn.statusCode, 200);
+
+  // User B barcode lookup never returns User A's barcode
+  const bobBarcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/699999000111",
+    headers: bob.headers,
+  });
+  assert.equal(bobBarcode.statusCode, 404);
+
+  // User B findBestFoodMatch for "熟鸡胸肉" must NOT match User A's poisoned tier-0 row
+  const bobBestMatch = await repository.findBestFoodMatch(bob.user.id, {
+    name: "熟鸡胸肉",
+    state: "cooked_boiled",
+  });
+  assert.notEqual(bobBestMatch.matchedFood?.id, aliceFood.id);
+  assert.notEqual(bobBestMatch.matchedFood?.kcalPer100g, 999);
+
+  // 4. Verify idempotent migration 0004 resets shared_with_team without deleting rows
+  const migrationSql = await readFile(
+    new URL("../drizzle/0004_v2_isolate_team_foods.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(migrationSql, /UPDATE\s+team_foods\s+SET\s+shared_with_team\s*=\s*false\s+WHERE\s+shared_with_team\s*=\s*true/i);
+  assert.doesNotMatch(migrationSql, /\bDELETE\s+FROM\b/i);
+  assert.doesNotMatch(migrationSql, /\bDROP\s+COLUMN\b/i);
+
+  await app.close();
+});
+
