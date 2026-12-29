@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, Search, Utensils, X } from "lucide-react";
+import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, ScanText, Search, Utensils, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { formatNumber } from "../lib/format";
 
@@ -14,6 +14,7 @@ export function QuickLogSheet() {
     setTemplatesOpen,
     setWeightSheetOpen,
     openAssistant,
+    triggerPhotoPicker,
     navigate,
     selectedDate,
     api,
@@ -21,7 +22,6 @@ export function QuickLogSheet() {
   } = useApp();
 
   const queryClient = useQueryClient();
-  const [cameraChooser, setCameraChooser] = useState(false);
   const [yesterdayPhotoBroken, setYesterdayPhotoBroken] = useState(false);
 
   const { data: today } = useQuery({
@@ -52,7 +52,6 @@ export function QuickLogSheet() {
 
   const handleOpenChange = (open: boolean) => {
     setQuickLogOpen(open);
-    if (!open) setCameraChooser(false);
   };
 
   return (
@@ -85,7 +84,7 @@ export function QuickLogSheet() {
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setCameraChooser((v) => !v)}
+              onClick={() => triggerPhotoPicker("dish", "log")}
               className="rounded-[22px] bg-[#111214] p-4 text-left flex flex-col justify-between min-h-[118px] active:scale-[0.98] transition-transform"
             >
               <span className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-white">
@@ -93,7 +92,7 @@ export function QuickLogSheet() {
               </span>
               <div className="flex flex-col gap-1 pt-3">
                 <span className="text-[16px] font-bold text-white leading-tight">拍照识餐</span>
-                <span className="text-[12px] font-medium text-[#D1D5DB]">拍饭菜或包装标签</span>
+                <span className="text-[12px] font-medium text-[#D1D5DB]">拍饭菜自动估克重</span>
               </div>
             </button>
 
@@ -114,41 +113,6 @@ export function QuickLogSheet() {
               </div>
             </button>
           </div>
-
-          {/* Inline Photo Mode Switcher (Dish vs Label OCR) */}
-          {cameraChooser && (
-            <div className="grid grid-cols-2 gap-2.5 rounded-[20px] bg-[#F7F8FA] p-2">
-              <button
-                type="button"
-                onClick={() => {
-                  handleOpenChange(false);
-                  openAssistant({ tab: "log", autoPickPhotoMode: "dish" });
-                }}
-                className="rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
-              >
-                <Utensils className="w-4 h-4 text-[#111214] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-bold text-[#111214]">拍饭菜</div>
-                  <div className="text-[11px] text-[#525B69]">自动估克重与油量</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleOpenChange(false);
-                  openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
-                }}
-                className="rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
-              >
-                <ScanBarcode className="w-4 h-4 text-[#10B981] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-bold text-[#111214]">包装营养表</div>
-                  <div className="text-[11px] text-[#525B69]">高清识别并自动换算</div>
-                </div>
-              </button>
-            </div>
-          )}
 
           {/* Full-Width One-Tap Repeat Row (shown only when yesterday lunch exists) */}
           {yesterdayLunch && (
@@ -186,6 +150,23 @@ export function QuickLogSheet() {
 
           {/* Clean Borderless Quick Links List */}
           <div className="flex flex-col gap-1 pt-0.5">
+            <button
+              type="button"
+              onClick={() => triggerPhotoPicker("label_ocr", "log")}
+              className="w-full rounded-2xl px-2 py-3 flex items-center justify-between text-left active:bg-[#F3F4F6] transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#111214]">
+                  <ScanText className="w-4 h-4" strokeWidth={2} />
+                </span>
+                <span className="text-[14px] font-semibold text-[#111214]">拍包装营养表</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[#525B69]">
+                <span className="text-[12px] font-medium">高清识别并换算</span>
+                <ChevronRight className="w-4 h-4" />
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => {
