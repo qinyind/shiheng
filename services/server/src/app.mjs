@@ -1336,7 +1336,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       fiberPer100g: Math.max(0, round1(Number(body.fiberPer100g ?? body.fiberG ?? 0) || 0)),
       sodiumMgPer100g: Math.max(0, round1(Number(body.sodiumMgPer100g ?? body.sodiumMg ?? 0) || 0)),
       source: String(body.source || "user_custom").trim().slice(0, 40),
-      sharedWithTeam: Boolean(body.sharedWithTeam),
+      sharedWithTeam: false,
     });
     return reply.code(201).send({ food });
   });

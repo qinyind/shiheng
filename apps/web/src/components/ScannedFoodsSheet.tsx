@@ -11,7 +11,7 @@ const QUICK_GRAMS = [50, 100, 150, 200] as const;
 const SERVING_UNIT_OPTIONS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"] as const;
 
 export function ScannedFoodsSheet() {
-  const { scannedFoodsOpen, setScannedFoodsOpen, openAssistant, api, selectedDate, showToast } =
+  const { scannedFoodsOpen, setScannedFoodsOpen, triggerPhotoPicker, api, selectedDate, showToast } =
     useApp();
   const queryClient = useQueryClient();
 
@@ -233,10 +233,7 @@ export function ScannedFoodsSheet() {
               <TouchPillButton
                 variant="solid"
                 compactVisual
-                onClick={() => {
-                  handleOpenChange(false);
-                  openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
-                }}
+                onClick={() => triggerPhotoPicker("label_ocr", "log")}
                 pillClassName="px-3"
               >
                 <Camera className="w-3.5 h-3.5" />

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "../App";
+import * as imageCompress from "../lib/imageCompress";
 
 function renderApp() {
   const queryClient = new QueryClient({
@@ -644,5 +645,100 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     await user.click(screen.getByRole("button", { name: "复用" }));
     await waitFor(() => expect(screen.getByText("已复用「香煎鸡胸糙米碗」")).toBeInTheDocument());
+  });
+
+  it("triggers shared AppShell photo input synchronously from QuickLogSheet and ScannedFoodsSheet without duplicate popover", async () => {
+    const compressSpy = vi
+      .spyOn(imageCompress, "compressImageFile")
+      .mockImplementation(async (file, mode = "dish") => ({
+        file,
+        mode,
+        originalBytes: file.size,
+        compressedBytes: file.size,
+        width: 800,
+        height: 600,
+        previewUrl: "blob:mock-preview",
+        thumbnailDataUrl: "data:image/jpeg;base64,mockthumb",
+      }));
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    // Only one shared file input exists in AppShell
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(1);
+    const sharedInput = screen.getByTestId("shared-photo-file-input") as HTMLInputElement;
+    const clickSpy = vi.spyOn(sharedInput, "click");
+
+    // 1. QuickLogSheet primary camera tile -> dish photo flow
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /拍照识餐/ })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /拍照识餐/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    // Inline chooser is gone, and sheet remains open when OS picker is canceled (no file chosen yet)
+    expect(screen.queryByText("自动估克重与油量")).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("");
+    expect(screen.queryByRole("heading", { name: "助手" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /拍照识餐/ })).toBeInTheDocument();
+
+    const dishFile = new File(["dish-bytes"], "lunch.jpg", { type: "image/jpeg" });
+    fireEvent.change(sharedInput, { target: { files: [dishFile] } });
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("识别这张餐食照片的克重与热量")).toBeInTheDocument()
+    );
+    expect(compressSpy).toHaveBeenCalledWith(dishFile, "dish");
+    expect(screen.queryByTestId("assistant-photo-mode-popover")).not.toBeInTheDocument();
+    // Still only one shared file input even after AssistantPage mounts
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(1);
+
+    // 2. QuickLogSheet borderless nutrition label row -> label_ocr flow
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /拍包装营养表/ })).toBeInTheDocument()
+    );
+
+    await user.click(screen.getByRole("button", { name: /拍包装营养表/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+    expect(window.location.hash).toBe("");
+    expect(screen.getByRole("button", { name: /拍包装营养表/ })).toBeInTheDocument();
+
+    const labelFile = new File(["label-bytes"], "label.jpg", { type: "image/jpeg" });
+    fireEvent.change(sharedInput, { target: { files: [labelFile] } });
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByText(/低温慢煮黑椒鸡胸肉/).length).toBeGreaterThanOrEqual(1)
+    );
+    expect(compressSpy).toHaveBeenCalledWith(labelFile, "label_ocr");
+    expect(screen.queryByTestId("assistant-photo-mode-popover")).not.toBeInTheDocument();
+
+    // 3. ScannedFoodsSheet header camera button -> label_ocr flow (re-selecting same file)
+    await user.click(screen.getByRole("button", { name: "返回今日" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("扫码食物库")).toBeInTheDocument());
+    await user.click(screen.getByText("扫码食物库"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "拍营养表" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "拍营养表" }));
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+    // ScannedFoodsSheet stays open until a file is chosen
+    expect(screen.getByRole("button", { name: "拍营养表" })).toBeInTheDocument();
+
+    fireEvent.change(sharedInput, { target: { files: [labelFile] } });
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
+    await waitFor(() => expect(compressSpy).toHaveBeenCalledTimes(3));
+    expect(compressSpy).toHaveBeenLastCalledWith(labelFile, "label_ocr");
+    expect(screen.queryByTestId("assistant-photo-mode-popover")).not.toBeInTheDocument();
   });
 });
