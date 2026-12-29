@@ -119,6 +119,34 @@ test("登录接口限制暴力尝试（10次/15分钟）", async () => {
   await app.close();
 });
 
+test("trustProxy=1 时伪造 X-Forwarded-For 无法绕过登录接口限流（10次/15分钟）", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: { ...baseConfig, trustProxy: 1 }, repository, logger: false });
+  await createUserAccount({ repository, username: "alice", password: "correct-password" });
+
+  // Under Fastify >=5.12.1 (GHSA-3m5p-2c4r-xxw2 fix), numeric hop-count trustProxy fails closed
+  // so rotating spoofed X-Forwarded-For values cannot bypass the 10-request / 15-minute login limit.
+  for (let i = 0; i < 10; i += 1) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: { "x-forwarded-for": `198.51.100.${i + 1}, 203.0.113.${i + 1}` },
+      payload: { username: "alice", password: "bad-password" },
+    });
+    assert.equal(res.statusCode, 401);
+  }
+
+  const blocked = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    headers: { "x-forwarded-for": "198.51.100.99" },
+    payload: { username: "alice", password: "bad-password" },
+  });
+  assert.equal(blocked.statusCode, 429);
+
+  await app.close();
+});
+
 test("严格多用户 user_id 数据隔离：餐次、模板、记忆、食物库互不可见", async () => {
   const repository = new MemoryRepository();
   const app = await buildApp({ config: baseConfig, repository, logger: false });
