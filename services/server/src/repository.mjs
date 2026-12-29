@@ -32,7 +32,7 @@ import {
   weeklySchedules,
   weightLogs,
 } from "./schema.mjs";
-import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
+import { hashToken } from "./security.mjs";
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
 import { isValidIanaTimeZone, normalizeFoodSource, resolveCanonicalChainItemId } from "@diet/domain";
 import { DEFAULT_DB_POOL_MAX } from "./config.mjs";
@@ -576,10 +576,12 @@ export class PostgresRepository {
 
   // --- Users & Auth ---
 
-  async createUser({ id = randomUUID(), username, displayName, passwordHash, webhookToken = createWebhookToken(), timezone = "Asia/Shanghai" }) {
+  async createUser({ id = randomUUID(), username, displayName, passwordHash, timezone = "Asia/Shanghai" }) {
     const cleanUsername = String(username).trim().toLowerCase();
     const cleanName = String(displayName || cleanUsername).trim().slice(0, 80);
-    const tokenHash = hashToken(webhookToken);
+    // Keep legacy NOT NULL UNIQUE columns populated for existing PostgreSQL schemas.
+    const legacyToken = `legacy_${randomUUID()}`;
+    const legacyTokenHash = hashToken(legacyToken);
 
     await this.db.transaction(async (tx) => {
       await tx.insert(users).values({
@@ -587,15 +589,15 @@ export class PostgresRepository {
         username: cleanUsername,
         displayName: cleanName,
         passwordHash,
-        webhookToken,
-        webhookTokenHash: tokenHash,
+        webhookToken: legacyToken,
+        webhookTokenHash: legacyTokenHash,
       });
       await tx.insert(profiles).values({ userId: id, timezone }).onConflictDoNothing();
       await tx.insert(userMemories).values({ userId: id, content: "" }).onConflictDoNothing();
       await tx.insert(reminderRules).values({ userId: id, timezone }).onConflictDoNothing();
     });
 
-    return { id, username: cleanUsername, displayName: cleanName, webhookToken };
+    return { id, username: cleanUsername, displayName: cleanName };
   }
 
   async findUserByUsername(username) {
@@ -607,26 +609,6 @@ export class PostgresRepository {
   async findUserById(userID) {
     const rows = await this.db.select().from(users).where(eq(users.id, userID)).limit(1);
     return rows[0] || null;
-  }
-
-  async findUserByWebhookToken(webhookToken) {
-    const token = String(webhookToken || "").trim();
-    if (!token) return null;
-    const tokenHash = hashToken(token);
-    const rows = await this.db.select().from(users).where(eq(users.webhookTokenHash, tokenHash)).limit(1);
-    const user = rows[0];
-    if (!user || !safeEqual(user.webhookTokenHash, tokenHash)) return null;
-    return user;
-  }
-
-  async rotateWebhookToken(userID, newToken = createWebhookToken()) {
-    const newHash = hashToken(newToken);
-    const rows = await this.db
-      .update(users)
-      .set({ webhookToken: newToken, webhookTokenHash: newHash, updatedAt: new Date() })
-      .where(eq(users.id, userID))
-      .returning({ webhookToken: users.webhookToken });
-    return rows[0]?.webhookToken || null;
   }
 
   async createDevice({ id = randomUUID(), userID, deviceName, token }) {
@@ -756,15 +738,6 @@ export class PostgresRepository {
       .values({ userId: userID, ...updateSet })
       .onConflictDoUpdate({ target: profiles.userId, set: updateSet });
     return this.getProfile(userID);
-  }
-
-  async hasWebhookWeightSync(userID) {
-    const rows = await this.db
-      .select({ id: weightLogs.id })
-      .from(weightLogs)
-      .where(and(eq(weightLogs.userId, userID), eq(weightLogs.source, "apple_health_shortcut")))
-      .limit(1);
-    return rows.length > 0;
   }
 
   async getMemory(userID) {
@@ -2085,7 +2058,7 @@ export class MemoryRepository {
   async initialize() {}
   async close() {}
 
-  async createUser({ id = randomUUID(), username, displayName, passwordHash, webhookToken = createWebhookToken(), timezone = "Asia/Shanghai" }) {
+  async createUser({ id = randomUUID(), username, displayName, passwordHash, timezone = "Asia/Shanghai" }) {
     const cleanUsername = String(username).trim().toLowerCase();
     if (this.usersByUsername.has(cleanUsername)) {
       const error = new Error("用户名已存在");
@@ -2099,8 +2072,6 @@ export class MemoryRepository {
       username: cleanUsername,
       displayName: cleanName,
       passwordHash,
-      webhookToken,
-      webhookTokenHash: hashToken(webhookToken),
       createdAt: now,
       updatedAt: now,
     };
@@ -2109,7 +2080,7 @@ export class MemoryRepository {
     this.profiles.set(id, defaultProfile(id, timezone, cleanName));
     this.memories.set(id, { summaryText: "", updatedAt: now });
     this.reminderRules.set(id, defaultReminderRule(id, timezone));
-    return { id, username: cleanUsername, displayName: cleanName, webhookToken };
+    return { id, username: cleanUsername, displayName: cleanName };
   }
 
   async findUserByUsername(username) {
@@ -2120,25 +2091,6 @@ export class MemoryRepository {
   async findUserById(userID) {
     const user = this.users.get(userID);
     return user ? { ...user } : null;
-  }
-
-  async findUserByWebhookToken(webhookToken) {
-    const token = String(webhookToken || "").trim();
-    if (!token) return null;
-    const tokenHash = hashToken(token);
-    for (const user of this.users.values()) {
-      if (safeEqual(user.webhookTokenHash, tokenHash)) return { ...user };
-    }
-    return null;
-  }
-
-  async rotateWebhookToken(userID, newToken = createWebhookToken()) {
-    const user = this.users.get(userID);
-    if (!user) return null;
-    user.webhookToken = newToken;
-    user.webhookTokenHash = hashToken(newToken);
-    user.updatedAt = new Date().toISOString();
-    return newToken;
   }
 
   async createDevice({ id = randomUUID(), userID, deviceName, token }) {
@@ -2229,12 +2181,6 @@ export class MemoryRepository {
     }
     this.profiles.set(userID, next);
     return { ...next };
-  }
-
-  async hasWebhookWeightSync(userID) {
-    return [...this.weightLogs.values()].some(
-      (w) => w.userId === userID && w.source === "apple_health_shortcut",
-    );
   }
 
   async getMemory(userID) {

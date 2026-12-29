@@ -12,6 +12,7 @@ import {
   calculateYieldConversion,
   estimateBmrKcal,
   verifyGb28050Label,
+  verifyMealItem,
 } from "../src/nutritionDomain.mjs";
 import { ReminderScheduler } from "../src/reminderScheduler.mjs";
 import { MemoryRepository } from "../src/repository.mjs";
@@ -83,6 +84,39 @@ test("科学引擎：生熟得率折算、二维吸油矩阵与过水乘数、GB
     fatG: 10,
   });
   assert.equal(shifted.blocked, true);
+
+  // Hydration & mass-conservation physical gate: catches dry macros mislabeled as cooked_boiled (no hardcoded dish names)
+  const dryMislabeledBoiled = verifyMealItem({
+    rawItem: {
+      name: "鸡蛋面（面饼）",
+      state: "cooked_boiled",
+      weightBasis: "edible",
+      grams: 100,
+      porosityClass: "none",
+      aiKcal: 350,
+      aiProteinG: 11,
+      aiCarbsG: 72,
+      aiFatG: 1.5,
+    },
+  });
+  assert.equal(dryMislabeledBoiled.needsConfirmation, true);
+  assert.ok(dryMislabeledBoiled.verificationNotes.some((n) => n.includes("干物质合计")));
+
+  // Legitimate steamed dense food (mantou ~55g/100g) & boiled fatty pork (~49g/100g) pass cleanly
+  const legitMantou = verifyMealItem({
+    rawItem: {
+      name: "馒头",
+      state: "cooked_steamed",
+      weightBasis: "edible",
+      grams: 100,
+      porosityClass: "none",
+      aiKcal: 223,
+      aiProteinG: 7,
+      aiCarbsG: 47,
+      aiFatG: 1.1,
+    },
+  });
+  assert.equal(legitMantou.needsConfirmation, false);
 });
 
 test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护栏（含聚餐剔除与阻尼减半）", () => {

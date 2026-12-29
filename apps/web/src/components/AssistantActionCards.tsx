@@ -703,7 +703,8 @@ export function AssistantActionCards({
         if (card.type === "meal_edit_preview" && card.payload.mode === "saved_meal") {
           const p = card.payload as {
             mealId: string;
-            before: { title: string; kcal: number; proteinG: number };
+            logDate?: string;
+            before: { title: string; kcal: number; proteinG: number; logDate?: string };
             after: { title: string; kcal: number; proteinG: number };
             patchPayload: {
               title?: string;
@@ -713,17 +714,25 @@ export function AssistantActionCards({
               items?: MealItemRecord[];
             };
           };
+          const targetLogDate = p.logDate || p.before.logDate;
           return (
             <section
               key={entry.id}
               className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
             >
-              <div className="flex items-center justify-between">
-                <h2 className="text-[16px] font-bold text-[#111214]">确认修改已记餐食</h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-[16px] font-bold text-[#111214]">确认修改已记餐食</h2>
+                  {targetLogDate && (
+                    <span className="rounded-full bg-[#F3F4F6] px-2.5 py-0.5 text-[11px] font-semibold text-[#525B69] tabular-nums shrink-0">
+                      {targetLogDate}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => onDismiss(entry.id, entry.historyId)}
-                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69]"
+                  className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

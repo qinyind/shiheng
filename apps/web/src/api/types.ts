@@ -52,7 +52,6 @@ export interface AuthUser {
   id: string;
   username: string;
   displayName: string;
-  webhookToken: string;
   onboardingCompleted: boolean;
 }
 
@@ -338,9 +337,6 @@ export interface UserProfileFields {
 export interface ProfileResponse {
   profile: UserProfileFields;
   safetyFloors: SafetyFloors;
-  webhookToken: string;
-  webhookUrl?: string;
-  webhookConnected: boolean;
 }
 
 export interface ReminderRule {

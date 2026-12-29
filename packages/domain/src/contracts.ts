@@ -416,7 +416,6 @@ export const UserSummarySchema = z.object({
   id: z.string().min(1),
   username: z.string().min(1),
   displayName: z.string().min(1),
-  webhookToken: z.string().min(1),
   onboardingCompleted: z.boolean(),
 });
 export type UserSummary = z.infer<typeof UserSummarySchema>;
@@ -828,9 +827,6 @@ export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;
 export const ProfileResponseSchema = z.object({
   profile: UserProfileSchema,
   safetyFloors: RemediationSafetyFloorsSchema,
-  webhookToken: z.string(),
-  webhookUrl: z.string(),
-  webhookConnected: z.boolean(),
 });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 
@@ -1042,7 +1038,7 @@ export const ApplyMealTemplateRequestSchema = z.object({
 });
 export type ApplyMealTemplateRequest = z.infer<typeof ApplyMealTemplateRequestSchema>;
 
-// Trend & Weights & Webhook
+// Trend & Weights
 export const WeightFluctuationSchema = z.object({
   date: DateKeySchema,
   deltaKg: z.number(),
@@ -1076,27 +1072,6 @@ export const CreateWeightLogRequestSchema = z.object({
   measuredAt: IsoTimestampSchema.optional(),
 });
 export type CreateWeightLogRequest = z.infer<typeof CreateWeightLogRequestSchema>;
-
-export const WebhookWeightRequestSchema = z
-  .object({
-    weightKg: z.coerce.number().finite().positive().optional(),
-    weight: z.coerce.number().finite().positive().optional(),
-    bodyFatPct: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(3).max(70)]).optional(),
-    logDate: DateKeySchema.optional(),
-    date: DateKeySchema.optional(),
-    unit: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .pipe(z.enum(["kg", "lb", "lbs"]))
-      .default("kg"),
-    note: z.string().max(160).nullable().optional(),
-    measuredAt: IsoTimestampSchema.optional(),
-  })
-  .refine((v) => v.weightKg !== undefined || v.weight !== undefined, {
-    message: "Either weightKg or weight is required",
-  });
-export type WebhookWeightRequest = z.infer<typeof WebhookWeightRequestSchema>;
 
 // Remediation
 export const RemediationPreviewRequestSchema = z.object({

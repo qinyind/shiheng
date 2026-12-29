@@ -21,7 +21,6 @@ import {
   UpdateProfileRequestSchema,
   UpdateRemindersRequestSchema,
   UpdateScheduleDayRequestSchema,
-  WebhookWeightRequestSchema,
 } from "@diet/domain/contracts";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
@@ -57,7 +56,6 @@ import {
 import {
   DAY_TYPES,
   FOOD_STATES,
-  KG_PER_LB,
   MEAL_SLOTS,
   MORNING_HANDOFF_MIN_EXCESS_KCAL,
   OIL_TIERS,
@@ -152,12 +150,6 @@ function inferCurrentMealSlotInTimeZone(date = new Date(), timeZone = "Asia/Shan
   if (hour < 21) return "dinner";
   return "snack";
 }
-
-function buildWebhookUrl(config, request, webhookToken) {
-  const origin = config.appOrigin || (request.headers.host ? `${request.protocol}://${request.headers.host}` : "");
-  return origin ? `${origin}/api/v1/webhooks/weight/${webhookToken}` : `/api/v1/webhooks/weight/${webhookToken}`;
-}
-
 function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed = false) {
   if (!raw || typeof raw !== "object") return null;
   const name = String(raw.name || "").trim().slice(0, 80);
@@ -196,6 +188,23 @@ function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed 
       ? raw.verificationNotes.map((n) => String(n).slice(0, 160)).slice(0, 8)
       : [],
   };
+}
+
+function stripDoubleCountedOil(items) {
+  if (!Array.isArray(items) || !items.some((item) => isCookingOilItem(item))) {
+    return items;
+  }
+  return items.map((item) => {
+    if (isCookingOilItem(item)) return item;
+    const hiddenOil = Math.max(0, Number(item.absorbedOilG) || 0);
+    if (hiddenOil <= 0) return item;
+    return {
+      ...item,
+      absorbedOilG: 0,
+      fatG: Math.max(0, round1((Number(item.fatG) || 0) - hiddenOil)),
+      kcal: Math.max(0, round1((Number(item.kcal) || 0) - hiddenOil * 9)),
+    };
+  });
 }
 
 function recalculateItemsForOilChange(items, oilTier, rinsed) {
@@ -1085,52 +1094,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         id: user.id,
         username: user.username,
         displayName: user.displayName,
-        webhookToken: user.webhookToken,
         onboardingCompleted: Boolean(profile.onboardingCompleted),
       },
     });
-  });
-
-  // -------------------------------------------------------------------------
-  // Public iOS Shortcut Weight Webhook (Authenticated by per-user webhookToken)
-  // -------------------------------------------------------------------------
-
-  app.post("/api/v1/webhooks/weight/:webhookToken", {
-    bodyLimit: 16_384,
-    config: { rateLimit: { max: 30, timeWindow: "15 minutes", groupId: "weight-webhook" } },
-  }, async (request, reply) => {
-    const token = String(request.params.webhookToken || "").trim();
-    const user = await repository.findUserByWebhookToken(token);
-    if (!user) {
-      return reply.code(401).send({ error: "Webhook 令牌无效" });
-    }
-    const rawBody = request.body && typeof request.body === "object" ? request.body : {};
-    const parsed = parseWithSchema(WebhookWeightRequestSchema, rawBody, {
-      reply,
-      fallbackMessage: "体重 Webhook 参数格式无效",
-    });
-    if (!parsed.ok) return;
-    const body = parsed.data;
-    const rawWeight = body.weightKg ?? body.weight;
-    const unit = body.unit;
-    const weightKg = unit === "lb" || unit === "lbs" ? rawWeight * KG_PER_LB : rawWeight;
-    if (!Number.isFinite(weightKg) || weightKg < 25 || weightKg > 300) {
-      return reply.code(400).send({ error: "体重数值无效（需在 25-300 kg 之间）" });
-    }
-    const bodyFatPct = body.bodyFatPct != null && body.bodyFatPct !== "" ? Number(body.bodyFatPct) : null;
-    const profile = await repository.getProfile(user.id);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const logDate = body.logDate ?? body.date ?? formatDateInTimeZone(new Date(), tz);
-
-    const weightLog = await repository.upsertWeightLog(user.id, {
-      logDate,
-      weightKg: Math.round(weightKg * 100) / 100,
-      bodyFatPct,
-      source: "apple_health_shortcut",
-      note: String(body.note || "Apple Health 自动同步").trim().slice(0, 120),
-      measuredAt: body.measuredAt || new Date().toISOString(),
-    });
-    return reply.code(200).send({ ok: true, weightLog });
   });
 
   // -------------------------------------------------------------------------
@@ -1141,7 +1107,6 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const pathname = request.url.split("?")[0];
     if (!pathname.startsWith("/api/v1/")) return;
     if (pathname === "/api/v1/auth/login") return;
-    if (pathname.startsWith("/api/v1/webhooks/weight/")) return;
 
     const token = bearerToken(request);
     const identity = token ? await repository.authenticate(token) : null;
@@ -1168,7 +1133,6 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         id: user.id,
         username: user.username,
         displayName: user.displayName,
-        webhookToken: user.webhookToken,
         onboardingCompleted: Boolean(profile.onboardingCompleted),
       },
       device: {
@@ -1396,10 +1360,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const mealSlot = body.mealSlot;
     const oil = normalizeOilSelection(body.oilTier, body.rinsed);
-    const items = body.items.map((item) => normalizeInboundMealItem(item, oil.oilTier, oil.rinsed));
-    if (items.some((item) => !item)) {
+    const normalizedItems = body.items.map((item) => normalizeInboundMealItem(item, oil.oilTier, oil.rinsed));
+    if (normalizedItems.some((item) => !item)) {
       return reply.code(400).send({ error: "食材克重或营养数值格式无效" });
     }
+    const items = stripDoubleCountedOil(normalizedItems);
 
     const totals = sumMealItems(items);
     const title = String(body.title || "").trim().slice(0, 100) || items.map((i) => i.name).join(" + ").slice(0, 100);
@@ -1449,7 +1414,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (Array.isArray(body.items)) {
       const normalized = body.items.map((item) => normalizeInboundMealItem(item, nextOil.oilTier, nextOil.rinsed));
       if (normalized.some((i) => !i)) return reply.code(400).send({ error: "食材数据格式无效" });
-      nextItems = normalized;
+      nextItems = stripDoubleCountedOil(normalized);
     } else if (body.oilTier !== undefined || body.rinsed !== undefined) {
       nextItems = recalculateItemsForOilChange(existing.items, nextOil.oilTier, nextOil.rinsed);
     }
@@ -1855,20 +1820,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.get("/api/v1/profile", async (request) => {
-    const [user, profile, webhookConnected] = await Promise.all([
-      repository.findUserById(request.identity.userID),
-      repository.getProfile(request.identity.userID),
-      repository.hasWebhookWeightSync(request.identity.userID),
-    ]);
+    const profile = await repository.getProfile(request.identity.userID);
     const targets = calculateDailyTargets(profile);
     const safetyFloors = calculateSafetyFloors(profile, targets.baseKcal);
-    const webhookToken = user?.webhookToken || "";
     return {
       profile,
       safetyFloors,
-      webhookToken,
-      webhookUrl: buildWebhookUrl(config, request, webhookToken),
-      webhookConnected,
     };
   });
 
@@ -1903,28 +1860,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (body.timezone !== undefined) patch.timezone = body.timezone;
     if (body.onboardingCompleted !== undefined) patch.onboardingCompleted = Boolean(body.onboardingCompleted);
 
-    const [profile, user, webhookConnected] = await Promise.all([
-      repository.updateProfile(request.identity.userID, patch),
-      repository.findUserById(request.identity.userID),
-      repository.hasWebhookWeightSync(request.identity.userID),
-    ]);
+    const profile = await repository.updateProfile(request.identity.userID, patch);
     const targets = calculateDailyTargets(profile);
     const safetyFloors = calculateSafetyFloors(profile, targets.baseKcal);
-    const webhookToken = user?.webhookToken || "";
     return {
       profile,
       safetyFloors,
-      webhookToken,
-      webhookUrl: buildWebhookUrl(config, request, webhookToken),
-      webhookConnected,
-    };
-  });
-
-  app.post("/api/v1/profile/webhook-token/rotate", async (request) => {
-    const webhookToken = await repository.rotateWebhookToken(request.identity.userID);
-    return {
-      webhookToken,
-      webhookUrl: buildWebhookUrl(config, request, webhookToken),
     };
   });
 
@@ -3733,6 +3674,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
       const userID = request.identity.userID;
       const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+      const viewingDate = fields.viewingDate && isValidIsoDate(String(fields.viewingDate)) ? String(fields.viewingDate) : null;
       const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
       const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
       const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
@@ -3762,7 +3704,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       const profile = await repository.getProfile(userID);
       const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
       const realTodayDate = formatDateInTimeZone(new Date(), tz);
-      const targetDate = requestedDate || realTodayDate;
+      const isProd = config.nodeEnv === "production";
+      // In production, never let a stale/cached client's browsed date hijack "今天".
+      const targetDate = isProd ? realTodayDate : (requestedDate || realTodayDate);
+      const effectiveViewingDate =
+        viewingDate || (requestedDate && requestedDate !== targetDate ? requestedDate : null);
       const yesterdayDate = addDays(targetDate, -1);
       const thisMonday = getMondayOfWeek(targetDate);
       const nextMonday = addDays(thisMonday, 7);
@@ -3806,7 +3752,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       ]);
       const yesterdayMeals = allMeals.filter((m) => m.logDate === yesterdayDate);
       const [todayContext, trendContext, weekContext, nextWeekContext] = await Promise.all([
-        buildTodayResponse(userID, requestedDate, {
+        buildTodayResponse(userID, targetDate, {
           profile,
           weekMeals: allMeals,
           dayStatuses: allDayStatuses,
@@ -3960,7 +3906,6 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
       if (!wantsStream) {
         try {
-          await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
           const result = await runMealMeterAgent({
             message,
             images,
@@ -3970,6 +3915,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             oilTier: oil.oilTier,
             rinsed: oil.rinsed,
             draftSummary,
+            viewingDate: effectiveViewingDate,
             profile,
             todayContext,
             trendContext,
@@ -4018,6 +3964,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             historyTurns: recentHistory.length,
             durationMs: Date.now() - turnStartedAt,
           });
+          await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
           const saved = await repository.saveConversationTurn(userID, {
             role: "assistant",
             mode: "agent",
@@ -4054,7 +4001,6 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       reply.raw.writeHead(200, headers);
 
       try {
-        await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
         if (predictedDeepThink) {
           writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
         }
@@ -4067,6 +4013,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           oilTier: oil.oilTier,
           rinsed: oil.rinsed,
           draftSummary,
+          viewingDate: effectiveViewingDate,
           profile,
           todayContext,
           trendContext,
@@ -4120,6 +4067,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         for (const card of allCards) {
           writeSseEvent(reply.raw, "card", card);
         }
+        await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "agent",

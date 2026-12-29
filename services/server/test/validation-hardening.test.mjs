@@ -417,14 +417,6 @@ test("Weights, reminders, profile, and repository guards reject invalid timestam
   });
   assert.equal(badWeight.statusCode, 400);
 
-  // Invalid measuredAt on webhook
-  const badWebhook = await app.inject({
-    method: "POST",
-    url: `/api/v1/webhooks/weight/${alice.user.webhookToken}`,
-    payload: { weightKg: 70.5, measuredAt: "invalid-date" },
-  });
-  assert.equal(badWebhook.statusCode, 400);
-
   // Invalid timezone & non-numeric / out-of-range maxPerDay on PUT /api/v1/reminders
   for (const payload of [
     { timezone: "Mars/Olympus" },
