@@ -7,7 +7,21 @@ export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [enteringDemo, setEnteringDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleEnterDemo = async () => {
+    if (enteringDemo || submitting) return;
+    setEnteringDemo(true);
+    setError(null);
+    try {
+      await enterDemoMode();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "演示数据加载失败，请重试");
+    } finally {
+      setEnteringDemo(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,8 +122,9 @@ export function LoginPage() {
           <div className="flex flex-col gap-2 pt-1">
             <button
               type="button"
-              onClick={enterDemoMode}
-              className="w-full h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform"
+              disabled={enteringDemo || submitting}
+              onClick={() => void handleEnterDemo()}
+              className="w-full h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               演示数据快速预览
             </button>

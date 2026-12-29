@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useQueryClient } from "@tanstack/react-query";
 import { createApiClient, getStoredAuth, persistAuth, type ApiMode, type MealMeterApi } from "../api/client";
 import type { AuthUser, DecideMode } from "../api/types";
-import { demoStore } from "../api/mockServer";
+import { loadDemoStore } from "../api/demoStoreLoader";
 import { getTodayIsoDate } from "../lib/format";
 import { getWeekStartIsoDate } from "../lib/weekUtils";
 
@@ -97,7 +97,7 @@ interface AppContextValue {
   user: AuthUser | null;
   api: MealMeterApi;
   signInLive: (username: string, password: string) => Promise<void>;
-  enterDemoMode: () => void;
+  enterDemoMode: () => Promise<void>;
   signOut: () => Promise<void>;
   quickLogOpen: boolean;
   setQuickLogOpen: (open: boolean) => void;
@@ -145,9 +145,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [token, setToken] = useState<string | null>(initialAuth.token);
   const [mode, setMode] = useState<ApiMode>(initialAuth.mode);
-  const [user, setUser] = useState<AuthUser | null>(
-    initialAuth.mode === "demo" && initialAuth.token ? demoStore.me().user : null
-  );
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
   const [todayDate, setTodayDate] = useState<string>(getTodayIsoDate);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate);
@@ -228,6 +226,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [handleUnauthorized]
   );
 
+  // Restore demo user asynchronously when session was persisted in demo mode
+  useEffect(() => {
+    if (mode !== "demo" || !token || user) return;
+    let cancelled = false;
+    void loadDemoStore().then((store) => {
+      if (!cancelled) {
+        setUser(store.me().user);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, token, user]);
+
   // Midnight rollover when iOS PWA resumes next morning (handles pageshow, visibility, focus, timer & navigation)
   const syncDayRollover = useCallback(() => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -247,7 +259,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       void queryClient.invalidateQueries({ queryKey: ["weekly-plan"] });
     }
   }, [queryClient]);
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     document.addEventListener("visibilitychange", syncDayRollover);
@@ -355,8 +366,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [api, navigate, queryClient, setNearbyCoords]
   );
 
-  const enterDemoMode = useCallback(() => {
-    const res = demoStore.login("chenmo");
+  const enterDemoMode = useCallback(async () => {
+    const store = await loadDemoStore();
+    const res = store.login("chenmo");
     unauthorizedGuardRef.current = false;
     setToken(res.token);
     setMode("demo");

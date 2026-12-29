@@ -52,6 +52,7 @@ export default defineConfig(({ mode }) => {
       },
       injectManifest: {
         globPatterns: ["**/*.{js,css,html,svg,png,jpg,webp,woff2}"],
+        globIgnores: ["**/mockServer-*.js"],
       },
       devOptions: {
         enabled: false,
