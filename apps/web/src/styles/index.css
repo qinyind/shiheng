@@ -22,6 +22,9 @@
   --color-indigo-tint: #E0E7FF;
   --color-crimson-danger: #DC2626;
 
+  --size-touch-min: 44px;
+  --spacing-touch-min: 44px;
+
   --font-sans: "Plus Jakarta Sans", "Inter", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
@@ -89,6 +92,29 @@
 
 .safe-pb {
   padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.touch-target {
+  min-width: var(--size-touch-min);
+  min-height: var(--size-touch-min);
+}
+
+.touch-target-h {
+  min-height: var(--size-touch-min);
+}
+
+.touch-target-w {
+  min-width: var(--size-touch-min);
+}
+
+.touch-hit-expand {
+  position: relative;
+}
+
+.touch-hit-expand::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - var(--size-touch-min)) / 2));
 }
 
 @media (prefers-reduced-motion: reduce) {

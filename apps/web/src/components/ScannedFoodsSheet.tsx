@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Pencil, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
+import { Camera, Pencil, Plus, ScanBarcode, Search, Trash2 } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { inferCurrentMealSlot } from "../lib/format";
 import type { FoodSearchItem } from "../api/types";
+import { SheetCloseButton, TouchIconButton, TouchPillButton } from "./TouchPrimitives";
 
 const QUICK_GRAMS = [50, 100, 150, 200] as const;
 const SERVING_UNIT_OPTIONS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"] as const;
@@ -228,26 +229,24 @@ export function ScannedFoodsSheet() {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               扫码食物库
             </Drawer.Title>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
+            <div className="flex items-center gap-1">
+              <TouchPillButton
+                variant="solid"
+                compactVisual
                 onClick={() => {
                   handleOpenChange(false);
                   openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
                 }}
-                className="rounded-full bg-[#111214] px-3 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1"
+                pillClassName="px-3"
               >
                 <Camera className="w-3.5 h-3.5" />
                 <span>拍营养表</span>
-              </button>
-              <button
-                type="button"
+              </TouchPillButton>
+              <SheetCloseButton
+                label="关闭扫码食物库"
+                surface="white"
                 onClick={() => handleOpenChange(false)}
-                aria-label="关闭扫码食物库"
-                className="w-8 h-8 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#525B69]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             </div>
           </div>
 
@@ -258,7 +257,7 @@ export function ScannedFoodsSheet() {
                 e.preventDefault();
                 if (barcodeInput.trim()) lookupMutation.mutate(barcodeInput.trim());
               }}
-              className="rounded-full bg-white pl-4 pr-1.5 h-11 diffuse-shadow flex items-center gap-2 shrink-0"
+              className="rounded-full bg-white pl-4 pr-1 h-12 diffuse-shadow flex items-center gap-1.5 shrink-0"
             >
               <ScanBarcode className="w-4 h-4 text-[#525B69] shrink-0" />
               <input
@@ -266,15 +265,17 @@ export function ScannedFoodsSheet() {
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
                 placeholder="输入 13 位包装条码查询…"
-                className="flex-1 bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+                className="flex-1 min-w-0 touch-target-h bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
               />
-              <button
+              <TouchPillButton
                 type="submit"
-                className="h-8 px-3 rounded-full bg-[#F3F4F6] text-[12px] font-semibold text-[#111214] flex items-center gap-1"
+                variant="soft"
+                compactVisual
+                pillClassName="px-3"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>查询</span>
-              </button>
+              </TouchPillButton>
             </form>
           )}
 
@@ -296,13 +297,13 @@ export function ScannedFoodsSheet() {
                   <span className="text-[15px] font-bold text-[#111214]">
                     {editingFood ? "编辑包装食品" : "新增常用包装食品"}
                   </span>
-                  <button
-                    type="button"
+                  <TouchPillButton
+                    variant="ghost"
+                    compactVisual
                     onClick={resetForm}
-                    className="text-[12px] font-semibold text-[#525B69]"
                   >
                     取消
-                  </button>
+                  </TouchPillButton>
                 </div>
                 <input
                   type="text"
@@ -311,7 +312,7 @@ export function ScannedFoodsSheet() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="食品名称，例如：黑椒低温鸡胸肉"
-                  className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
+                  className="w-full touch-target-h rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] text-[#111214] outline-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -319,14 +320,14 @@ export function ScannedFoodsSheet() {
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
                     placeholder="品牌（选填）"
-                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
+                    className="touch-target-h rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none"
                   />
                   <input
                     type="text"
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
                     placeholder="条码（选填）"
-                    className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
+                    className="touch-target-h rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 text-[13px] text-[#111214] outline-none tabular-nums"
                   />
                 </div>
 
@@ -335,13 +336,13 @@ export function ScannedFoodsSheet() {
                   className="rounded-2xl bg-[#F7F8FA] p-3 flex flex-col gap-2"
                 >
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
+                    <label className="rounded-xl bg-white px-3 py-1 flex items-center justify-between gap-2 text-[12px]">
                       <span className="text-[#525B69] shrink-0">计数单位</span>
                       <select
                         aria-label="计数单位"
                         value={servingUnit}
                         onChange={(e) => setServingUnit(e.target.value)}
-                        className="bg-transparent font-bold text-[#111214] outline-none"
+                        className="touch-target bg-transparent font-bold text-[#111214] outline-none"
                       >
                         {unitOptions.map((u) => (
                           <option key={u} value={u}>
@@ -350,7 +351,7 @@ export function ScannedFoodsSheet() {
                         ))}
                       </select>
                     </label>
-                    <label className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-1 text-[12px]">
+                    <label className="rounded-xl bg-white px-3 py-1 flex items-center justify-between gap-1 text-[12px]">
                       <span className="text-[#525B69] shrink-0">每{servingUnit}克重</span>
                       <span className="flex items-center gap-0.5 shrink-0">
                         <input
@@ -361,7 +362,7 @@ export function ScannedFoodsSheet() {
                           step="0.5"
                           value={servingSizeG}
                           onChange={(e) => setServingSizeG(e.target.value)}
-                          className="w-12 bg-transparent text-right font-bold text-[#111214] outline-none tabular-nums"
+                          className="w-12 touch-target-h bg-transparent text-right font-bold text-[#111214] outline-none tabular-nums"
                         />
                         <span className="text-[11px] text-[#525B69]">g</span>
                       </span>
@@ -379,14 +380,14 @@ export function ScannedFoodsSheet() {
                     { label: "碳水g", val: carbsG, set: setCarbsG },
                     { label: "脂肪g", val: fatG, set: setFatG },
                   ].map((f) => (
-                    <label key={f.label} className="rounded-2xl bg-[#F3F4F6] px-2.5 py-2">
+                    <label key={f.label} className="rounded-2xl bg-[#F3F4F6] px-2.5 py-1.5">
                       <div className="text-[10px] text-[#525B69]">{f.label}</div>
                       <input
                         type="number"
                         step="0.1"
                         value={f.val}
                         onChange={(e) => f.set(e.target.value)}
-                        className="w-full bg-transparent text-[14px] font-bold text-[#111214] outline-none"
+                        className="w-full touch-target-h bg-transparent text-[14px] font-bold text-[#111214] outline-none"
                       />
                     </label>
                   ))}
@@ -406,7 +407,7 @@ export function ScannedFoodsSheet() {
               <button
                 type="button"
                 onClick={startAdding}
-                className="w-full rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
+                className="w-full touch-target-h rounded-[20px] bg-white px-4 py-3 diffuse-shadow flex items-center justify-center gap-1.5 text-[13px] font-semibold text-[#111214]"
               >
                 <Plus className="w-4 h-4" />
                 <span>手动添加常买包装食品</span>
@@ -456,9 +457,10 @@ export function ScannedFoodsSheet() {
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
+                        <div className="flex items-center gap-0 shrink-0">
+                          <TouchPillButton
+                            variant={isLogging ? "soft" : "solid"}
+                            compactVisual
                             onClick={() => {
                               if (isLogging) {
                                 setLoggingFoodId(null);
@@ -467,73 +469,63 @@ export function ScannedFoodsSheet() {
                                 setLogGrams(String(sz));
                               }
                             }}
-                            className={`rounded-full px-3 py-1.5 text-[12px] font-semibold shrink-0 active:scale-95 transition-transform ${
-                              isLogging
-                                ? "bg-[#F3F4F6] text-[#525B69]"
-                                : "bg-[#111214] text-white"
-                            }`}
+                            pillClassName="px-3"
                           >
                             {isLogging ? "收起" : "记一笔"}
-                          </button>
-                          <button
-                            type="button"
+                          </TouchPillButton>
+                          <TouchIconButton
+                            variant="muted"
+                            visualSize="sm"
                             aria-label={`编辑${item.name}`}
                             onClick={() => startEditing(item)}
-                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#111214] active:scale-95 transition-transform"
                           >
                             <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
+                          </TouchIconButton>
+                          <TouchIconButton
+                            variant="danger"
+                            visualSize="sm"
                             aria-label={`删除${item.name}`}
                             disabled={deleteFoodMutation.isPending}
                             onClick={() => deleteFoodMutation.mutate(item.id)}
-                            className="w-8 h-8 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#525B69] hover:text-[#DC2626]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </TouchIconButton>
                         </div>
                       </div>
 
                       {isLogging && (
                         <div className="rounded-2xl bg-[#F3F4F6] p-3 flex flex-col gap-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-0.5 flex-wrap">
                               {hasCustomSpec
                                 ? [0.5, 1, 1.5, 2].map((mult) => {
                                     const g = Math.max(5, Math.round(sz * mult));
                                     return (
-                                      <button
+                                      <TouchPillButton
                                         key={mult}
-                                        type="button"
+                                        variant={numericGrams === g ? "solid" : "surface"}
+                                        compactVisual
                                         onClick={() => setLogGrams(String(g))}
-                                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                                          numericGrams === g
-                                            ? "bg-[#111214] text-white"
-                                            : "bg-white text-[#525B69]"
-                                        }`}
+                                        pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
                                       >
                                         {mult}
                                         {unit}
-                                      </button>
+                                      </TouchPillButton>
                                     );
                                   })
                                 : QUICK_GRAMS.map((g) => (
-                                    <button
+                                    <TouchPillButton
                                       key={g}
-                                      type="button"
+                                      variant={numericGrams === g ? "solid" : "surface"}
+                                      compactVisual
                                       onClick={() => setLogGrams(String(g))}
-                                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                                        numericGrams === g
-                                          ? "bg-[#111214] text-white"
-                                          : "bg-white text-[#525B69]"
-                                      }`}
+                                      pillClassName="px-2.5 py-1 text-[11px] tabular-nums"
                                     >
                                       {g}g
-                                    </button>
+                                    </TouchPillButton>
                                   ))}
                             </div>
-                            <label className="flex items-center gap-1 rounded-xl bg-white px-2 py-1">
+                            <label className="flex items-center gap-1 rounded-xl bg-white px-2 shrink-0">
                               <input
                                 type="number"
                                 min={5}
@@ -541,7 +533,7 @@ export function ScannedFoodsSheet() {
                                 value={logGrams}
                                 onChange={(e) => setLogGrams(e.target.value)}
                                 aria-label={`${item.name}克重`}
-                                className="w-12 bg-transparent text-right text-[12px] font-bold text-[#111214] outline-none tabular-nums"
+                                className="w-12 touch-target-h bg-transparent text-right text-[12px] font-bold text-[#111214] outline-none tabular-nums"
                               />
                               <span className="text-[11px] text-[#525B69]">g</span>
                             </label>
@@ -552,16 +544,17 @@ export function ScannedFoodsSheet() {
                               约 <strong className="text-[#111214]">{Math.round(item.kcalPer100g * scale)} kcal</strong> · 蛋白{" "}
                               {(item.proteinPer100g * scale).toFixed(1)}g
                             </span>
-                            <button
-                              type="button"
+                            <TouchPillButton
+                              variant="solid"
+                              compactVisual
                               disabled={logFoodMutation.isPending}
                               onClick={() =>
                                 logFoodMutation.mutate({ food: item, grams: numericGrams })
                               }
-                              className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white active:scale-95 transition-transform disabled:opacity-50"
+                              pillClassName="px-3.5"
                             >
                               {logFoodMutation.isPending ? "记录中…" : "确认记入"}
-                            </button>
+                            </TouchPillButton>
                           </div>
                         </div>
                       )}
