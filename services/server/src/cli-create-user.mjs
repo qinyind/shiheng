@@ -52,7 +52,7 @@ async function main() {
     process.exit(1);
   }
   const config = readConfig();
-  const repository = new PostgresRepository(config.databaseURL);
+  const repository = new PostgresRepository(config.databaseURL, { poolMax: config.dbPoolMax });
   try {
     await repository.initialize();
     const created = await createUserAccount({
