@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, Search, Utensils, X } from "lucide-react";
+import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, Search, Utensils } from "lucide-react";
 import type { MealSlot, YesterdayMealPreview } from "../api/types";
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
+import { SheetCloseButton, TouchPillButton } from "./TouchPrimitives";
 
 const SLOT_ORDER: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
 
@@ -116,14 +117,7 @@ export function QuickLogSheet() {
             <Drawer.Title className="text-[22px] font-extrabold tracking-tight text-[#111214] leading-none">
               记一笔
             </Drawer.Title>
-            <button
-              type="button"
-              onClick={() => handleOpenChange(false)}
-              aria-label="关闭面板"
-              className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform"
-            >
-              <X className="w-4 h-4" strokeWidth={2.2} />
-            </button>
+            <SheetCloseButton label="关闭面板" onClick={() => handleOpenChange(false)} />
           </div>
 
           {/* Primary 2-Column Bento Action Tiles */}
@@ -169,7 +163,7 @@ export function QuickLogSheet() {
                   handleOpenChange(false);
                   openAssistant({ tab: "log", autoPickPhotoMode: "dish" });
                 }}
-                className="rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                className="touch-target-h rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
               >
                 <Utensils className="w-4 h-4 text-[#111214] shrink-0" />
                 <div className="min-w-0">
@@ -184,7 +178,7 @@ export function QuickLogSheet() {
                   handleOpenChange(false);
                   openAssistant({ tab: "log", autoPickPhotoMode: "label_ocr" });
                 }}
-                className="rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                className="touch-target-h rounded-2xl bg-white px-3 py-2.5 diffuse-shadow flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
               >
                 <ScanBarcode className="w-4 h-4 text-[#10B981] shrink-0" />
                 <div className="min-w-0">
@@ -224,40 +218,42 @@ export function QuickLogSheet() {
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant="solid"
+                  compactVisual
                   disabled={repeatMutation.isPending}
                   onClick={() => repeatMutation.mutate(activeYesterdayMeal.mealSlot)}
-                  className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                  pillClassName="px-3.5"
                 >
                   {repeatMutation.isPending ? "记录中" : "复用"}
-                </button>
+                </TouchPillButton>
               </div>
 
               {availableSlots.length > 1 && (
                 <div
-                  className="flex items-center gap-1.5 flex-wrap"
+                  className="flex items-center gap-1 flex-wrap -mt-1 -mb-1.5"
                   role="group"
                   aria-label="选择昨天餐次"
                 >
                   {availableSlots.map((slot) => {
                     const isActive = slot === activeYesterdayMeal.mealSlot;
                     return (
-                      <button
+                      <TouchPillButton
                         key={slot}
-                        type="button"
+                        variant={isActive ? "solid" : "muted"}
+                        compactVisual
                         aria-pressed={isActive}
                         onClick={() =>
                           setSelectedSlotState({ date: selectedDate, slot })
                         }
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors active:scale-95 ${
+                        pillClassName={`px-2.5 py-1 text-[11px] ${
                           isActive
                             ? "bg-[#111214] text-white"
                             : "bg-[#ECEEF2] text-[#525B69]"
                         }`}
                       >
                         {formatMealSlotLabel(slot)}
-                      </button>
+                      </TouchPillButton>
                     );
                   })}
                 </div>
