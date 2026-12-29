@@ -107,6 +107,28 @@ function bearerToken(request) {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 }
 
+function inferCurrentMealSlotInTimeZone(date = new Date(), timeZone = "Asia/Shanghai") {
+  let hour = date.getHours();
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const hourPart = parts.find((p) => p.type === "hour")?.value;
+    const parsed = Number(hourPart);
+    if (Number.isFinite(parsed)) {
+      hour = parsed % 24;
+    }
+  } catch {
+    // Fallback to local hour if timezone is invalid
+  }
+  if (hour < 10) return "breakfast";
+  if (hour < 14) return "lunch";
+  if (hour < 21) return "dinner";
+  return "snack";
+}
+
 function buildWebhookUrl(config, request, webhookToken) {
   const origin = config.appOrigin || (request.headers.host ? `${request.protocol}://${request.headers.host}` : "");
   return origin ? `${origin}/api/v1/webhooks/weight/${webhookToken}` : `/api/v1/webhooks/weight/${webhookToken}`;
@@ -511,9 +533,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       avgDailyKcal: weekDaysLogged > 0 ? Math.round(weekConsumedKcal / weekDaysLogged) : 0,
     };
 
+    const yesterdayMealPreviews = yesterdayMeals.map((m) => ({
+      id: m.id,
+      mealSlot: m.mealSlot,
+      title: m.title,
+      kcal: m.kcal,
+      proteinG: m.proteinG,
+      photoUrl: m.photoUrl ?? null,
+    }));
+
     const yesterdayLunch =
       yesterdayMeals.find((m) => m.mealSlot === "lunch") ||
-      yesterdayMeals[0] ||
+      yesterdayMeals[yesterdayMeals.length - 1] ||
       null;
 
     const suggestion = buildDailySuggestion({ targets, remaining, meals, activeRemediation });
@@ -528,6 +559,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       progress,
       weekBudget,
       meals,
+      yesterdayMeals: yesterdayMealPreviews,
       yesterdayLunch,
       suggestion,
       activeRemediation,
@@ -1180,12 +1212,21 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     }
 
     const requestedSlot = body.mealSlot ? String(body.mealSlot) : "";
+    if (requestedSlot && !MEAL_SLOTS.includes(requestedSlot)) {
+      return reply.code(400).send({ error: "无效的餐次类型 mealSlot" });
+    }
     let sourceMeals = [];
-    if (requestedSlot && MEAL_SLOTS.includes(requestedSlot)) {
+    if (requestedSlot) {
       sourceMeals = yesterdayMeals.filter((m) => m.mealSlot === requestedSlot);
     } else {
-      const lunches = yesterdayMeals.filter((m) => m.mealSlot === "lunch");
-      sourceMeals = lunches.length > 0 ? lunches : [yesterdayMeals[yesterdayMeals.length - 1]];
+      const currentSlot = inferCurrentMealSlotInTimeZone(new Date(), tz);
+      const matched = yesterdayMeals.filter((m) => m.mealSlot === currentSlot);
+      if (matched.length > 0) {
+        sourceMeals = matched;
+      } else {
+        const latestSlot = yesterdayMeals[yesterdayMeals.length - 1].mealSlot;
+        sourceMeals = yesterdayMeals.filter((m) => m.mealSlot === latestSlot);
+      }
     }
 
     if (sourceMeals.length === 0) {

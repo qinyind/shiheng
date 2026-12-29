@@ -771,6 +771,16 @@ export const YesterdayHandoffSchema = z.object({
 });
 export type YesterdayHandoff = z.infer<typeof YesterdayHandoffSchema>;
 
+export const YesterdayMealPreviewSchema = z.object({
+  id: z.string(),
+  mealSlot: MealSlotSchema,
+  title: z.string(),
+  kcal: z.number().min(0),
+  proteinG: z.number().min(0),
+  photoUrl: z.string().nullable().optional(),
+});
+export type YesterdayMealPreview = z.infer<typeof YesterdayMealPreviewSchema>;
+
 export const TodayResponseSchema = z.object({
   date: DateKeySchema,
   dayType: DayTypeSchema,
@@ -801,6 +811,7 @@ export const TodayResponseSchema = z.object({
   }),
   weekBudget: WeekBudgetSummarySchema,
   meals: z.array(MealRecordSchema),
+  yesterdayMeals: z.array(YesterdayMealPreviewSchema).optional(),
   yesterdayLunch: MealRecordSchema.nullable(),
   suggestion: TodaySuggestionSchema.nullable(),
   activeRemediation: ActiveRemediationSummarySchema.nullable(),

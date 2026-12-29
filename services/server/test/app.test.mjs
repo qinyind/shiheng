@@ -1194,3 +1194,102 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
 
   await app.close();
 });
+
+test("多餐次复用昨天：支持早饭/晚饭/加餐、无午饭兜底及 yesterdayMeals 预览返回", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // Seed yesterday (2026-12-25) with breakfast, dinner, and snack (NO lunch)
+  const seedMeals = [
+    {
+      logDate: "2026-12-25",
+      mealSlot: "breakfast",
+      title: "水煮蛋燕麦",
+      oilTier: "light",
+      items: [{ name: "燕麦", state: "dried", grams: 50, kcal: 189, proteinG: 6.9, carbsG: 33.1, fatG: 3.4 }],
+    },
+    {
+      logDate: "2026-12-25",
+      mealSlot: "dinner",
+      title: "香煎鸡胸糙米饭",
+      oilTier: "light",
+      items: [{ name: "鸡胸肉", state: "cooked_stirfried", grams: 160, kcal: 308, proteinG: 42.5, carbsG: 1.0, fatG: 10.2 }],
+    },
+    {
+      logDate: "2026-12-25",
+      mealSlot: "snack",
+      title: "乳清蛋白配香蕉",
+      oilTier: "light",
+      items: [{ name: "乳清蛋白粉", state: "dried", grams: 40, kcal: 152, proteinG: 32, carbsG: 2, fatG: 1 }],
+    },
+  ];
+
+  for (const payload of seedMeals) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/meals",
+      headers: alice.headers,
+      payload,
+    });
+    assert.equal(res.statusCode, 201);
+  }
+
+  // GET /api/v1/today returns yesterdayMeals with mealSlot and preserves yesterdayLunch with mealSlot
+  const todayRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: alice.headers,
+  });
+  assert.equal(todayRes.statusCode, 200);
+  const todayBody = todayRes.json();
+  assert.equal(todayBody.yesterdayMeals.length, 3);
+  assert.deepEqual(
+    todayBody.yesterdayMeals.map((m) => m.mealSlot),
+    ["breakfast", "dinner", "snack"],
+  );
+  assert.ok(todayBody.yesterdayMeals.every((m) => Boolean(m.id && m.title && typeof m.kcal === "number" && typeof m.proteinG === "number")));
+  assert.ok(todayBody.yesterdayLunch);
+  assert.equal(todayBody.yesterdayLunch.mealSlot, "snack");
+
+  // Repeat breakfast, dinner, and snack explicitly -> all succeed with HTTP 201
+  for (const [slot, expectedTitle] of [
+    ["breakfast", "水煮蛋燕麦"],
+    ["dinner", "香煎鸡胸糙米饭"],
+    ["snack", "乳清蛋白配香蕉"],
+  ]) {
+    const rep = await app.inject({
+      method: "POST",
+      url: "/api/v1/meals/repeat-yesterday",
+      headers: alice.headers,
+      payload: { date: "2026-12-26", mealSlot: slot },
+    });
+    assert.equal(rep.statusCode, 201);
+    assert.equal(rep.json().copiedCount, 1);
+    assert.equal(rep.json().meals[0].mealSlot, slot);
+    assert.equal(rep.json().meals[0].title, expectedTitle);
+  }
+
+  // Requesting absent lunch slot explicitly returns HTTP 404
+  const missingLunch = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals/repeat-yesterday",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", mealSlot: "lunch" },
+  });
+  assert.equal(missingLunch.statusCode, 404);
+
+  // Omitting mealSlot when lunch is absent still succeeds via time-aware / latest-meal fallback
+  const omittedSlot = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals/repeat-yesterday",
+    headers: alice.headers,
+    payload: { date: "2026-12-26" },
+  });
+  assert.equal(omittedSlot.statusCode, 201);
+  assert.equal(omittedSlot.json().copiedCount, 1);
+  assert.ok(["breakfast", "dinner", "snack"].includes(omittedSlot.json().meals[0].mealSlot));
+
+  await app.close();
+});
+

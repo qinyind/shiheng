@@ -377,4 +377,272 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await user.click(screen.getByRole("button", { name: "确认启用新基准" }));
     await waitFor(() => expect(screen.getByText("已启用新能量基准")).toBeInTheDocument());
   });
+
+  it("supports time-aware multi-slot yesterday repeat, slot switching, and empty-state hiding in QuickLogSheet", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_multi_slot");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+
+    // Simulate 18:30 (dinner time)
+    vi.spyOn(Date.prototype, "getHours").mockReturnValue(18);
+
+    const repeatBodies: Array<{ date?: string; mealSlot?: string }> = [];
+    let currentYesterdayMeals = [
+      {
+        id: "ym-breakfast",
+        mealSlot: "breakfast",
+        title: "燕麦鸡蛋杯",
+        kcal: 410,
+        proteinG: 26,
+        photoUrl: null,
+      },
+      {
+        id: "ym-dinner",
+        mealSlot: "dinner",
+        title: "香煎鸡胸糙米碗",
+        kcal: 548,
+        proteinG: 48,
+        photoUrl: null,
+      },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-26",
+            dayType: "training",
+            dayStatus: "complete",
+            targets: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+            remaining: { kcal: 2100, proteinG: 150, carbsG: 230, fatG: 60 },
+            progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+            weekBudget: {
+              startDate: "2026-12-20",
+              endDate: "2026-12-26",
+              targetKcal: 14700,
+              consumedKcal: 0,
+              remainingKcal: 14700,
+              excessKcal: 0,
+              weeklyImpactPct: 0,
+              daysLogged: 0,
+              avgDailyKcal: 0,
+            },
+            meals: [],
+            yesterdayMeals: currentYesterdayMeals,
+            yesterdayLunch: currentYesterdayMeals[currentYesterdayMeals.length - 1] ?? null,
+            suggestion: null,
+            activeRemediation: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/meals/repeat-yesterday")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        repeatBodies.push(body);
+        const matched =
+          currentYesterdayMeals.find((m) => m.mealSlot === body.mealSlot) ??
+          currentYesterdayMeals[0];
+        currentYesterdayMeals = [];
+        return new Response(
+          JSON.stringify({
+            copiedCount: 1,
+            meals: [
+              {
+                id: "copied-meal-1",
+                logDate: body.date ?? "2026-12-26",
+                mealSlot: body.mealSlot,
+                title: matched.title,
+                loggedAt: "18:30",
+                oilTier: "light",
+                rinsed: false,
+                kcal: matched.kcal,
+                proteinG: matched.proteinG,
+                carbsG: 45,
+                fatG: 12,
+                items: [],
+              },
+            ],
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/templates")) {
+        return new Response(JSON.stringify({ templates: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+
+    // Defaults to dinner at 18:30 and renders dynamic Chinese slot label
+    await waitFor(() => expect(screen.getByText("复用昨天晚饭")).toBeInTheDocument());
+    expect(screen.getByText(/香煎鸡胸糙米碗 · 548 kcal/)).toBeInTheDocument();
+
+    // Only slots logged yesterday (早饭, 晚饭) are shown as switcher pills
+    expect(screen.getByRole("button", { name: "早饭" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "晚饭" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "午饭" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "加餐" })).not.toBeInTheDocument();
+
+    // Switch to 早饭 pill -> updates heading and preview
+    await user.click(screen.getByRole("button", { name: "早饭" }));
+    expect(screen.getByText("复用昨天早饭")).toBeInTheDocument();
+    expect(screen.getByText(/燕麦鸡蛋杯 · 410 kcal/)).toBeInTheDocument();
+
+    // Tap 复用 -> sends mealSlot: "breakfast" and selected date
+    await user.click(screen.getByRole("button", { name: "复用" }));
+    await waitFor(() => expect(repeatBodies).toHaveLength(1));
+    expect(repeatBodies[0].mealSlot).toBe("breakfast");
+    expect(repeatBodies[0].date).toBeTruthy();
+
+    // When yesterdayMeals is empty, repeat card is hidden cleanly
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("从常吃模板选")).toBeInTheDocument());
+    expect(screen.queryByText(/^复用昨天(早饭|午饭|晚饭|加餐)$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复用" })).not.toBeInTheDocument();
+  });
+
+  it("falls back to the most recent yesterday meal when current time slot is absent and hides switcher for single slot", async () => {
+    window.localStorage.setItem("meal_meter_v2_token", "live_token_fallback");
+    window.localStorage.setItem("meal_meter_v2_mode", "live");
+
+    // Simulate 12:30 (lunch time), while yesterday only had dinner
+    vi.spyOn(Date.prototype, "getHours").mockReturnValue(12);
+
+    const repeatBodies: Array<{ date?: string; mealSlot?: string }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-26",
+            dayType: "rest",
+            dayStatus: "complete",
+            targets: { kcal: 2000, proteinG: 145, carbsG: 200, fatG: 60 },
+            consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+            remaining: { kcal: 2000, proteinG: 145, carbsG: 200, fatG: 60 },
+            progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+            weekBudget: {
+              startDate: "2026-12-20",
+              endDate: "2026-12-26",
+              targetKcal: 14000,
+              consumedKcal: 0,
+              remainingKcal: 14000,
+              excessKcal: 0,
+              weeklyImpactPct: 0,
+              daysLogged: 0,
+              avgDailyKcal: 0,
+            },
+            meals: [],
+            yesterdayMeals: [
+              {
+                id: "ym-dinner-only",
+                mealSlot: "dinner",
+                title: "清蒸鲈鱼配杂粮饭",
+                kcal: 520,
+                proteinG: 44,
+                photoUrl: null,
+              },
+            ],
+            yesterdayLunch: {
+              id: "ym-dinner-only",
+              mealSlot: "dinner",
+              title: "清蒸鲈鱼配杂粮饭",
+              kcal: 520,
+              proteinG: 44,
+              photoUrl: null,
+            },
+            suggestion: null,
+            activeRemediation: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/meals/repeat-yesterday")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        repeatBodies.push(body);
+        return new Response(
+          JSON.stringify({
+            copiedCount: 1,
+            meals: [
+              {
+                id: "copied-dinner-1",
+                logDate: body.date ?? "2026-12-26",
+                mealSlot: "dinner",
+                title: "清蒸鲈鱼配杂粮饭",
+                loggedAt: "12:30",
+                oilTier: "light",
+                rinsed: false,
+                kcal: 520,
+                proteinG: 44,
+                carbsG: 48,
+                fatG: 12,
+                items: [],
+              },
+            ],
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/templates")) {
+        return new Response(JSON.stringify({ templates: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+
+    await waitFor(() => expect(screen.getByText("复用昨天晚饭")).toBeInTheDocument());
+    expect(screen.getByText(/清蒸鲈鱼配杂粮饭 · 520 kcal/)).toBeInTheDocument();
+    // Single slot -> no switcher group
+    expect(screen.queryByRole("group", { name: "选择昨天餐次" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "复用" }));
+    await waitFor(() => expect(repeatBodies).toHaveLength(1));
+    expect(repeatBodies[0].mealSlot).toBe("dinner");
+  });
+
+  it("supports multi-slot yesterday repeat in demo mode with fallback when current slot is absent", async () => {
+    // Simulate 08:30 (breakfast time)
+    vi.spyOn(Date.prototype, "getHours").mockReturnValue(8);
+
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "演示数据快速预览" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "记一笔" }));
+    await waitFor(() => expect(screen.getByText("复用昨天早饭")).toBeInTheDocument());
+    expect(screen.getByText(/水煮蛋燕麦牛奶 · 420 kcal/)).toBeInTheDocument();
+
+    // Switch to 晚饭 in demo mode and repeat it
+    await user.click(screen.getByRole("button", { name: "晚饭" }));
+    expect(screen.getByText("复用昨天晚饭")).toBeInTheDocument();
+    expect(screen.getByText(/香煎鸡胸糙米碗 · 548 kcal/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "复用" }));
+    await waitFor(() => expect(screen.getByText("已复用「香煎鸡胸糙米碗」")).toBeInTheDocument());
+  });
 });
