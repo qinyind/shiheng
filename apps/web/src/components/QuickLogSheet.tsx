@@ -2,9 +2,12 @@ import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, ScanText, Search, Utensils } from "lucide-react";
+import type { MealSlot, YesterdayMealPreview } from "../api/types";
 import { useApp } from "../state/AppContext";
-import { formatNumber } from "../lib/format";
+import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
 import { SheetCloseButton, TouchPillButton } from "./TouchPrimitives";
+
+const SLOT_ORDER: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
 
 export function QuickLogSheet() {
   const {
@@ -23,7 +26,11 @@ export function QuickLogSheet() {
   } = useApp();
 
   const queryClient = useQueryClient();
-  const [yesterdayPhotoBroken, setYesterdayPhotoBroken] = useState(false);
+  const [brokenPhotoUrl, setBrokenPhotoUrl] = useState<string | null>(null);
+  const [selectedSlotState, setSelectedSlotState] = useState<{
+    date: string;
+    slot: MealSlot;
+  } | null>(null);
 
   const { data: today } = useQuery({
     queryKey: ["today", selectedDate],
@@ -38,7 +45,7 @@ export function QuickLogSheet() {
   });
 
   const repeatMutation = useMutation({
-    mutationFn: () => api.repeatYesterday({ date: selectedDate, mealSlot: "lunch" }),
+    mutationFn: (mealSlot: MealSlot) => api.repeatYesterday({ date: selectedDate, mealSlot }),
     onSuccess: (meal) => {
       void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
       setQuickLogOpen(false);
@@ -49,10 +56,48 @@ export function QuickLogSheet() {
     },
   });
 
-  const yesterdayLunch = today?.yesterdayLunch ?? null;
+  const yesterdayMeals: YesterdayMealPreview[] = today?.yesterdayMeals
+    ? today.yesterdayMeals
+    : today?.yesterdayLunch
+      ? [
+          {
+            id: today.yesterdayLunch.id ?? "yesterday-lunch",
+            mealSlot: today.yesterdayLunch.mealSlot ?? "lunch",
+            title: today.yesterdayLunch.title,
+            kcal: today.yesterdayLunch.kcal,
+            proteinG: today.yesterdayLunch.proteinG,
+            photoUrl: today.yesterdayLunch.photoUrl ?? null,
+          },
+        ]
+      : [];
+
+  const availableSlots = SLOT_ORDER.filter((slot) =>
+    yesterdayMeals.some((meal) => meal.mealSlot === slot)
+  );
+  const currentSlot = inferCurrentMealSlot();
+  const defaultSlot: MealSlot | null =
+    yesterdayMeals.length === 0
+      ? null
+      : yesterdayMeals.some((meal) => meal.mealSlot === currentSlot)
+        ? currentSlot
+        : yesterdayMeals[yesterdayMeals.length - 1].mealSlot;
+
+  const manualSlot =
+    selectedSlotState && selectedSlotState.date === selectedDate
+      ? selectedSlotState.slot
+      : null;
+  const activeSlot =
+    manualSlot && availableSlots.includes(manualSlot) ? manualSlot : defaultSlot;
+  const activeYesterdayMeal = activeSlot
+    ? [...yesterdayMeals].reverse().find((meal) => meal.mealSlot === activeSlot) ??
+      yesterdayMeals[yesterdayMeals.length - 1]
+    : null;
 
   const handleOpenChange = (open: boolean) => {
     setQuickLogOpen(open);
+    if (!open) {
+      setSelectedSlotState(null);
+    }
   };
 
   return (
@@ -108,38 +153,75 @@ export function QuickLogSheet() {
             </button>
           </div>
 
-          {/* Full-Width One-Tap Repeat Row (shown only when yesterday lunch exists) */}
-          {yesterdayLunch && (
-            <div className="rounded-[20px] bg-[#F7F8FA] p-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                {yesterdayLunch.photoUrl && !yesterdayPhotoBroken ? (
-                  <img
-                    src={yesterdayLunch.photoUrl}
-                    alt={yesterdayLunch.title}
-                    onError={() => setYesterdayPhotoBroken(true)}
-                    className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center text-[#525B69] shrink-0">
-                    <Utensils className="w-5 h-5" />
+          {/* Full-Width One-Tap Repeat Card (shown only when yesterday has meals) */}
+          {activeYesterdayMeal && (
+            <div className="rounded-[20px] bg-[#F7F8FA] p-3 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {activeYesterdayMeal.photoUrl &&
+                  brokenPhotoUrl !== activeYesterdayMeal.photoUrl ? (
+                    <img
+                      src={activeYesterdayMeal.photoUrl}
+                      alt={activeYesterdayMeal.title}
+                      onError={() =>
+                        setBrokenPhotoUrl(activeYesterdayMeal.photoUrl ?? null)
+                      }
+                      className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center text-[#525B69] shrink-0">
+                      <Utensils className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[13px] font-bold text-[#111214] truncate">
+                      {`复用昨天${formatMealSlotLabel(activeYesterdayMeal.mealSlot)}`}
+                    </span>
+                    <span className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
+                      {activeYesterdayMeal.title} · {formatNumber(activeYesterdayMeal.kcal)} kcal
+                    </span>
                   </div>
-                )}
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[13px] font-bold text-[#111214] truncate">复用昨天午饭</span>
-                  <span className="text-[12px] font-medium text-[#525B69] tabular-nums truncate">
-                    {yesterdayLunch.title} · {formatNumber(yesterdayLunch.kcal)} kcal
-                  </span>
                 </div>
+                <TouchPillButton
+                  variant="solid"
+                  compactVisual
+                  disabled={repeatMutation.isPending}
+                  onClick={() => repeatMutation.mutate(activeYesterdayMeal.mealSlot)}
+                  pillClassName="px-3.5"
+                >
+                  {repeatMutation.isPending ? "记录中" : "复用"}
+                </TouchPillButton>
               </div>
-              <TouchPillButton
-                variant="solid"
-                compactVisual
-                disabled={repeatMutation.isPending}
-                onClick={() => repeatMutation.mutate()}
-                pillClassName="px-3.5"
-              >
-                {repeatMutation.isPending ? "记录中" : "复用"}
-              </TouchPillButton>
+
+              {availableSlots.length > 1 && (
+                <div
+                  className="flex items-center gap-1 flex-wrap -mt-1 -mb-1.5"
+                  role="group"
+                  aria-label="选择昨天餐次"
+                >
+                  {availableSlots.map((slot) => {
+                    const isActive = slot === activeYesterdayMeal.mealSlot;
+                    return (
+                      <TouchPillButton
+                        key={slot}
+                        variant={isActive ? "solid" : "muted"}
+                        compactVisual
+                        aria-pressed={isActive}
+                        onClick={() =>
+                          setSelectedSlotState({ date: selectedDate, slot })
+                        }
+                        pillClassName={`px-2.5 py-1 text-[11px] ${
+                          isActive
+                            ? "bg-[#111214] text-white"
+                            : "bg-[#ECEEF2] text-[#525B69]"
+                        }`}
+                      >
+                        {formatMealSlotLabel(slot)}
+                      </TouchPillButton>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

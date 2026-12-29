@@ -137,6 +137,15 @@ export interface YesterdayHandoff {
   dailyDeltaKcal?: number;
 }
 
+export interface YesterdayMealPreview {
+  id: string;
+  mealSlot: MealSlot;
+  title: string;
+  kcal: number;
+  proteinG: number;
+  photoUrl?: string | null;
+}
+
 export interface TodayResponse {
   date: string;
   dayType: DayType;
@@ -164,7 +173,10 @@ export interface TodayResponse {
   };
   weekBudget: WeekBudgetSummary;
   meals: MealRecord[];
+  yesterdayMeals?: YesterdayMealPreview[];
   yesterdayLunch?: {
+    id?: string;
+    mealSlot?: MealSlot;
     title: string;
     kcal: number;
     proteinG: number;
