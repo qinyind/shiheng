@@ -43,6 +43,114 @@ jobs:
       - name: Run server tests
         run: npm run test:server
 
+  server-postgres-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: meal_meter
+          POSTGRES_USER: meal_meter
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U meal_meter -d meal_meter"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm --prefix services/server ci --no-audit --no-fund
+
+      - name: Run PostgreSQL 17 integration tests
+        env:
+          DATABASE_URL: postgres://meal_meter:ci_test_password@127.0.0.1:5432/meal_meter
+        run: npm run test:server:pg
+
+  server-container-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: meal_meter
+          POSTGRES_USER: meal_meter
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U meal_meter -d meal_meter"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate server Docker Compose config
+        env:
+          POSTGRES_PASSWORD: ci_dummy_password
+        run: docker compose -f services/server/compose.yaml config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build server container image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/server
+          file: services/server/Dockerfile
+          load: true
+          tags: meal-meter-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start server container and verify /health
+        run: |
+          docker run -d \
+            --name meal-meter-api-smoke \
+            --network host \
+            -e NODE_ENV=production \
+            -e PORT=8080 \
+            -e DATABASE_URL=postgres://meal_meter:ci_test_password@127.0.0.1:5432/meal_meter \
+            meal-meter-api:ci
+
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect -f '{{.State.Running}}' meal-meter-api-smoke 2>/dev/null || echo false)" != "true" ]; then
+              echo "Server container exited unexpectedly"
+              exit 1
+            fi
+            body="$(curl -sS -w '\n%{http_code}' http://127.0.0.1:8080/health 2>/dev/null || true)"
+            status="$(printf '%s\n' "$body" | tail -n1)"
+            payload="$(printf '%s\n' "$body" | sed '$d')"
+            if [ "$status" = "200" ] && printf '%s' "$payload" | jq -e '.ok == true and .version == "2.0.0"' >/dev/null 2>&1; then
+              echo "Health check passed: $payload"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Timed out waiting for /health to return HTTP 200 with ok=true and version=2.0.0"
+          exit 1
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker logs meal-meter-api-smoke || true
+
+      - name: Stop and remove smoke test container
+        if: always()
+        run: docker rm -f meal-meter-api-smoke || true
+
   web-test-build:
     runs-on: ubuntu-latest
     steps:
