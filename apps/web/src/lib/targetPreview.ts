@@ -1,6 +1,13 @@
-import type { BmrFormula, GoalType } from "../api/types";
+import {
+  ACTIVITY_PAL_MULTIPLIERS,
+  calculateBmr,
+  computeBaseCalorieFloor,
+  type ActivityLevel,
+  type BmrFormula,
+  type Goal as GoalType,
+} from "@diet/domain";
 
-export type ActivityLevel = "sedentary" | "light" | "moderate" | "active" | "very_active";
+export type { ActivityLevel };
 
 // FAO/WHO/UNU (2001) & Tudor-Locke et al. (2011) NEAT/step-anchored activity descriptors
 export const ACTIVITY_LEVEL_OPTIONS: Array<{ value: ActivityLevel; label: string }> = [
@@ -11,13 +18,9 @@ export const ACTIVITY_LEVEL_OPTIONS: Array<{ value: ActivityLevel; label: string
   { value: "very_active", label: "体力劳动 / 每日高强度训练" },
 ];
 
-// Matches services/server/src/nutritionDomain.mjs ACTIVITY_MULTIPLIERS
+// Directly from @diet/domain ACTIVITY_PAL_MULTIPLIERS
 export const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
-  sedentary: 1.2,
-  light: 1.375,
-  moderate: 1.55,
-  active: 1.725,
-  very_active: 1.9,
+  ...ACTIVITY_PAL_MULTIPLIERS,
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -58,8 +61,9 @@ export interface PreviewTargetOutput {
 }
 
 /**
- * Mirrors services/server/src/nutritionDomain.mjs calculateDailyTargets
- * for instant UI preview inside ProfilePage & energy calibration cards.
+ * Uses @diet/domain BMR, Boer (1984) FFM, and IOC 2023 REDs safety floor
+ * for instant UI preview inside ProfilePage & energy calibration cards,
+ * strictly aligned with services/server/src/nutritionDomain.mjs.
  */
 export function estimatePreviewTargets(input: PreviewTargetInput): PreviewTargetOutput {
   const sex = input.sex === "female" ? "female" : "male";
@@ -71,23 +75,15 @@ export function estimatePreviewTargets(input: PreviewTargetInput): PreviewTarget
       ? Number(input.bodyFatPct)
       : null;
 
-  let bmrKcal: number;
-  if (input.bmrFormula === "katch_mcardle" && bodyFatPct !== null && bodyFatPct >= 4 && bodyFatPct <= 60) {
-    // Katch-McArdle (McArdle 2010): 370 + 21.6 * FFM
-    const ffm = weightKg * (1 - bodyFatPct / 100);
-    bmrKcal = Math.round(370 + 21.6 * ffm);
-  } else if (input.bmrFormula === "tinsley_bw") {
-    // Tinsley et al. (2019, JISSN): 24.8 * BW + 10
-    bmrKcal = Math.round(24.8 * weightKg + 10);
-  } else {
-    // Mifflin-St Jeor (1990, AJCN): 10*W + 6.25*H - 5*A + (male ? 5 : -161)
-    bmrKcal = Math.round(10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "male" ? 5 : -161));
-  }
-
-  const ffmKg =
-    bodyFatPct !== null && bodyFatPct >= 4 && bodyFatPct <= 60
-      ? weightKg * (1 - bodyFatPct / 100)
-      : weightKg * (sex === "female" ? 0.74 : 0.82);
+  const bmrResult = calculateBmr({
+    sex,
+    age,
+    heightCm,
+    weightKg,
+    bodyFatPct,
+    bmrFormula: input.bmrFormula ?? "mifflin_st_jeor",
+  });
+  const { bmrKcal, ffmKg } = bmrResult;
 
   const mult = ACTIVITY_MULTIPLIERS[input.activityLevel] ?? ACTIVITY_MULTIPLIERS.light;
   const coldStartTdee = Math.round(bmrKcal * mult);
@@ -107,8 +103,8 @@ export function estimatePreviewTargets(input: PreviewTargetInput): PreviewTarget
   else if (input.goal === "gain") ratePct = clamp(ratePct, 5, 15);
   else ratePct = 0;
 
-  // IOC 2023 REDs minimum safe energy availability floor
-  const minKcal = Math.round(Math.max(bmrKcal, ffmKg * (sex === "male" ? 25 : 30), sex === "male" ? 1500 : 1200));
+  // IOC 2023 REDs minimum safe energy availability floor via @diet/domain (Boer 1984 FFM)
+  const minKcal = computeBaseCalorieFloor(sex, bmrKcal, ffmKg);
   const rawBaseTarget = Math.round(tdeeKcal * (1 + ratePct / 100));
   const avgBaseKcal = Math.max(rawBaseTarget, minKcal);
 

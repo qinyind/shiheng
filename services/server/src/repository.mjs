@@ -34,6 +34,7 @@ import {
 } from "./schema.mjs";
 import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
+import { normalizeFoodSource, resolveCanonicalChainItemId } from "@diet/domain";
 import { DEFAULT_DB_POOL_MAX } from "./config.mjs";
 import {
   FOOD_STATES,
@@ -251,6 +252,7 @@ function mapCanonicalFoodRow(row, yieldFactors = []) {
     fiberPer100g: Number(row.fiberPer100g ?? row.fiber_per_100g ?? 0),
     sodiumMgPer100g: Number(row.sodiumMgPer100g ?? row.sodium_mg_per_100g ?? 0),
     source: row.source,
+    canonicalSource: normalizeFoodSource(row.source),
     tier: Number(row.tier ?? 1),
     sourceCode: row.sourceCode ?? row.source_code ?? null,
     yieldCategory,
@@ -323,7 +325,7 @@ function mapMealRow(meal, items) {
       return {
         id: item.id,
         name: item.name,
-        foodId: item.foodId ?? null,
+        foodId: item.foodId ? resolveCanonicalChainItemId(item.foodId) : null,
         foodTier: item.foodTier ?? null,
         state: item.state,
         weightBasis: item.weightBasis,
@@ -348,6 +350,7 @@ function mapMealRow(meal, items) {
             }
           : { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }),
         source: item.source ?? "manual",
+        canonicalSource: item.source ? normalizeFoodSource(item.source) : "user_custom",
         needsConfirmation: Boolean(item.needsConfirmation),
         verificationNotes: Array.isArray(item.verificationNotes) ? item.verificationNotes : [],
       };
@@ -428,7 +431,7 @@ function mapMealPlanRow(row) {
 
 function mapPlaceDishRow(row) {
   return {
-    id: row.id,
+    id: resolveCanonicalChainItemId(row.id),
     placeId: row.placeId,
     poiId: row.poiId,
     name: row.name,

@@ -9,27 +9,31 @@
  *   2. 兜底路径（手动查库/旧记录无显式油条目）：按 Bognár (2002) 校准二维吸油矩阵与 20% 饱和上限计算。
  */
 
-export type FoodState =
-  | "raw"
-  | "cooked_boiled"
-  | "cooked_steamed"
-  | "cooked_stirfried"
-  | "cooked_baked"
-  | "cooked_fried"
-  | "dried"
-  | "ready_to_eat";
+import {
+  ATWATER_KCAL_FACTORS,
+  BAKED_BASE_OIL_RATES,
+  DEEPFRY_BASE_OIL_RATES,
+  MAX_OIL_ABSORPTION_RATE,
+  OIL_KCAL_PER_GRAM,
+  OIL_TIER_MULTIPLIERS,
+  RINSED_OIL_MULTIPLIER,
+  STIRFRY_BASE_OIL_RATES,
+  calculateAbsorbedOil,
+  getBaseOilAbsorptionRate,
+  normalizeOilInput,
+  toEdibleGrams,
+  toRawEquivalentGrams,
+  type FoodState,
+  type OilQuickOption,
+  type OilTier,
+  type PorosityClass,
+} from "@diet/domain";
 
-export type PorosityClass = "none" | "dense" | "medium" | "sponge";
-
-export type OilTier = "light" | "normal" | "heavy";
-
-export type OilUiChoice = "light" | "normal" | "heavy" | "rinsed";
+export type { FoodState, PorosityClass, OilTier };
+export type OilUiChoice = OilQuickOption;
 
 export const OIL_BASE_RATE: Record<PorosityClass, number> = {
-  none: 0,
-  dense: 0.035,
-  medium: 0.07,
-  sponge: 0.14,
+  ...STIRFRY_BASE_OIL_RATES,
 };
 
 export const OIL_COOKING_STATES: ReadonlySet<FoodState> = new Set([
@@ -38,7 +42,7 @@ export const OIL_COOKING_STATES: ReadonlySet<FoodState> = new Set([
   "cooked_fried",
 ]);
 
-/** 完整二维吸油矩阵（与 packages/domain/src/oilMatrix.ts & services/server 1:1 对齐） */
+/** 完整二维吸油矩阵（直接由 @diet/domain oilMatrix 导出，干烤默认 0%） */
 export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = {
   none: {
     raw: 0,
@@ -46,9 +50,9 @@ export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = 
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.none,
     cooked_baked: 0,
-    cooked_fried: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.none,
   },
   dense: {
     raw: 0,
@@ -56,9 +60,9 @@ export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = 
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.035,
-    cooked_baked: 0.015,
-    cooked_fried: 0.08,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.dense,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.dense,
   },
   medium: {
     raw: 0,
@@ -66,9 +70,9 @@ export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = 
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.07,
-    cooked_baked: 0.03,
-    cooked_fried: 0.12,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.medium,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.medium,
   },
   sponge: {
     raw: 0,
@@ -76,36 +80,35 @@ export const OIL_BASE_RATES: Record<PorosityClass, Record<FoodState, number>> = 
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.14,
-    cooked_baked: 0.06,
-    cooked_fried: 0.18,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.sponge,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.sponge,
   },
 };
 
-/** Bognár (2002) 单食材物理吸油饱和上限 */
-export const MAX_OIL_ABSORPTION_RATE = 0.2;
+export { BAKED_BASE_OIL_RATES, MAX_OIL_ABSORPTION_RATE, RINSED_OIL_MULTIPLIER };
 
-export function getOilBaseRate(porosityClass: PorosityClass, state: FoodState, itemName = ""): number {
+export function getOilBaseRate(
+  porosityClass: PorosityClass,
+  state: FoodState,
+  itemName = "",
+  brushedOilOnBake = false
+): number {
   if (!OIL_COOKING_STATES.has(state)) return 0;
   const isPureOil = /油/.test(itemName) && porosityClass === "none";
   if (isPureOil) return 0;
   const effectivePorosity: PorosityClass = porosityClass === "none" ? "dense" : porosityClass;
-  return OIL_BASE_RATES[effectivePorosity]?.[state] ?? 0;
+  return getBaseOilAbsorptionRate(effectivePorosity, state, { brushedOilOnBake });
 }
 
 export const OIL_TIER_MULTIPLIER: Record<OilTier, number> = {
-  light: 0.5,
-  normal: 1.0,
-  heavy: 1.35,
+  ...OIL_TIER_MULTIPLIERS,
 };
 
-/** 过水去油经验折减系数（与领域引擎一致） */
-export const RINSED_OIL_MULTIPLIER = 0.65;
-
 /** 烹调植物油产热系数（USDA Handbook 74 / Atwater 脂肪 9 kcal/g） */
-export const KCAL_PER_GRAM_FAT = 9;
-export const KCAL_PER_GRAM_PROTEIN = 4;
-export const KCAL_PER_GRAM_CARB = 4;
+export const KCAL_PER_GRAM_FAT = OIL_KCAL_PER_GRAM;
+export const KCAL_PER_GRAM_PROTEIN = ATWATER_KCAL_FACTORS.protein;
+export const KCAL_PER_GRAM_CARB = ATWATER_KCAL_FACTORS.carbs;
 
 export interface EditableDraftItem {
   id: string;
@@ -116,6 +119,8 @@ export interface EditableDraftItem {
   ediblePct: number;
   yieldFactor: number;
   porosityClass: PorosityClass;
+  /** 干烤/空气炸锅默认不刷油（0%）；仅显式刷油时按 BAKED_BASE_OIL_RATES 计 */
+  brushedOilOnBake?: boolean;
   /** 仅含食材本底（不含外加烹调油）的每 100g 熟/输入态营养值 */
   basePer100g: {
     kcal: number;
@@ -176,10 +181,7 @@ export function mapOilChoiceToDomain(choice: OilUiChoice): {
   oilTier: OilTier;
   rinsed: boolean;
 } {
-  if (choice === "rinsed") {
-    return { oilTier: "normal", rinsed: true };
-  }
-  return { oilTier: choice, rinsed: false };
+  return normalizeOilInput({ oilTier: choice });
 }
 
 export function mapDomainOilToChoice(oilTier: OilTier, rinsed: boolean): OilUiChoice {
@@ -191,9 +193,7 @@ export function calculateDraftNutrition(
   oilChoice: OilUiChoice
 ): ComputedDraftTotals {
   const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
-  const tierMultiplier = OIL_TIER_MULTIPLIER[oilTier];
-  const rinseMultiplier = rinsed ? RINSED_OIL_MULTIPLIER : 1;
-  const multiplier = tierMultiplier * rinseMultiplier;
+  const multiplier = getOilChoiceMultiplier(oilChoice);
   const hasExplicitOilItem = items.some((item) => isCookingOilItem(item));
 
   let totalKcal = 0;
@@ -227,20 +227,28 @@ export function calculateDraftNutrition(
       };
     }
 
-    const edibleGrams =
-      item.weightBasis === "as_purchased" ? (safeGrams * item.ediblePct) / 100 : safeGrams;
+    const safeEdiblePct = Math.min(100, Math.max(1, Number.isFinite(item.ediblePct) ? item.ediblePct : 100));
+    const edibleGrams = toEdibleGrams(safeGrams, item.weightBasis, safeEdiblePct);
     const scale = edibleGrams / 100;
     const yieldFactor = item.yieldFactor > 0 ? item.yieldFactor : 1;
-    const rawEquivG = edibleGrams / yieldFactor;
+    const rawEquivG = toRawEquivalentGrams(edibleGrams, yieldFactor);
 
     const isPureOil = /油/.test(String(item.name || "")) && item.porosityClass === "none";
     const effectivePorosity: PorosityClass =
       item.porosityClass === "none" && OIL_COOKING_STATES.has(item.state) && !isPureOil
         ? "dense"
         : item.porosityClass;
-    const baseRate = hasExplicitOilItem ? 0 : getOilBaseRate(item.porosityClass, item.state, item.name);
-    const effectiveRate = Math.min(MAX_OIL_ABSORPTION_RATE, baseRate * tierMultiplier) * rinseMultiplier;
-    const itemOilG = rawEquivG * effectiveRate;
+    const oilRes = hasExplicitOilItem
+      ? { absorbedOilG: 0 }
+      : calculateAbsorbedOil({
+          rawGrams: rawEquivG,
+          porosityClass: effectivePorosity,
+          method: item.state,
+          oilTier,
+          rinsed,
+          brushedOilOnBake: Boolean(item.brushedOilOnBake),
+        });
+    const itemOilG = oilRes.absorbedOilG;
 
     const baseKcal = item.basePer100g.kcal * scale;
     const itemProtein = item.basePer100g.proteinG * scale;

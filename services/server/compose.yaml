@@ -1,7 +1,9 @@
 services:
   api:
     image: meal-meter-api:latest
-    build: .
+    build:
+      context: ../..
+      dockerfile: services/server/Dockerfile
     restart: unless-stopped
     ports:
       - "127.0.0.1:${API_HOST_PORT:-18080}:8080"

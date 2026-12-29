@@ -1,8 +1,16 @@
 /**
- * 周计划日期与地理距离展示辅助
+ * 周计划日期与地理距离展示辅助（ISO 周历与蓄水上限委托 @diet/domain）
  */
 
-const WEEKDAY_CN = ["日", "一", "二", "三", "四", "五", "六"] as const;
+import {
+  MAX_PRE_FEAST_DAILY_BUFFER_KCAL,
+  MAX_PRE_FEAST_DAILY_BUFFER_PCT,
+  isoWeekDates,
+  isoWeekStart,
+  isoWeekday,
+  isoWeekdayLabel,
+  keyForDate,
+} from "@diet/domain";
 
 export function parseIsoDateLocal(isoDate: string): Date {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -10,39 +18,26 @@ export function parseIsoDateLocal(isoDate: string): Date {
 }
 
 export function formatLocalIsoDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return keyForDate(date);
 }
 
 /**
  * 返回所在自然周（周一为第一天）的周一 ISO 日期。
  */
 export function getWeekStartIsoDate(isoDate: string): string {
-  const dt = parseIsoDateLocal(isoDate);
-  const dow = dt.getDay(); // 0=Sun..6=Sat
-  const offset = dow === 0 ? -6 : 1 - dow;
-  dt.setDate(dt.getDate() + offset);
-  return formatLocalIsoDate(dt);
+  return isoWeekStart(isoDate);
 }
 
 export function getWeekDates(weekStartIso: string): string[] {
-  const start = parseIsoDateLocal(weekStartIso);
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    return formatLocalIsoDate(d);
-  });
-}
-
-export function getChineseWeekdayShort(isoDate: string): string {
-  const dt = parseIsoDateLocal(isoDate);
-  return WEEKDAY_CN[dt.getDay()] ?? "一";
+  return isoWeekDates(weekStartIso);
 }
 
 export function getChineseWeekdayLabel(isoDate: string): string {
-  return `周${getChineseWeekdayShort(isoDate)}`;
+  return isoWeekdayLabel(isoWeekday(isoDate));
+}
+
+export function getChineseWeekdayShort(isoDate: string): string {
+  return getChineseWeekdayLabel(isoDate).replace(/^周/, "");
 }
 
 export function getDayOfMonth(isoDate: string): string {
@@ -76,9 +71,9 @@ export function previewSafePreFeastBuffer(input: {
   dinnerFeastBudgetKcal: number;
   notice: string | null;
 } {
-  const maxByPct = Math.round(input.targetKcal * 0.18);
+  const maxByPct = Math.round(input.targetKcal * MAX_PRE_FEAST_DAILY_BUFFER_PCT);
   const maxByFloor = Math.max(0, input.targetKcal - input.minKcal);
-  const safeMaxSingleDay = Math.min(maxByPct, 350, maxByFloor);
+  const safeMaxSingleDay = Math.min(maxByPct, MAX_PRE_FEAST_DAILY_BUFFER_KCAL, maxByFloor);
   const requested = Math.max(0, Math.round(input.requestedBufferKcal));
   const cappedBufferKcal = Math.min(requested, safeMaxSingleDay);
   const wasCapped = requested > cappedBufferKcal;
