@@ -82,6 +82,7 @@ import {
   matchChainItems,
 } from "./phase2Domain.mjs";
 import { createDeviceToken, hashPassword, verifyPassword } from "./security.mjs";
+import { validatePushEndpoint } from "./pushSecurity.mjs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -307,7 +308,7 @@ function writeSseEvent(rawResponse, event, data) {
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-export async function buildApp({ config, repository, fetchImpl = fetch, amapClient = null, logger = true }) {
+export async function buildApp({ config, repository, fetchImpl = fetch, amapClient = null, pushLookup = undefined, logger = true }) {
   const app = Fastify({
     logger,
     bodyLimit: 1_048_576, // 1 MiB for JSON routes; binary images use @fastify/multipart (3 MiB limit)
@@ -2209,10 +2210,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       return reply.code(400).send({ error: "推送订阅信息缺少 endpoint 或 keys" });
     }
     try {
-      const parsed = new URL(endpoint);
-      if (!["https:", "http:"].includes(parsed.protocol)) throw new Error("invalid protocol");
+      await validatePushEndpoint(endpoint, {
+        allowedHosts: config.pushAllowedHosts,
+        lookup: pushLookup,
+      });
     } catch {
-      return reply.code(400).send({ error: "推送 endpoint URL 无效" });
+      return reply.code(400).send({ error: "推送 endpoint URL 无效或不受支持" });
     }
     const saved = await repository.upsertPushSubscription(request.identity.userID, {
       endpoint,

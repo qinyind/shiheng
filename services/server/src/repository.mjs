@@ -33,6 +33,7 @@ import {
   weightLogs,
 } from "./schema.mjs";
 import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
+import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
 import {
   FOOD_STATES,
   OIL_TIERS,
@@ -1417,23 +1418,45 @@ export class PostgresRepository {
 
   async upsertPushSubscription(userID, { endpoint, p256dh, auth, userAgent = "" }) {
     const id = randomUUID();
-    const rows = await this.db
-      .insert(pushSubscriptions)
-      .values({ id, userId: userID, endpoint, p256dh, auth, userAgent })
-      .onConflictDoUpdate({
-        target: [pushSubscriptions.userId, pushSubscriptions.endpoint],
-        set: { p256dh, auth, userAgent },
-      })
-      .returning();
+    const saved = await this.db.transaction(async (tx) => {
+      const rows = await tx
+        .insert(pushSubscriptions)
+        .values({ id, userId: userID, endpoint, p256dh, auth, userAgent })
+        .onConflictDoUpdate({
+          target: [pushSubscriptions.userId, pushSubscriptions.endpoint],
+          set: { p256dh, auth, userAgent },
+        })
+        .returning();
+      const current = rows[0];
+      const userRows = await tx
+        .select({ id: pushSubscriptions.id, createdAt: pushSubscriptions.createdAt })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, userID))
+        .orderBy(desc(pushSubscriptions.createdAt), desc(pushSubscriptions.id));
+      if (userRows.length > MAX_PUSH_SUBSCRIPTIONS_PER_USER) {
+        const keepIds = new Set([current.id]);
+        for (const row of userRows) {
+          if (keepIds.size >= MAX_PUSH_SUBSCRIPTIONS_PER_USER) break;
+          keepIds.add(row.id);
+        }
+        const idsToDelete = userRows.filter((row) => !keepIds.has(row.id)).map((row) => row.id);
+        if (idsToDelete.length > 0) {
+          await tx
+            .delete(pushSubscriptions)
+            .where(and(eq(pushSubscriptions.userId, userID), inArray(pushSubscriptions.id, idsToDelete)));
+        }
+      }
+      return current;
+    });
     return {
-      id: rows[0].id,
-      userId: rows[0].userId,
-      endpoint: rows[0].endpoint,
-      p256dh: rows[0].p256dh,
-      auth: rows[0].auth,
-      userAgent: rows[0].userAgent,
-      createdAt: toIsoString(rows[0].createdAt),
-      lastSentAt: toIsoString(rows[0].lastSentAt),
+      id: saved.id,
+      userId: saved.userId,
+      endpoint: saved.endpoint,
+      p256dh: saved.p256dh,
+      auth: saved.auth,
+      userAgent: saved.userAgent,
+      createdAt: toIsoString(saved.createdAt),
+      lastSentAt: toIsoString(saved.lastSentAt),
     };
   }
 
@@ -2594,24 +2617,43 @@ export class MemoryRepository {
     const existing = [...this.pushSubscriptions.values()].find(
       (s) => s.userId === userID && s.endpoint === endpoint,
     );
+    let current;
     if (existing) {
       existing.p256dh = p256dh;
       existing.auth = auth;
       existing.userAgent = userAgent;
-      return { ...existing };
+      current = existing;
+    } else {
+      current = {
+        id: randomUUID(),
+        userId: userID,
+        endpoint,
+        p256dh,
+        auth,
+        userAgent,
+        createdAt: new Date().toISOString(),
+        lastSentAt: null,
+      };
+      this.pushSubscriptions.set(current.id, current);
     }
-    const sub = {
-      id: randomUUID(),
-      userId: userID,
-      endpoint,
-      p256dh,
-      auth,
-      userAgent,
-      createdAt: new Date().toISOString(),
-      lastSentAt: null,
-    };
-    this.pushSubscriptions.set(sub.id, sub);
-    return { ...sub };
+
+    const userSubs = [...this.pushSubscriptions.values()].filter((s) => s.userId === userID);
+    if (userSubs.length > MAX_PUSH_SUBSCRIPTIONS_PER_USER) {
+      // Evict oldest subscriptions first while preserving the newly upserted one.
+      const candidates = userSubs
+        .map((s, idx) => ({ s, idx }))
+        .filter(({ s }) => s.id !== current.id)
+        .sort((a, b) => {
+          const cmp = String(a.s.createdAt || "").localeCompare(String(b.s.createdAt || ""));
+          return cmp !== 0 ? cmp : a.idx - b.idx;
+        });
+      const excess = userSubs.length - MAX_PUSH_SUBSCRIPTIONS_PER_USER;
+      for (let i = 0; i < excess && i < candidates.length; i += 1) {
+        this.pushSubscriptions.delete(candidates[i].s.id);
+      }
+    }
+
+    return { ...current };
   }
 
   async listPushSubscriptions(userID) {

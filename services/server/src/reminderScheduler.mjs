@@ -1,5 +1,6 @@
 import { sendNotification, setVapidDetails } from "web-push";
 import { formatDateInTimeZone } from "./nutritionDomain.mjs";
+import { DEFAULT_PUSH_DNS_TIMEOUT_MS, DEFAULT_PUSH_TIMEOUT_MS, validatePushEndpoint } from "./pushSecurity.mjs";
 
 const MAX_DAILY_REMINDERS_HARD_CAP = 2;
 const REMINDER_WINDOW_MINUTES = 20;
@@ -41,13 +42,29 @@ export function isWithinQuietHours(minutesNow, quietStart, quietEnd) {
   return minutesNow >= start || minutesNow < end;
 }
 
-export function createWebPushSender({ vapidPublicKey, vapidPrivateKey, vapidSubject }) {
+export function createWebPushSender({
+  vapidPublicKey,
+  vapidPrivateKey,
+  vapidSubject,
+  allowedHosts = [],
+  lookup = undefined,
+  dnsTimeoutMs = DEFAULT_PUSH_DNS_TIMEOUT_MS,
+  timeoutMs = DEFAULT_PUSH_TIMEOUT_MS,
+  sendNotificationImpl = sendNotification,
+  setVapidDetailsImpl = setVapidDetails,
+}) {
   if (!vapidPublicKey || !vapidPrivateKey) {
     return null;
   }
-  setVapidDetails(vapidSubject || "mailto:admin@example.com", vapidPublicKey, vapidPrivateKey);
+  setVapidDetailsImpl(vapidSubject || "mailto:admin@example.com", vapidPublicKey, vapidPrivateKey);
+  const boundedTimeoutMs = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PUSH_TIMEOUT_MS;
   return async (subscription, payload) => {
-    await sendNotification(
+    await validatePushEndpoint(subscription?.endpoint, {
+      allowedHosts,
+      lookup,
+      dnsTimeoutMs,
+    });
+    await sendNotificationImpl(
       {
         endpoint: subscription.endpoint,
         keys: {
@@ -56,7 +73,7 @@ export function createWebPushSender({ vapidPublicKey, vapidPrivateKey, vapidSubj
         },
       },
       JSON.stringify(payload),
-      { TTL: 3600 },
+      { TTL: 3600, timeout: boundedTimeoutMs },
     );
   };
 }
@@ -156,7 +173,7 @@ export class ReminderScheduler {
             deliveredToAny = true;
           } catch (error) {
             const status = Number(error?.statusCode ?? error?.status ?? 0);
-            if (status === 410 || status === 404) {
+            if (status === 410 || status === 404 || error?.shouldPrune === true) {
               await this.repository.deletePushSubscriptionById(rule.userId, sub.id);
               summary.cleanedSubscriptions += 1;
             } else {

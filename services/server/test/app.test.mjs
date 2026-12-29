@@ -903,7 +903,12 @@ test("真实 HTTP 客户端断开连接时中止上游 AI 请求并释放队列�
 
 test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除缓存", async () => {
   const repository = new MemoryRepository();
-  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const app = await buildApp({
+    config: { ...baseConfig, pushAllowedHosts: ["push.example.com"] },
+    repository,
+    pushLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    logger: false,
+  });
   const alice = await createAuthedUser(app, repository);
 
   const subRes = await app.inject({
@@ -941,6 +946,101 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   const cleared = await app.inject({ method: "DELETE", url: "/api/v1/ai/cache", headers: alice.headers });
   assert.equal(cleared.statusCode, 200);
   assert.equal(cleared.json().analysesCleared, 1);
+
+  await app.close();
+});
+
+test("POST /api/v1/push/subscribe 严格拦截非 HTTPS、非 443、凭证、IP 字面量、非白名单与内网解析，并强制单用户 5 订阅上限", async () => {
+  const repository = new MemoryRepository();
+  const dnsMap = new Map([
+    ["fcm.googleapis.com", [{ address: "142.250.190.10", family: 4 }]],
+    ["updates.push.services.mozilla.com", [{ address: "34.117.65.55", family: 4 }]],
+    ["web.push.apple.com", [{ address: "17.57.144.22", family: 4 }]],
+    ["wns2-bl2p.notify.windows.com", [{ address: "52.168.117.169", family: 4 }]],
+    ["rebind.push.apple.com", [{ address: "169.254.169.254", family: 4 }]],
+    ["private.notify.windows.com", [{ address: "10.0.0.5", family: 4 }]],
+    ["ipv6-ula.push.services.mozilla.com", [{ address: "fd12:3456:789a::1", family: 6 }]],
+    ["nxdomain.push.apple.com", null],
+  ]);
+  const pushLookup = async (hostname) => {
+    const entry = dnsMap.get(hostname);
+    if (!entry) {
+      const err = new Error(`getaddrinfo ENOTFOUND ${hostname}`);
+      err.code = "ENOTFOUND";
+      throw err;
+    }
+    return entry;
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, pushLookup, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const rejectedEndpoints = [
+    "http://cli-proxy-api:8317/v1",
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://fcm.googleapis.com:8443/fcm/send/abc",
+    "https://user:pass@fcm.googleapis.com/fcm/send/abc",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://127.0.0.1/push",
+    "https://[::1]/push",
+    "https://evil.example.com/push",
+    "https://evilfcm.googleapis.com/fcm/send/abc",
+    `https://fcm.googleapis.com/fcm/send/${"a".repeat(2050)}`,
+    "https://rebind.push.apple.com/sub/meta",
+    "https://private.notify.windows.com/sub/rfc1918",
+    "https://ipv6-ula.push.services.mozilla.com/sub/ula",
+    "https://nxdomain.push.apple.com/sub/missing",
+  ];
+
+  for (const endpoint of rejectedEndpoints) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/push/subscribe",
+      headers: alice.headers,
+      payload: {
+        subscription: {
+          endpoint,
+          keys: { p256dh: "p256dh-key", auth: "auth-key" },
+        },
+      },
+    });
+    assert.equal(res.statusCode, 400, `Expected 400 for ${endpoint}`);
+    const bodyText = res.body;
+    assert.equal(bodyText.includes("169.254.169.254"), false, "Must not leak metadata IP");
+    assert.equal(bodyText.includes("10.0.0.5"), false, "Must not leak private IP");
+    assert.equal(bodyText.includes("fd12:3456"), false, "Must not leak IPv6 ULA");
+    assert.equal(bodyText.includes("ENOTFOUND"), false, "Must not leak DNS error details");
+  }
+  assert.equal((await repository.listPushSubscriptions(alice.user.id)).length, 0);
+
+  // Legitimate browser endpoints succeed and cap at 5 subscriptions per user
+  const validEndpoints = [
+    "https://fcm.googleapis.com/fcm/send/sub-1",
+    "https://updates.push.services.mozilla.com/wpush/v2/sub-2",
+    "https://web.push.apple.com/sub-3",
+    "https://wns2-bl2p.notify.windows.com/w/?token=sub-4",
+    "https://fcm.googleapis.com:443/fcm/send/sub-5",
+    "https://web.push.apple.com/sub-6",
+  ];
+  for (const endpoint of validEndpoints) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/push/subscribe",
+      headers: alice.headers,
+      payload: {
+        subscription: {
+          endpoint,
+          keys: { p256dh: "p256dh-key", auth: "auth-key" },
+        },
+      },
+    });
+    assert.equal(res.statusCode, 201, `Expected 201 for ${endpoint}`);
+  }
+
+  const stored = await repository.listPushSubscriptions(alice.user.id);
+  assert.equal(stored.length, 5);
+  assert.equal(stored.some((s) => s.endpoint === validEndpoints[0]), false, "Oldest subscription should be evicted");
+  assert.equal(stored.some((s) => s.endpoint === validEndpoints[5]), true, "6th subscription should be retained");
 
   await app.close();
 });

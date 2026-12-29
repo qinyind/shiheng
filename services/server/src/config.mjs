@@ -1,3 +1,5 @@
+import { DEFAULT_PUSH_TIMEOUT_MS, parsePushAllowedHosts } from "./pushSecurity.mjs";
+
 /**
  * Parse TRUST_PROXY from env into boolean, numeric hop count, or IP/CIDR string.
  */
@@ -32,6 +34,7 @@ export const MAX_AUDIO_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_AUDIO_DURATION_SEC = 30;
 // AMap personal developer quota guard: personal free tier hard limit is 3 QPS -> default 2 QPS
 export const DEFAULT_AMAP_MAX_QPS = 2;
+export { DEFAULT_PUSH_TIMEOUT_MS, parsePushAllowedHosts };
 export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
 
 export function isTextOnlyModelName(modelName) {
@@ -127,6 +130,10 @@ export function readConfig(env = process.env) {
     vapidPublicKey: String(env.VAPID_PUBLIC_KEY || "").trim(),
     vapidPrivateKey: String(env.VAPID_PRIVATE_KEY || "").trim(),
     vapidSubject: String(env.VAPID_SUBJECT || "mailto:admin@example.com").trim(),
+    pushAllowedHosts: parsePushAllowedHosts(env.PUSH_ALLOWED_HOSTS),
+    pushTimeoutMs: env.PUSH_REQUEST_TIMEOUT_MS !== undefined && String(env.PUSH_REQUEST_TIMEOUT_MS).trim() !== ""
+      ? Number(env.PUSH_REQUEST_TIMEOUT_MS)
+      : DEFAULT_PUSH_TIMEOUT_MS,
     defaultTimezone: String(env.DEFAULT_TIMEZONE || "Asia/Shanghai").trim() || "Asia/Shanghai",
     reminderPollIntervalMs: Number(env.REMINDER_POLL_INTERVAL_MS || 60_000),
   };
@@ -151,6 +158,9 @@ export function readConfig(env = process.env) {
   }
   if (!Number.isFinite(config.amapCacheTtlHours) || config.amapCacheTtlHours < 1 || config.amapCacheTtlHours > 168) {
     throw new Error("AMAP_CACHE_TTL_HOURS 需在 1-168 小时之间");
+  }
+  if (!Number.isInteger(config.pushTimeoutMs) || config.pushTimeoutMs < 1_000 || config.pushTimeoutMs > 60_000) {
+    throw new Error("PUSH_REQUEST_TIMEOUT_MS 无效");
   }
   const aiURL = new URL(config.aiBaseURL);
   if (!["http:", "https:"].includes(aiURL.protocol)) {

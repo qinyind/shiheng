@@ -11,6 +11,8 @@ const pushSender = createWebPushSender({
   vapidPublicKey: config.vapidPublicKey,
   vapidPrivateKey: config.vapidPrivateKey,
   vapidSubject: config.vapidSubject,
+  allowedHosts: config.pushAllowedHosts,
+  timeoutMs: config.pushTimeoutMs,
 });
 const scheduler = new ReminderScheduler({ repository, pushSender });
 if (pushSender) {
