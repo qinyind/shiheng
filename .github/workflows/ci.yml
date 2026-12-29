@@ -92,7 +92,7 @@ jobs:
       - name: Install Playwright chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright smoke tests
+      - name: Run Playwright smoke and touch-target tests
         run: npm run test:e2e
 
       - name: Upload e2e artifacts

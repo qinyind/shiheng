@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, ChevronDown, ChevronUp, Minus, Plus, Trash2, X } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronUp, Minus, Plus, Trash2 } from "lucide-react";
 import type { MealItemRecord, MealRecord, MealSlot } from "../api/types";
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber } from "../lib/format";
+import {
+  SheetCloseButton,
+  TouchIconButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "./TouchPrimitives";
 import {
   calculateDraftNutrition,
   formatFoodStateLabel,
@@ -267,14 +273,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
               餐次详情
             </Drawer.Title>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭餐次详情"
-              className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <SheetCloseButton label="关闭餐次详情" onClick={onClose} />
           </div>
 
           <div className="flex flex-col gap-3">
@@ -283,25 +282,20 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               aria-label="餐次名称"
-              className="w-full rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[15px] font-bold text-[#111214] outline-none"
+              className="w-full touch-target-h rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[15px] font-bold text-[#111214] outline-none"
             />
 
-            <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+            <TouchSegmentGroup className="grid grid-cols-4 gap-1.5">
               {SLOTS.map((slot) => (
-                <button
+                <TouchSegmentButton
                   key={slot}
-                  type="button"
+                  active={mealSlot === slot}
                   onClick={() => setMealSlot(slot)}
-                  className={`rounded-xl py-2 text-[12px] font-semibold transition-colors ${
-                    mealSlot === slot
-                      ? "bg-white text-[#111214] shadow-sm"
-                      : "text-[#525B69]"
-                  }`}
                 >
                   {formatMealSlotLabel(slot)}
-                </button>
+                </TouchSegmentButton>
               ))}
-            </div>
+            </TouchSegmentGroup>
           </div>
 
           {/* Live Totals bar */}
@@ -367,26 +361,26 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
+                  <div className="flex items-center gap-0 shrink-0">
+                    <TouchIconButton
+                      variant="muted"
+                      visualSize="sm"
                       aria-label={`减少${item.name}克重`}
                       onClick={() => adjustItemGrams(item.id, -stepG)}
-                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                     >
                       <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="min-w-[44px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
+                    </TouchIconButton>
+                    <span className="min-w-[38px] text-center text-[13px] font-bold text-[#111214] tabular-nums">
                       {item.grams}g
                     </span>
-                    <button
-                      type="button"
+                    <TouchIconButton
+                      variant="muted"
+                      visualSize="sm"
                       aria-label={`增加${item.name}克重`}
                       onClick={() => adjustItemGrams(item.id, stepG)}
-                      className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                    </button>
+                    </TouchIconButton>
                   </div>
                 </div>
               );
@@ -395,27 +389,18 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
 
           {/* 4-Way Oil Selector with Live Recalculation Note */}
           <div className="flex flex-col gap-1.5">
-            <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
-              {OIL_OPTIONS.map((opt) => {
-                const active = oilChoice === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setOilChoice(opt.id)}
-                    className={`rounded-xl py-2 text-[12px] transition-colors ${
-                      active
-                        ? opt.id === "heavy"
-                          ? "bg-[#FEF3C7] text-[#B45309] font-bold"
-                          : "bg-white text-[#111214] font-bold shadow-sm"
-                        : "text-[#525B69] font-semibold"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            <TouchSegmentGroup className="grid grid-cols-4 gap-1.5">
+              {OIL_OPTIONS.map((opt) => (
+                <TouchSegmentButton
+                  key={opt.id}
+                  active={oilChoice === opt.id}
+                  tone={opt.id === "heavy" ? "amber" : "default"}
+                  onClick={() => setOilChoice(opt.id)}
+                >
+                  {opt.label}
+                </TouchSegmentButton>
+              ))}
+            </TouchSegmentGroup>
             <span
               data-testid="meal-detail-oil-note"
               className="text-[12px] font-medium text-[#525B69] tabular-nums px-1"
@@ -429,7 +414,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
             <button
               type="button"
               onClick={() => setShowProvenance((v) => !v)}
-              className="flex items-center gap-1 text-[12px] font-medium text-[#525B69] py-1"
+              className="touch-target-h flex items-center gap-1 text-[12px] font-medium text-[#525B69]"
             >
               <span>{showProvenance ? "收起生熟折算与成分依据" : "查看生熟折算与成分依据"}</span>
               {showProvenance ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}

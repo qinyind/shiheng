@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, ScanText, Search, Utensils, X } from "lucide-react";
+import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, ScanText, Search, Utensils } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { formatNumber } from "../lib/format";
+import { SheetCloseButton, TouchPillButton } from "./TouchPrimitives";
 
 export function QuickLogSheet() {
   const {
@@ -70,14 +71,7 @@ export function QuickLogSheet() {
             <Drawer.Title className="text-[22px] font-extrabold tracking-tight text-[#111214] leading-none">
               记一笔
             </Drawer.Title>
-            <button
-              type="button"
-              onClick={() => handleOpenChange(false)}
-              aria-label="关闭面板"
-              className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69] active:scale-95 transition-transform"
-            >
-              <X className="w-4 h-4" strokeWidth={2.2} />
-            </button>
+            <SheetCloseButton label="关闭面板" onClick={() => handleOpenChange(false)} />
           </div>
 
           {/* Primary 2-Column Bento Action Tiles */}
@@ -137,14 +131,15 @@ export function QuickLogSheet() {
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
+              <TouchPillButton
+                variant="solid"
+                compactVisual
                 disabled={repeatMutation.isPending}
                 onClick={() => repeatMutation.mutate()}
-                className="rounded-full bg-[#111214] px-3.5 py-1.5 text-[12px] font-semibold text-white shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                pillClassName="px-3.5"
               >
                 {repeatMutation.isPending ? "记录中" : "复用"}
-              </button>
+              </TouchPillButton>
             </div>
           )}
 
