@@ -1,3 +1,4 @@
+import { matchEvergreenChainItems } from "@diet/domain";
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
 import { getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
 import { formatLocalIsoDate, getWeekDates, getWeekStartIsoDate, parseIsoDateLocal, previewSafePreFeastBuffer } from "../lib/weekUtils";
@@ -1026,20 +1027,7 @@ class DemoBackendStore {
       oilRating: null,
       note: null,
       dishes: [],
-      chainMatches: [
-        {
-          id: "chain-mcd-1",
-          brand: "麦当劳",
-          name: "板烧鸡腿堡（去酱）+ 玉米杯",
-          category: "快餐连锁",
-          grams: 310,
-          kcal: 455,
-          proteinG: 31,
-          carbsG: 46,
-          fatG: 15,
-          tip: "去沙拉酱立省约 90 kcal 脂肪，配无糖可乐或美式。",
-        },
-      ],
+      chainMatches: matchEvergreenChainItems("麦当劳", "快餐连锁").slice(0, 2),
       aiSuggestion: {
         summary: "命中长青连锁单品，点板烧鸡腿堡去酱 + 小玉米杯，精准匹配今晚蛋白缺口。",
         recommendedDishes: ["板烧鸡腿堡（去沙拉酱）", "小杯玉米杯 + 零度可乐"],

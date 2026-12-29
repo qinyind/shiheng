@@ -32,7 +32,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: services/server/package-lock.json
+
+      - name: Install workspace dependencies and build @diet/domain
+        run: npm ci --no-audit --no-fund && npm run build:domain
 
       - name: Install server dependencies
         run: npm --prefix services/server ci --no-audit --no-fund
@@ -42,6 +44,22 @@ jobs:
 
       - name: Run server tests
         run: npm run test:server
+
+  parity-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install workspace and server dependencies
+        run: npm ci --no-audit --no-fund && npm --prefix services/server ci --no-audit --no-fund
+
+      - name: Run cross-layer parity tests
+        run: npm run test:parity
 
   web-test-build:
     runs-on: ubuntu-latest
@@ -75,6 +93,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Build @diet/domain
+        run: npm run build:domain
+
       - name: Run ESLint
         run: npm run lint
 
@@ -91,6 +112,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+
+      - name: Build @diet/domain
+        run: npm run build:domain
 
       - name: Install Playwright chromium
         run: npx playwright install --with-deps chromium

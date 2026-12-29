@@ -1,5 +1,32 @@
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_ADHERENCE_KCAL_TOLERANCE_PCT,
+  DEFAULT_ADHERENCE_PROTEIN_MIN_PCT,
+  DEFAULT_WEEKLY_TARGET_DAYS,
+  EARTH_MEAN_RADIUS_M,
+  EVERGREEN_CHAIN_ITEMS,
+  FAST_LOSS_RATE_PCT_BW_PER_WEEK,
+  GROCERY_CATEGORIES,
+  GROCERY_CATEGORY_LABELS,
+  LEGACY_CHAIN_ITEM_ID_MAP,
+  LOW_LUNCH_PROTEIN_THRESHOLD_G,
+  MAX_PRE_FEAST_DAILY_BUFFER_KCAL,
+  MAX_PRE_FEAST_DAILY_BUFFER_PCT,
+  MIN_LUNCH_GROUP_SAMPLE_DAYS,
+  MIN_PATTERN_ANALYSIS_DAYS,
+  RECIPE_COOKING_MODES,
+  SCHEDULE_EVENT_TYPES,
+  encodeGeohash,
+  findEvergreenChainItemById,
+  haversineDistanceM as domainHaversineDistanceM,
+  isInMainlandChina,
+  isoWeekKey,
+  isoWeekStart,
+  isoWeekday,
+  matchEvergreenChainItems,
+  resolveCanonicalChainItemId,
+} from "@diet/domain";
+import {
   ATWATER_KCAL,
   DAY_TYPES,
   SEED_CANONICAL_FOODS,
@@ -16,75 +43,50 @@ import {
 } from "./nutritionDomain.mjs";
 
 // ---------------------------------------------------------------------------
-// Phase 2 Enums & Authoritative Constants
+// Phase 2 Enums & Authoritative Constants (re-exported from @diet/domain)
 // ---------------------------------------------------------------------------
 
-export const EVENT_TYPES = Object.freeze(["normal", "feast", "travel"]);
-export const COOKING_MODES = Object.freeze(["self_cook", "mixed", "takeout_friendly"]);
-export const GROCERY_CATEGORIES = Object.freeze([
-  "protein",
-  "vegetable",
-  "staple",
-  "dairy_soy",
-  "seasoning_nut",
-]);
-
-export const GROCERY_CATEGORY_LABELS = Object.freeze({
-  protein: "肉蛋水产",
-  vegetable: "蔬菜菌菇",
-  staple: "主食谷薯",
-  dairy_soy: "乳品豆制品",
-  seasoning_nut: "调味坚果",
-});
+export const EVENT_TYPES = SCHEDULE_EVENT_TYPES;
+export const COOKING_MODES = RECIPE_COOKING_MODES;
+export { GROCERY_CATEGORIES, GROCERY_CATEGORY_LABELS };
 
 // Pre-feast single-day safe buffer ceiling (IOC 2023 REDs aligned):
 // Max single-day pre-feast holdback <= min(18% daily target, 350 kcal), never breaching safety floors.
-export const PRE_FEAST_MAX_RATIO = 0.18;
-export const PRE_FEAST_MAX_KCAL = 350;
+export const PRE_FEAST_MAX_RATIO = MAX_PRE_FEAST_DAILY_BUFFER_PCT;
+export const PRE_FEAST_MAX_KCAL = MAX_PRE_FEAST_DAILY_BUFFER_KCAL;
 
 // Weekly flexible adherence defaults (evidence-based flexible restraint; avoids all-or-nothing streak guilt)
-export const WEEKLY_ADHERENCE_DEFAULT_TARGET_DAYS = 5;
-export const WEEKLY_ADHERENCE_KCAL_TOLERANCE = 0.12;
-export const WEEKLY_ADHERENCE_PROTEIN_MIN_RATIO = 0.85;
+export const WEEKLY_ADHERENCE_DEFAULT_TARGET_DAYS = DEFAULT_WEEKLY_TARGET_DAYS;
+export const WEEKLY_ADHERENCE_KCAL_TOLERANCE = DEFAULT_ADHERENCE_KCAL_TOLERANCE_PCT;
+export const WEEKLY_ADHERENCE_PROTEIN_MIN_RATIO = DEFAULT_ADHERENCE_PROTEIN_MIN_PCT;
 
 // Cross-week hidden pattern statistical gates
-export const PATTERN_MIN_TRACKED_DAYS = 14;
-export const LOW_PROTEIN_LUNCH_THRESHOLD_G = 25;
-export const PATTERN_MIN_GROUP_SAMPLES = 3;
+export const PATTERN_MIN_TRACKED_DAYS = MIN_PATTERN_ANALYSIS_DAYS;
+export const LOW_PROTEIN_LUNCH_THRESHOLD_G = LOW_LUNCH_PROTEIN_THRESHOLD_G;
+export const PATTERN_MIN_GROUP_SAMPLES = MIN_LUNCH_GROUP_SAMPLE_DAYS;
 // Helms et al. (2014) JISSN lean mass preservation ceiling during energy restriction: <= 1.0% BW/week
-export const MAX_SAFE_WEEKLY_LOSS_PCT_BW = 0.01;
+export const MAX_SAFE_WEEKLY_LOSS_PCT_BW = FAST_LOSS_RATE_PCT_BW_PER_WEEK / 100;
 
 // IUGG WGS-84 mean Earth radius in meters for Haversine spherical distance
-export const EARTH_RADIUS_M = 6_371_008.8;
-
-// Standard Gustavo Niemeyer Geohash base32 alphabet
-const GEOHASH_BASE32 = "0123456789bcdefghjkmnpqrstuvwxyz";
+export const EARTH_RADIUS_M = EARTH_MEAN_RADIUS_M;
 
 // ---------------------------------------------------------------------------
-// Date & ISO Week Helpers (strictly ISO weekday 1=Mon .. 7=Sun)
+// Date & ISO Week Helpers (strictly ISO weekday 1=Mon .. 7=Sun, via @diet/domain)
 // ---------------------------------------------------------------------------
 
 /** Returns ISO weekday: 1 (Monday) .. 7 (Sunday). */
 export function getIsoWeekday(isoDate) {
-  const dt = new Date(`${isoDate}T00:00:00Z`);
-  const day = dt.getUTCDay();
-  return day === 0 ? 7 : day;
+  return isoWeekday(isoDate);
 }
 
 /** Returns Monday YYYY-MM-DD of the ISO week containing isoDate. */
 export function getMondayOfWeek(isoDate) {
-  const weekday = getIsoWeekday(isoDate);
-  return addDays(isoDate, -(weekday - 1));
+  return isoWeekStart(isoDate);
 }
 
 /** Returns ISO 8601 week key "YYYY-Www" (e.g. "2026-W52"). */
 export function getIsoWeekKey(isoDate) {
-  const dt = new Date(`${isoDate}T00:00:00Z`);
-  const dayNum = dt.getUTCDay() || 7;
-  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((dt.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
-  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+  return isoWeekKey(isoDate);
 }
 
 // ---------------------------------------------------------------------------
@@ -403,127 +405,25 @@ export function parsePlanCommandDeterministically({ command, weekStartDate, exis
 }
 
 // ---------------------------------------------------------------------------
-// 4. Geo Math & Evergreen Chain Items (AMap POI Flywheel, aligned with #46)
+// 4. Geo Math & Evergreen Chain Items (AMap POI Flywheel, via @diet/domain)
 // ---------------------------------------------------------------------------
 
-/**
- * Conservative Mainland China coordinate check (WGS-84).
- * Only Mainland China coordinates require WGS-84 -> GCJ-02 conversion for AMap;
- * Hong Kong, Macau, Taiwan, and overseas coordinates must stay WGS-84.
- */
-export function isInMainlandChina(lat, lng) {
-  const la = Number(lat);
-  const lo = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
-  if (la < 18.0 || la > 53.6 || lo < 73.5 || lo > 135.1) return false;
-  // Exclude Taiwan
-  if (la >= 21.8 && la <= 25.4 && lo >= 119.3 && lo <= 122.2) return false;
-  // Exclude Hong Kong SAR (south of Shenzhen River ~22.48N)
-  if (la >= 22.13 && la <= 22.48 && lo >= 113.82 && lo <= 114.45) return false;
-  // Exclude Macau SAR
-  if (la >= 22.10 && la <= 22.22 && lo >= 113.52 && lo <= 113.60) return false;
-  // Exclude Korean Peninsula, Jeju, Okinawa & Kyushu/Japan
-  if (la < 39.8 && lo > 123.5) return false;
-  // Exclude northern Indochina (Vietnam/Laos/Myanmar) while preserving Hainan (lng >= 108.6)
-  if (la < 21.2 && lo < 108.5) return false;
-  return true;
-}
-
-/**
- * Encodes (lat, lng) into a base32 geohash string.
- * Precision 6 covers ~1.2 km x 0.6 km, suitable for 24h nearby POI caching.
- */
-export function encodeGeohash(lat, lng, precision = 6) {
-  let minLat = -90.0;
-  let maxLat = 90.0;
-  let minLng = -180.0;
-  let maxLng = 180.0;
-  let isEven = true;
-  let bit = 0;
-  let ch = 0;
-  let hash = "";
-
-  while (hash.length < precision) {
-    if (isEven) {
-      const mid = (minLng + maxLng) / 2;
-      if (lng >= mid) {
-        ch = (ch << 1) + 1;
-        minLng = mid;
-      } else {
-        ch = ch << 1;
-        maxLng = mid;
-      }
-    } else {
-      const mid = (minLat + maxLat) / 2;
-      if (lat >= mid) {
-        ch = (ch << 1) + 1;
-        minLat = mid;
-      } else {
-        ch = ch << 1;
-        maxLat = mid;
-      }
-    }
-    isEven = !isEven;
-    bit += 1;
-    if (bit === 5) {
-      hash += GEOHASH_BASE32[ch];
-      bit = 0;
-      ch = 0;
-    }
-  }
-  return hash;
-}
+export {
+  EVERGREEN_CHAIN_ITEMS,
+  LEGACY_CHAIN_ITEM_ID_MAP,
+  encodeGeohash,
+  findEvergreenChainItemById,
+  isInMainlandChina,
+  resolveCanonicalChainItemId,
+};
 
 /** Spherical Haversine distance in meters (WGS-84 mean radius 6,371,008.8 m). */
 export function haversineDistanceM(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
-  return Math.round(EARTH_RADIUS_M * c);
+  return Math.round(domainHaversineDistanceM(lat1, lng1, lat2, lng2));
 }
 
-// 28 Evergreen Chinese Chain Reference Items (official nutrition disclosures / CFCT equivalents)
-// Schema per #46: { id, brand, name, category, grams, kcal, proteinG, carbsG, fatG, tip }
-export const EVERGREEN_CHAIN_ITEMS = Object.freeze([
-  { id: "chain_mcd_01", brand: "麦当劳", category: "西式快餐", keywords: ["麦当劳", "mcdonald"], name: "板烧鸡腿堡（去酱）", grams: 165, kcal: 335, proteinG: 24.5, carbsG: 36.0, fatG: 10.2, tip: "点单备注去酱可省约 100 kcal 脂肪" },
-  { id: "chain_mcd_02", brand: "麦当劳", category: "西式快餐", keywords: ["麦当劳", "mcdonald"], name: "麦辣鸡腿堡（去酱）", grams: 175, kcal: 440, proteinG: 22.0, carbsG: 42.0, fatG: 20.5, tip: "裹粉油炸脂肪偏高，建议配黑咖啡或无糖可乐" },
-  { id: "chain_mcd_03", brand: "麦当劳", category: "西式快餐", keywords: ["麦当劳", "mcdonald"], name: "玉米杯（小份）", grams: 110, kcal: 95, proteinG: 3.2, carbsG: 18.5, fatG: 1.0, tip: "比薯条低脂且补膳食纤维" },
-  { id: "chain_mcd_04", brand: "麦当劳", category: "西式快餐", keywords: ["麦当劳", "mcdonald"], name: "双层吉士汉堡（去酱）", grams: 165, kcal: 420, proteinG: 26.0, carbsG: 32.0, fatG: 21.0, tip: "蛋白较高，注意当天脂肪余量" },
-  { id: "chain_sub_01", brand: "赛百味", category: "轻食三明治", keywords: ["赛百味", "subway"], name: "6寸烤鸡胸全麦三明治（无酱）", grams: 220, kcal: 310, proteinG: 26.0, carbsG: 42.0, fatG: 4.5, tip: "多加生菜番茄青椒，只选黑胡椒/黄芥末酱" },
-  { id: "chain_sub_02", brand: "赛百味", category: "轻食三明治", keywords: ["赛百味", "subway"], name: "6寸香烤牛肉全麦三明治（无酱）", grams: 220, kcal: 330, proteinG: 24.0, carbsG: 43.0, fatG: 6.5, tip: "选全麦或蜂蜜燕麦面包，避开千岛酱与蛋黄酱" },
-  { id: "chain_kfc_01", brand: "肯德基", category: "西式快餐", keywords: ["肯德基", "kfc"], name: "新奥尔良烤鸡腿堡（去酱）", grams: 170, kcal: 375, proteinG: 23.5, carbsG: 38.0, fatG: 14.0, tip: "非油炸烤制，去酱更稳" },
-  { id: "chain_kfc_02", brand: "肯德基", category: "西式快餐", keywords: ["肯德基", "kfc"], name: "嫩牛五方（去酱）", grams: 185, kcal: 425, proteinG: 20.5, carbsG: 45.0, fatG: 18.0, tip: "去酱可少约 70 kcal，建议搭无糖茶" },
-  { id: "chain_kfc_03", brand: "肯德基", category: "西式快餐", keywords: ["肯德基", "kfc"], name: "香辣鸡腿肉烤翅（2只）", grams: 85, kcal: 195, proteinG: 17.0, carbsG: 3.5, fatG: 12.5, tip: "去皮吃可显著降脂" },
-  { id: "chain_cvs_01", brand: "便利店", category: "便利店", keywords: ["全家", "familymart", "罗森", "lawson", "7-11", "711", "便利蜂", "美宜佳"], name: "即食低脂鸡胸肉（100g袋装）", grams: 100, kcal: 128, proteinG: 25.0, carbsG: 2.5, fatG: 2.0, tip: "看配料表钠含量，配温水更解渴" },
-  { id: "chain_cvs_02", brand: "便利店", category: "便利店", keywords: ["全家", "familymart", "罗森", "lawson", "7-11", "711", "便利蜂"], name: "茶叶蛋（2个去壳）", grams: 100, kcal: 148, proteinG: 13.0, carbsG: 1.5, fatG: 10.0, tip: "最稳的随手优质蛋白加餐" },
-  { id: "chain_cvs_03", brand: "便利店", category: "便利店", keywords: ["全家", "familymart", "罗森", "lawson", "7-11", "711", "便利蜂"], name: "金枪鱼/照烧鸡肉三角饭团", grams: 115, kcal: 215, proteinG: 6.5, carbsG: 39.0, fatG: 3.5, tip: "碳水干净，建议配 1 袋鸡胸肉或 2 个蛋补蛋白" },
-  { id: "chain_cvs_04", brand: "便利店", category: "便利店", keywords: ["全家", "familymart", "罗森", "lawson", "7-11", "711", "便利蜂"], name: "关东煮白萝卜+魔芋丝+海带结", grams: 220, kcal: 68, proteinG: 2.5, carbsG: 12.0, fatG: 0.8, tip: "极低卡高饱腹，少喝汤控钠" },
-  { id: "chain_cvs_05", brand: "便利店", category: "便利店", keywords: ["全家", "familymart", "罗森", "lawson", "7-11", "711", "便利蜂"], name: "即食卤牛肉/牛腱切片（80g）", grams: 80, kcal: 152, proteinG: 24.8, carbsG: 2.0, fatG: 4.8, tip: "高蛋白低脂，出差加班极友好" },
-  { id: "chain_lkn_01", brand: "瑞幸咖啡", category: "咖啡饮品", keywords: ["瑞幸", "luckin", "星巴克", "starbucks", "库迪", "manner"], name: "标准冰/热美式（不加糖）", grams: 350, kcal: 10, proteinG: 0.3, carbsG: 1.5, fatG: 0, tip: "几乎零热量，练前或午后提神首选" },
-  { id: "chain_lkn_02", brand: "瑞幸咖啡", category: "咖啡饮品", keywords: ["瑞幸", "luckin"], name: "生椰拿铁（不额外加糖/去奶油）", grams: 380, kcal: 225, proteinG: 3.2, carbsG: 24.0, fatG: 12.8, tip: "椰浆本身含脂含糖，记入预算即可无压力" },
-  { id: "chain_lkn_03", brand: "瑞幸咖啡", category: "咖啡饮品", keywords: ["瑞幸", "luckin", "星巴克", "starbucks", "manner"], name: "脱脂/纯牛奶拿铁（无糖）", grams: 380, kcal: 125, proteinG: 8.5, carbsG: 12.0, fatG: 4.5, tip: "无糖拿铁可顺带补 8g 左右乳蛋白" },
-  { id: "chain_shx_01", brand: "沙县小吃", category: "中式快餐", keywords: ["沙县"], name: "卤鸡腿饭（去鸡皮、米饭半碗、加青菜）", grams: 380, kcal: 540, proteinG: 34.0, carbsG: 68.0, fatG: 13.5, tip: "去皮可少 ~110 kcal 脂肪，不浇卤汁更控油" },
-  { id: "chain_shx_02", brand: "沙县小吃", category: "中式快餐", keywords: ["沙县"], name: "蒸饺（8只）+ 卤蛋1个", grams: 230, kcal: 465, proteinG: 21.0, carbsG: 58.0, fatG: 16.0, tip: "避开拌面花生酱，选清汤或蒸制" },
-  { id: "chain_csb_01", brand: "潮汕牛肉火锅", category: "清汤火锅", keywords: ["潮汕", "牛肉火锅", "八合里", "左庭右院", "陈记顺和"], name: "吊龙 / 嫩肉 / 匙仁（生重 200g 涮清汤）", grams: 200, kcal: 256, proteinG: 41.0, carbsG: 1.0, fatG: 9.2, tip: "清汤锅底+小米辣蒜泥生抽蘸料，避开沙茶酱与胸口油" },
-  { id: "chain_csb_02", brand: "潮汕牛肉火锅", category: "清汤火锅", keywords: ["潮汕", "牛肉火锅", "八合里", "左庭右院"], name: "手打牛肉丸（4颗约 100g）", grams: 100, kcal: 165, proteinG: 16.5, carbsG: 8.0, fatG: 7.5, tip: "搭配大量生菜西洋菜，饱腹感极佳" },
-  { id: "chain_sld_01", brand: "轻食沙拉", category: "轻食沙拉", keywords: ["轻食", "沙拉", "wagas", "gaga", "大开沙界", "超能鹿战队", "沙野", "foooood"], name: "香煎鸡胸藜麦能量碗（油醋汁单放）", grams: 360, kcal: 430, proteinG: 38.0, carbsG: 44.0, fatG: 11.0, tip: "酱汁减半或换油醋汁，避免芝麻酱与凯撒酱翻倍热量" },
-  { id: "chain_sld_02", brand: "轻食沙拉", category: "轻食沙拉", keywords: ["轻食", "沙拉", "wagas", "gaga", "超能鹿战队"], name: "嫩煎牛肉荞麦面沙拉（油醋汁单放）", grams: 380, kcal: 470, proteinG: 34.0, carbsG: 52.0, fatG: 13.0, tip: "力训日极佳的高蛋白优质碳水组合" },
-  { id: "chain_mlt_01", brand: "麻辣烫", category: "烫菜简餐", keywords: ["麻辣烫", "杨国福", "张亮", "老街称盘"], name: "清汤/番茄汤底：虾滑+鸡胸+豆腐+大量绿叶菜+魔芋", grams: 520, kcal: 420, proteinG: 35.0, carbsG: 36.0, fatG: 14.0, tip: "避开芝麻酱/红油/油豆泡/油条/方便面，只涮清汤控油" },
-  { id: "chain_cf_01", brand: "中式快餐", category: "中式快餐", keywords: ["老乡鸡", "真功夫", "乡村基", "大米先生", "吉野家", "南城香", "永和大王"], name: "清蒸鸡/蒸蛋/冬瓜排骨 + 白灼青菜 + 150g 熟米饭", grams: 430, kcal: 495, proteinG: 32.0, carbsG: 58.0, fatG: 14.5, tip: "优先蒸菜、白灼菜和瘦肉，油菜可先涮汤去浮油" },
-  { id: "chain_cf_02", brand: "中式快餐", category: "中式快餐", keywords: ["吉野家", "食其家", "sukiya"], name: "照烧鸡排饭（去皮、少酱汁、米饭三分之二）", grams: 360, kcal: 510, proteinG: 31.0, carbsG: 66.0, fatG: 12.0, tip: "点单备注少汁，配一份白灼西兰花更均衡" },
-  { id: "chain_jp_01", brand: "日料/寿司", category: "日式料理", keywords: ["日料", "寿司", "刺身", "争鲜", "寿司郎", "滨寿司"], name: "三文鱼/金枪鱼刺身 + 味增汤 + 毛豆", grams: 280, kcal: 360, proteinG: 34.0, carbsG: 14.0, fatG: 18.0, tip: "避开天妇罗与蛋黄酱炙烤寿司" },
-  { id: "chain_gd_01", brand: "粤菜/烧腊", category: "粤菜烧腊", keywords: ["烧腊", "茶餐厅", "粤菜", "白切鸡", "隆江猪脚"], name: "白切鸡/去皮烧鸭（150g）+ 灼生菜 + 少饭", grams: 380, kcal: 490, proteinG: 35.0, carbsG: 50.0, fatG: 16.0, tip: "去皮去姜葱厚油，比叉烧和猪脚饭省约 300 kcal 脂肪" },
-]);
-
 export function matchChainItems(poiName = "", category = "") {
-  const haystack = `${poiName} ${category}`.toLowerCase();
-  return EVERGREEN_CHAIN_ITEMS.filter((item) => item.keywords.some((kw) => haystack.includes(kw)))
-    .slice(0, 4)
-    .map(({ keywords: _kw, ...rest }) => rest);
+  return matchEvergreenChainItems(poiName, category).slice(0, 4);
 }
 
 /**

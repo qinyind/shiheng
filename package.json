@@ -12,15 +12,17 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace @meal-meter/web",
-    "build": "npm run build --workspace @meal-meter/web",
+    "build:domain": "npm run build --workspace @diet/domain",
+    "build": "npm run build:domain && npm run build --workspace @meal-meter/web",
     "start": "npm run preview --workspace @meal-meter/web",
     "test": "npm run test:domain",
-    "test:domain": "node --test --experimental-test-coverage \"packages/domain/src/**/*.test.ts\"",
-    "test:web": "npm run typecheck --workspace @meal-meter/web && npm run test --workspace @meal-meter/web",
-    "test:server": "npm --prefix services/server test",
+    "test:domain": "npm run build:domain && node --test --experimental-test-coverage \"packages/domain/src/**/*.test.ts\"",
+    "test:web": "npm run build:domain && npm run typecheck --workspace @meal-meter/web && npm run test --workspace @meal-meter/web",
+    "test:server": "npm run build:domain && npm --prefix services/server test",
+    "test:parity": "npm run build:domain && node --test scripts/cross-layer-parity.test.mjs",
     "test:e2e": "playwright test",
     "test:ui-matrix": "node scripts/ui-state-matrix-audit.mjs",
-    "test:all": "npm run test:domain && npm run test:server && npm run test:web && npm run build",
+    "test:all": "npm run build:domain && npm run test:domain && npm run test:server && npm run test:web && npm run test:parity && npm run build",
     "lint": "eslint ."
   },
   "overrides": {

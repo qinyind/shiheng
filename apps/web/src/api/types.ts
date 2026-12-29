@@ -1,22 +1,43 @@
-import type { FoodState, OilTier, PorosityClass } from "../lib/nutritionCalc";
+import type {
+  BmrFormula,
+  DayStatus,
+  DayType,
+  FoodSource,
+  FoodState,
+  Goal,
+  GroceryCategory,
+  HiddenPatternCode,
+  LegacyDailyTargetSource,
+  LegacyTdeeCalibrationStatus,
+  MealSlot,
+  OilTier,
+  PorosityClass,
+  RecipeCookingMode,
+  RemediationOptionCode,
+  RemediationOptionKey,
+  ScheduleEventType,
+  WeeklyAdherenceDayStatus,
+  WeightBasis,
+} from "@diet/domain";
 
-export type DayType = "training" | "rest";
-export type DayStatus = "complete" | "rough" | "skipped" | "feast";
-export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
-export type WeightBasis = "edible" | "as_purchased";
+export type {
+  BmrFormula,
+  DayStatus,
+  DayType,
+  FoodSource,
+  GroceryCategory,
+  HiddenPatternCode,
+  LegacyDailyTargetSource,
+  LegacyTdeeCalibrationStatus,
+  MealSlot,
+  RemediationOptionCode,
+  RemediationOptionKey,
+  ScheduleEventType,
+  WeightBasis,
+};
 export type DecideMode = "fridge" | "nearby" | "menu" | "compare";
-export type ScheduleEventType = "normal" | "feast" | "travel";
-export type CookingMode = "self_cook" | "mixed" | "takeout_friendly";
-export type GroceryCategory =
-  | "protein"
-  | "vegetable"
-  | "staple"
-  | "dairy_soy"
-  | "seasoning_nut";
-export type RemediationOptionCode = "A" | "B" | "C";
-export type RemediationOptionKey = "flip_page" | "gentle_spread" | "eat_move_combo";
-export type GoalType = "cut" | "maintain" | "gain";
-export type BmrFormula = "mifflin_st_jeor" | "tinsley_bw" | "katch_mcardle";
+export type CookingMode = RecipeCookingMode;
+export type GoalType = Goal;
 
 export interface MacroTotals {
   kcal: number;
@@ -254,14 +275,7 @@ export interface TrendResponse {
     explanation: string;
   } | null;
   calibration: {
-    status:
-      | "active"
-      | "cold_start"
-      | "cold_start_locked"
-      | "early_check"
-      | "calibrated"
-      | "insufficient_data"
-      | "damped";
+    status: LegacyTdeeCalibrationStatus;
     statusNote: string;
     nextAdjustLabel: string;
     daysTracked?: number;
@@ -281,7 +295,7 @@ export interface TrendResponse {
     clamped?: boolean;
     skipReason?: string | null;
     canApplyCalibration?: boolean;
-    tdeeSource?: "calibrated" | "cold_start";
+    tdeeSource?: LegacyDailyTargetSource;
   };
 }
 
@@ -916,7 +930,7 @@ export interface NearbyPlacesResponse {
 // Phase 2 Types: Weekly Flexible Adherence & Hidden Insights
 // ============================================================
 
-export type AdherenceDayStatus = "green" | "feast" | "missed" | "unlogged" | "upcoming";
+export type AdherenceDayStatus = WeeklyAdherenceDayStatus;
 
 export interface WeeklyAdherenceDay {
   date: string;
@@ -927,13 +941,6 @@ export interface WeeklyAdherenceDay {
   proteinG?: number | null;
   targetProteinG?: number | null;
 }
-
-export type HiddenPatternCode =
-  | "weekend_spillover"
-  | "low_protein_lunch_evening_overage"
-  | "high_low_confidence_share"
-  | "fast_loss_rate"
-  | "weight_plateau";
 
 export interface HiddenPatternInsight {
   code: HiddenPatternCode | string;

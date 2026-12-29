@@ -1606,3 +1606,69 @@ export const AudioParseFallbackResponseSchema = z.object({
   fallback: z.literal("dictation"),
 });
 export type AudioParseFallbackResponse = z.infer<typeof AudioParseFallbackResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// 9. 向后兼容枚举适配器（统一 FoodSource / DailyTarget.source / TdeeCalibrationStatus）
+// ---------------------------------------------------------------------------
+
+export const DAILY_TARGET_SOURCES = ["cold_start", "adaptive"] as const;
+export type DailyTargetSource = (typeof DAILY_TARGET_SOURCES)[number];
+export type LegacyDailyTargetSource = DailyTargetSource | "calibrated";
+
+export const TDEE_CALIBRATION_STATUS_VALUES = ["cold_start", "locked", "active"] as const;
+export type CanonicalTdeeCalibrationStatus = (typeof TDEE_CALIBRATION_STATUS_VALUES)[number];
+export type LegacyTdeeCalibrationStatus =
+  | CanonicalTdeeCalibrationStatus
+  | "cold_start_locked"
+  | "insufficient_data"
+  | "early_check"
+  | "calibrated";
+
+/**
+ * 将历史 PostgreSQL / 服务端食物来源标签映射为权威 FoodSource 枚举：
+ * - "cfct" -> "cfct6"
+ * - "user_custom" / "扫码食物库" -> "personal"
+ * - 其余已对齐枚举原样返回；无法识别时返回 null
+ */
+export function normalizeFoodSource(source?: string | null): FoodSource | null {
+  if (!source) return null;
+  const trimmed = String(source).trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "cfct" || lower === "cfct6") return "cfct6";
+  if (lower === "user_custom" || trimmed === "扫码食物库") return "personal";
+  if ((FOOD_SOURCES as readonly string[]).includes(lower)) {
+    return lower as FoodSource;
+  }
+  return null;
+}
+
+/**
+ * 将 DailyTarget.source 历史值（"calibrated"）归一为权威值（"adaptive"）
+ */
+export function normalizeTargetSource(source?: string | null): DailyTargetSource {
+  const lower = String(source ?? "").trim().toLowerCase();
+  if (lower === "adaptive" || lower === "calibrated") return "adaptive";
+  return "cold_start";
+}
+
+/**
+ * 将 TDEE 校准状态历史值归一为权威三态（cold_start / locked / active）
+ */
+export function normalizeTdeeCalibrationStatus(status?: string | null): CanonicalTdeeCalibrationStatus {
+  const lower = String(status ?? "").trim().toLowerCase();
+  switch (lower) {
+    case "cold_start":
+    case "cold_start_locked":
+      return "cold_start";
+    case "locked":
+    case "insufficient_data":
+      return "locked";
+    case "active":
+    case "calibrated":
+    case "early_check":
+      return "active";
+    default:
+      return "locked";
+  }
+}
+
