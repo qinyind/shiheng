@@ -86,6 +86,7 @@ import {
 } from "./phase2Domain.mjs";
 import { createDeviceToken, hashPassword, verifyPassword } from "./security.mjs";
 import { validatePushEndpoint } from "./pushSecurity.mjs";
+import { mapActiveRemediation } from "./repository.mjs";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -513,8 +514,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   // --- Shared View Builders ---
 
-  async function buildTodayResponse(userID, requestedDate) {
-    const profile = await repository.getProfile(userID);
+  function defaultDayStatus(date) {
+    return { date, dayType: "rest", dayStatus: "complete", note: "", updatedAt: null };
+  }
+
+  async function buildTodayResponse(userID, requestedDate, preloaded = {}) {
+    const profile = preloaded.profile ?? await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const date = isValidIsoDate(requestedDate) ? requestedDate : formatDateInTimeZone(new Date(), tz);
     const weekStart = addDays(date, -6);
@@ -522,27 +527,40 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const weekRangeStart = getMondayOfWeek(date);
     const weekRangeEnd = addDays(weekRangeStart, 6);
+    const scheduleFetchStart = yesterday < weekRangeStart ? yesterday : weekRangeStart;
+
     const [
-      dayStatus,
-      weeklySchedule,
-      weekScheduleRows,
-      meals,
+      statusRows,
+      allSchedules,
+      rawWeekMeals,
       activeRemediation,
-      weekMeals,
-      yesterdayMeals,
-      yesterdayStatus,
-      yesterdaySchedule,
     ] = await Promise.all([
-      repository.getDayStatus(userID, date),
-      repository.getWeeklySchedule(userID, date),
-      repository.listWeeklySchedules(userID, weekRangeStart, weekRangeEnd),
-      repository.listMealsByDate(userID, date),
-      repository.getActiveRemediationPlan(userID, date),
-      repository.listMealsInRange(userID, weekStart, date),
-      repository.listMealsByDate(userID, yesterday),
-      repository.getDayStatus(userID, yesterday),
-      repository.getWeeklySchedule(userID, yesterday),
+      preloaded.dayStatuses !== undefined
+        ? Promise.resolve(preloaded.dayStatuses)
+        : repository.getDayStatusesInRange(userID, yesterday, date),
+      preloaded.weekSchedules !== undefined
+        ? Promise.resolve(preloaded.weekSchedules)
+        : repository.listWeeklySchedules(userID, scheduleFetchStart, weekRangeEnd),
+      preloaded.weekMeals !== undefined
+        ? Promise.resolve(preloaded.weekMeals)
+        : repository.listMealsInRange(userID, weekStart, date),
+      preloaded.activeRemediation !== undefined
+        ? Promise.resolve(preloaded.activeRemediation)
+        : repository.getActiveRemediationPlan(userID, date),
     ]);
+
+    const dayStatus = statusRows.find((s) => s.date === date) || defaultDayStatus(date);
+    const yesterdayStatus = statusRows.find((s) => s.date === yesterday) || defaultDayStatus(yesterday);
+    const weeklySchedule = allSchedules.find((s) => s.planDate === date) || null;
+    const yesterdaySchedule = allSchedules.find((s) => s.planDate === yesterday) || null;
+    const weekScheduleRows = allSchedules.filter(
+      (s) => s.planDate >= weekRangeStart && s.planDate <= weekRangeEnd,
+    );
+    const weekMeals = preloaded.weekMeals !== undefined
+      ? rawWeekMeals.filter((m) => m.logDate >= weekStart && m.logDate <= date)
+      : rawWeekMeals;
+    const meals = weekMeals.filter((m) => m.logDate === date);
+    const yesterdayMeals = weekMeals.filter((m) => m.logDate === yesterday);
 
     const effectiveDayType = dayStatus.updatedAt == null && weeklySchedule?.dayType
       ? weeklySchedule.dayType
@@ -722,8 +740,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     };
   }
 
-  async function buildWeeklyPlanResponse(userID, requestedStartDate) {
-    const profile = await repository.getProfile(userID);
+  async function buildWeeklyPlanResponse(userID, requestedStartDate, preloaded = {}) {
+    const profile = preloaded.profile ?? await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
     const weekStartDate = isValidIsoDate(requestedStartDate)
@@ -732,10 +750,24 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const weekEndDate = addDays(weekStartDate, 6);
 
     const [schedules, statuses, plans, activeRemediation] = await Promise.all([
-      repository.listWeeklySchedules(userID, weekStartDate, weekEndDate),
-      repository.getDayStatusesInRange(userID, weekStartDate, weekEndDate),
-      repository.listMealPlans(userID, { weekStartDate }),
-      repository.getActiveRemediationPlan(userID, weekStartDate),
+      preloaded.schedules !== undefined
+        ? Promise.resolve(
+            preloaded.schedules.filter((s) => s.planDate >= weekStartDate && s.planDate <= weekEndDate),
+          )
+        : repository.listWeeklySchedules(userID, weekStartDate, weekEndDate),
+      preloaded.dayStatuses !== undefined
+        ? Promise.resolve(
+            preloaded.dayStatuses.filter((s) => s.date >= weekStartDate && s.date <= weekEndDate),
+          )
+        : repository.getDayStatusesInRange(userID, weekStartDate, weekEndDate),
+      preloaded.mealPlans !== undefined
+        ? Promise.resolve(
+            preloaded.mealPlans.filter((p) => p.weekStartDate === weekStartDate),
+          )
+        : repository.listMealPlans(userID, { weekStartDate }),
+      preloaded.activeRemediation !== undefined
+        ? Promise.resolve(preloaded.activeRemediation)
+        : repository.getActiveRemediationPlan(userID, weekStartDate),
     ]);
 
     const scheduleByDate = new Map(schedules.map((s) => [s.planDate, s]));
@@ -767,16 +799,26 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     };
   }
 
-  async function buildTrendResponse(userID, days = 20) {
-    const profile = await repository.getProfile(userID);
+  async function buildTrendResponse(userID, days = 20, preloaded = {}) {
+    const profile = preloaded.profile ?? await repository.getProfile(userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
     const lookbackStart = addDays(todayDate, -Math.max(days + 14, 45));
 
     const [weightLogsList, mealsList, statusList] = await Promise.all([
-      repository.listWeightLogs(userID),
-      repository.listMealsInRange(userID, lookbackStart, todayDate),
-      repository.getDayStatusesInRange(userID, lookbackStart, todayDate),
+      preloaded.weightLogs !== undefined
+        ? Promise.resolve(preloaded.weightLogs)
+        : repository.listWeightLogs(userID),
+      preloaded.meals !== undefined
+        ? Promise.resolve(
+            preloaded.meals.filter((m) => m.logDate >= lookbackStart && m.logDate <= todayDate),
+          )
+        : repository.listMealsInRange(userID, lookbackStart, todayDate),
+      preloaded.dayStatuses !== undefined
+        ? Promise.resolve(
+            preloaded.dayStatuses.filter((s) => s.date >= lookbackStart && s.date <= todayDate),
+          )
+        : repository.getDayStatusesInRange(userID, lookbackStart, todayDate),
     ]);
 
     const dailyCaloriesByDate = new Map();
@@ -1196,6 +1238,79 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     }
 
     const yesterdayDate = addDays(targetDate, -1);
+
+    if (action === "flip_page" || action === "gentle_spread") {
+      const weekStart = addDays(targetDate, -6);
+      const weekRangeStart = getMondayOfWeek(targetDate);
+      const weekRangeEnd = addDays(weekRangeStart, 6);
+      const yesterdayWeekStart = getMondayOfWeek(yesterdayDate);
+      const yesterdayWeekEnd = addDays(yesterdayWeekStart, 6);
+      const scheduleFetchStart = yesterdayWeekStart < weekRangeStart ? yesterdayWeekStart : weekRangeStart;
+
+      const [dayStatusRows, weekMeals, allSchedules, yesterdayActiveRemediation] = await Promise.all([
+        repository.getDayStatusesInRange(userID, yesterdayDate, targetDate),
+        repository.listMealsInRange(userID, weekStart, targetDate),
+        repository.listWeeklySchedules(userID, scheduleFetchStart, weekRangeEnd),
+        repository.getActiveRemediationPlan(userID, yesterdayDate),
+      ]);
+
+      const yesterdayStatus = dayStatusRows.find((s) => s.date === yesterdayDate) || defaultDayStatus(yesterdayDate);
+      const todayStatusRow = dayStatusRows.find((s) => s.date === targetDate) || null;
+      const yesterdayMeals = weekMeals.filter((m) => m.logDate === yesterdayDate);
+      const yesterdayWeekSchedules = allSchedules.filter(
+        (s) => s.planDate >= yesterdayWeekStart && s.planDate <= yesterdayWeekEnd,
+      );
+      const yesterdaySchedule = yesterdayWeekSchedules.find((s) => s.planDate === yesterdayDate) || null;
+      const yEffectiveDayType =
+        yesterdayStatus.updatedAt == null && yesterdaySchedule?.dayType
+          ? yesterdaySchedule.dayType
+          : yesterdayStatus.dayType;
+      const yScheduledTrainingDays = yesterdayWeekSchedules.length >= 4
+        ? yesterdayWeekSchedules.filter((d) => d.dayType === "training").length
+        : 3;
+      const yTargets = calculateDailyTargets(profile, {
+        dayType: yEffectiveDayType,
+        remediationDeltaKcal: yesterdayActiveRemediation?.dailyDeltaKcal || 0,
+        trainingDaysPerWeek: yScheduledTrainingDays,
+      });
+      const yConsumedKcal = round1(yesterdayMeals.reduce((sum, m) => sum + m.kcal, 0));
+
+      const excessKcal = Math.max(
+        MORNING_HANDOFF_MIN_EXCESS_KCAL,
+        Math.round(yConsumedKcal - yTargets.kcal),
+      );
+      const optCode = action === "flip_page" ? "A" : "B";
+      const preview = calculateRemediationPreview({
+        profile,
+        triggerDate: yesterdayDate,
+        excessKcal,
+        spreadDays: 3,
+        baseTargetKcal: yTargets.baseKcal,
+      });
+      const chosen = preview.options.find((o) => o.code === optCode);
+      const appliedRemediation = await repository.applyRemediationPlan(userID, {
+        triggerDate: yesterdayDate,
+        excessKcal: preview.excessKcal,
+        optionCode: optCode,
+        dailyAdjustments: chosen.dailyAdjustments,
+        writtenOffKcal: chosen.writtenOffKcal,
+        safetyFloors: preview.safetyFloors,
+        summary: `${chosen.title}：${chosen.description}`,
+      });
+      const updatedYesterdayStatus = await repository.upsertDayStatus(userID, yesterdayDate, {
+        ...(optCode === "A" ? { dayStatus: "feast" } : {}),
+        note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
+      });
+
+      return buildTodayResponse(userID, targetDate, {
+        profile,
+        weekMeals,
+        dayStatuses: [updatedYesterdayStatus, ...(todayStatusRow ? [todayStatusRow] : [])],
+        weekSchedules: allSchedules,
+        activeRemediation: mapActiveRemediation(appliedRemediation, targetDate),
+      });
+    }
+
     const yesterdayStatus = await repository.getDayStatus(userID, yesterdayDate);
 
     if (action === "dismiss") {
@@ -1205,34 +1320,6 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     } else if (action === "mark_rough") {
       await repository.upsertDayStatus(userID, yesterdayDate, {
         dayStatus: "rough",
-        note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
-      });
-    } else if (action === "flip_page" || action === "gentle_spread") {
-      const yToday = await buildTodayResponse(userID, yesterdayDate);
-      const excessKcal = Math.max(
-        MORNING_HANDOFF_MIN_EXCESS_KCAL,
-        Math.round(yToday.consumed.kcal - yToday.targets.kcal),
-      );
-      const optCode = action === "flip_page" ? "A" : "B";
-      const preview = calculateRemediationPreview({
-        profile,
-        triggerDate: yesterdayDate,
-        excessKcal,
-        spreadDays: 3,
-        baseTargetKcal: yToday.targets.baseKcal,
-      });
-      const chosen = preview.options.find((o) => o.code === optCode);
-      await repository.applyRemediationPlan(userID, {
-        triggerDate: yesterdayDate,
-        excessKcal: preview.excessKcal,
-        optionCode: optCode,
-        dailyAdjustments: chosen.dailyAdjustments,
-        writtenOffKcal: chosen.writtenOffKcal,
-        safetyFloors: preview.safetyFloors,
-        summary: `${chosen.title}：${chosen.description}`,
-      });
-      await repository.upsertDayStatus(userID, yesterdayDate, {
-        ...(optCode === "A" ? { dayStatus: "feast" } : {}),
         note: appendDayStatusTag(yesterdayStatus.note, "[handoff:ack]"),
       });
     } else if (action === "confirm_trained") {
@@ -1266,7 +1353,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       }
     }
 
-    return buildTodayResponse(userID, targetDate);
+    return buildTodayResponse(userID, targetDate, { profile });
   });
 
   app.post("/api/v1/meals", async (request, reply) => {
@@ -3640,26 +3727,82 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           fields.stream === undefined);
 
       const turnStartedAt = Date.now();
-      const todayDateTmp = requestedDate || formatDateInTimeZone(new Date(), config.defaultTimezone || "Asia/Shanghai");
-      const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates, savedPlaces, yesterdayMeals] = await Promise.all([
-        repository.getProfile(userID),
-        buildTodayResponse(userID, requestedDate),
-        buildTrendResponse(userID, 20),
+      const profile = await repository.getProfile(userID);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+      const realTodayDate = formatDateInTimeZone(new Date(), tz);
+      const targetDate = requestedDate || realTodayDate;
+      const yesterdayDate = addDays(targetDate, -1);
+      const thisMonday = getMondayOfWeek(targetDate);
+      const nextMonday = addDays(thisMonday, 7);
+      const nextWeekEnd = addDays(nextMonday, 6);
+      const trendLookbackStart = addDays(realTodayDate, -45);
+      const todayWeekStart = addDays(targetDate, -6);
+
+      const mealStart = todayWeekStart < trendLookbackStart ? todayWeekStart : trendLookbackStart;
+      const mealEnd = targetDate > realTodayDate ? targetDate : realTodayDate;
+      const statusStart = [trendLookbackStart, yesterdayDate, thisMonday].sort()[0];
+      const statusEnd = [realTodayDate, targetDate, nextWeekEnd].sort().at(-1);
+      const scheduleStart = yesterdayDate < thisMonday ? yesterdayDate : thisMonday;
+      const scheduleEnd = nextWeekEnd;
+
+      const [
+        allMeals,
+        allDayStatuses,
+        allSchedules,
+        allMealPlans,
+        activeRemediation,
+        weightLogs,
+        memory,
+        targetMeal,
+        recentHistory,
+        teamFoods,
+        templates,
+        savedPlaces,
+      ] = await Promise.all([
+        repository.listMealsInRange(userID, mealStart, mealEnd),
+        repository.getDayStatusesInRange(userID, statusStart, statusEnd),
+        repository.listWeeklySchedules(userID, scheduleStart, scheduleEnd),
+        repository.listMealPlans(userID, { weekStartDates: [thisMonday, nextMonday] }),
+        repository.getActiveRemediationPlan(userID, targetDate),
+        repository.listWeightLogs(userID),
         repository.getMemory(userID),
         mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
         repository.listRecentConversations(userID, 12),
         repository.listTeamFoods(userID),
         repository.listTemplates(userID),
         repository.listSavedPlaces(userID),
-        repository.listMealsInRange(userID, addDays(todayDateTmp, -1), addDays(todayDateTmp, -1)),
       ]);
-      const thisMonday = getMondayOfWeek(todayContext.date);
-      const [weekContext, nextWeekContext] = await Promise.all([
-        buildWeeklyPlanResponse(userID, thisMonday),
-        buildWeeklyPlanResponse(userID, addDays(thisMonday, 7)),
+      const yesterdayMeals = allMeals.filter((m) => m.logDate === yesterdayDate);
+      const [todayContext, trendContext, weekContext, nextWeekContext] = await Promise.all([
+        buildTodayResponse(userID, requestedDate, {
+          profile,
+          weekMeals: allMeals,
+          dayStatuses: allDayStatuses,
+          weekSchedules: allSchedules,
+          activeRemediation,
+        }),
+        buildTrendResponse(userID, 20, {
+          profile,
+          weightLogs,
+          meals: allMeals,
+          dayStatuses: allDayStatuses,
+        }),
+        buildWeeklyPlanResponse(userID, thisMonday, {
+          profile,
+          schedules: allSchedules,
+          dayStatuses: allDayStatuses,
+          mealPlans: allMealPlans,
+          activeRemediation,
+        }),
+        buildWeeklyPlanResponse(userID, nextMonday, {
+          profile,
+          schedules: allSchedules,
+          dayStatuses: allDayStatuses,
+          mealPlans: allMealPlans,
+          activeRemediation,
+        }),
       ]);
       const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
-      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
 
       const contextLoaders = {
         listSavedPlaces: () => repository.listSavedPlaces(userID),

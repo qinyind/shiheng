@@ -34,6 +34,7 @@ import {
 } from "./schema.mjs";
 import { createWebhookToken, hashToken, safeEqual } from "./security.mjs";
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
+import { DEFAULT_DB_POOL_MAX } from "./config.mjs";
 import {
   FOOD_STATES,
   OIL_TIERS,
@@ -354,7 +355,7 @@ function mapMealRow(meal, items) {
   };
 }
 
-function mapActiveRemediation(plan, date) {
+export function mapActiveRemediation(plan, date) {
   if (!plan) return null;
   const adjustments = Array.isArray(plan.dailyAdjustments) ? plan.dailyAdjustments : [];
   if (adjustments.length === 0 && plan.triggerDate !== date) return null;
@@ -469,8 +470,11 @@ function mapSavedPlaceRow(row, dishes = []) {
 // ---------------------------------------------------------------------------
 
 export class PostgresRepository {
-  constructor(databaseURL) {
-    this.pool = new pg.Pool({ connectionString: databaseURL, max: 10 });
+  constructor(databaseURL, { poolMax = DEFAULT_DB_POOL_MAX } = {}) {
+    const safePoolMax = Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 100
+      ? poolMax
+      : DEFAULT_DB_POOL_MAX;
+    this.pool = new pg.Pool({ connectionString: databaseURL, max: safePoolMax });
     this.pool.on("error", (error) => {
       console.error("Postgres pool error:", error);
     });
@@ -652,22 +656,28 @@ export class PostgresRepository {
   // --- Profile & Memory ---
 
   async getProfile(userID) {
-    const [profileRows, user] = await Promise.all([
-      this.db.select().from(profiles).where(eq(profiles.userId, userID)).limit(1),
-      this.findUserById(userID),
-    ]);
-    if (profileRows[0]) {
+    const rows = await this.db
+      .select({
+        profile: profiles,
+        displayName: users.displayName,
+      })
+      .from(users)
+      .leftJoin(profiles, eq(profiles.userId, users.id))
+      .where(eq(users.id, userID))
+      .limit(1);
+    const row = rows[0];
+    if (row?.profile?.userId) {
       return {
-        ...profileRows[0],
-        displayName: user?.displayName || "",
-        goal: normalizeGoal(profileRows[0].goal),
-        bmrFormula: normalizeBmrFormula(profileRows[0].bmrFormula),
-        goalChangedAt: toIsoString(profileRows[0].goalChangedAt),
-        createdAt: toIsoString(profileRows[0].createdAt),
-        updatedAt: toIsoString(profileRows[0].updatedAt),
+        ...row.profile,
+        displayName: row.displayName || "",
+        goal: normalizeGoal(row.profile.goal),
+        bmrFormula: normalizeBmrFormula(row.profile.bmrFormula),
+        goalChangedAt: toIsoString(row.profile.goalChangedAt),
+        createdAt: toIsoString(row.profile.createdAt),
+        updatedAt: toIsoString(row.profile.updatedAt),
       };
     }
-    const created = defaultProfile(userID, "Asia/Shanghai", user?.displayName || "");
+    const created = defaultProfile(userID, "Asia/Shanghai", row?.displayName || "");
     await this.db.insert(profiles).values({ userId: userID }).onConflictDoNothing();
     return created;
   }
@@ -1724,9 +1734,13 @@ export class PostgresRepository {
     return mapMealPlanRow(rows[0]);
   }
 
-  async listMealPlans(userID, { weekStartDate } = {}) {
+  async listMealPlans(userID, { weekStartDate, weekStartDates } = {}) {
     const conds = [eq(mealPlans.userId, userID)];
     if (weekStartDate) conds.push(eq(mealPlans.weekStartDate, weekStartDate));
+    if (Array.isArray(weekStartDates)) {
+      if (weekStartDates.length === 0) return [];
+      conds.push(inArray(mealPlans.weekStartDate, weekStartDates));
+    }
     const rows = await this.db
       .select()
       .from(mealPlans)
@@ -2844,9 +2858,15 @@ export class MemoryRepository {
     return mapMealPlanRow(structuredClone(plan));
   }
 
-  async listMealPlans(userID, { weekStartDate } = {}) {
+  async listMealPlans(userID, { weekStartDate, weekStartDates } = {}) {
+    if (Array.isArray(weekStartDates) && weekStartDates.length === 0) return [];
     return [...this.mealPlans.values()]
-      .filter((p) => p.userId === userID && (!weekStartDate || p.weekStartDate === weekStartDate))
+      .filter(
+        (p) =>
+          p.userId === userID &&
+          (!weekStartDate || p.weekStartDate === weekStartDate) &&
+          (!Array.isArray(weekStartDates) || weekStartDates.includes(p.weekStartDate)),
+      )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((p) => mapMealPlanRow(structuredClone(p)));
   }

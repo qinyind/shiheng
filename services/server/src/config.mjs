@@ -24,6 +24,7 @@ export function parseTrustProxy(value) {
 }
 
 // Timeout alignment across stack: Caddy 70s > Frontend 65s > Backend AI upstream 55s.
+export const DEFAULT_DB_POOL_MAX = 20;
 export const DEFAULT_AI_TIMEOUT_MS = 55_000;
 export const DEFAULT_AI_MAX_CONCURRENT = 4;
 export const DEFAULT_AI_MAX_QUEUE = 16;
@@ -112,6 +113,7 @@ export function readConfig(env = process.env) {
   const amapApiKey = String(env.AMAP_API_KEY || "").trim();
   const amapMaxQps = readOptionalNumber(env.AMAP_MAX_QPS, DEFAULT_AMAP_MAX_QPS);
   const amapCacheTtlHours = readOptionalNumber(env.AMAP_CACHE_TTL_HOURS, DEFAULT_AMAP_CACHE_TTL_HOURS);
+  const dbPoolMax = readOptionalNumber(env.DB_POOL_MAX, DEFAULT_DB_POOL_MAX);
   const aiMaxConcurrent = readOptionalNumber(env.AI_MAX_CONCURRENT, DEFAULT_AI_MAX_CONCURRENT);
   const aiMaxQueue = readOptionalNumber(env.AI_MAX_QUEUE, DEFAULT_AI_MAX_QUEUE);
   const aiFastMaxConcurrent = readOptionalNumber(
@@ -144,6 +146,7 @@ export function readConfig(env = process.env) {
     nodeEnv: env.NODE_ENV || "development",
     port: Number(env.PORT || 8080),
     databaseURL: env.DATABASE_URL || "postgres://meal_meter:meal_meter@127.0.0.1:5432/meal_meter",
+    dbPoolMax,
     appOrigin,
     corsOrigin,
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
@@ -178,6 +181,9 @@ export function readConfig(env = process.env) {
 
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
     throw new Error("PORT 无效");
+  }
+  if (!Number.isInteger(config.dbPoolMax) || config.dbPoolMax < 1 || config.dbPoolMax > 100) {
+    throw new Error("DB_POOL_MAX 无效");
   }
   if (!Number.isInteger(config.aiTimeoutMs) || config.aiTimeoutMs < 1_000 || config.aiTimeoutMs > 120_000) {
     throw new Error("AI_TIMEOUT_MS 无效");
