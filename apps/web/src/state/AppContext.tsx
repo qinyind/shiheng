@@ -55,12 +55,21 @@ function writeStoredNearbyCoords(coords: NearbyCoords | null): void {
   }
 }
 
+export type PhotoPickerMode = "dish" | "label_ocr" | "agent_multi";
+
+export interface PendingPhotoUpload {
+  file: File;
+  files: File[];
+  mode: PhotoPickerMode;
+  targetTab: "log" | "decide";
+  nonce: number;
+}
+
 export interface AssistantLaunchIntent {
   tab: "log" | "decide";
   decideMode?: DecideMode;
   focusInput?: boolean;
   dictationHint?: boolean;
-  autoPickPhotoMode?: "dish" | "label_ocr";
   prefillPrompt?: string;
   deepThink?: boolean;
   nonce: number;
@@ -104,6 +113,11 @@ interface AppContextValue {
   setWeightSheetOpen: (open: boolean) => void;
   assistantIntent: AssistantLaunchIntent;
   openAssistant: (intent: Omit<AssistantLaunchIntent, "nonce">) => void;
+  photoInputRef: React.RefObject<HTMLInputElement | null>;
+  pendingPhotoUpload: PendingPhotoUpload | null;
+  clearPendingPhotoUpload: (nonce?: number) => void;
+  triggerPhotoPicker: (mode: PhotoPickerMode, targetTab?: "log" | "decide") => void;
+  handlePhotoInputChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   toast: ToastMessage | null;
   showToast: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -152,6 +166,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     tab: "log",
     nonce: 0,
   });
+  const [pendingPhotoUpload, setPendingPhotoUpload] = useState<PendingPhotoUpload | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPickerRequestRef = useRef<{ mode: PhotoPickerMode; targetTab: "log" | "decide" }>({
+    mode: "dish",
+    targetTab: "log",
+  });
+  const photoUploadNonceRef = useRef(0);
 
   const sessionRef = useRef({ token, mode });
   sessionRef.current = { token, mode };
@@ -186,6 +208,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setMode("live");
     setNearbyCoords(null);
+    setPendingPhotoUpload(null);
+    pendingPickerRequestRef.current = { mode: "dish", targetTab: "log" };
     sessionRef.current = { token: null, mode: "live" };
     persistAuth(null, "live");
     queryClient.clear();
@@ -269,6 +293,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [navigate, syncDayRollover]
   );
 
+  const clearPendingPhotoUpload = useCallback((nonce?: number) => {
+    setPendingPhotoUpload((prev) => {
+      if (!prev) return null;
+      if (typeof nonce === "number" && prev.nonce !== nonce) return prev;
+      return null;
+    });
+  }, []);
+
+  const triggerPhotoPicker = useCallback(
+    (nextMode: PhotoPickerMode, targetTab: "log" | "decide" = "log") => {
+      pendingPickerRequestRef.current = { mode: nextMode, targetTab };
+      const input = photoInputRef.current;
+      if (!input) return;
+      input.value = "";
+      input.click();
+    },
+    []
+  );
+
+  const handlePhotoInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const fileList = Array.from(e.target.files ?? []);
+      e.target.value = "";
+      if (fileList.length === 0) return;
+
+      const { mode: uploadMode, targetTab } = pendingPickerRequestRef.current;
+      setQuickLogOpen(false);
+      setScannedFoodsOpen(false);
+      photoUploadNonceRef.current += 1;
+      setPendingPhotoUpload({
+        file: fileList[0],
+        files: fileList,
+        mode: uploadMode,
+        targetTab,
+        nonce: photoUploadNonceRef.current,
+      });
+      openAssistant({ tab: targetTab });
+    },
+    [openAssistant]
+  );
+
   const signInLive = useCallback(
     async (username: string, password: string) => {
       sessionRef.current = { token: null, mode: "live" };
@@ -310,6 +375,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setMode("live");
     setNearbyCoords(null);
+    setPendingPhotoUpload(null);
+    pendingPickerRequestRef.current = { mode: "dish", targetTab: "log" };
     sessionRef.current = { token: null, mode: "live" };
     persistAuth(null, "live");
     queryClient.clear();
@@ -352,6 +419,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setWeightSheetOpen,
       assistantIntent,
       openAssistant,
+      photoInputRef,
+      pendingPhotoUpload,
+      clearPendingPhotoUpload,
+      triggerPhotoPicker,
+      handlePhotoInputChange,
       toast,
       showToast,
     }),
@@ -378,6 +450,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       weightSheetOpen,
       assistantIntent,
       openAssistant,
+      pendingPhotoUpload,
+      clearPendingPhotoUpload,
+      triggerPhotoPicker,
+      handlePhotoInputChange,
       toast,
       showToast,
     ]

@@ -1,5 +1,6 @@
+import { matchEvergreenChainItems } from "@diet/domain";
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
-import { getTodayIsoDate } from "../lib/format";
+import { getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
 import { formatLocalIsoDate, getWeekDates, getWeekStartIsoDate, parseIsoDateLocal, previewSafePreFeastBuffer } from "../lib/weekUtils";
 import type {
   ActiveRemediation,
@@ -330,6 +331,258 @@ class DemoBackendStore {
         },
         {
           id: "item-s-3",
+          name: "全麦贝果",
+          grams: 105,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 281,
+          proteinG: 6.6,
+          carbsG: 40.3,
+          fatG: 8.4,
+          source: "团队扫码库",
+        },
+      ],
+    },
+  ];
+
+  private yesterdayMeals: MealRecord[] = [
+    {
+      id: "meal-yest-breakfast",
+      logDate: this.date,
+      mealSlot: "breakfast",
+      title: "水煮蛋燕麦牛奶",
+      loggedAt: "08:20",
+      source: "ai_photo",
+      confidence: "high",
+      oilTier: "light",
+      rinsed: false,
+      totalGrams: 400,
+      kcal: 420,
+      proteinG: 28,
+      carbsG: 46,
+      fatG: 13,
+      photoUrl: "/demo/breakfast_oatmeal_eggs.jpg",
+      items: [
+        {
+          id: "yitem-b-1",
+          name: "全蛋（水煮）",
+          grams: 100,
+          state: "cooked_boiled",
+          weightBasis: "edible",
+          ediblePct: 88,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 143,
+          proteinG: 12.6,
+          carbsG: 0.7,
+          fatG: 9.5,
+          source: "CFCT 第6版",
+        },
+        {
+          id: "yitem-b-2",
+          name: "即食燕麦片（干重）",
+          grams: 50,
+          state: "dried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 189,
+          proteinG: 6.9,
+          carbsG: 33.1,
+          fatG: 3.4,
+          source: "USDA Foundation",
+        },
+        {
+          id: "yitem-b-3",
+          name: "脱脂纯牛奶",
+          grams: 250,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 88,
+          proteinG: 8.5,
+          carbsG: 12.2,
+          fatG: 0.1,
+          source: "团队扫码库",
+        },
+      ],
+    },
+    {
+      id: "meal-yest-lunch",
+      logDate: this.date,
+      mealSlot: "lunch",
+      title: "青椒肉丝饭",
+      loggedAt: "12:15",
+      source: "ai_photo",
+      confidence: "high",
+      oilTier: "heavy",
+      rinsed: false,
+      totalGrams: 295,
+      kcal: 612,
+      proteinG: 36,
+      carbsG: 64,
+      fatG: 22,
+      photoUrl: "/demo/cafeteria_stirfry_rice.jpg",
+      items: [
+        {
+          id: "yitem-l-1",
+          name: "熟米饭",
+          grams: 140,
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 2.35,
+          porosityClass: "none",
+          rawEquivGrams: 60,
+          absorbedOilG: 0,
+          kcal: 162,
+          proteinG: 3.6,
+          carbsG: 36.3,
+          fatG: 0.4,
+          source: "CFCT 第6版",
+        },
+        {
+          id: "yitem-l-2",
+          name: "猪瘦肉丝",
+          grams: 95,
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 0.7,
+          porosityClass: "dense",
+          rawEquivGrams: 136,
+          absorbedOilG: 9.8,
+          kcal: 365,
+          proteinG: 30.8,
+          carbsG: 1.5,
+          fatG: 17.6,
+          source: "CFCT 第6版 + 得率 0.70",
+        },
+        {
+          id: "yitem-l-3",
+          name: "青椒丝",
+          grams: 60,
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          ediblePct: 88,
+          yieldFactor: 0.85,
+          porosityClass: "medium",
+          rawEquivGrams: 71,
+          absorbedOilG: 4.2,
+          kcal: 85,
+          proteinG: 1.6,
+          carbsG: 26.2,
+          fatG: 4.0,
+          source: "CFCT 第6版",
+        },
+      ],
+    },
+    {
+      id: "meal-yest-dinner",
+      logDate: this.date,
+      mealSlot: "dinner",
+      title: "香煎鸡胸糙米碗",
+      loggedAt: "18:45",
+      source: "ai_photo",
+      confidence: "high",
+      oilTier: "light",
+      rinsed: false,
+      totalGrams: 360,
+      kcal: 548,
+      proteinG: 48,
+      carbsG: 54,
+      fatG: 12,
+      photoUrl: null,
+      items: [
+        {
+          id: "yitem-d-1",
+          name: "香煎鸡胸肉",
+          grams: 160,
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 0.75,
+          porosityClass: "dense",
+          rawEquivGrams: 213,
+          absorbedOilG: 4.5,
+          kcal: 308,
+          proteinG: 42.5,
+          carbsG: 1.0,
+          fatG: 10.2,
+          source: "CFCT 第6版",
+        },
+        {
+          id: "yitem-d-2",
+          name: "糙米饭（熟）",
+          grams: 200,
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 2.3,
+          porosityClass: "none",
+          kcal: 240,
+          proteinG: 5.5,
+          carbsG: 53.0,
+          fatG: 1.8,
+          source: "CFCT 第6版",
+        },
+      ],
+    },
+    {
+      id: "meal-yest-snack",
+      logDate: this.date,
+      mealSlot: "snack",
+      title: "练后乳清蛋白配香蕉",
+      loggedAt: "21:15",
+      source: "template",
+      confidence: "high",
+      oilTier: "light",
+      rinsed: false,
+      totalGrams: 280,
+      kcal: 568,
+      proteinG: 46,
+      carbsG: 72,
+      fatG: 10,
+      photoUrl: null,
+      items: [
+        {
+          id: "yitem-s-1",
+          name: "分离乳清蛋白粉",
+          grams: 45,
+          state: "dried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 171,
+          proteinG: 38.0,
+          carbsG: 2.0,
+          fatG: 1.2,
+          source: "团队扫码库",
+        },
+        {
+          id: "yitem-s-2",
+          name: "香蕉（去皮可食部）",
+          grams: 130,
+          state: "raw",
+          weightBasis: "edible",
+          ediblePct: 65,
+          yieldFactor: 1.0,
+          porosityClass: "none",
+          kcal: 116,
+          proteinG: 1.4,
+          carbsG: 29.7,
+          fatG: 0.4,
+          source: "CFCT 第6版",
+        },
+        {
+          id: "yitem-s-3",
           name: "全麦贝果",
           grams: 105,
           state: "ready_to_eat",
@@ -771,20 +1024,7 @@ class DemoBackendStore {
       oilRating: null,
       note: null,
       dishes: [],
-      chainMatches: [
-        {
-          id: "chain-mcd-1",
-          brand: "麦当劳",
-          name: "板烧鸡腿堡（去酱）+ 玉米杯",
-          category: "快餐连锁",
-          grams: 310,
-          kcal: 455,
-          proteinG: 31,
-          carbsG: 46,
-          fatG: 15,
-          tip: "去沙拉酱立省约 90 kcal 脂肪，配无糖可乐或美式。",
-        },
-      ],
+      chainMatches: matchEvergreenChainItems("麦当劳", "快餐连锁").slice(0, 2),
       aiSuggestion: {
         summary: "命中长青连锁单品，点板烧鸡腿堡去酱 + 小玉米杯，精准匹配今晚蛋白缺口。",
         recommendedDishes: ["板烧鸡腿堡（去沙拉酱）", "小杯玉米杯 + 零度可乐"],
@@ -1012,12 +1252,30 @@ class DemoBackendStore {
         avgDailyKcal: 2110,
       },
       meals: [...this.meals],
-      yesterdayLunch: {
-        title: "青椒肉丝饭",
-        kcal: 612,
-        proteinG: 36,
-        photoUrl: "/demo/cafeteria_stirfry_rice.jpg",
-      },
+      yesterdayMeals: this.yesterdayMeals.map((m) => ({
+        id: m.id,
+        mealSlot: m.mealSlot,
+        title: m.title,
+        kcal: m.kcal,
+        proteinG: m.proteinG,
+        photoUrl: m.photoUrl ?? null,
+      })),
+      yesterdayLunch: (() => {
+        const preferred =
+          this.yesterdayMeals.find((m) => m.mealSlot === "lunch") ??
+          this.yesterdayMeals[this.yesterdayMeals.length - 1] ??
+          null;
+        return preferred
+          ? {
+              id: preferred.id,
+              mealSlot: preferred.mealSlot,
+              title: preferred.title,
+              kcal: preferred.kcal,
+              proteinG: preferred.proteinG,
+              photoUrl: preferred.photoUrl ?? null,
+            }
+          : null;
+      })(),
       suggestion: {
         headline: text,
         text,
@@ -1128,16 +1386,41 @@ class DemoBackendStore {
     return { ok: true };
   }
 
-  repeatYesterday(): MealRecord {
-    const source = this.meals.find((m) => m.mealSlot === "lunch") ?? this.meals[0];
-    return this.createMeal({
-      mealSlot: "lunch",
-      title: source?.title || "青椒肉丝饭",
-      oilTier: source?.oilTier || "heavy",
-      rinsed: source?.rinsed || false,
-      photoUrl: "/demo/cafeteria_stirfry_rice.jpg",
-      items: source?.items.map((item, idx) => ({ ...item, id: `rep-${Date.now()}-${idx}` })) ?? [],
-    });
+  repeatYesterday(payload?: { date?: string; mealSlot?: MealSlot }): MealRecord {
+    if (this.yesterdayMeals.length === 0) {
+      throw Object.assign(new Error("昨天没有可复用的餐食记录"), { status: 404 });
+    }
+
+    let sourceMeals: MealRecord[];
+    if (payload?.mealSlot) {
+      sourceMeals = this.yesterdayMeals.filter((m) => m.mealSlot === payload.mealSlot);
+    } else {
+      const currentSlot = inferCurrentMealSlot();
+      const matched = this.yesterdayMeals.filter((m) => m.mealSlot === currentSlot);
+      if (matched.length > 0) {
+        sourceMeals = matched;
+      } else {
+        const latestSlot = this.yesterdayMeals[this.yesterdayMeals.length - 1].mealSlot;
+        sourceMeals = this.yesterdayMeals.filter((m) => m.mealSlot === latestSlot);
+      }
+    }
+
+    if (sourceMeals.length === 0) {
+      throw Object.assign(new Error("昨天该餐次没有可复用的记录"), { status: 404 });
+    }
+
+    const copied = sourceMeals.map((source) =>
+      this.createMeal({
+        date: payload?.date,
+        mealSlot: source.mealSlot,
+        title: source.title,
+        oilTier: source.oilTier,
+        rinsed: source.rinsed,
+        photoUrl: source.photoUrl ?? null,
+        items: source.items.map((item, idx) => ({ ...item, id: `rep-${Date.now()}-${idx}` })),
+      })
+    );
+    return copied[0];
   }
 
   searchFoods(query: string, state?: string): FoodSearchItem[] {

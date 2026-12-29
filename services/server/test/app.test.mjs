@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildApp } from "../src/app.mjs";
 import { createUserAccount } from "../src/cli-create-user.mjs";
@@ -116,6 +117,34 @@ test("登录接口限制暴力尝试（10次/15分钟）", async () => {
   }
   const blocked = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "bad-password" } });
   assert.equal(blocked.statusCode, 429);
+  await app.close();
+});
+
+test("trustProxy=1 时伪造 X-Forwarded-For 无法绕过登录接口限流（10次/15分钟）", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: { ...baseConfig, trustProxy: 1 }, repository, logger: false });
+  await createUserAccount({ repository, username: "alice", password: "correct-password" });
+
+  // Under Fastify >=5.12.1 (GHSA-3m5p-2c4r-xxw2 fix), numeric hop-count trustProxy fails closed
+  // so rotating spoofed X-Forwarded-For values cannot bypass the 10-request / 15-minute login limit.
+  for (let i = 0; i < 10; i += 1) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      headers: { "x-forwarded-for": `198.51.100.${i + 1}, 203.0.113.${i + 1}` },
+      payload: { username: "alice", password: "bad-password" },
+    });
+    assert.equal(res.statusCode, 401);
+  }
+
+  const blocked = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    headers: { "x-forwarded-for": "198.51.100.99" },
+    payload: { username: "alice", password: "bad-password" },
+  });
+  assert.equal(blocked.statusCode, 429);
+
   await app.close();
 });
 
@@ -897,7 +926,12 @@ test("真实 HTTP 客户端断开连接时中止上游 AI 请求并释放队列�
 
 test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除缓存", async () => {
   const repository = new MemoryRepository();
-  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const app = await buildApp({
+    config: { ...baseConfig, pushAllowedHosts: ["push.example.com"] },
+    repository,
+    pushLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    logger: false,
+  });
   const alice = await createAuthedUser(app, repository);
 
   const subRes = await app.inject({
@@ -935,6 +969,101 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   const cleared = await app.inject({ method: "DELETE", url: "/api/v1/ai/cache", headers: alice.headers });
   assert.equal(cleared.statusCode, 200);
   assert.equal(cleared.json().analysesCleared, 1);
+
+  await app.close();
+});
+
+test("POST /api/v1/push/subscribe 严格拦截非 HTTPS、非 443、凭证、IP 字面量、非白名单与内网解析，并强制单用户 5 订阅上限", async () => {
+  const repository = new MemoryRepository();
+  const dnsMap = new Map([
+    ["fcm.googleapis.com", [{ address: "142.250.190.10", family: 4 }]],
+    ["updates.push.services.mozilla.com", [{ address: "34.117.65.55", family: 4 }]],
+    ["web.push.apple.com", [{ address: "17.57.144.22", family: 4 }]],
+    ["wns2-bl2p.notify.windows.com", [{ address: "52.168.117.169", family: 4 }]],
+    ["rebind.push.apple.com", [{ address: "169.254.169.254", family: 4 }]],
+    ["private.notify.windows.com", [{ address: "10.0.0.5", family: 4 }]],
+    ["ipv6-ula.push.services.mozilla.com", [{ address: "fd12:3456:789a::1", family: 6 }]],
+    ["nxdomain.push.apple.com", null],
+  ]);
+  const pushLookup = async (hostname) => {
+    const entry = dnsMap.get(hostname);
+    if (!entry) {
+      const err = new Error(`getaddrinfo ENOTFOUND ${hostname}`);
+      err.code = "ENOTFOUND";
+      throw err;
+    }
+    return entry;
+  };
+
+  const app = await buildApp({ config: baseConfig, repository, pushLookup, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  const rejectedEndpoints = [
+    "http://cli-proxy-api:8317/v1",
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://fcm.googleapis.com:8443/fcm/send/abc",
+    "https://user:pass@fcm.googleapis.com/fcm/send/abc",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://127.0.0.1/push",
+    "https://[::1]/push",
+    "https://evil.example.com/push",
+    "https://evilfcm.googleapis.com/fcm/send/abc",
+    `https://fcm.googleapis.com/fcm/send/${"a".repeat(2050)}`,
+    "https://rebind.push.apple.com/sub/meta",
+    "https://private.notify.windows.com/sub/rfc1918",
+    "https://ipv6-ula.push.services.mozilla.com/sub/ula",
+    "https://nxdomain.push.apple.com/sub/missing",
+  ];
+
+  for (const endpoint of rejectedEndpoints) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/push/subscribe",
+      headers: alice.headers,
+      payload: {
+        subscription: {
+          endpoint,
+          keys: { p256dh: "p256dh-key", auth: "auth-key" },
+        },
+      },
+    });
+    assert.equal(res.statusCode, 400, `Expected 400 for ${endpoint}`);
+    const bodyText = res.body;
+    assert.equal(bodyText.includes("169.254.169.254"), false, "Must not leak metadata IP");
+    assert.equal(bodyText.includes("10.0.0.5"), false, "Must not leak private IP");
+    assert.equal(bodyText.includes("fd12:3456"), false, "Must not leak IPv6 ULA");
+    assert.equal(bodyText.includes("ENOTFOUND"), false, "Must not leak DNS error details");
+  }
+  assert.equal((await repository.listPushSubscriptions(alice.user.id)).length, 0);
+
+  // Legitimate browser endpoints succeed and cap at 5 subscriptions per user
+  const validEndpoints = [
+    "https://fcm.googleapis.com/fcm/send/sub-1",
+    "https://updates.push.services.mozilla.com/wpush/v2/sub-2",
+    "https://web.push.apple.com/sub-3",
+    "https://wns2-bl2p.notify.windows.com/w/?token=sub-4",
+    "https://fcm.googleapis.com:443/fcm/send/sub-5",
+    "https://web.push.apple.com/sub-6",
+  ];
+  for (const endpoint of validEndpoints) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/push/subscribe",
+      headers: alice.headers,
+      payload: {
+        subscription: {
+          endpoint,
+          keys: { p256dh: "p256dh-key", auth: "auth-key" },
+        },
+      },
+    });
+    assert.equal(res.statusCode, 201, `Expected 201 for ${endpoint}`);
+  }
+
+  const stored = await repository.listPushSubscriptions(alice.user.id);
+  assert.equal(stored.length, 5);
+  assert.equal(stored.some((s) => s.endpoint === validEndpoints[0]), false, "Oldest subscription should be evicted");
+  assert.equal(stored.some((s) => s.endpoint === validEndpoints[5]), true, "6th subscription should be retained");
 
   await app.close();
 });
@@ -1188,3 +1317,265 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
 
   await app.close();
 });
+
+test("多餐次复用昨天：支持早饭/晚饭/加餐、无午饭兜底及 yesterdayMeals 预览返回", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository);
+
+  // Seed yesterday (2026-12-25) with breakfast, dinner, and snack (NO lunch)
+  const seedMeals = [
+    {
+      logDate: "2026-12-25",
+      mealSlot: "breakfast",
+      title: "水煮蛋燕麦",
+      oilTier: "light",
+      items: [{ name: "燕麦", state: "dried", grams: 50, kcal: 189, proteinG: 6.9, carbsG: 33.1, fatG: 3.4 }],
+    },
+    {
+      logDate: "2026-12-25",
+      mealSlot: "dinner",
+      title: "香煎鸡胸糙米饭",
+      oilTier: "light",
+      items: [{ name: "鸡胸肉", state: "cooked_stirfried", grams: 160, kcal: 308, proteinG: 42.5, carbsG: 1.0, fatG: 10.2 }],
+    },
+    {
+      logDate: "2026-12-25",
+      mealSlot: "snack",
+      title: "乳清蛋白配香蕉",
+      oilTier: "light",
+      items: [{ name: "乳清蛋白粉", state: "dried", grams: 40, kcal: 152, proteinG: 32, carbsG: 2, fatG: 1 }],
+    },
+  ];
+
+  for (const payload of seedMeals) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/meals",
+      headers: alice.headers,
+      payload,
+    });
+    assert.equal(res.statusCode, 201);
+  }
+
+  // GET /api/v1/today returns yesterdayMeals with mealSlot and preserves yesterdayLunch with mealSlot
+  const todayRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: alice.headers,
+  });
+  assert.equal(todayRes.statusCode, 200);
+  const todayBody = todayRes.json();
+  assert.equal(todayBody.yesterdayMeals.length, 3);
+  assert.deepEqual(
+    todayBody.yesterdayMeals.map((m) => m.mealSlot),
+    ["breakfast", "dinner", "snack"],
+  );
+  assert.ok(todayBody.yesterdayMeals.every((m) => Boolean(m.id && m.title && typeof m.kcal === "number" && typeof m.proteinG === "number")));
+  assert.ok(todayBody.yesterdayLunch);
+  assert.equal(todayBody.yesterdayLunch.mealSlot, "snack");
+
+  // Repeat breakfast, dinner, and snack explicitly -> all succeed with HTTP 201
+  for (const [slot, expectedTitle] of [
+    ["breakfast", "水煮蛋燕麦"],
+    ["dinner", "香煎鸡胸糙米饭"],
+    ["snack", "乳清蛋白配香蕉"],
+  ]) {
+    const rep = await app.inject({
+      method: "POST",
+      url: "/api/v1/meals/repeat-yesterday",
+      headers: alice.headers,
+      payload: { date: "2026-12-26", mealSlot: slot },
+    });
+    assert.equal(rep.statusCode, 201);
+    assert.equal(rep.json().copiedCount, 1);
+    assert.equal(rep.json().meals[0].mealSlot, slot);
+    assert.equal(rep.json().meals[0].title, expectedTitle);
+  }
+
+  // Requesting absent lunch slot explicitly returns HTTP 404
+  const missingLunch = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals/repeat-yesterday",
+    headers: alice.headers,
+    payload: { date: "2026-12-26", mealSlot: "lunch" },
+  });
+  assert.equal(missingLunch.statusCode, 404);
+
+  // Omitting mealSlot when lunch is absent still succeeds via time-aware / latest-meal fallback
+  const omittedSlot = await app.inject({
+    method: "POST",
+    url: "/api/v1/meals/repeat-yesterday",
+    headers: alice.headers,
+    payload: { date: "2026-12-26" },
+  });
+  assert.equal(omittedSlot.statusCode, 201);
+  assert.equal(omittedSlot.json().copiedCount, 1);
+  assert.ok(["breakfast", "dinner", "snack"].includes(omittedSlot.json().meals[0].mealSlot));
+
+  await app.close();
+});
+
+test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam: true，且迁移脚本幂等重置旧数据", async () => {
+  const repository = new MemoryRepository();
+  const app = await buildApp({ config: baseConfig, repository, logger: false });
+  const alice = await createAuthedUser(app, repository, { username: "alice_iso", displayName: "Alice Iso" });
+  const bob = await createAuthedUser(app, repository, { username: "bob_iso", displayName: "Bob Iso" });
+
+  // 1. User A posts a food with sharedWithTeam: true and forceSave: true (mismatched macros allowed for own private food)
+  const createAliceFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: alice.headers,
+    payload: {
+      name: "熟鸡胸肉",
+      brand: "PoisonBrand",
+      barcode: "699999000111",
+      state: "cooked_boiled",
+      kcalPer100g: 999,
+      proteinPer100g: 1,
+      carbsPer100g: 1,
+      fatPer100g: 1,
+      forceSave: true,
+      sharedWithTeam: true,
+    },
+  });
+  assert.equal(createAliceFood.statusCode, 201);
+  const aliceFood = createAliceFood.json().food;
+  assert.equal(aliceFood.sharedWithTeam, false, "POST /api/v1/foods/team must always persist sharedWithTeam: false");
+
+  // Direct repository.createTeamFood with sharedWithTeam: true also persists false
+  const directFood = await repository.createTeamFood(alice.user.id, {
+    name: "Alice 直写食品",
+    barcode: "699999000222",
+    state: "ready_to_eat",
+    kcalPer100g: 200,
+    proteinPer100g: 20,
+    carbsPer100g: 20,
+    fatPer100g: 4,
+    sharedWithTeam: true,
+  });
+  assert.equal(directFood.sharedWithTeam, false);
+
+  // Even if a pre-migration legacy row has sharedWithTeam: true in storage, read paths must still isolate by userId
+  const rawLegacy = repository.teamFoods.get(aliceFood.id);
+  rawLegacy.sharedWithTeam = true;
+
+  // User B creates one private food of their own
+  const createBobFood = await app.inject({
+    method: "POST",
+    url: "/api/v1/foods/team",
+    headers: bob.headers,
+    payload: {
+      name: "Bob 自用酸奶",
+      barcode: "698888000111",
+      state: "ready_to_eat",
+      kcalPer100g: 80,
+      proteinPer100g: 6,
+      carbsPer100g: 8,
+      fatPer100g: 2.5,
+      sharedWithTeam: true,
+    },
+  });
+  assert.equal(createBobFood.statusCode, 201);
+  const bobFood = createBobFood.json().food;
+  assert.equal(bobFood.sharedWithTeam, false);
+
+  // 2. User A still sees their own food at tier 0 via search, barcode, and findBestFoodMatch
+  const aliceSearch = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=PoisonBrand",
+    headers: alice.headers,
+  });
+  assert.equal(aliceSearch.statusCode, 200);
+  assert.equal(aliceSearch.json().foods[0]?.id, aliceFood.id);
+  assert.equal(aliceSearch.json().foods[0]?.tier, 0);
+
+  const aliceBarcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/699999000111",
+    headers: alice.headers,
+  });
+  assert.equal(aliceBarcode.statusCode, 200);
+  assert.equal(aliceBarcode.json().food.id, aliceFood.id);
+
+  // 3. User B NEVER sees User A's foods in search, ScannedFoodsSheet list, barcode lookup, or findBestFoodMatch
+  const bobSearchPoison = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?q=PoisonBrand",
+    headers: bob.headers,
+  });
+  assert.equal(bobSearchPoison.statusCode, 200);
+  assert.equal(bobSearchPoison.json().foods.some((f) => f.id === aliceFood.id), false);
+
+  // ScannedFoodsSheet.tsx calls api.searchFoods("", "all") -> GET /api/v1/foods/search? and filters tier === 0 || Boolean(barcode)
+  const bobSheetRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/search?",
+    headers: bob.headers,
+  });
+  assert.equal(bobSheetRes.statusCode, 200);
+  const bobSheetFoods = bobSheetRes.json().foods.filter((f) => f.tier === 0 || Boolean(f.barcode));
+  assert.equal(bobSheetFoods.length, 1);
+  assert.equal(bobSheetFoods[0].id, bobFood.id);
+  assert.equal(bobSheetFoods.some((f) => f.id === aliceFood.id || f.id === directFood.id), false);
+
+  // User B can edit & delete every item in their ScannedFoodsSheet list, but gets 404 on User A's food
+  const bobPatchAlice = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/foods/team/${aliceFood.id}`,
+    headers: bob.headers,
+    payload: { name: "Tampered" },
+  });
+  assert.equal(bobPatchAlice.statusCode, 404);
+  const bobDeleteAlice = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${aliceFood.id}`,
+    headers: bob.headers,
+  });
+  assert.equal(bobDeleteAlice.statusCode, 404);
+
+  const bobPatchOwn = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/foods/team/${bobFood.id}`,
+    headers: bob.headers,
+    payload: { servingSizeG: 150 },
+  });
+  assert.equal(bobPatchOwn.statusCode, 200);
+  assert.equal(bobPatchOwn.json().food.servingSizeG, 150);
+
+  const bobDeleteOwn = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/foods/team/${bobFood.id}`,
+    headers: bob.headers,
+  });
+  assert.equal(bobDeleteOwn.statusCode, 200);
+
+  // User B barcode lookup never returns User A's barcode
+  const bobBarcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/699999000111",
+    headers: bob.headers,
+  });
+  assert.equal(bobBarcode.statusCode, 404);
+
+  // User B findBestFoodMatch for "熟鸡胸肉" must NOT match User A's poisoned tier-0 row
+  const bobBestMatch = await repository.findBestFoodMatch(bob.user.id, {
+    name: "熟鸡胸肉",
+    state: "cooked_boiled",
+  });
+  assert.notEqual(bobBestMatch.matchedFood?.id, aliceFood.id);
+  assert.notEqual(bobBestMatch.matchedFood?.kcalPer100g, 999);
+
+  // 4. Verify idempotent migration 0004 resets shared_with_team without deleting rows
+  const migrationSql = await readFile(
+    new URL("../drizzle/0004_v2_isolate_team_foods.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(migrationSql, /UPDATE\s+team_foods\s+SET\s+shared_with_team\s*=\s*false\s+WHERE\s+shared_with_team\s*=\s*true/i);
+  assert.doesNotMatch(migrationSql, /\bDELETE\s+FROM\b/i);
+  assert.doesNotMatch(migrationSql, /\bDROP\s+COLUMN\b/i);
+
+  await app.close();
+});
+

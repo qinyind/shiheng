@@ -17,11 +17,17 @@ import {
   Utensils,
   X,
 } from "lucide-react";
-import { useApp } from "../state/AppContext";
+import { useApp, type PendingPhotoUpload } from "../state/AppContext";
 import { ApiError } from "../api/client";
 import { NearbyPlacesPanel } from "../components/NearbyPlacesPanel";
 import { FormattedAssistantText } from "../components/FormattedAssistantText";
 import { AssistantActionCards, type ActionCardEntry } from "../components/AssistantActionCards";
+import {
+  TouchIconButton,
+  TouchPillButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "../components/TouchPrimitives";
 import {
   formatRecordingClock,
   isAudioRecordingSupported,
@@ -47,7 +53,7 @@ import {
   type EditableDraftItem,
   type OilUiChoice,
 } from "../lib/nutritionCalc";
-import { compressImageFile, type ImageCompressionMode } from "../lib/imageCompress";
+import { compressImageFile } from "../lib/imageCompress";
 import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
 import type {
   AssistantChatCardEvent,
@@ -232,6 +238,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     nearbyCoords,
     setNearbyCoords,
     assistantIntent,
+    pendingPhotoUpload,
+    clearPendingPhotoUpload,
+    triggerPhotoPicker,
     showToast,
   } = useApp();
   const queryClient = useQueryClient();
@@ -242,7 +251,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [inputText, setInputText] = useState("");
   const [dictationBanner, setDictationBanner] = useState(false);
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
-  const [pendingUploadMode, setPendingUploadMode] = useState<ImageCompressionMode | "agent_multi">("agent_multi");
   const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
   const [compressing, setCompressing] = useState(false);
 
@@ -297,6 +305,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const weekStartDate = useMemo(() => getWeekStartIsoDate(selectedDate), [selectedDate]);
   const hydratedHistoryRef = useRef(false);
   const lastIntentNonceRef = useRef(0);
+  const lastPhotoNonceRef = useRef(0);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
   // Hold-to-talk audio recording state (direct 16kHz PCM WAV capture on iOS PWA)
@@ -323,7 +332,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [activeRecIndex, setActiveRecIndex] = useState(0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const { data: today } = useQuery({
     queryKey: ["today", selectedDate],
@@ -573,10 +581,6 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     } else if (assistantIntent.focusInput) {
       setDictationBanner(Boolean(assistantIntent.dictationHint));
       setTimeout(() => inputRef.current?.focus(), 60);
-    }
-    if (assistantIntent.autoPickPhotoMode) {
-      setPendingUploadMode(assistantIntent.autoPickPhotoMode);
-      setPhotoMenuOpen(true);
     }
   }, [assistantIntent, isActive]);
 
@@ -1215,15 +1219,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = Array.from(e.target.files ?? []);
-    e.target.value = "";
+  const processPhotoUpload = async (upload: PendingPhotoUpload) => {
+    const fileList = upload.files.length > 0 ? upload.files : [upload.file];
     if (fileList.length === 0) return;
 
+    setFlow(upload.targetTab);
     setPhotoMenuOpen(false);
     setCompressing(true);
     try {
-      if (flow === "decide") {
+      if (upload.targetTab === "decide") {
         const compressed = await compressImageFile(fileList[0], "dish");
         setDecidePhoto(compressed.previewUrl);
         setDecidePromptBubble(
@@ -1234,7 +1238,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               : "已拍冰箱食材，按今晚剩额凑一顿"
         );
         decideMutation.mutate({ mode: decideMode, image: compressed.file });
-      } else if (pendingUploadMode === "label_ocr" && fileList.length === 1) {
+      } else if (upload.mode === "label_ocr" && fileList.length === 1) {
         const compressed = await compressImageFile(fileList[0], "label_ocr");
         const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
         setUserPhoto(displayPhoto);
@@ -1245,6 +1249,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           photoUrl: displayPhoto,
         });
         ocrMutation.mutate({ image: compressed.file });
+      } else if (upload.mode === "dish" && fileList.length === 1) {
+        const compressed = await compressImageFile(fileList[0], "dish");
+        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+        setUserPhoto(displayPhoto);
+        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
+        appendMessage({
+          role: "user",
+          content: "识别这张餐食照片的克重与热量",
+          photoUrl: displayPhoto,
+        });
+        parseMealMutation.mutate({ image: compressed.file });
       } else {
         const remainingSlots = Math.max(0, MAX_PENDING_IMAGES - pendingImages.length);
         if (remainingSlots <= 0) {
@@ -1275,6 +1290,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       setCompressing(false);
     }
   };
+
+  useEffect(() => {
+    if (!isActive || !pendingPhotoUpload) return;
+    if (pendingPhotoUpload.nonce === lastPhotoNonceRef.current) return;
+    lastPhotoNonceRef.current = pendingPhotoUpload.nonce;
+    const upload = pendingPhotoUpload;
+    clearPendingPhotoUpload(upload.nonce);
+    void processPhotoUpload(upload);
+  }, [isActive, pendingPhotoUpload]);
 
   const handleComposerSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1361,40 +1385,29 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           : "pt-[calc(env(safe-area-inset-top)+72px)]"
       }`}
     >
-      {/* Hidden native camera/gallery file input (multi-image enabled) */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        className="hidden"
-        onChange={(e) => void handleFileSelected(e)}
-      />
-
       {/* 1. Fixed Frosted Top Header (keeps 新对话 & 返回今日 reachable at any scroll depth) */}
       <header className="fixed top-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-[430px] px-5 pt-[calc(env(safe-area-inset-top)+14px)] pb-3 bg-[#F3F4F6]/92 backdrop-blur-xl flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <TouchIconButton
+              variant="surface"
               onClick={() => navigate("today")}
               aria-label="返回今日"
-              className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
             >
               <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.2} />
-            </button>
-            <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">
+            </TouchIconButton>
+            <h1 className="text-[20px] font-bold tracking-tight text-[#111214] leading-none whitespace-nowrap">
               {flow === "decide" ? "此刻吃什么" : "助手"}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Compact dual-flow switch pill */}
             <div className="rounded-full bg-[#E8EAEE] p-0.5 flex items-center">
               <button
                 type="button"
                 onClick={() => setFlow("log")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={`touch-target rounded-full px-2.5 text-[12px] font-semibold transition-colors whitespace-nowrap ${
                   flow === "log" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                 }`}
               >
@@ -1403,7 +1416,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               <button
                 type="button"
                 onClick={() => setFlow("decide")}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={`touch-target rounded-full px-2.5 text-[12px] font-semibold transition-colors whitespace-nowrap ${
                   flow === "decide" ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                 }`}
               >
@@ -1417,16 +1430,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               planCommandPreview ||
               actionCards.length > 0 ||
               memorySuggestion ? (
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant="surface"
+                  compactVisual
                   disabled={clearHistoryMutation.isPending || streamingChat}
                   onClick={() => clearHistoryMutation.mutate()}
                   aria-label="开启新对话"
-                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1.5 diffuse-shadow text-[11px] font-semibold text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform disabled:opacity-50"
+                  pillClassName="px-2.5 py-1.5 text-[11px] text-[#525B69] hover:text-[#111214]"
                 >
                   <RotateCcw className="w-3 h-3" strokeWidth={2.2} />
                   <span>新对话</span>
-                </button>
+                </TouchPillButton>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECEEF2] px-2.5 py-1.5 text-[11px] font-medium text-[#525B69] shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
@@ -1452,7 +1466,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setDecideMode(m.id)}
-                  className={`rounded-full py-2 px-1 text-[11px] whitespace-nowrap transition-colors ${
+                  className={`touch-target rounded-full px-1 text-[11px] whitespace-nowrap transition-colors ${
                     selected
                       ? "bg-[#111214] font-semibold text-white"
                       : "font-medium text-[#525B69]"
@@ -1466,14 +1480,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         )}
       </header>
 
-      {/* Photo Mode Quick Picker Popover */}
+      {/* Photo Mode Quick Picker Popover (in-page uploads only) */}
       {photoMenuOpen && (
-        <div className="rounded-[22px] bg-white p-3 diffuse-shadow grid grid-cols-2 gap-2">
+        <div
+          data-testid="assistant-photo-mode-popover"
+          className="rounded-[22px] bg-white p-3 diffuse-shadow grid grid-cols-2 gap-2"
+        >
           <button
             type="button"
             onClick={() => {
-              setPendingUploadMode("dish");
-              fileInputRef.current?.click();
+              setPhotoMenuOpen(false);
+              triggerPhotoPicker("dish", "log");
             }}
             className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
           >
@@ -1486,8 +1503,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           <button
             type="button"
             onClick={() => {
-              setPendingUploadMode("label_ocr");
-              fileInputRef.current?.click();
+              setPhotoMenuOpen(false);
+              triggerPhotoPicker("label_ocr", "log");
             }}
             className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5 flex items-center gap-2 text-left active:scale-[0.98]"
           >
@@ -1509,7 +1526,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           <button
             type="button"
             onClick={() => setDictationBanner(false)}
-            className="text-[11px] font-semibold text-[#111214] ml-2 shrink-0"
+            className="touch-target px-2 text-[11px] font-semibold text-[#111214] ml-2 shrink-0"
           >
             知道了
           </button>
@@ -1595,8 +1612,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <strong className="text-[#111214]">更新饮食记忆：</strong>
                 {memorySuggestion}
               </div>
-              <button
-                type="button"
+              <TouchPillButton
+                variant="solid"
+                compactVisual
                 onClick={async () => {
                   await api.updateMemory({ summaryText: memorySuggestion });
                   persistDismissedCardId(activeCardHistoryId);
@@ -1605,10 +1623,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   setMemorySuggestion(null);
                   showToast("已同步至饮食记忆", "success");
                 }}
-                className="rounded-full bg-[#111214] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                pillClassName="px-3 py-1.5 text-[11px]"
               >
                 记住
-              </button>
+              </TouchPillButton>
             </div>
           )}
 
@@ -1638,19 +1656,20 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       <Mic className="w-3 h-3 text-[#10B981]" />
                       语音听写原文（可改字重排）
                     </span>
-                    <button
-                      type="button"
+                    <TouchPillButton
+                      variant="surface"
+                      compactVisual
                       disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
                         const next = audioTranscript.trim();
                         appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                      pillClassName="px-2.5 py-1 text-[11px]"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>改字重排</span>
-                    </button>
+                    </TouchPillButton>
                   </div>
                   <textarea
                     rows={2}
@@ -1739,7 +1758,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       }
                       navigate("plan");
                     }}
-                    className="h-[42px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
+                    className="h-[44px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[13px] font-semibold"
                   >
                     去周计划细调
                   </button>
@@ -1751,7 +1770,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       setPlanCommandPreview(null);
                       setAudioTranscript(null);
                     }}
-                    className="h-[42px] rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
+                    className="h-[44px] rounded-2xl bg-[#F3F4F6] text-[#525B69] text-[13px] font-semibold"
                   >
                     取消
                   </button>
@@ -1769,10 +1788,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingUploadMode("agent_multi");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("agent_multi", "log")}
                   className="h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" />
@@ -1780,29 +1796,27 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingUploadMode("label_ocr");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("label_ocr", "log")}
                   className="h-[46px] rounded-2xl bg-[#ECEEF2] text-[#111214] text-[14px] font-semibold flex items-center justify-center gap-1.5"
                 >
                   <ScanBarcode className="w-4 h-4" />
                   <span>拍营养表</span>
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2 pt-0.5">
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {QUICK_CAPABILITY_CHIPS.map((chip) => (
-                  <button
+                  <TouchPillButton
                     key={chip.label}
-                    type="button"
+                    variant="soft"
+                    compactVisual
                     onClick={() => {
                       appendMessage({ role: "user", content: chip.prompt });
                       void runAgentTurn({ message: chip.prompt, deepThink: chip.deepThink });
                     }}
-                    className="rounded-full bg-[#F3F4F6] hover:bg-[#E8EAEE] px-3 py-1.5 text-[12px] font-medium text-[#111214] active:scale-95 transition-transform"
+                    pillClassName="px-3 py-1.5 text-[12px] font-medium hover:bg-[#E8EAEE]"
                   >
                     {chip.label}
-                  </button>
+                  </TouchPillButton>
                 ))}
               </div>
             </section>
@@ -1819,19 +1833,20 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       <Mic className="w-3 h-3 text-[#10B981]" />
                       语音听写原文（可改字重算）
                     </span>
-                    <button
-                      type="button"
+                    <TouchPillButton
+                      variant="surface"
+                      compactVisual
                       disabled={streamingChat || !audioTranscript.trim()}
                       onClick={() => {
                         const next = audioTranscript.trim();
                         appendMessage({ role: "user", content: next });
                         void runAgentTurn({ message: next });
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111214] active:scale-95 transition-transform disabled:opacity-50"
+                      pillClassName="px-2.5 py-1 text-[11px]"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>改字重算</span>
-                    </button>
+                    </TouchPillButton>
                   </div>
                   <textarea
                     rows={2}
@@ -1844,14 +1859,14 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               )}
 
               {/* Meal slot & date quick selector inside confirmation card */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#F3F4F6] p-0.5 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="grid grid-cols-4 gap-0.5 rounded-xl bg-[#F3F4F6] p-0.5 flex-1">
                   {MEAL_SLOTS_UI.map((slot) => (
                     <button
                       key={slot}
                       type="button"
                       onClick={() => setMealSlot(slot)}
-                      className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                      className={`touch-target rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
                         mealSlot === slot
                           ? "bg-white text-[#111214] shadow-xs"
                           : "text-[#525B69]"
@@ -1870,7 +1885,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       key={d.value}
                       type="button"
                       onClick={() => setDraftLogDate(d.value)}
-                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap ${
+                      className={`touch-target rounded-lg px-2 text-[11px] font-semibold whitespace-nowrap ${
                         draftLogDate === d.value
                           ? "bg-white text-[#111214] shadow-xs"
                           : "text-[#525B69]"
@@ -1922,7 +1937,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     <div
                       key={item.id}
                       data-testid="draft-item-row"
-                      className="flex items-center justify-between py-1 gap-2"
+                      className={`flex ${isEditing ? "flex-col gap-2" : "items-center justify-between gap-2"} py-1`}
                     >
                       <div className="min-w-0 flex flex-col gap-0.5">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1956,15 +1971,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       </div>
 
                       {isEditing ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
+                        <div className="flex items-center justify-end gap-1.5 shrink-0">
+                          <TouchIconButton
+                            variant="muted"
+                            visualSize="sm"
                             aria-label={`减少${item.name}`}
                             onClick={() => updateItemGrams(item.id, item.grams - stepG)}
-                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                           >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
+                            <Minus className="w-4 h-4 text-[#111214]" />
+                          </TouchIconButton>
                           <input
                             type="number"
                             min={oilItem ? 0 : 5}
@@ -1972,33 +1987,35 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                             value={item.grams}
                             onChange={(e) => updateItemGrams(item.id, Number(e.target.value) || 0)}
                             aria-label={`${item.name}克重`}
-                            className="w-14 rounded-full bg-[#F3F4F6] py-1 text-center text-[13px] font-bold text-[#111214] tabular-nums outline-none"
+                            className="touch-target w-16 rounded-full bg-[#F3F4F6] text-center text-[14px] font-bold text-[#111214] tabular-nums outline-none"
                           />
-                          <button
-                            type="button"
+                          <TouchIconButton
+                            variant="muted"
+                            visualSize="sm"
                             aria-label={`增加${item.name}`}
                             onClick={() => updateItemGrams(item.id, item.grams + stepG)}
-                            className="w-7 h-7 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#111214]"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
+                            <Plus className="w-4 h-4 text-[#111214]" />
+                          </TouchIconButton>
+                          <TouchPillButton
+                            variant="solid"
+                            compactVisual
                             onClick={() => setEditingItemId(null)}
-                            className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white"
+                            pillClassName="px-3 py-1.5 text-[12px]"
                           >
                             好
-                          </button>
+                          </TouchPillButton>
                         </div>
                       ) : (
-                        <button
-                          type="button"
+                        <TouchPillButton
+                          variant="soft"
+                          compactVisual
                           onClick={() => setEditingItemId(item.id)}
                           aria-label={`调整${item.name}克重`}
-                          className="rounded-full bg-[#F3F4F6] px-3 py-1 text-[13px] font-semibold text-[#111214] tabular-nums shrink-0 active:scale-95 transition-transform"
+                          pillClassName="px-3 py-1.5 text-[13px] tabular-nums"
                         >
                           {item.grams}g
-                        </button>
+                        </TouchPillButton>
                       )}
                     </div>
                   );
@@ -2007,32 +2024,26 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
               {/* Interactive 4-Segment Pill Oil Selector */}
               <div className="flex flex-col gap-2 pt-1">
-                <div
-                  className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1"
+                <TouchSegmentGroup
+                  className="grid grid-cols-4 gap-1.5"
                   role="group"
                   aria-label="烹调油用量"
                 >
                   {OIL_SEGMENTS.map((seg) => {
                     const active = oilChoice === seg.id;
                     return (
-                      <button
+                      <TouchSegmentButton
                         key={seg.id}
-                        type="button"
+                        active={active}
+                        tone={seg.id === "heavy" ? "amber" : "default"}
                         aria-pressed={active}
                         onClick={() => setOilChoice(seg.id)}
-                        className={`rounded-xl py-2 text-[12px] transition-colors ${
-                          active
-                            ? seg.id === "heavy"
-                              ? "bg-[#FEF3C7] text-[#B45309] font-bold"
-                              : "bg-white text-[#111214] font-bold shadow-xs"
-                            : "text-[#525B69] font-semibold"
-                        }`}
                       >
                         {seg.label}
-                      </button>
+                      </TouchSegmentButton>
                     );
                   })}
-                </div>
+                </TouchSegmentGroup>
                 <span
                   data-testid="oil-note"
                   className="text-[12px] font-medium text-[#525B69] tabular-nums px-1"
@@ -2046,7 +2057,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowProvenance((v) => !v)}
-                  className="w-full text-left text-[12px] font-medium text-[#525B69] py-1 flex items-center justify-between"
+                  className="touch-target-h w-full text-left text-[12px] font-medium text-[#525B69] flex items-center justify-between"
                 >
                   <span>
                     {showProvenance
@@ -2297,10 +2308,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 <button
                   type="button"
                   aria-label="继续添加图片"
-                  onClick={() => {
-                    setPendingUploadMode("agent_multi");
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => triggerPhotoPicker("agent_multi", "log")}
                   className="w-14 h-14 rounded-2xl bg-white/90 diffuse-shadow flex items-center justify-center text-[#525B69] shrink-0 active:scale-95 transition-transform"
                 >
                   <Plus className="w-5 h-5" />
@@ -2313,16 +2321,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             {recording ? (
               <div
                 data-testid="audio-recording-bar"
-                className="glass-composer h-[56px] rounded-full pl-3.5 pr-2 flex items-center justify-between gap-2.5"
+                className="glass-composer h-[58px] rounded-full px-1.5 flex items-center justify-between gap-2"
               >
-                <button
-                  type="button"
+                <TouchIconButton
+                  variant="muted"
+                  visualSize="sm"
                   onClick={() => stopRecording(true)}
                   aria-label="取消录音"
-                  className="w-8 h-8 rounded-full bg-[#ECEEF2] text-[#525B69] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </TouchIconButton>
 
                 <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
                   <span className="flex items-center gap-1" aria-hidden="true">
@@ -2337,41 +2345,37 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   </span>
                 </div>
 
-                <button
-                  type="button"
+                <TouchPillButton
+                  variant="solid"
                   onClick={() => stopRecording(false)}
                   aria-label="完成录音并识别"
-                  className="h-10 rounded-full bg-[#111214] px-3.5 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                  className="px-3.5"
                 >
                   <Square className="w-3 h-3 fill-white" />
                   <span>识别</span>
-                </button>
+                </TouchPillButton>
               </div>
             ) : (
               <form
                 onSubmit={(e) => void handleComposerSend(e)}
-                className="glass-composer h-[56px] rounded-full pl-3 pr-2 flex items-center gap-1.5"
+                className="glass-composer h-[58px] rounded-full px-1.5 flex items-center gap-0.5"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (flow === "decide") {
-                      setPendingUploadMode("dish");
-                    } else {
-                      setPendingUploadMode("agent_multi");
-                    }
-                    fileInputRef.current?.click();
-                  }}
+                <TouchIconButton
+                  variant="ghost"
+                  visualSize="sm"
+                  onClick={() =>
+                    triggerPhotoPicker(flow === "decide" ? "dish" : "agent_multi", flow)
+                  }
                   aria-label="拍照或识图"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0"
                 >
                   <Camera className="w-[19px] h-[19px]" strokeWidth={1.9} />
-                </button>
+                </TouchIconButton>
 
                 {flow === "log" && (
                   <>
-                    <button
-                      type="button"
+                    <TouchIconButton
+                      variant="ghost"
+                      visualSize="sm"
                       onPointerDown={() => {
                         pointerDownAtRef.current = Date.now();
                         pointerStartedRecordingRef.current = true;
@@ -2389,26 +2393,22 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                         }
                       }}
                       aria-label="按住或点击说话记餐"
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#525B69] hover:text-[#111214] shrink-0 active:scale-95 transition-transform touch-none select-none"
+                      className="touch-none select-none"
                     >
                       <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
-                    </button>
+                    </TouchIconButton>
 
-                    <button
-                      type="button"
+                    <TouchIconButton
+                      variant={deepThinkEnabled ? "solid" : "ghost"}
+                      visualSize="sm"
                       data-testid="deep-think-toggle"
                       aria-pressed={deepThinkEnabled}
                       aria-label={deepThinkEnabled ? "已开启深度思考，点击关闭" : "开启深度思考"}
                       title={deepThinkEnabled ? "深度思考已开启" : "按需开启深度思考"}
                       onClick={() => setDeepThinkEnabled((v) => !v)}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-colors ${
-                        deepThinkEnabled
-                          ? "bg-[#111214] text-white"
-                          : "text-[#525B69] hover:text-[#111214]"
-                      }`}
                     >
                       <Brain className="w-[17px] h-[17px]" strokeWidth={1.9} />
-                    </button>
+                    </TouchIconButton>
                   </>
                 )}
 
@@ -2426,16 +2426,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           ? "深度思考：问策略或定目标…"
                           : "记餐、记体重、改计划…"
                   }
-                  className="flex-1 bg-transparent border-0 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-0"
+                  className="touch-target-h flex-1 bg-transparent border-0 px-1 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-[44px]"
                 />
 
-                <button
+                <TouchIconButton
                   type="submit"
+                  variant="solid"
                   aria-label="发送"
-                  className="w-10 h-10 rounded-full bg-[#111214] text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                 >
                   <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
-                </button>
+                </TouchIconButton>
               </form>
             )}
           </div>

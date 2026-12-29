@@ -86,3 +86,59 @@ export class FifoConcurrencyQueue {
     };
   }
 }
+
+/**
+ * Global in-flight image byte budget across all active multipart AI requests.
+ * Rejects uploads that would exceed the configured memory ceiling with HTTP 503
+ * (error.code === "IMAGE_BUDGET_EXCEEDED") before buffering into heap memory.
+ */
+export class ImageByteBudget {
+  constructor({ maxBytes = 36 * 1024 * 1024 } = {}) {
+    this.maxBytes = Math.max(1, Number(maxBytes) || 36 * 1024 * 1024);
+    this.activeBytes = 0;
+  }
+
+  get stats() {
+    return {
+      activeBytes: this.activeBytes,
+      maxBytes: this.maxBytes,
+      availableBytes: Math.max(0, this.maxBytes - this.activeBytes),
+    };
+  }
+
+  canFit(bytes) {
+    const needed = Math.max(0, Number(bytes) || 0);
+    return this.activeBytes + needed <= this.maxBytes;
+  }
+
+  createTracker() {
+    let reserved = 0;
+    let released = false;
+    return {
+      get reservedBytes() {
+        return reserved;
+      },
+      reserve: (bytes) => {
+        if (released) return;
+        const needed = Math.max(0, Number(bytes) || 0);
+        if (needed === 0) return;
+        if (this.activeBytes + needed > this.maxBytes) {
+          const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
+          err.code = "IMAGE_BUDGET_EXCEEDED";
+          err.statusCode = 503;
+          throw err;
+        }
+        this.activeBytes += needed;
+        reserved += needed;
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        if (reserved > 0) {
+          this.activeBytes = Math.max(0, this.activeBytes - reserved);
+          reserved = 0;
+        }
+      },
+    };
+  }
+}

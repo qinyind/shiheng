@@ -306,7 +306,7 @@ export function createApiClient(
     },
 
     async repeatYesterday(payload?: { date?: string; mealSlot?: MealSlot }): Promise<MealRecord> {
-      if (isDemo()) return demoStore.repeatYesterday();
+      if (isDemo()) return demoStore.repeatYesterday(payload);
       const res = await req<{ meals?: MealRecord[]; meal?: MealRecord } | MealRecord>(
         "/meals/repeat-yesterday",
         {

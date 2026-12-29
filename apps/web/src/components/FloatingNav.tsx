@@ -9,7 +9,7 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
   const { navigate, openAssistant, setQuickLogOpen } = useApp();
 
   const itemClass = (isActive: boolean) =>
-    `flex flex-col items-center justify-center gap-0.5 px-4 py-1.5 rounded-full transition-colors ${
+    `touch-target flex flex-col items-center justify-center gap-0.5 min-w-[64px] h-[48px] px-4 rounded-full transition-colors ${
       isActive ? "bg-[#111214]/[0.06] text-[#111214]" : "text-[#525B69] active:text-[#111214]"
     }`;
 
@@ -17,7 +17,7 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
     <div className="fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-[430px] px-5 flex items-center gap-3 z-40 pointer-events-none">
       <nav
         aria-label="主导航"
-        className="glass-nav pointer-events-auto flex-1 h-[58px] rounded-full px-2 flex items-center justify-around"
+        className="glass-nav pointer-events-auto flex-1 h-[62px] rounded-full px-2 flex items-center justify-around"
       >
         <button
           type="button"

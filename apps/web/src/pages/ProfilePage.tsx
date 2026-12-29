@@ -1,10 +1,17 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Download, ShieldCheck, Target, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ShieldCheck, Target, Trash2 } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { IosSwitch } from "../components/IosSwitch";
 import { RomGuideSheet } from "../components/RomGuideSheet";
+import {
+  SheetCloseButton,
+  TouchIconButton,
+  TouchPillButton,
+  TouchSegmentButton,
+  TouchSegmentGroup,
+} from "../components/TouchPrimitives";
 import { goalLabel } from "../lib/format";
 import {
   ACTIVITY_LEVEL_OPTIONS,
@@ -190,14 +197,13 @@ export function ProfilePage() {
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-10 safe-pb flex flex-col gap-5">
       {/* 1. Minimal Header */}
       <header className="flex items-center gap-3 pt-1">
-        <button
-          type="button"
+        <TouchIconButton
+          variant="surface"
           onClick={() => navigate("today")}
           aria-label="返回今日"
-          className="w-9 h-9 rounded-full bg-white diffuse-shadow flex items-center justify-center text-[#111214] active:scale-95 transition-transform"
         >
           <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
-        </button>
+        </TouchIconButton>
         <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">我的</h1>
       </header>
 
@@ -218,13 +224,14 @@ export function ProfilePage() {
             </p>
           </div>
         </div>
-        <button
-          type="button"
+        <TouchPillButton
+          variant="muted"
+          compactVisual
           onClick={openProfileEditor}
-          className="rounded-full bg-[#ECEEF2] px-3.5 py-1.5 text-[12px] font-semibold text-[#111214] shrink-0 active:scale-95 transition-transform"
+          pillClassName="px-3.5 py-1.5"
         >
           编辑
-        </button>
+        </TouchPillButton>
       </section>
 
       <button
@@ -258,13 +265,13 @@ export function ProfilePage() {
       {/* 3. Group 1: 提醒与偏好 */}
       <section className="flex flex-col gap-2.5">
         <h3 className="text-[12px] font-semibold text-[#525B69] px-2">提醒与偏好</h3>
-        <div className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-4">
+        <div className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-3">
           {/* Row 1: 智能提醒 */}
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setRomGuideOpen(true)}
-              className="flex flex-col gap-0.5 min-w-0 text-left"
+              className="touch-target-h flex-1 flex flex-col justify-center gap-0.5 min-w-0 text-left"
             >
               <span className="text-[15px] font-semibold text-[#111214]">智能提醒</span>
               <span className="text-[12px] font-medium text-[#525B69]">
@@ -298,12 +305,12 @@ export function ProfilePage() {
       {/* 4. Group 2: 安全与数据 */}
       <section className="flex flex-col gap-2.5">
         <h3 className="text-[12px] font-semibold text-[#525B69] px-2">安全与数据</h3>
-        <div className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-4">
+        <div className="rounded-[24px] bg-white p-4 diffuse-shadow flex flex-col gap-3">
           {/* Row 1: 恢复安全底线 */}
           <button
             type="button"
             onClick={openSafetyEditor}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="touch-target-h w-full flex items-center justify-between gap-3 text-left"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">恢复安全底线</span>
@@ -317,7 +324,7 @@ export function ProfilePage() {
           </button>
 
           {/* Row 2: 今日 AI 额度 */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3 min-h-[44px]">
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">今日 AI 额度</span>
               <span className="text-[12px] font-medium text-[#525B69]">
@@ -333,7 +340,7 @@ export function ProfilePage() {
           <button
             type="button"
             onClick={() => setPrivacyOpen(true)}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="touch-target-h w-full flex items-center justify-between gap-3 text-left"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[15px] font-semibold text-[#111214]">导出与隐私</span>
@@ -351,7 +358,7 @@ export function ProfilePage() {
         <button
           type="button"
           onClick={() => void signOut()}
-          className="px-6 py-2.5 text-[14px] font-medium text-[#525B69] active:text-[#111214]"
+          className="touch-target px-6 py-2.5 text-[14px] font-medium text-[#525B69] active:text-[#111214]"
         >
           退出登录
         </button>
@@ -375,14 +382,10 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 编辑个人资料
               </Drawer.Title>
-              <button
-                type="button"
+              <SheetCloseButton
+                label="关闭编辑资料"
                 onClick={() => setEditProfileOpen(false)}
-                aria-label="关闭编辑资料"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             </div>
 
             <form
@@ -460,23 +463,20 @@ export function ProfilePage() {
                 </label>
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#F3F4F6] p-1">
+              <TouchSegmentGroup className="grid grid-cols-3 gap-1.5">
                 {(["cut", "maintain", "gain"] as GoalType[]).map((g) => (
-                  <button
+                  <TouchSegmentButton
                     key={g}
-                    type="button"
+                    active={goal === g}
                     onClick={() => {
                       setGoal(g);
                       setGoalRatePct(g === "cut" ? "-15" : g === "gain" ? "10" : "0");
                     }}
-                    className={`rounded-xl py-2 text-[12px] font-semibold ${
-                      goal === g ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
-                    }`}
                   >
                     {goalLabel(g)}
-                  </button>
+                  </TouchSegmentButton>
                 ))}
-              </div>
+              </TouchSegmentGroup>
 
               {goal === "cut" && (
                 <div className="flex flex-col gap-1.5">
@@ -669,14 +669,10 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 恢复安全底线
               </Drawer.Title>
-              <button
-                type="button"
+              <SheetCloseButton
+                label="关闭安全底线"
                 onClick={() => setSafetyOpen(false)}
-                aria-label="关闭安全底线"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             </div>
 
             <div className="rounded-[22px] bg-[#ECFDF5] p-4 flex items-start gap-2.5 text-[12px] leading-relaxed text-[#065F46]">
@@ -753,14 +749,10 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 导出与隐私
               </Drawer.Title>
-              <button
-                type="button"
+              <SheetCloseButton
+                label="关闭导出与隐私"
                 onClick={() => setPrivacyOpen(false)}
-                aria-label="关闭导出与隐私"
-                className="w-8 h-8 rounded-full bg-[#F2F3F6] flex items-center justify-center text-[#525B69]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              />
             </div>
 
             <button

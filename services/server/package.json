@@ -10,15 +10,17 @@
     "dev": "node --watch src/index.mjs",
     "start": "node src/index.mjs",
     "user:create": "node src/cli-create-user.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:pg": "node --test test/postgres-repository.pg.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.112",
+    "@diet/domain": "file:../../packages/domain",
     "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.2.0",
     "ai": "^7.1.21",
     "drizzle-orm": "^0.45.4",
-    "fastify": "^5.6.2",
+    "fastify": "^5.12.5",
     "pg": "^8.16.3",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"

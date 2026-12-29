@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { CanonicalFoodSchema } from "./contracts.ts";
 import type { CanonicalFood, FoodSearchItem, FoodState } from "./contracts.ts";
@@ -15,8 +14,16 @@ let cachedSeedCatalog: readonly CanonicalFood[] | null = null;
 
 export function loadCanonicalFoodSeed(): readonly CanonicalFood[] {
   if (cachedSeedCatalog) return cachedSeedCatalog;
+  const fsMod = (
+    globalThis.process as unknown as {
+      getBuiltinModule?: (id: string) => { readFileSync: (url: URL, encoding: "utf8") => string } | undefined;
+    }
+  )?.getBuiltinModule?.("node:fs");
+  if (!fsMod) {
+    throw new Error("loadCanonicalFoodSeed() requires a Node.js runtime with node:fs");
+  }
   const seedUrl = new URL("../data/canonical-foods-seed.json", import.meta.url);
-  const rawJson = readFileSync(seedUrl, "utf8");
+  const rawJson = fsMod.readFileSync(seedUrl, "utf8");
   const parsed = SeedListSchema.parse(JSON.parse(rawJson));
   cachedSeedCatalog = Object.freeze(parsed);
   return cachedSeedCatalog;

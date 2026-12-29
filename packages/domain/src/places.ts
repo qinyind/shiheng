@@ -679,6 +679,62 @@ export function toChainItem(entry: EvergreenChainCatalogEntry): ChainItem {
 }
 
 /**
+ * Backward-compatible mapping from historical server/mock chain item IDs
+ * (e.g. `chain_mcd_01`, `chain-mcd-1`) to canonical `@diet/domain` IDs.
+ */
+export const LEGACY_CHAIN_ITEM_ID_MAP: Readonly<Record<string, string>> = Object.freeze({
+  chain_mcd_01: "chain-mcd-grilled-chicken-nosauce",
+  "chain-mcd-1": "chain-mcd-grilled-chicken-nosauce",
+  chain_mcd_02: "chain-mcd-spicy-chicken",
+  chain_mcd_03: "chain-mcd-corn-cup-large",
+  chain_mcd_04: "chain-mcd-grilled-chicken-std",
+  chain_sub_01: "chain-subway-6in-chicken-nosauce",
+  chain_sub_02: "chain-subway-6in-beef-nosauce",
+  chain_kfc_01: "chain-kfc-orleans-grilled",
+  chain_kfc_02: "chain-kfc-tender-beef-wrap",
+  chain_kfc_03: "chain-kfc-original-chicken-skinless",
+  chain_cvs_01: "chain-cvs-chicken-breast-100g",
+  chain_cvs_02: "chain-cvs-tea-egg",
+  chain_cvs_03: "chain-cvs-tuna-onigiri",
+  chain_cvs_04: "chain-cvs-oden-radish-konjac",
+  chain_cvs_05: "chain-cvs-grilled-drumstick-skinless",
+  chain_lkn_01: "chain-luckin-americano-nosugar",
+  chain_lkn_02: "chain-luckin-coconut-latte-nosugar",
+  chain_lkn_03: "chain-luckin-latte-skim-nosugar",
+  chain_shx_01: "chain-shaxian-chicken-leg-rice",
+  chain_shx_02: "chain-shaxian-steamed-dumplings",
+  chain_csb_01: "chain-chaoshan-diaolong",
+  chain_csb_02: "chain-chaoshan-beef-balls",
+  chain_sld_01: "chain-salad-chicken-quinoa-bowl",
+  chain_sld_02: "chain-salad-beef-soba-bowl",
+  chain_mlt_01: "chain-malatang-clear-high-protein",
+  chain_cf_01: "chain-cantonese-white-cut-chicken",
+  chain_cf_02: "chain-cantonese-white-cut-chicken",
+  chain_gd_01: "chain-cantonese-white-cut-chicken",
+  chain_jp_01: "chain-salad-chicken-quinoa-bowl",
+});
+
+/**
+ * Resolves a canonical or legacy evergreen chain item ID (e.g. `chain_mcd_01`)
+ * to its canonical `@diet/domain` ID.
+ */
+export function resolveCanonicalChainItemId(id: string | null | undefined): string {
+  const raw = String(id ?? "").trim();
+  if (!raw) return raw;
+  return LEGACY_CHAIN_ITEM_ID_MAP[raw] ?? raw;
+}
+
+/**
+ * Finds an evergreen chain catalog entry by either its canonical ID or a legacy ID.
+ */
+export function findEvergreenChainItemById(id: string | null | undefined): ChainItem | null {
+  const canonicalId = resolveCanonicalChainItemId(id);
+  if (!canonicalId) return null;
+  const entry = EVERGREEN_CHAIN_ITEMS.find((item) => item.id === canonicalId);
+  return entry ? toChainItem(entry) : null;
+}
+
+/**
  * 按店名与品类匹配内置 32 项长青连锁单品基准
  */
 export function matchEvergreenChainItems(placeName: string, category = ""): ChainItem[] {

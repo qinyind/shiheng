@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@capacitor/core": "^7.2.0",
+    "@diet/domain": "*",
     "@tanstack/react-query": "^5.76.2",
     "lucide-react": "^0.511.0",
     "react": "19.2.6",

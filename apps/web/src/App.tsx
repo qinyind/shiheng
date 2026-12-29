@@ -17,7 +17,7 @@ import { OnboardingSheet } from "./components/OnboardingSheet";
 import { Toast } from "./components/Toast";
 
 function AuthenticatedShell() {
-  const { route } = useApp();
+  const { route, photoInputRef, handlePhotoInputChange } = useApp();
   const [assistantVisited, setAssistantVisited] = useState(route === "assistant");
 
   useEffect(() => {
@@ -26,6 +26,17 @@ function AuthenticatedShell() {
 
   return (
     <div className="min-h-dvh w-full bg-[#F3F4F6]">
+      {/* Shared hidden native camera/gallery file input (mounted across all routes for synchronous click activation) */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        data-testid="shared-photo-file-input"
+        className="hidden"
+        onChange={handlePhotoInputChange}
+      />
+
       {route === "today" && <TodayPage />}
       {assistantVisited && (
         <div

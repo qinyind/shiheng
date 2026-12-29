@@ -1,34 +1,77 @@
 import { randomUUID } from "node:crypto";
+import {
+  ACTIVITY_PAL_MULTIPLIERS,
+  ADAPTIVE_WINDOW_DAYS,
+  ASSISTANT_DECIDE_MODES,
+  ATWATER_KCAL_FACTORS,
+  BAKED_BASE_OIL_RATES,
+  BASE_DAMPING_LAMBDA,
+  BMR_FORMULAS as DOMAIN_BMR_FORMULAS,
+  BODY_TISSUE_KCAL_PER_KG,
+  COLD_START_LOCK_DAYS,
+  DAY_STATUSES as DOMAIN_DAY_STATUSES,
+  DAY_TYPES as DOMAIN_DAY_TYPES,
+  DEEPFRY_BASE_OIL_RATES,
+  FOOD_STATES as DOMAIN_FOOD_STATES,
+  GB28050_KJ_FACTORS,
+  GOALS as DOMAIN_GOALS,
+  KJ_PER_KCAL as DOMAIN_KJ_PER_KCAL,
+  LOW_CONFIDENCE_SHARE_DAMPING_THRESHOLD,
+  MAX_EXERCISE_OFFSET_KCAL,
+  MAX_OIL_ABSORPTION_RATE as DOMAIN_MAX_OIL_ABSORPTION_RATE,
+  MAX_WEEKLY_TDEE_DELTA_KCAL,
+  MAX_WEEKLY_TDEE_DELTA_PCT,
+  MEAL_SLOTS as DOMAIN_MEAL_SLOTS,
+  MIN_RECENT_7D_COMPLETE_DAYS,
+  MIN_RECENT_7D_WEIGH_INS,
+  OIL_TIERS as DOMAIN_OIL_TIERS,
+  OIL_TIER_MULTIPLIERS as DOMAIN_OIL_TIER_MULTIPLIERS,
+  PONTZER_NET_EFFECTIVENESS,
+  POROSITY_CLASSES as DOMAIN_POROSITY_CLASSES,
+  RINSED_OIL_MULTIPLIER as DOMAIN_RINSED_OIL_MULTIPLIER,
+  STIRFRY_BASE_OIL_RATES,
+  TREND_EMA_ALPHA,
+  TREND_EMA_SPAN_DAYS,
+  WEIGHT_BASES as DOMAIN_WEIGHT_BASES,
+  WEIGHT_WINSORIZE_LIMIT_KG,
+  YIELD_FACTOR_TABLE,
+  calculateAbsorbedOil as domainCalculateAbsorbedOil,
+  calculateBmr as domainCalculateBmr,
+  calibrateAdaptiveTdee as domainCalibrateAdaptiveTdee,
+  computeBaseCalorieFloor,
+  computeWeightTrendSeries,
+  estimateFfmKg as domainEstimateFfmKg,
+  lookupYieldFactor,
+  normalizeFoodSource,
+  normalizeOilInput,
+  normalizeTargetSource,
+  normalizeTdeeCalibrationStatus,
+  toEdibleGrams,
+  toRawEquivalentGrams,
+  verifyGb28050Label as domainVerifyGb28050Label,
+} from "@diet/domain";
+
+export { normalizeFoodSource, normalizeTargetSource, normalizeTdeeCalibrationStatus };
 
 // ---------------------------------------------------------------------------
-// Authoritative Domain Enums (aligned with packages/domain contracts & #12)
+// Authoritative Domain Enums (imported from @diet/domain)
 // ---------------------------------------------------------------------------
 
-export const FOOD_STATES = Object.freeze([
-  "raw",
-  "cooked_boiled",
-  "cooked_steamed",
-  "cooked_stirfried",
-  "cooked_baked",
-  "cooked_fried",
-  "dried",
-  "ready_to_eat",
-]);
-
-export const WEIGHT_BASES = Object.freeze(["edible", "as_purchased"]);
-export const POROSITY_CLASSES = Object.freeze(["none", "dense", "medium", "sponge"]);
-export const OIL_TIERS = Object.freeze(["light", "normal", "heavy"]);
+export const FOOD_STATES = Object.freeze([...DOMAIN_FOOD_STATES]);
+export const WEIGHT_BASES = Object.freeze([...DOMAIN_WEIGHT_BASES]);
+export const POROSITY_CLASSES = Object.freeze([...DOMAIN_POROSITY_CLASSES]);
+export const OIL_TIERS = Object.freeze([...DOMAIN_OIL_TIERS]);
 export const OIL_COOKING_STATES = Object.freeze([
   "cooked_stirfried",
   "cooked_baked",
   "cooked_fried",
 ]);
-export const DAY_TYPES = Object.freeze(["training", "rest"]);
-export const DAY_STATUSES = Object.freeze(["complete", "rough", "skipped", "feast"]);
-export const MEAL_SLOTS = Object.freeze(["breakfast", "lunch", "dinner", "snack"]);
-export const DECIDE_MODES = Object.freeze(["fridge", "menu", "compare"]);
-export const GOALS = Object.freeze(["cut", "maintain", "gain"]);
-export const BMR_FORMULAS = Object.freeze(["mifflin_st_jeor", "tinsley_bw", "katch_mcardle"]);
+export const DAY_TYPES = Object.freeze([...DOMAIN_DAY_TYPES]);
+export const DAY_STATUSES = Object.freeze([...DOMAIN_DAY_STATUSES]);
+export const MEAL_SLOTS = Object.freeze([...DOMAIN_MEAL_SLOTS]);
+export const DECIDE_MODES = Object.freeze([...ASSISTANT_DECIDE_MODES]);
+export const GOALS = Object.freeze([...DOMAIN_GOALS]);
+export const BMR_FORMULAS = Object.freeze([...DOMAIN_BMR_FORMULAS]);
 export const REMEDIATION_OPTIONS = Object.freeze({
   A: "flip_page",
   B: "gentle_spread",
@@ -36,33 +79,33 @@ export const REMEDIATION_OPTIONS = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
-// Authoritative Physical & Sports Nutrition Constants
+// Authoritative Physical & Sports Nutrition Constants (from @diet/domain)
 // ---------------------------------------------------------------------------
 
 // Atwater general factors (Atwater 1900; FAO Food & Nutrition Paper 77, 2003): kcal/g
-export const ATWATER_KCAL = Object.freeze({ protein: 4, carbs: 4, fat: 9 });
-// GB 28050-2011 Table 1 energy conversion factors: kJ/g
-export const GB28050_KJ = Object.freeze({ protein: 17, carbs: 17, fat: 37 });
+export const ATWATER_KCAL = Object.freeze({ ...ATWATER_KCAL_FACTORS });
+// GB 28050-2011 / 2025 Table 1 energy conversion factors: kJ/g (includes 8 kJ/g fiber)
+export const GB28050_KJ = Object.freeze({ ...GB28050_KJ_FACTORS });
 // ISO 80000-5 / GB 28050 thermochemical calorie conversion: 1 kcal = 4.184 kJ
-export const KJ_PER_KCAL = 4.184;
+export const KJ_PER_KCAL = DOMAIN_KJ_PER_KCAL;
 // NIST exact pound-to-kilogram conversion factor
 export const KG_PER_LB = 0.45359237;
 // Wishnofsky (1958) / Hall (2008) body mass energy density equivalent for 14-day TDEE differential
-export const KCAL_PER_KG_BODY_MASS = 7700;
+export const KCAL_PER_KG_BODY_MASS = BODY_TISSUE_KCAL_PER_KG;
 
 // 20-day span Exponential Moving Average smoothing factor: alpha = 2 / (span + 1)
-export const EMA_SPAN_DAYS = 20;
-export const EMA_ALPHA = 2 / (EMA_SPAN_DAYS + 1);
-export const EMA_WINSORIZE_KG = 2.0;
+export const EMA_SPAN_DAYS = TREND_EMA_SPAN_DAYS;
+export const EMA_ALPHA = TREND_EMA_ALPHA;
+export const EMA_WINSORIZE_KG = WEIGHT_WINSORIZE_LIMIT_KG;
 
-// Dynamic TDEE guardrails (aligned with adaptive macro coaching literature)
-export const TDEE_COLD_START_DAYS = 14;
-export const TDEE_MIN_WEIGH_INS_7D = 3;
-export const TDEE_MIN_COMPLETE_DAYS_7D = 5;
-export const TDEE_BASE_DAMPING_LAMBDA = 0.2;
-export const TDEE_LOW_CONFIDENCE_SHARE_LIMIT = 0.4;
-export const TDEE_MAX_WEEKLY_DELTA_KCAL = 100;
-export const TDEE_MAX_WEEKLY_DELTA_PCT = 0.035;
+// Dynamic TDEE guardrails (aligned with @diet/domain)
+export const TDEE_COLD_START_DAYS = COLD_START_LOCK_DAYS;
+export const TDEE_MIN_WEIGH_INS_7D = MIN_RECENT_7D_WEIGH_INS;
+export const TDEE_MIN_COMPLETE_DAYS_7D = MIN_RECENT_7D_COMPLETE_DAYS;
+export const TDEE_BASE_DAMPING_LAMBDA = BASE_DAMPING_LAMBDA;
+export const TDEE_LOW_CONFIDENCE_SHARE_LIMIT = LOW_CONFIDENCE_SHARE_DAMPING_THRESHOLD;
+export const TDEE_MAX_WEEKLY_DELTA_KCAL = MAX_WEEKLY_TDEE_DELTA_KCAL;
+export const TDEE_MAX_WEEKLY_DELTA_PCT = MAX_WEEKLY_TDEE_DELTA_PCT;
 
 // Black (2000, Int J Obes 24:1119-1130) / Goldberg et al. (1991, Eur J Clin Nutr 45:569-581):
 // Single-day (n=1) lower 95% confidence limit EI:BMR (~0.76) for implausible dietary under-reporting,
@@ -81,19 +124,13 @@ export const TODAY_HANDOFF_ACTIONS = Object.freeze([
 ]);
 
 // Pontzer et al. (2021, Current Biology) constrained total energy expenditure: ~28% compensation -> 72% net retained
-export const PONTZER_NET_RETENTION = 0.72;
-export const EXERCISE_NET_CAP_KCAL = 300;
+export const PONTZER_NET_RETENTION = PONTZER_NET_EFFECTIVENESS;
+export const EXERCISE_NET_CAP_KCAL = MAX_EXERCISE_OFFSET_KCAL;
 // ACSM Compendium of Physical Activities (2024): brisk walking (5.6 km/h) = 4.3 METs
 export const BRISK_WALK_MET = 4.3;
 
 // Activity multipliers (FAO/WHO/UNU 2001 Physical Activity Level reference bands)
-export const ACTIVITY_MULTIPLIERS = Object.freeze({
-  sedentary: 1.2,
-  light: 1.375,
-  moderate: 1.55,
-  active: 1.725,
-  very_active: 1.9,
-});
+export const ACTIVITY_MULTIPLIERS = Object.freeze({ ...ACTIVITY_PAL_MULTIPLIERS });
 
 // Step-defined non-exercise activity PAL bands (FAO/WHO/UNU 2001 & Tudor-Locke et al. 2011)
 // Excludes structured resistance training so gym sessions are never double-counted.
@@ -129,7 +166,7 @@ export const MINI_SCOOP_UNIT_MAX_G = 10;
 export const MAX_SINGLE_SITTING_POWDER_G = 45;
 
 // 2D Oil Absorption Matrix base rates (fraction of raw-equivalent food mass)
-// Strictly aligned 1:1 with packages/domain/src/oilMatrix.ts (Bognar 2002; USDA FSRG; CFCT 6th)
+// Derived directly from @diet/domain oilMatrix (dry-baked defaults to 0; brushedOilOnBake uses BAKED_BASE_OIL_RATES)
 export const OIL_BASE_RATES = Object.freeze({
   none: {
     raw: 0,
@@ -137,9 +174,9 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.none,
     cooked_baked: 0,
-    cooked_fried: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.none,
   },
   dense: {
     raw: 0,
@@ -147,9 +184,9 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.035,
-    cooked_baked: 0.015,
-    cooked_fried: 0.08,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.dense,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.dense,
   },
   medium: {
     raw: 0,
@@ -157,9 +194,9 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.07,
-    cooked_baked: 0.03,
-    cooked_fried: 0.12,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.medium,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.medium,
   },
   sponge: {
     raw: 0,
@@ -167,22 +204,20 @@ export const OIL_BASE_RATES = Object.freeze({
     ready_to_eat: 0,
     cooked_boiled: 0,
     cooked_steamed: 0,
-    cooked_stirfried: 0.14,
-    cooked_baked: 0.06,
-    cooked_fried: 0.18,
+    cooked_stirfried: STIRFRY_BASE_OIL_RATES.sponge,
+    cooked_baked: 0,
+    cooked_fried: DEEPFRY_BASE_OIL_RATES.sponge,
   },
 });
 
-export const OIL_TIER_MULTIPLIERS = Object.freeze({
-  light: 0.5,
-  normal: 1.0,
-  heavy: 1.35,
-});
+export const OIL_BRUSHED_BAKE_RATES = Object.freeze({ ...BAKED_BASE_OIL_RATES });
 
-export const RINSED_OIL_MULTIPLIER = 0.65;
+export const OIL_TIER_MULTIPLIERS = Object.freeze({ ...DOMAIN_OIL_TIER_MULTIPLIERS });
+
+export const RINSED_OIL_MULTIPLIER = DOMAIN_RINSED_OIL_MULTIPLIER;
 
 // Bognar (2002) physical saturation cap (fraction of raw-equivalent mass)
-export const MAX_OIL_ABSORPTION_RATE = 0.2;
+export const MAX_OIL_ABSORPTION_RATE = DOMAIN_MAX_OIL_ABSORPTION_RATE;
 
 // Mass conservation & hydration bounds for water/steam-cooked foods (USDA FoodData Central / Bognar 2002):
 // Water + Protein + Carbs + Fat <= 100 g/100g (allowing +5g GB 28050 analytical tolerance).
@@ -209,127 +244,78 @@ export const CATEGORY_KCAL_ENVELOPES = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
-// Cooking Yield Factors Seed (Bognar 2002 / USDA Cooking Yields)
+// Cooking Yield Factors Seed (derived directly from @diet/domain YIELD_FACTOR_TABLE)
 // ---------------------------------------------------------------------------
 
-export const SEED_YIELD_FACTORS = Object.freeze([
-  { id: "10000000-0000-4000-8000-000000000001", category: "rice", label: "大米蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.35, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000002", category: "rice", label: "大米水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.35, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000003", category: "brown_rice", label: "糙米蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.25, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000004", category: "noodles_dry", label: "干面水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.6, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000005", category: "pasta_dry", label: "意面水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.4, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000006", category: "oats_dry", label: "燕麦水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 3.0, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000007", category: "quinoa", label: "藜麦水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.7, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000008", category: "poultry_breast", label: "去皮禽胸水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.75, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000009", category: "poultry_breast", label: "去皮禽胸蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.76, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000010", category: "poultry_breast", label: "去皮禽胸煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.75, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000011", category: "poultry_breast", label: "去皮禽胸烤制", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.74, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000012", category: "poultry_thigh", label: "去皮鸡腿肉煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000013", category: "poultry_thigh", label: "去皮鸡腿肉炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.68, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000014", category: "lean_beef", label: "瘦牛肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000015", category: "lean_beef", label: "瘦牛肉炖卤", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.62, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000016", category: "lean_beef", label: "瘦牛肉烤煎", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.72, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000017", category: "lean_pork", label: "猪里脊炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000018", category: "lean_pork", label: "猪瘦肉炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.64, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000019", category: "fish", label: "鱼类清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.8, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000020", category: "fish", label: "鱼类水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.8, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000021", category: "fish", label: "鱼类煎烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.78, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000022", category: "shrimp", label: "虾仁白灼", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.8, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000023", category: "shrimp", label: "虾仁滑炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.78, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000024", category: "egg", label: "鸡蛋水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.98, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000025", category: "egg", label: "鸡蛋炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.92, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000026", category: "vegetable_leafy", label: "绿叶菜焯水", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.85, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000027", category: "vegetable_leafy", label: "绿叶菜清炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.85, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000028", category: "vegetable_cruciferous", label: "西兰花焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.92, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000029", category: "vegetable_sponge", label: "茄子炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000030", category: "tuber", label: "薯类蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.95, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000031", category: "tuber", label: "薯类烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.82, source: "USDA Cooking Yields" },
-  { id: "10000000-0000-4000-8000-000000000032", category: "tofu", label: "豆腐煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.9, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000033", category: "mushroom", label: "菌菇炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.75, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000034", category: "legume_dry", label: "干豆焖煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.3, source: "Bognar 2002 / USDA" },
-  // ---- Full alignment with packages/domain/src/yieldFactors.ts (canonical-foods-seed.json categories) ----
-  { id: "10000000-0000-4000-8000-000000000101", category: "rice_white", label: "大米/白米饭蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.35, source: "Bognar 2002 / CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000102", category: "rice_white", label: "大米/白米饭水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.35, source: "Bognar 2002 / CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000103", category: "rice_brown", label: "糙米/杂粮饭蒸煮", fromState: "raw", toState: "cooked_steamed", yieldFactor: 2.25, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000104", category: "rice_brown", label: "糙米/杂粮饭水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 2.25, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000105", category: "rice_porridge", label: "大米粥熬煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 6.5, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000106", category: "oats_rolled", label: "燕麦片水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 3.0, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000107", category: "oats_rolled", label: "燕麦片干煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 3.0, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000108", category: "noodles_fresh", label: "鲜湿面条水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 1.6, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000109", category: "vermicelli_dry", label: "干粉丝/米粉水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.8, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000110", category: "wheat_flour_steamed", label: "小麦面粉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 1.45, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000111", category: "dumpling", label: "生饺子水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 1.25, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000112", category: "legumes_dry", label: "干豆类水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.3, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000113", category: "legumes_dry", label: "干豆类蒸煮", fromState: "dried", toState: "cooked_steamed", yieldFactor: 2.3, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000114", category: "poultry_breast_skinless", label: "去皮鸡胸肉水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000115", category: "poultry_breast_skinless", label: "去皮鸡胸肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000116", category: "poultry_breast_skinless", label: "去皮鸡胸肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000117", category: "poultry_breast_skinless", label: "去皮鸡胸肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.75, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000118", category: "poultry_thigh_skinless", label: "去皮鸡腿肉水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000119", category: "poultry_thigh_skinless", label: "去皮鸡腿肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000120", category: "poultry_thigh_skinless", label: "去皮鸡腿肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000121", category: "poultry_thigh_skinless", label: "去皮鸡腿肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.72, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000122", category: "poultry_wing", label: "鸡翅中烤/卤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000123", category: "poultry_wing", label: "鸡翅中卤煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000124", category: "poultry_wing", label: "鸡翅中煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.74, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000125", category: "duck_breast", label: "鸭胸煮/卤", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000126", category: "duck_breast", label: "鸭胸煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000127", category: "duck_breast", label: "鸭胸烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000128", category: "beef_lean", label: "瘦牛肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000129", category: "beef_lean", label: "瘦牛肉煎烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000130", category: "beef_lean", label: "瘦牛肉炖卤", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.62, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000131", category: "beef_lean", label: "瘦牛肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.62, source: "Bognar 2002 / USDA" },
-  { id: "10000000-0000-4000-8000-000000000132", category: "beef_brisket", label: "牛腩炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.6, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000133", category: "pork_lean", label: "瘦猪肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000134", category: "pork_lean", label: "瘦猪肉煎烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000135", category: "pork_lean", label: "瘦猪肉炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.62, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000136", category: "pork_lean", label: "瘦猪肉蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.62, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000137", category: "pork_fatty", label: "五花肉/排骨炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000138", category: "pork_fatty", label: "五花肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000139", category: "pork_fatty", label: "五花肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.65, source: "USDA Cooking Yields 2012" },
-  { id: "10000000-0000-4000-8000-000000000140", category: "lamb_lean", label: "瘦羊肉炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000141", category: "lamb_lean", label: "瘦羊肉烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.7, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000142", category: "lamb_lean", label: "瘦羊肉涮煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.64, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000143", category: "meat_minced", label: "肉丸水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.78, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000144", category: "meat_minced", label: "肉丸蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.78, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000145", category: "meat_fried_battered", label: "挂糊炸肉油炸", fromState: "raw", toState: "cooked_fried", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000146", category: "offal", label: "动物内脏炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.72, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000147", category: "offal", label: "动物内脏卤煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.72, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000148", category: "fish", label: "鱼类煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.76, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000149", category: "shrimp", label: "虾仁清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.8, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000150", category: "shrimp", label: "虾仁烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.76, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000151", category: "shellfish_squid", label: "贝类/鱿鱼白灼", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.65, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000152", category: "shellfish_squid", label: "贝类/鱿鱼清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.65, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000153", category: "shellfish_squid", label: "贝类/鱿鱼炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.65, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000154", category: "egg", label: "鸡蛋蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.98, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000155", category: "tofu_firm", label: "老豆腐/豆干煎炒", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000156", category: "tofu_firm", label: "老豆腐/豆干烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000157", category: "tofu_soft", label: "嫩豆腐蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.95, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000158", category: "tofu_soft", label: "嫩豆腐水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.95, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000159", category: "dried_tofu_skin", label: "干腐竹泡发水煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 2.4, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000160", category: "dried_tofu_skin", label: "干腐竹泡发炒制", fromState: "dried", toState: "cooked_stirfried", yieldFactor: 2.4, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000161", category: "vegetable_general", label: "常规蔬菜炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000162", category: "vegetable_general", label: "常规蔬菜焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000163", category: "vegetable_general", label: "常规蔬菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.85, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000164", category: "vegetable_leafy", label: "绿叶菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.8, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000165", category: "vegetable_watery", label: "瓜茄类炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000166", category: "vegetable_watery", label: "瓜茄类炖煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000167", category: "vegetable_watery", label: "瓜茄类清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000168", category: "root_vegetable", label: "根茎蔬菜炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.88, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000169", category: "root_vegetable", label: "根茎蔬菜焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.88, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000170", category: "root_vegetable", label: "根茎蔬菜清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.88, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000171", category: "sprouts", label: "豆芽类炒制", fromState: "raw", toState: "cooked_stirfried", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000172", category: "sprouts", label: "豆芽类焯水", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.82, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000173", category: "mushroom", label: "鲜菌菇焯煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.75, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000174", category: "mushroom", label: "鲜菌菇清蒸", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.75, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000175", category: "dried_fungus", label: "干木耳/干香菇泡发煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 4.5, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000176", category: "dried_fungus", label: "干木耳/干香菇泡发炒", fromState: "dried", toState: "cooked_stirfried", yieldFactor: 4.5, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000177", category: "dried_kelp", label: "干海带泡发煮", fromState: "dried", toState: "cooked_boiled", yieldFactor: 3.5, source: "CFCT 6th" },
-  { id: "10000000-0000-4000-8000-000000000178", category: "tuber", label: "薯类水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.95, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000179", category: "corn", label: "玉米蒸制", fromState: "raw", toState: "cooked_steamed", yieldFactor: 0.96, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000180", category: "corn", label: "玉米水煮", fromState: "raw", toState: "cooked_boiled", yieldFactor: 0.96, source: "Bognar 2002" },
-  { id: "10000000-0000-4000-8000-000000000181", category: "nuts_seeds", label: "坚果烘烤", fromState: "raw", toState: "cooked_baked", yieldFactor: 0.94, source: "Bognar 2002" },
-]);
+const LEGACY_YIELD_CATEGORY_ALIASES = [
+  { alias: "rice", canonical: "rice_white" },
+  { alias: "brown_rice", canonical: "rice_brown" },
+  { alias: "pasta_dry", canonical: "noodles_dry" },
+  { alias: "oats_dry", canonical: "oats_rolled", overrideFromState: "dried" },
+  { alias: "poultry_breast", canonical: "poultry_breast_skinless" },
+  { alias: "poultry_thigh", canonical: "poultry_thigh_skinless" },
+  { alias: "lean_beef", canonical: "beef_lean" },
+  { alias: "lean_pork", canonical: "pork_lean" },
+  { alias: "vegetable_cruciferous", canonical: "vegetable_general" },
+  { alias: "vegetable_sponge", canonical: "vegetable_watery" },
+  { alias: "tofu", canonical: "tofu_firm" },
+  { alias: "legume_dry", canonical: "legumes_dry" },
+];
+
+function buildSeedYieldFactors() {
+  const rows = [];
+  const seen = new Set();
+  let seq = 1;
+  const nextId = () => `10000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+
+  const pushRow = (category, label, fromState, toState, yieldFactor, source) => {
+    const key = `${category}|${fromState}|${toState}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push({
+      id: nextId(),
+      category,
+      label,
+      fromState,
+      toState,
+      yieldFactor,
+      source,
+    });
+  };
+
+  for (const entry of YIELD_FACTOR_TABLE) {
+    for (const toState of entry.cookingStates) {
+      pushRow(entry.yieldCategory, entry.labelZh, entry.baseState, toState, entry.yieldFactor, entry.source);
+    }
+  }
+
+  // Backward-compatible legacy category aliases using canonical @diet/domain yieldFactor values
+  for (const { alias, canonical, overrideFromState } of LEGACY_YIELD_CATEGORY_ALIASES) {
+    const matchingEntries = YIELD_FACTOR_TABLE.filter((e) => e.yieldCategory === canonical);
+    for (const entry of matchingEntries) {
+      for (const toState of entry.cookingStates) {
+        pushRow(
+          alias,
+          entry.labelZh,
+          overrideFromState ?? entry.baseState,
+          toState,
+          entry.yieldFactor,
+          entry.source,
+        );
+      }
+    }
+  }
+
+  // Also support oats_rolled with dried baseState (legacy server foods)
+  const oatsEntry = lookupYieldFactor("oats_rolled", "cooked_boiled", "raw");
+  if (oatsEntry) {
+    pushRow("oats_rolled", oatsEntry.labelZh, "dried", "cooked_boiled", oatsEntry.yieldFactor, oatsEntry.source);
+  }
+
+  return Object.freeze(rows);
+}
+
+export const SEED_YIELD_FACTORS = buildSeedYieldFactors();
 
 // ---------------------------------------------------------------------------
 // Canonical Foods Seed (CFCT 6th Ed / TFDA Tier 1 + USDA Foundation/SR Tier 2)
@@ -472,11 +458,11 @@ export function calculateYieldConversion({
   const safeGrams = Math.max(0, Number(grams) || 0);
   const safeEdiblePct = clamp(Number(ediblePct) || 100, 1, 100);
   const safeYf = Number(yieldFactor) > 0 ? Number(yieldFactor) : 1.0;
+  const basis = weightBasis === "as_purchased" ? "as_purchased" : "edible";
 
-  // W_edible = W_gross * ediblePct / 100
-  const edibleGrams = weightBasis === "as_purchased" ? (safeGrams * safeEdiblePct) / 100 : safeGrams;
-  // W_raw_equiv = W_cooked / YF
-  const rawEquivGrams = edibleGrams / safeYf;
+  // Delegate to @diet/domain yieldFactors
+  const edibleGrams = toEdibleGrams(safeGrams, basis, safeEdiblePct);
+  const rawEquivGrams = toRawEquivalentGrams(edibleGrams, safeYf);
 
   return {
     edibleGrams: round1(edibleGrams),
@@ -549,22 +535,26 @@ export function calculateAbsorbedOil({
   state = "ready_to_eat",
   oilTier = "normal",
   rinsed = false,
+  brushedOilOnBake = false,
 }) {
-  const normalized = normalizeOilSelection(oilTier, rinsed);
+  const normalized = normalizeOilInput({ oilTier, rinsed });
   const porosity = POROSITY_CLASSES.includes(porosityClass) ? porosityClass : "none";
   const foodState = FOOD_STATES.includes(state) ? state : "ready_to_eat";
-  const baseRate = OIL_BASE_RATES[porosity]?.[foodState] ?? 0;
-  const tierMult = OIL_TIER_MULTIPLIERS[normalized.oilTier] ?? 1.0;
-  const rinseMult = normalized.rinsed ? RINSED_OIL_MULTIPLIER : 1.0;
-  const effectiveRate = Math.min(MAX_OIL_ABSORPTION_RATE, baseRate * tierMult) * rinseMult;
-  const absorbedOilG = Math.max(0, (Number(rawEquivGrams) || 0) * effectiveRate);
-  return {
-    absorbedOilG: round1(absorbedOilG),
-    addedFatG: round1(absorbedOilG),
-    addedKcal: round1(absorbedOilG * ATWATER_KCAL.fat),
-    baseRate,
+  const res = domainCalculateAbsorbedOil({
+    rawGrams: Math.max(0, Number(rawEquivGrams) || 0),
+    porosityClass: porosity,
+    method: foodState,
     oilTier: normalized.oilTier,
     rinsed: normalized.rinsed,
+    brushedOilOnBake: Boolean(brushedOilOnBake),
+  });
+  return {
+    absorbedOilG: round1(res.absorbedOilG),
+    addedFatG: round1(res.addedFatG),
+    addedKcal: round1(res.addedKcal),
+    baseRate: res.baseRate,
+    oilTier: res.oilTier,
+    rinsed: res.rinsed,
   };
 }
 
@@ -864,78 +854,60 @@ export function verifyGb28050Label(input) {
   const proteinG = Math.max(0, Number(input.proteinG ?? input.protein) || 0);
   const carbsG = Math.max(0, Number(input.carbsG ?? input.carbs) || 0);
   const fatG = Math.max(0, Number(input.fatG ?? input.fat) || 0);
-  const fiberG = Math.max(0, Number(input.fiberG ?? input.fiber) || 0);
-  const sodiumMg = Math.max(0, Number(input.sodiumMg) || 0);
-  const rawEnergy = Math.max(0, Number(input.energyValue ?? input.kcal) || 0);
-  const declaredUnit = String(input.energyUnit || "auto").trim().toLowerCase();
+  const rawFiber = input.fiberG ?? input.fiber;
+  const fiberG = rawFiber !== undefined && rawFiber !== null && Number.isFinite(Number(rawFiber))
+    ? Math.max(0, Number(rawFiber))
+    : undefined;
+  const rawSodium = input.sodiumMg;
+  const sodiumMg = rawSodium !== undefined && rawSodium !== null && Number.isFinite(Number(rawSodium))
+    ? Math.max(0, Number(rawSodium))
+    : undefined;
+  const declaredEnergy = Math.max(0, Number(input.energyValue ?? input.declaredEnergy ?? input.kcal) || 0);
+  const rawUnit = String(input.energyUnit || "auto").trim().toLowerCase();
+  const energyUnit = rawUnit === "kj" ? "kJ" : rawUnit === "kcal" ? "kcal" : "unknown";
 
-  const expectedKj = proteinG * GB28050_KJ.protein + carbsG * GB28050_KJ.carbs + fatG * GB28050_KJ.fat;
-  const expectedKcal = proteinG * ATWATER_KCAL.protein + carbsG * ATWATER_KCAL.carbs + fatG * ATWATER_KCAL.fat;
-
-  let originalUnit = declaredUnit === "kj" ? "kJ" : "kcal";
-  let convertedFromKj = false;
-  let energyKcal = rawEnergy;
-
-  if (declaredUnit === "kj") {
-    originalUnit = "kJ";
-    convertedFromKj = true;
-    energyKcal = rawEnergy / KJ_PER_KCAL;
-  } else if (declaredUnit === "auto" && expectedKcal > 10) {
-    const kjDiff = Math.abs(rawEnergy - expectedKj) / Math.max(expectedKj, 1);
-    const kcalDiff = Math.abs(rawEnergy - expectedKcal) / Math.max(expectedKcal, 1);
-    if (kjDiff < kcalDiff && rawEnergy > expectedKcal * 2.5) {
-      originalUnit = "kJ";
-      convertedFromKj = true;
-      energyKcal = rawEnergy / KJ_PER_KCAL;
-    }
-  }
-
-  const warnings = [];
-  let blocked = false;
-  let blockReason = null;
-
-  const atwaterCheck = checkAtwaterConsistency({
-    kcal: energyKcal,
+  const domainRes = domainVerifyGb28050Label({
+    basis,
+    servingSizeG,
+    declaredEnergy,
+    energyUnit,
     proteinG,
     carbsG,
     fatG,
-    tolerance: 0.25,
+    ...(fiberG !== undefined ? { fiberG } : {}),
+    ...(sodiumMg !== undefined ? { sodiumMg } : {}),
   });
 
-  const scaleTo100g = basis === "per_serving" ? 100 / servingSizeG : 1;
   const per100g = {
-    kcal: round1(energyKcal * scaleTo100g),
-    proteinG: round1(proteinG * scaleTo100g),
-    carbsG: round1(carbsG * scaleTo100g),
-    fatG: round1(fatG * scaleTo100g),
-    fiberG: round1(fiberG * scaleTo100g),
-    sodiumMg: round1(sodiumMg * scaleTo100g),
+    kcal: round1(domainRes.per100g.kcal),
+    proteinG: round1(domainRes.per100g.proteinG),
+    carbsG: round1(domainRes.per100g.carbsG),
+    fatG: round1(domainRes.per100g.fatG),
+    fiberG: round1(domainRes.per100g.fiberG ?? 0),
+    sodiumMg: round1(domainRes.per100g.sodiumMg ?? 0),
   };
 
-  const scaleToServing = servingSizeG / 100;
+  const perServingSource = domainRes.perServing ?? {
+    kcal: (per100g.kcal * servingSizeG) / 100,
+    proteinG: (per100g.proteinG * servingSizeG) / 100,
+    carbsG: (per100g.carbsG * servingSizeG) / 100,
+    fatG: (per100g.fatG * servingSizeG) / 100,
+    fiberG: (per100g.fiberG * servingSizeG) / 100,
+    sodiumMg: (per100g.sodiumMg * servingSizeG) / 100,
+  };
   const perServing = {
     servingSizeG: round1(servingSizeG),
-    kcal: round1(per100g.kcal * scaleToServing),
-    proteinG: round1(per100g.proteinG * scaleToServing),
-    carbsG: round1(per100g.carbsG * scaleToServing),
-    fatG: round1(per100g.fatG * scaleToServing),
-    fiberG: round1(per100g.fiberG * scaleToServing),
-    sodiumMg: round1(per100g.sodiumMg * scaleToServing),
+    kcal: round1(perServingSource.kcal),
+    proteinG: round1(perServingSource.proteinG),
+    carbsG: round1(perServingSource.carbsG),
+    fatG: round1(perServingSource.fatG),
+    fiberG: round1(perServingSource.fiberG ?? 0),
+    sodiumMg: round1(perServingSource.sodiumMg ?? 0),
   };
 
-  const macroSumPer100g = per100g.proteinG + per100g.carbsG + per100g.fatG;
-  if (macroSumPer100g > 105) {
-    blocked = true;
-    blockReason = `三大营养素合计 ${round1(macroSumPer100g)}g/100g 超过物理上限，疑似营养表串列或识别有误`;
-    warnings.push(blockReason);
-  } else if (!atwaterCheck.passed) {
-    blocked = true;
-    blockReason = `标称热量与三大营养素折算偏差 ${atwaterCheck.deviationPct}%（超过 25% 阈值），已阻断直接入库，请手动核对标签数值`;
-    warnings.push(blockReason);
-  }
-
-  if (convertedFromKj) {
-    warnings.push(`已识别为千焦 (kJ)，按 GB 28050 ÷ ${KJ_PER_KCAL} 自动换算为千卡 (kcal)`);
+  const warnings = [...domainRes.warnings];
+  if (domainRes.blocked && domainRes.blockReason && !warnings.includes(domainRes.blockReason)) {
+    warnings.unshift(domainRes.blockReason);
   }
 
   return {
@@ -944,19 +916,21 @@ export function verifyGb28050Label(input) {
     barcode: input.barcode ? String(input.barcode).trim().slice(0, 64) : null,
     basis,
     servingSizeG: round1(servingSizeG),
-    originalUnit,
-    convertedFromKj,
+    originalUnit: domainRes.detectedUnit,
+    convertedFromKj: domainRes.convertedFromKj,
+    unitMismatchCorrected: domainRes.unitMismatchCorrected,
     per100g,
     perServing,
-    atwaterCheck,
-    blocked,
-    blockReason,
+    atwaterCheck: domainRes.atwaterCheck,
+    blocked: domainRes.blocked,
+    blockReasons: domainRes.blockReasons,
+    blockReason: domainRes.blockReason,
     warnings,
   };
 }
 
 // ---------------------------------------------------------------------------
-// 3. Cold-Start BMR, Daily Targets & Safety Floors
+// 3. Cold-Start BMR, Daily Targets & Safety Floors (delegated to @diet/domain)
 // ---------------------------------------------------------------------------
 
 export function estimateBmrKcal(profile) {
@@ -965,28 +939,16 @@ export function estimateBmrKcal(profile) {
   const heightCm = clamp(Number(profile.heightCm) || 175, 120, 230);
   const age = clamp(Number(profile.age) || 28, 14, 95);
   const bodyFatPct = profile.bodyFatPct != null ? Number(profile.bodyFatPct) : null;
-  const formula = normalizeBmrFormula(profile.bmrFormula);
-
-  // Katch-McArdle (McArdle 2010): 370 + 21.6 * FFM
-  if (formula === "katch_mcardle" && bodyFatPct != null && bodyFatPct >= 4 && bodyFatPct <= 60) {
-    const ffm = weightKg * (1 - bodyFatPct / 100);
-    return Math.round(370 + 21.6 * ffm);
-  }
-  // Tinsley et al. (2019, JISSN) body-weight equation for resistance-trained individuals: 24.8 * BW + 10
-  if (formula === "tinsley_bw") {
-    return Math.round(24.8 * weightKg + 10);
-  }
-  // Mifflin-St Jeor (1990, AJCN): 10*W + 6.25*H - 5*A + (male ? 5 : -161)
-  return Math.round(10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "male" ? 5 : -161));
+  const bmrFormula = normalizeBmrFormula(profile.bmrFormula);
+  return domainCalculateBmr({ sex, age, heightCm, weightKg, bodyFatPct, bmrFormula }).bmrKcal;
 }
 
 export function estimateFfmKg(profile) {
+  const sex = profile.sex === "female" ? "female" : "male";
   const weightKg = clamp(Number(profile.weightKg) || 70, 30, 250);
+  const heightCm = clamp(Number(profile.heightCm) || 175, 120, 230);
   const bodyFatPct = profile.bodyFatPct != null ? Number(profile.bodyFatPct) : null;
-  if (bodyFatPct != null && bodyFatPct >= 4 && bodyFatPct <= 60) {
-    return weightKg * (1 - bodyFatPct / 100);
-  }
-  return weightKg * (profile.sex === "female" ? 0.74 : 0.82);
+  return domainEstimateFfmKg(sex, weightKg, heightCm, bodyFatPct).ffmKg;
 }
 
 /**
@@ -1103,8 +1065,8 @@ export function calculateSafetyFloors(profile, baseTargetKcal = null) {
   const bmr = estimateBmrKcal(profile);
   const ffm = estimateFfmKg(profile);
 
-  // IOC 2023 REDs Consensus Statement minimum safe energy availability floor
-  const minKcal = Math.round(Math.max(bmr, ffm * (sex === "male" ? 25 : 30), sex === "male" ? 1500 : 1200));
+  // IOC 2023 REDs Consensus Statement minimum safe energy availability floor (via @diet/domain)
+  const minKcal = computeBaseCalorieFloor(sex, bmr, ffm);
   // ISSN (2017) / Helms et al. (2014) lean mass retention protein floor
   const minProteinG = Math.round(weightKg * (goal === "cut" ? 1.8 : 1.6));
   const referenceKcal = baseTargetKcal || Math.max(minKcal, Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] || 1.55)));
@@ -1370,65 +1332,49 @@ export function calculateTrendAndCalibration({
     .sort((a, b) => a.logDate.localeCompare(b.logDate));
 
   const weightByDate = new Map(sortedWeights.map((w) => [w.logDate, w]));
-  const earliestWeightDate = sortedWeights[0]?.logDate || addDays(endDate, -(safeDays - 1));
-  const calcStartDate = earliestWeightDate < addDays(endDate, -(safeDays - 1))
-    ? earliestWeightDate
-    : addDays(endDate, -(safeDays - 1));
+  const windowStart = addDays(endDate, -(safeDays - 1));
 
-  const totalSpan = Math.max(0, diffDays(calcStartDate, endDate));
+  // Delegate 20-day EMA & ±2.0 kg Winsorization to @diet/domain computeWeightTrendSeries
+  const domainRawWeights = sortedWeights.map((w) => ({
+    date: w.logDate,
+    weightKg: Number(w.weightKg),
+    bodyFatPct: w.bodyFatPct != null ? round1(w.bodyFatPct) : null,
+    source: w.source || undefined,
+  }));
+  const domainTrendSeries = computeWeightTrendSeries(domainRawWeights, { asOfDate: endDate });
+  const domainPointByDate = new Map(domainTrendSeries.map((p) => [p.date, p]));
+
+  const earliestDate = sortedWeights[0]?.logDate && sortedWeights[0].logDate < windowStart
+    ? sortedWeights[0].logDate
+    : windowStart;
+  const totalSpan = Math.max(0, diffDays(earliestDate, endDate));
   const fullSeries = [];
-  let prevEma = null;
-
   for (let i = 0; i <= totalSpan; i += 1) {
-    const date = addDays(calcStartDate, i);
-    const actual = weightByDate.get(date) || null;
-    let effectiveWeight = actual ? Number(actual.weightKg) : null;
-    let interpolated = false;
-    let winsorized = false;
-
-    if (effectiveWeight == null && sortedWeights.length > 0) {
-      let prevPoint = null;
-      let nextPoint = null;
-      for (const item of sortedWeights) {
-        if (item.logDate < date) prevPoint = item;
-        else if (item.logDate > date) {
-          nextPoint = item;
-          break;
-        }
-      }
-      if (prevPoint && nextPoint) {
-        const span = Math.max(1, diffDays(prevPoint.logDate, nextPoint.logDate));
-        const offset = diffDays(prevPoint.logDate, date);
-        const ratio = offset / span;
-        effectiveWeight = Number(prevPoint.weightKg) + (Number(nextPoint.weightKg) - Number(prevPoint.weightKg)) * ratio;
-        interpolated = true;
-      } else if (prevPoint) {
-        effectiveWeight = Number(prevPoint.weightKg);
-        interpolated = true;
-      }
+    const date = addDays(earliestDate, i);
+    const dp = domainPointByDate.get(date);
+    if (dp) {
+      fullSeries.push({
+        date: dp.date,
+        rawWeightKg: dp.rawWeightKg,
+        emaWeightKg: dp.emaWeightKg,
+        winsorized: dp.winsorized,
+        interpolated: dp.interpolated,
+        bodyFatPct: dp.bodyFatPct ?? null,
+        source: dp.source ?? null,
+      });
+    } else {
+      fullSeries.push({
+        date,
+        rawWeightKg: null,
+        emaWeightKg: null,
+        winsorized: false,
+        interpolated: false,
+        bodyFatPct: null,
+        source: null,
+      });
     }
-
-    if (effectiveWeight != null) {
-      let emaInput = effectiveWeight;
-      if (prevEma != null && actual && Math.abs(effectiveWeight - prevEma) > EMA_WINSORIZE_KG) {
-        winsorized = true;
-        emaInput = prevEma + Math.sign(effectiveWeight - prevEma) * EMA_WINSORIZE_KG;
-      }
-      prevEma = prevEma == null ? emaInput : EMA_ALPHA * emaInput + (1 - EMA_ALPHA) * prevEma;
-    }
-
-    fullSeries.push({
-      date,
-      rawWeightKg: actual ? round2(actual.weightKg) : null,
-      emaWeightKg: prevEma != null ? round2(prevEma) : null,
-      winsorized,
-      interpolated: actual ? false : interpolated,
-      bodyFatPct: actual?.bodyFatPct != null ? round1(actual.bodyFatPct) : null,
-      source: actual?.source || null,
-    });
   }
 
-  const windowStart = addDays(endDate, -(safeDays - 1));
   const series = fullSeries.filter((point) => point.date >= windowStart);
 
   const latestActual = sortedWeights[sortedWeights.length - 1] || null;
@@ -1498,7 +1444,6 @@ export function calculateTrendAndCalibration({
   }
 
   const last14Dates = Array.from({ length: 14 }, (_, idx) => addDays(endDate, -idx));
-  let validIntakeSum14d = 0;
   let validIntakeDays14d = 0;
   let excludedDaysLast14d = 0;
   let recentFeastWithin7d = false;
@@ -1512,7 +1457,6 @@ export function calculateTrendAndCalibration({
     }
     const kcal = Number(dailyCaloriesByDate.get(d) || 0);
     if (kcal > 0) {
-      validIntakeSum14d += kcal;
       validIntakeDays14d += 1;
     }
   }
@@ -1525,8 +1469,47 @@ export function calculateTrendAndCalibration({
     ? TDEE_BASE_DAMPING_LAMBDA / 2
     : TDEE_BASE_DAMPING_LAMBDA;
 
+  // Delegate 14-day adaptive TDEE window calculation to @diet/domain calibrateAdaptiveTdee
+  const trackingStartDate = allDates.length > 0 ? allDates[0] : endDate;
+  const lastFeastDate = last14Dates
+    .filter((d) => (dayStatusesByDate.get(d)?.dayStatus || "complete") === "feast" && diffDays(d, endDate) <= 7)
+    .sort()
+    .pop() || null;
+  const goalChangedDate = profile.goalChangedAt
+    ? formatDateInTimeZone(new Date(profile.goalChangedAt), profile.timezone)
+    : null;
+  const lastResetDate =
+    goalChangedDate && lastFeastDate
+      ? goalChangedDate > lastFeastDate
+        ? goalChangedDate
+        : lastFeastDate
+      : goalChangedDate || lastFeastDate;
+
+  const domainDailyIntakes = [];
+  for (const d of last14Dates) {
+    const dayStatus = dayStatusesByDate.get(d)?.dayStatus || "complete";
+    const totalKcal = Number(dailyCaloriesByDate.get(d) || 0);
+    if (dayStatus !== "complete" || totalKcal > 0) {
+      domainDailyIntakes.push({
+        date: d,
+        totalKcal,
+        lowConfidenceKcal: Number(dailyLowConfCaloriesByDate.get(d) || 0),
+        dayStatus,
+      });
+    }
+  }
+
+  const domainCalibration = domainCalibrateAdaptiveTdee({
+    asOfDate: endDate,
+    trackingStartDate,
+    currentTdeeKcal: previousTdeeKcal,
+    weights: domainRawWeights,
+    dailyIntakes: domainDailyIntakes,
+    lastGoalChangeOrResetDate: lastResetDate,
+  });
+
   const emaEnd = emaByDate.get(endDate);
-  const emaStart = emaByDate.get(addDays(endDate, -13));
+  const emaStart = emaByDate.get(addDays(endDate, -ADAPTIVE_WINDOW_DAYS));
 
   let status = "calibrated";
   let skipReason = null;
@@ -1581,20 +1564,16 @@ export function calculateTrendAndCalibration({
     skipReason = `近 7 天完整记餐仅 ${completeMealDaysLast7d} 天（需至少 ${TDEE_MIN_COMPLETE_DAYS_7D} 天，已剔除聚餐与残缺日），本周跳过动态校准`;
     statusNote = "本周完整记餐不足，暂维持当前热量基准";
     nextAdjustLabel = `再记 ${TDEE_MIN_COMPLETE_DAYS_7D - completeMealDaysLast7d} 天完整饮食解锁`;
-  } else if (emaEnd == null || emaStart == null || validIntakeDays14d < 7) {
+  } else if (emaEnd == null || emaStart == null || validIntakeDays14d < 7 || !domainCalibration.updated) {
     status = "insufficient_data";
     skipReason = "14 天连续趋势样本不足，暂维持当前热量基准";
     statusNote = "14 天趋势样本积累中，暂维持当前热量基准";
     nextAdjustLabel = "连续记录满 14 天自动更新";
   } else {
-    const avgIntake14d = validIntakeSum14d / validIntakeDays14d;
-    const weightChangeKg = emaEnd - emaStart;
-    observedTdeeKcal = Math.round(avgIntake14d - (weightChangeKg * KCAL_PER_KG_BODY_MASS) / 14);
-    const rawDelta = Math.round(dampingLambda * (observedTdeeKcal - previousTdeeKcal));
-    const maxStep = Math.round(Math.min(TDEE_MAX_WEEKLY_DELTA_KCAL, previousTdeeKcal * TDEE_MAX_WEEKLY_DELTA_PCT));
-    weeklyDeltaKcal = clamp(rawDelta, -maxStep, maxStep);
-    clamped = Math.abs(rawDelta) > maxStep;
-    recommendedTdeeKcal = previousTdeeKcal + weeklyDeltaKcal;
+    observedTdeeKcal = domainCalibration.observedTdeeKcal;
+    weeklyDeltaKcal = domainCalibration.weeklyDeltaKcal;
+    clamped = domainCalibration.clamped;
+    recommendedTdeeKcal = domainCalibration.recommendedTdeeKcal;
     statusNote = weeklyDeltaKcal === 0
       ? "实际体重变化与预期一致，热量基准维持稳定"
       : `已按平滑趋势微调 ${weeklyDeltaKcal > 0 ? `+${weeklyDeltaKcal}` : weeklyDeltaKcal} kcal/日`;
