@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
-import { FifoConcurrencyQueue } from "./aiQueue.mjs";
+import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
 import {
@@ -20,8 +20,11 @@ import {
   transcribeAudioWithAI,
 } from "./assistant.mjs";
 import {
-  DEFAULT_AI_MAX_CONCURRENT,
-  DEFAULT_AI_MAX_QUEUE,
+  DEFAULT_AI_FAST_MAX_CONCURRENT,
+  DEFAULT_AI_FAST_MAX_QUEUE,
+  DEFAULT_AI_LONG_MAX_CONCURRENT,
+  DEFAULT_AI_LONG_MAX_QUEUE,
+  DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
   MAX_AUDIO_DURATION_SEC,
   MAX_AUDIO_UPLOAD_BYTES,
@@ -234,39 +237,105 @@ function recalculateItemsForOilChange(items, oilTier, rinsed) {
   });
 }
 
-async function readMultipartOrJson(request) {
+const MULTIPART_FRAMING_SLACK_BYTES = 64 * 1024;
+
+async function readMultipartOrJson(request, { imageBudget = null, signal = null } = {}) {
   if (typeof request.isMultipart === "function" && request.isMultipart()) {
-    const fields = {};
-    const images = [];
-    for await (const part of request.parts()) {
-      if (part.type === "file") {
-        if (part.fieldname !== "image" && part.fieldname !== "images" && part.fieldname !== "file") {
-          part.file.resume();
-          continue;
-        }
-        if (!ALLOWED_IMAGE_MIMES.has(part.mimetype)) {
-          part.file.resume();
-          const err = new Error("图片仅支持 JPEG、PNG 或 WebP 格式");
-          err.statusCode = 400;
-          throw err;
-        }
-        const buffer = await part.toBuffer();
-        if (images.length < 4 && buffer.length > 0) {
-          images.push({ buffer, mime: part.mimetype });
-        }
-      } else {
-        fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    if (imageBudget) {
+      const budgetStats = imageBudget.stats;
+      if (budgetStats.availableBytes <= 0) {
+        const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
+        err.code = "IMAGE_BUDGET_EXCEEDED";
+        err.statusCode = 503;
+        throw err;
+      }
+      const rawContentLength = Number(request.headers?.["content-length"]);
+      if (Number.isFinite(rawContentLength) && rawContentLength > budgetStats.availableBytes + MULTIPART_FRAMING_SLACK_BYTES) {
+        const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
+        err.code = "IMAGE_BUDGET_EXCEEDED";
+        err.statusCode = 503;
+        throw err;
       }
     }
-    return {
-      fields,
-      images,
-      imageBuffer: images[0]?.buffer ?? null,
-      imageMime: images[0]?.mime ?? "",
-    };
+
+    const budgetTracker = imageBudget ? imageBudget.createTracker() : null;
+    const fields = {};
+    const images = [];
+    try {
+      for await (const part of request.parts()) {
+        if (signal?.aborted) {
+          if (part.type === "file") part.file.resume();
+          throw new DOMException("Aborted", "AbortError");
+        }
+        if (part.type === "file") {
+          if (part.fieldname !== "image" && part.fieldname !== "images" && part.fieldname !== "file") {
+            part.file.resume();
+            continue;
+          }
+          if (!ALLOWED_IMAGE_MIMES.has(part.mimetype)) {
+            part.file.resume();
+            const err = new Error("图片仅支持 JPEG、PNG 或 WebP 格式");
+            err.statusCode = 400;
+            throw err;
+          }
+          if (images.length >= 4) {
+            part.file.resume();
+            continue;
+          }
+          const chunks = [];
+          let partBytes = 0;
+          for await (const chunk of part.file) {
+            if (signal?.aborted) {
+              part.file.resume();
+              throw new DOMException("Aborted", "AbortError");
+            }
+            partBytes += chunk.length;
+            if (partBytes > MAX_IMAGE_UPLOAD_BYTES) {
+              part.file.resume();
+              const err = new Error("图片不能超过 3MB");
+              err.code = "FST_REQ_FILE_TOO_LARGE";
+              err.statusCode = 413;
+              throw err;
+            }
+            try {
+              budgetTracker?.reserve(chunk.length);
+            } catch (budgetErr) {
+              part.file.resume();
+              throw budgetErr;
+            }
+            chunks.push(chunk);
+          }
+          if (part.file.truncated) {
+            const err = new Error("图片不能超过 3MB");
+            err.code = "FST_REQ_FILE_TOO_LARGE";
+            err.statusCode = 413;
+            throw err;
+          }
+          if (partBytes > 0) {
+            const buffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+            images.push({ buffer, mime: part.mimetype });
+          }
+        } else {
+          fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
+        }
+      }
+      return {
+        fields,
+        images,
+        imageBuffer: images[0]?.buffer ?? null,
+        imageMime: images[0]?.mime ?? "",
+        releaseImageBudget: () => budgetTracker?.release(),
+      };
+    } catch (error) {
+      budgetTracker?.release();
+      throw error;
+    }
   }
   const body = request.body && typeof request.body === "object" ? request.body : {};
-  return { fields: body, images: [], imageBuffer: null, imageMime: "" };
+  return { fields: body, images: [], imageBuffer: null, imageMime: "", releaseImageBudget: () => {} };
 }
 
 async function readAudioMultipart(request) {
@@ -337,9 +406,37 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     trustProxy: config.trustProxy ?? false,
   });
 
-  const aiQueue = new FifoConcurrencyQueue({
-    maxConcurrent: config.aiMaxConcurrent ?? DEFAULT_AI_MAX_CONCURRENT,
-    maxQueue: config.aiMaxQueue ?? DEFAULT_AI_MAX_QUEUE,
+  const fastMaxConcurrent =
+    config.aiFastMaxConcurrent ??
+    (config.aiMaxConcurrent !== undefined
+      ? Math.max(1, Math.ceil(Number(config.aiMaxConcurrent) / 2))
+      : DEFAULT_AI_FAST_MAX_CONCURRENT);
+  const fastMaxQueue =
+    config.aiFastMaxQueue ??
+    (config.aiMaxQueue !== undefined
+      ? Math.ceil(Number(config.aiMaxQueue) / 2)
+      : DEFAULT_AI_FAST_MAX_QUEUE);
+  const longMaxConcurrent =
+    config.aiLongMaxConcurrent ??
+    (config.aiMaxConcurrent !== undefined
+      ? Math.max(1, Math.floor(Number(config.aiMaxConcurrent) / 2))
+      : DEFAULT_AI_LONG_MAX_CONCURRENT);
+  const longMaxQueue =
+    config.aiLongMaxQueue ??
+    (config.aiMaxQueue !== undefined
+      ? Math.floor(Number(config.aiMaxQueue) / 2)
+      : DEFAULT_AI_LONG_MAX_QUEUE);
+
+  const fastAiQueue = new FifoConcurrencyQueue({
+    maxConcurrent: fastMaxConcurrent,
+    maxQueue: fastMaxQueue,
+  });
+  const longAiQueue = new FifoConcurrencyQueue({
+    maxConcurrent: longMaxConcurrent,
+    maxQueue: longMaxQueue,
+  });
+  const imageBudget = new ImageByteBudget({
+    maxBytes: config.aiMaxImageBudgetBytes ?? DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   });
   const aiTimeoutMs = config.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
   const inFlightAI = new Map();
@@ -368,6 +465,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (error.code === "FST_FILES_LIMIT") {
       return reply.code(400).send({ error: "单次最多上传 4 张图片" });
     }
+    if (error.code === "IMAGE_BUDGET_EXCEEDED") {
+      return reply.code(503).send({ error: error.message || "当前图片处理并发内存已达上限，请稍后重试" });
+    }
+    if (error.code === "QUEUE_FULL") {
+      return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+    }
     if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
       return reply.code(error.statusCode).send({ error: error.message });
     }
@@ -376,7 +479,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.addHook("onClose", async () => {
-    aiQueue.abortAll();
+    fastAiQueue.abortAll();
+    longAiQueue.abortAll();
     for (const entry of inFlightAI.values()) {
       entry.controller.abort();
     }
@@ -696,124 +800,191 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     });
   }
 
-  // --- Shared AI Execution Helper (Cache + In-flight Dedup + FIFO Queue + Disconnect Abort) ---
+  // --- Shared AI Execution Helper (Cache + In-flight Dedup + Lane FIFO Queue + Disconnect Abort) ---
 
-  async function runQueuedAiTask({ request, reply, kind, inputHash = null, apiKeyOverride = null, taskFn }) {
-    const effectiveKey = apiKeyOverride ?? config.aiKey;
-    if (!effectiveKey) {
-      return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
-    }
-    const userID = request.identity.userID;
-    const profile = await repository.getProfile(userID);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-
-    if (inputHash) {
-      const cached = await repository.getAnalysis(userID, kind, inputHash);
-      if (cached) {
-        const quota = await repository.peekAIQuota(userID, config.aiDailyLimit, tz);
-        return { ok: true, result: cached, cached: true, quota };
-      }
-    }
-
-    const inflightKey = inputHash ? `${userID}:${kind}:${inputHash}` : null;
-    const waiterToken = Symbol("ai-waiter");
-    let entry = inflightKey ? inFlightAI.get(inflightKey) : null;
-
-    if (entry && !entry.controller.signal.aborted) {
-      entry.waiters.add(waiterToken);
-    } else {
-      const controller = new AbortController();
-      const created = { controller, waiters: new Set([waiterToken]), owner: waiterToken, promise: null };
-      created.promise = (async () => {
-        let releaseSlot = null;
-        try {
-          releaseSlot = await aiQueue.acquire(controller.signal);
-          const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-          if (!quota.allowed) {
-            return { statusCode: 429, body: { error: "今日 AI 助手额度已用完" } };
-          }
-          const result = await taskFn({ signal: controller.signal, profile, tz });
-          if (inputHash) {
-            await repository.saveAnalysis(userID, kind, inputHash, result);
-          }
-          return {
-            statusCode: 200,
-            result,
-            quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
-          };
-        } catch (error) {
-          if (error?.code === "QUEUE_FULL") {
-            return { statusCode: 503, body: { error: "AI 助手繁忙，请稍后重试" } };
-          }
-          if (error instanceof AudioFallbackError || error?.fallback === "dictation") {
-            request.log.warn({ kind, reason: error.message }, "Audio fallback triggered");
-            return { statusCode: 422, body: { error: error.message, fallback: "dictation" } };
-          }
-          if (error instanceof NoMealIngredientsError || error?.code === "NO_INGREDIENTS_FOUND") {
-            return { statusCode: 422, body: { error: error.message, code: "NO_INGREDIENTS_FOUND" } };
-          }
-          if (error?.name === "AbortError" || controller.signal.aborted) {
-            return { statusCode: 499, body: { error: "请求已取消" } };
-          }
-          request.log.error(error);
-          return { statusCode: 502, body: { error: "AI 助手暂时不可用，请稍后重试" } };
-        } finally {
-          releaseSlot?.();
-          if (inflightKey && inFlightAI.get(inflightKey) === created) {
-            inFlightAI.delete(inflightKey);
-          }
-        }
-      })();
-      entry = created;
-      if (inflightKey) inFlightAI.set(inflightKey, entry);
-    }
-
-    let disconnected = false;
-    let resolveDisconnect = null;
+  async function acquirePreUploadSlot({ request, reply, queue }) {
+    const controller = new AbortController();
+    const socket = request.raw.socket ?? reply.raw.socket ?? null;
     const onDisconnect = () => {
-      if (disconnected || reply.raw.writableFinished || reply.sent) return;
-      disconnected = true;
-      entry.waiters.delete(waiterToken);
-      if (entry.waiters.size === 0) {
-        if (inflightKey && inFlightAI.get(inflightKey) === entry) {
-          inFlightAI.delete(inflightKey);
-        }
-        entry.controller.abort();
-      }
-      resolveDisconnect?.({ disconnected: true });
+      if (!reply.raw.writableFinished && !reply.sent) controller.abort();
     };
     const onAborted = () => {
       if (!reply.sent) onDisconnect();
     };
     reply.raw.on("close", onDisconnect);
     request.raw.on("aborted", onAborted);
-
-    try {
-      const outcome = await Promise.race([
-        entry.promise,
-        new Promise((resolve) => {
-          if (disconnected) resolve({ disconnected: true });
-          else resolveDisconnect = resolve;
-        }),
-      ]);
-      if (outcome.disconnected || disconnected) {
-        reply.hijack();
-        return { ok: false, hijacked: true };
-      }
-      if (outcome.statusCode !== 200) {
-        reply.code(outcome.statusCode).send(outcome.body);
-        return { ok: false, hijacked: false };
-      }
-      return {
-        ok: true,
-        result: outcome.result,
-        cached: entry.owner !== waiterToken,
-        quota: outcome.quota,
-      };
-    } finally {
+    socket?.on("close", onDisconnect);
+    const detach = () => {
       reply.raw.off("close", onDisconnect);
       request.raw.off("aborted", onAborted);
-      entry.waiters.delete(waiterToken);
+      socket?.off("close", onDisconnect);
+    };
+
+    try {
+      const releaseSlot = await queue.acquire(controller.signal);
+      return { ok: true, releaseSlot, controller, detach };
+    } catch (error) {
+      detach();
+      if (error?.code === "QUEUE_FULL") {
+        reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+        return { ok: false };
+      }
+      if (error?.name === "AbortError" || controller.signal.aborted) {
+        if (!reply.sent) reply.code(499).send({ error: "请求已取消" });
+        return { ok: false };
+      }
+      throw error;
+    }
+  }
+
+  async function runQueuedAiTask({
+    request,
+    reply,
+    kind,
+    lane = "fast",
+    preAcquiredRelease = null,
+    inputHash = null,
+    apiKeyOverride = null,
+    taskFn,
+  }) {
+    const targetQueue = lane === "long" ? longAiQueue : fastAiQueue;
+    let ownedRelease = preAcquiredRelease;
+    const releaseOwned = () => {
+      const fn = ownedRelease;
+      ownedRelease = null;
+      fn?.();
+    };
+
+    try {
+      const effectiveKey = apiKeyOverride ?? config.aiKey;
+      if (!effectiveKey) {
+        releaseOwned();
+        return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
+      }
+      const userID = request.identity.userID;
+      const profile = await repository.getProfile(userID);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+      if (inputHash) {
+        const cached = await repository.getAnalysis(userID, kind, inputHash);
+        if (cached) {
+          releaseOwned();
+          const quota = await repository.peekAIQuota(userID, config.aiDailyLimit, tz);
+          return { ok: true, result: cached, cached: true, quota };
+        }
+      }
+
+      const inflightKey = inputHash ? `${userID}:${kind}:${inputHash}` : null;
+      const waiterToken = Symbol("ai-waiter");
+      let entry = inflightKey ? inFlightAI.get(inflightKey) : null;
+
+      if (entry && !entry.controller.signal.aborted) {
+        releaseOwned();
+        entry.waiters.add(waiterToken);
+      } else {
+        const slotToUse = ownedRelease;
+        ownedRelease = null;
+        const controller = new AbortController();
+        const created = { controller, waiters: new Set([waiterToken]), owner: waiterToken, promise: null };
+        created.promise = (async () => {
+          let releaseSlot = slotToUse;
+          try {
+            if (!releaseSlot) {
+              releaseSlot = await targetQueue.acquire(controller.signal);
+            }
+            const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+            if (!quota.allowed) {
+              return { statusCode: 429, body: { error: "今日 AI 助手额度已用完" } };
+            }
+            const result = await taskFn({ signal: controller.signal, profile, tz });
+            if (inputHash) {
+              await repository.saveAnalysis(userID, kind, inputHash, result);
+            }
+            return {
+              statusCode: 200,
+              result,
+              quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+            };
+          } catch (error) {
+            if (error?.code === "QUEUE_FULL") {
+              return { statusCode: 503, body: { error: "AI 助手繁忙，请稍后重试" } };
+            }
+            if (error?.code === "IMAGE_BUDGET_EXCEEDED") {
+              return { statusCode: 503, body: { error: error.message || "当前图片处理并发内存已达上限，请稍后重试" } };
+            }
+            if (error instanceof AudioFallbackError || error?.fallback === "dictation") {
+              request.log.warn({ kind, reason: error.message }, "Audio fallback triggered");
+              return { statusCode: 422, body: { error: error.message, fallback: "dictation" } };
+            }
+            if (error instanceof NoMealIngredientsError || error?.code === "NO_INGREDIENTS_FOUND") {
+              return { statusCode: 422, body: { error: error.message, code: "NO_INGREDIENTS_FOUND" } };
+            }
+            if (error?.name === "AbortError" || controller.signal.aborted) {
+              return { statusCode: 499, body: { error: "请求已取消" } };
+            }
+            request.log.error(error);
+            return { statusCode: 502, body: { error: "AI 助手暂时不可用，请稍后重试" } };
+          } finally {
+            releaseSlot?.();
+            if (inflightKey && inFlightAI.get(inflightKey) === created) {
+              inFlightAI.delete(inflightKey);
+            }
+          }
+        })();
+        entry = created;
+        if (inflightKey) inFlightAI.set(inflightKey, entry);
+      }
+
+      let disconnected = false;
+      let resolveDisconnect = null;
+      const onDisconnect = () => {
+        if (disconnected || reply.raw.writableFinished || reply.sent) return;
+        disconnected = true;
+        entry.waiters.delete(waiterToken);
+        if (entry.waiters.size === 0) {
+          if (inflightKey && inFlightAI.get(inflightKey) === entry) {
+            inFlightAI.delete(inflightKey);
+          }
+          entry.controller.abort();
+        }
+        resolveDisconnect?.({ disconnected: true });
+      };
+      const onAborted = () => {
+        if (!reply.sent) onDisconnect();
+      };
+      reply.raw.on("close", onDisconnect);
+      request.raw.on("aborted", onAborted);
+
+      try {
+        const outcome = await Promise.race([
+          entry.promise,
+          new Promise((resolve) => {
+            if (disconnected) resolve({ disconnected: true });
+            else resolveDisconnect = resolve;
+          }),
+        ]);
+        if (outcome.disconnected || disconnected) {
+          reply.hijack();
+          return { ok: false, hijacked: true };
+        }
+        if (outcome.statusCode !== 200) {
+          reply.code(outcome.statusCode).send(outcome.body);
+          return { ok: false, hijacked: false };
+        }
+        return {
+          ok: true,
+          result: outcome.result,
+          cached: entry.owner !== waiterToken,
+          quota: outcome.quota,
+        };
+      } finally {
+        reply.raw.off("close", onDisconnect);
+        request.raw.off("aborted", onAborted);
+        entry.waiters.delete(waiterToken);
+      }
+    } catch (error) {
+      releaseOwned();
+      throw error;
     }
   }
 
@@ -1694,7 +1865,28 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   app.get("/api/v1/ai/status", {
     config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
   }, async (request) => {
-    const stats = aiQueue.stats;
+    const fastStats = fastAiQueue.stats;
+    const longStats = longAiQueue.stats;
+    const queueStatus = {
+      activeRequests: fastStats.active + longStats.active,
+      queuedRequests: fastStats.queued + longStats.queued,
+      maxConcurrent: fastStats.maxConcurrent + longStats.maxConcurrent,
+      lanes: {
+        fast: {
+          activeRequests: fastStats.active,
+          queuedRequests: fastStats.queued,
+          maxConcurrent: fastStats.maxConcurrent,
+          maxQueue: fastStats.maxQueue,
+        },
+        long: {
+          activeRequests: longStats.active,
+          queuedRequests: longStats.queued,
+          maxConcurrent: longStats.maxConcurrent,
+          maxQueue: longStats.maxQueue,
+        },
+      },
+      imageBudget: imageBudget.stats,
+    };
     const visionEndpoint = resolveAiEndpoint(config, { hasImage: true });
     const visionConfigured = Boolean(visionEndpoint.apiKey) && !visionEndpoint.visionUnsupported;
     const amapConfigured = Boolean(amap.configured);
@@ -1706,9 +1898,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         dailyLimit: config.aiDailyLimit,
         usedToday: 0,
         remaining: 0,
-        activeRequests: stats.active,
-        queuedRequests: stats.queued,
-        maxConcurrent: stats.maxConcurrent,
+        ...queueStatus,
       };
     }
     const profile = await repository.getProfile(request.identity.userID);
@@ -1721,9 +1911,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       dailyLimit: quota.dailyLimit,
       usedToday: quota.usedToday,
       remaining: quota.remaining,
-      activeRequests: stats.active,
-      queuedRequests: stats.queued,
-      maxConcurrent: stats.maxConcurrent,
+      ...queueStatus,
     };
   });
 
@@ -1808,278 +1996,394 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   app.post("/api/v1/assistant/parse-meal", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, imageBuffer, imageMime } = await readMultipartOrJson(request);
-    const description = String(fields.description ?? fields.text ?? "").trim();
-    if (!description && !imageBuffer) {
-      return reply.code(400).send({ error: "请上传菜品照片或输入食物描述" });
+    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+    let preAcquired = null;
+    if (isMultipart) {
+      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+      if (!preAcquired.ok) return;
     }
-    if (description.length > 2000) {
-      return reply.code(400).send({ error: "食物描述不能超过 2000 字" });
+    let releasePreSlot = preAcquired?.releaseSlot ?? null;
+    let releaseImageBudget = () => {};
+    try {
+      const parsed = await readMultipartOrJson(request, {
+        imageBudget: isMultipart ? imageBudget : null,
+        signal: preAcquired?.controller.signal ?? null,
+      });
+      releaseImageBudget = parsed.releaseImageBudget;
+      const { fields, imageBuffer, imageMime } = parsed;
+      const description = String(fields.description ?? fields.text ?? "").trim();
+      if (!description && !imageBuffer) {
+        return reply.code(400).send({ error: "请上传菜品照片或输入食物描述" });
+      }
+      if (description.length > 2000) {
+        return reply.code(400).send({ error: "食物描述不能超过 2000 字" });
+      }
+      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+      if (aiEndpoint.visionUnsupported) {
+        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+      }
+
+      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+      const memory = await repository.getMemory(request.identity.userID);
+
+      const inputHash = buildInputHash("parse_meal", [
+        description,
+        imageBuffer || "",
+        mealSlot,
+        oil.oilTier,
+        oil.rinsed,
+        memory.summaryText,
+        aiEndpoint.model,
+      ]);
+
+      preAcquired?.detach();
+      const handedOffRelease = releasePreSlot;
+      releasePreSlot = null;
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "parse_meal",
+        lane: "fast",
+        preAcquiredRelease: handedOffRelease,
+        inputHash,
+        apiKeyOverride: aiEndpoint.apiKey,
+        taskFn: ({ signal }) =>
+          parseMealWithAI({
+            description,
+            imageBuffer,
+            imageMime,
+            mealSlot,
+            oilTier: oil.oilTier,
+            rinsed: oil.rinsed,
+            userMemory: memory.summaryText,
+            userID: request.identity.userID,
+            repository,
+            apiKey: aiEndpoint.apiKey,
+            model: aiEndpoint.model,
+            baseURL: aiEndpoint.baseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
+      });
+      if (!outcome.ok) return;
+      return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
+    } catch (error) {
+      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+        return;
+      }
+      throw error;
+    } finally {
+      preAcquired?.detach();
+      releasePreSlot?.();
+      releaseImageBudget();
     }
-    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-    if (aiEndpoint.visionUnsupported) {
-      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-    }
-
-    const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-    const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
-    const memory = await repository.getMemory(request.identity.userID);
-
-    const inputHash = buildInputHash("parse_meal", [
-      description,
-      imageBuffer || "",
-      mealSlot,
-      oil.oilTier,
-      oil.rinsed,
-      memory.summaryText,
-      aiEndpoint.model,
-    ]);
-
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "parse_meal",
-      inputHash,
-      apiKeyOverride: aiEndpoint.apiKey,
-      taskFn: ({ signal }) =>
-        parseMealWithAI({
-          description,
-          imageBuffer,
-          imageMime,
-          mealSlot,
-          oilTier: oil.oilTier,
-          rinsed: oil.rinsed,
-          userMemory: memory.summaryText,
-          userID: request.identity.userID,
-          repository,
-          apiKey: aiEndpoint.apiKey,
-          model: aiEndpoint.model,
-          baseURL: aiEndpoint.baseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
   });
 
   app.post("/api/v1/assistant/ocr-label", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, imageBuffer, imageMime } = await readMultipartOrJson(request);
-    const rawText = String(fields.rawText ?? fields.text ?? "").trim();
-    const barcode = fields.barcode ? String(fields.barcode).trim().slice(0, 64) : null;
-    const productName = String(fields.productName ?? fields.name ?? "").trim().slice(0, 100);
-    if (!imageBuffer && !rawText) {
-      return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
+    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+    let preAcquired = null;
+    if (isMultipart) {
+      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+      if (!preAcquired.ok) return;
     }
-    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-    if (aiEndpoint.visionUnsupported) {
-      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-    }
+    let releasePreSlot = preAcquired?.releaseSlot ?? null;
+    let releaseImageBudget = () => {};
+    try {
+      const parsed = await readMultipartOrJson(request, {
+        imageBudget: isMultipart ? imageBudget : null,
+        signal: preAcquired?.controller.signal ?? null,
+      });
+      releaseImageBudget = parsed.releaseImageBudget;
+      const { fields, imageBuffer, imageMime } = parsed;
+      const rawText = String(fields.rawText ?? fields.text ?? "").trim();
+      const barcode = fields.barcode ? String(fields.barcode).trim().slice(0, 64) : null;
+      const productName = String(fields.productName ?? fields.name ?? "").trim().slice(0, 100);
+      if (!imageBuffer && !rawText) {
+        return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
+      }
+      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+      if (aiEndpoint.visionUnsupported) {
+        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+      }
 
-    const inputHash = buildInputHash("ocr_label", [
-      imageBuffer || "",
-      rawText,
-      barcode || "",
-      productName,
-      aiEndpoint.model,
-    ]);
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "ocr_label",
-      inputHash,
-      apiKeyOverride: aiEndpoint.apiKey,
-      taskFn: ({ signal }) =>
-        ocrLabelWithAI({
-          imageBuffer,
-          imageMime,
-          rawText,
-          barcode,
-          productName,
-          apiKey: aiEndpoint.apiKey,
-          model: aiEndpoint.model,
-          baseURL: aiEndpoint.baseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    const p = outcome.result;
-    const netText = p.netContentG
-      ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
-      : "";
-    const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
-    const saved = await repository.saveConversationTurn(request.identity.userID, {
-      role: "assistant",
-      mode: "ocr_label",
-      content: ocrSummary,
-      cardPayload: { type: "food_label_preview", payload: p },
-    });
-    return {
-      preview: outcome.result,
-      cached: outcome.cached,
-      quota: outcome.quota,
-      messageId: saved.id,
-    };
+      const inputHash = buildInputHash("ocr_label", [
+        imageBuffer || "",
+        rawText,
+        barcode || "",
+        productName,
+        aiEndpoint.model,
+      ]);
+      preAcquired?.detach();
+      const handedOffRelease = releasePreSlot;
+      releasePreSlot = null;
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "ocr_label",
+        lane: "fast",
+        preAcquiredRelease: handedOffRelease,
+        inputHash,
+        apiKeyOverride: aiEndpoint.apiKey,
+        taskFn: ({ signal }) =>
+          ocrLabelWithAI({
+            imageBuffer,
+            imageMime,
+            rawText,
+            barcode,
+            productName,
+            apiKey: aiEndpoint.apiKey,
+            model: aiEndpoint.model,
+            baseURL: aiEndpoint.baseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
+      });
+      if (!outcome.ok) return;
+      const p = outcome.result;
+      const netText = p.netContentG
+        ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
+        : "";
+      const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
+      const saved = await repository.saveConversationTurn(request.identity.userID, {
+        role: "assistant",
+        mode: "ocr_label",
+        content: ocrSummary,
+        cardPayload: { type: "food_label_preview", payload: p },
+      });
+      return {
+        preview: outcome.result,
+        cached: outcome.cached,
+        quota: outcome.quota,
+        messageId: saved.id,
+      };
+    } catch (error) {
+      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+        return;
+      }
+      throw error;
+    } finally {
+      preAcquired?.detach();
+      releasePreSlot?.();
+      releaseImageBudget();
+    }
   });
 
   app.post("/api/v1/assistant/decide", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, imageBuffer, imageMime } = await readMultipartOrJson(request);
-    const mode = String(fields.mode || "fridge").trim();
-    if (!DECIDE_MODES.includes(mode)) {
-      return reply.code(400).send({ error: "mode 仅支持 fridge、menu 或 compare" });
+    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+    let preAcquired = null;
+    if (isMultipart) {
+      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+      if (!preAcquired.ok) return;
     }
-    const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-    if (aiEndpoint.visionUnsupported) {
-      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-    }
-    const prompt = String(fields.prompt ?? fields.text ?? "").trim().slice(0, 1000);
-    const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
-    const [today, memory] = await Promise.all([
-      buildTodayResponse(request.identity.userID, requestedDate),
-      repository.getMemory(request.identity.userID),
-    ]);
+    let releasePreSlot = preAcquired?.releaseSlot ?? null;
+    let releaseImageBudget = () => {};
+    try {
+      const parsed = await readMultipartOrJson(request, {
+        imageBudget: isMultipart ? imageBudget : null,
+        signal: preAcquired?.controller.signal ?? null,
+      });
+      releaseImageBudget = parsed.releaseImageBudget;
+      const { fields, imageBuffer, imageMime } = parsed;
+      const mode = String(fields.mode || "fridge").trim();
+      if (!DECIDE_MODES.includes(mode)) {
+        return reply.code(400).send({ error: "mode 仅支持 fridge、menu 或 compare" });
+      }
+      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+      if (aiEndpoint.visionUnsupported) {
+        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+      }
+      const prompt = String(fields.prompt ?? fields.text ?? "").trim().slice(0, 1000);
+      const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+      const [today, memory] = await Promise.all([
+        buildTodayResponse(request.identity.userID, requestedDate),
+        repository.getMemory(request.identity.userID),
+      ]);
 
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "decide",
-      inputHash: null,
-      apiKeyOverride: aiEndpoint.apiKey,
-      taskFn: ({ signal }) =>
-        decideMealWithAI({
-          mode,
-          prompt,
-          imageBuffer,
-          imageMime,
-          remainingBudget: today.remaining,
-          userMemory: memory.summaryText,
-          apiKey: aiEndpoint.apiKey,
-          model: aiEndpoint.model,
-          baseURL: aiEndpoint.baseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    return { ...outcome.result, quota: outcome.quota };
+      preAcquired?.detach();
+      const handedOffRelease = releasePreSlot;
+      releasePreSlot = null;
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "decide",
+        lane: "fast",
+        preAcquiredRelease: handedOffRelease,
+        inputHash: null,
+        apiKeyOverride: aiEndpoint.apiKey,
+        taskFn: ({ signal }) =>
+          decideMealWithAI({
+            mode,
+            prompt,
+            imageBuffer,
+            imageMime,
+            remainingBudget: today.remaining,
+            userMemory: memory.summaryText,
+            apiKey: aiEndpoint.apiKey,
+            model: aiEndpoint.model,
+            baseURL: aiEndpoint.baseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
+      });
+      if (!outcome.ok) return;
+      return { ...outcome.result, quota: outcome.quota };
+    } catch (error) {
+      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+        return;
+      }
+      throw error;
+    } finally {
+      preAcquired?.detach();
+      releasePreSlot?.();
+      releaseImageBudget();
+    }
   });
 
   app.post("/api/v1/assistant/parse-audio", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
-    if (!audioBuffer || audioBuffer.length === 0) {
-      return reply.code(400).send({ error: "请上传有效音频文件" });
-    }
-    let durationSec = null;
-    if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
-      const parsedDuration = Number(fields.durationSec);
-      if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
-        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+    const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+    if (!preAcquired.ok) return;
+    let releasePreSlot = preAcquired.releaseSlot;
+    try {
+      const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+      if (!audioBuffer || audioBuffer.length === 0) {
+        return reply.code(400).send({ error: "请上传有效音频文件" });
       }
-      durationSec = round1(parsedDuration);
-    }
+      let durationSec = null;
+      if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+        const parsedDuration = Number(fields.durationSec);
+        if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
+          return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+        }
+        durationSec = round1(parsedDuration);
+      }
 
-    if (!config.aiKey) {
-      return reply.code(422).send({
-        error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
-        fallback: "dictation",
+      if (!config.aiKey) {
+        return reply.code(422).send({
+          error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+          fallback: "dictation",
+        });
+      }
+
+      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+      const memory = await repository.getMemory(request.identity.userID);
+
+      preAcquired.detach();
+      const handedOffRelease = releasePreSlot;
+      releasePreSlot = null;
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "parse_audio",
+        lane: "fast",
+        preAcquiredRelease: handedOffRelease,
+        inputHash: null,
+        taskFn: ({ signal }) =>
+          parseAudioWithAI({
+            audioBuffer,
+            audioMime,
+            durationSec,
+            mealSlot,
+            oilTier: oil.oilTier,
+            rinsed: oil.rinsed,
+            userMemory: memory.summaryText,
+            userID: request.identity.userID,
+            repository,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
       });
+      if (!outcome.ok) return;
+      return {
+        intent: outcome.result.intent || "meal",
+        transcript: outcome.result.transcript,
+        durationSec: outcome.result.durationSec,
+        preview: outcome.result.preview,
+        quota: outcome.quota,
+      };
+    } finally {
+      preAcquired.detach();
+      releasePreSlot?.();
     }
-
-    const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-    const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
-    const memory = await repository.getMemory(request.identity.userID);
-
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "parse_audio",
-      inputHash: null,
-      taskFn: ({ signal }) =>
-        parseAudioWithAI({
-          audioBuffer,
-          audioMime,
-          durationSec,
-          mealSlot,
-          oilTier: oil.oilTier,
-          rinsed: oil.rinsed,
-          userMemory: memory.summaryText,
-          userID: request.identity.userID,
-          repository,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    return {
-      intent: outcome.result.intent || "meal",
-      transcript: outcome.result.transcript,
-      durationSec: outcome.result.durationSec,
-      preview: outcome.result.preview,
-      quota: outcome.quota,
-    };
   });
 
   app.post("/api/v1/assistant/transcribe-audio", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
-    if (!audioBuffer || audioBuffer.length === 0) {
-      return reply.code(400).send({ error: "请上传有效音频文件" });
-    }
-    let durationSec = null;
-    if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
-      const parsedDuration = Number(fields.durationSec);
-      if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
-        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+    const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+    if (!preAcquired.ok) return;
+    let releasePreSlot = preAcquired.releaseSlot;
+    try {
+      const { fields, audioBuffer, audioMime } = await readAudioMultipart(request);
+      if (!audioBuffer || audioBuffer.length === 0) {
+        return reply.code(400).send({ error: "请上传有效音频文件" });
       }
-      durationSec = round1(parsedDuration);
-    }
+      let durationSec = null;
+      if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+        const parsedDuration = Number(fields.durationSec);
+        if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
+          return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+        }
+        durationSec = round1(parsedDuration);
+      }
 
-    if (!config.aiKey) {
-      return reply.code(422).send({
-        error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
-        fallback: "dictation",
+      if (!config.aiKey) {
+        return reply.code(422).send({
+          error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+          fallback: "dictation",
+        });
+      }
+
+      preAcquired.detach();
+      const handedOffRelease = releasePreSlot;
+      releasePreSlot = null;
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "transcribe_audio",
+        lane: "fast",
+        preAcquiredRelease: handedOffRelease,
+        inputHash: null,
+        taskFn: ({ signal }) =>
+          transcribeAudioWithAI({
+            audioBuffer,
+            audioMime,
+            durationSec,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
       });
+      if (!outcome.ok) return;
+      return {
+        transcript: outcome.result.transcript,
+        durationSec: outcome.result.durationSec,
+        quota: outcome.quota,
+      };
+    } finally {
+      preAcquired.detach();
+      releasePreSlot?.();
     }
-
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "transcribe_audio",
-      inputHash: null,
-      taskFn: ({ signal }) =>
-        transcribeAudioWithAI({
-          audioBuffer,
-          audioMime,
-          durationSec,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    return {
-      transcript: outcome.result.transcript,
-      durationSec: outcome.result.durationSec,
-      quota: outcome.quota,
-    };
   });
 
   app.post("/api/v1/assistant/chat", {
@@ -2120,8 +2424,13 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     if (!wantsStream) {
       let releaseSlot = null;
+      const releaseLaneSlot = () => {
+        const fn = releaseSlot;
+        releaseSlot = null;
+        fn?.();
+      };
       try {
-        releaseSlot = await aiQueue.acquire(controller.signal);
+        releaseSlot = await longAiQueue.acquire(controller.signal);
         const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
         if (!quota.allowed) {
           return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
@@ -2141,6 +2450,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           fetchImpl,
           signal: controller.signal,
         });
+        releaseLaneSlot();
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "chat",
@@ -2158,7 +2468,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         request.log.error(error);
         return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
       } finally {
-        releaseSlot?.();
+        releaseLaneSlot();
         reply.raw.off("close", onClose);
         request.raw.off("aborted", onClose);
       }
@@ -2166,17 +2476,21 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     // SSE Streaming Response (`text/event-stream`)
     let releaseSlot = null;
+    const releaseLaneSlot = () => {
+      const fn = releaseSlot;
+      releaseSlot = null;
+      fn?.();
+    };
     let quota = null;
     try {
-      releaseSlot = await aiQueue.acquire(controller.signal);
+      releaseSlot = await longAiQueue.acquire(controller.signal);
       quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
       if (!quota.allowed) {
-        releaseSlot();
-        releaseSlot = null;
+        releaseLaneSlot();
         return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
       }
     } catch (error) {
-      releaseSlot?.();
+      releaseLaneSlot();
       reply.raw.off("close", onClose);
       request.raw.off("aborted", onClose);
       if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
@@ -2210,6 +2524,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         signal: controller.signal,
         onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
       });
+      releaseLaneSlot();
 
       if (result.card) {
         writeSseEvent(reply.raw, "card", result.card);
@@ -2230,7 +2545,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
       }
     } finally {
-      releaseSlot?.();
+      releaseLaneSlot();
       reply.raw.off("close", onClose);
       request.raw.off("aborted", onClose);
       if (!reply.raw.writableEnded) reply.raw.end();
@@ -2473,6 +2788,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       request,
       reply,
       kind: "generate_recipes",
+      lane: "long",
       inputHash: null,
       taskFn: ({ signal }) =>
         generateWeeklyRecipesWithAI({
@@ -2667,6 +2983,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         request,
         reply,
         kind: "plan_command",
+        lane: "fast",
         inputHash: null,
         taskFn: ({ signal }) =>
           parsePlanCommandWithAI({
@@ -2889,7 +3206,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         if (nonChainPois.length > 0) {
           let releaseSlot = null;
           try {
-            releaseSlot = await aiQueue.acquire(controller.signal);
+            releaseSlot = await fastAiQueue.acquire(controller.signal);
             const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
             if (quota.allowed) {
               aiAdviceMap = await enrichNearbyPlacesWithAI({
@@ -3233,205 +3550,339 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   app.post("/api/v1/assistant/agent", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
   }, async (request, reply) => {
-    const { fields, images, imageBuffer, imageMime } = await readMultipartOrJson(request);
-    const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
-    if (!message && images.length === 0) {
-      return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
-    }
-    if (message.length > 2000) {
-      return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
-    }
-
-    const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
-    if (aiEndpoint.visionUnsupported) {
-      return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-    }
-    if (!aiEndpoint.apiKey) {
+    if (!config.aiKey && !config.aiVisionKey) {
       return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
     }
 
-    const userID = request.identity.userID;
-    const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
-    const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-    const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
-    const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
-    const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
-    const deepThink =
-      fields.deepThink === true || fields.deepThink === "true"
-        ? true
-        : fields.deepThink === false || fields.deepThink === "false"
-          ? false
-          : undefined;
-    const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
-    const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
-    const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
-    const userCoords =
-      Number.isFinite(rawLat) && Math.abs(rawLat) <= 90 && Number.isFinite(rawLng) && Math.abs(rawLng) <= 180
-        ? { lat: rawLat, lng: rawLng }
-        : null;
-    const wantsStream =
-      fields.stream !== false &&
-      fields.stream !== "false" &&
-      (fields.stream === true ||
-        fields.stream === "true" ||
-        String(request.headers.accept || "").includes("text/event-stream") ||
-        fields.stream === undefined);
-
-    const turnStartedAt = Date.now();
-    const todayDateTmp = requestedDate || formatDateInTimeZone(new Date(), config.defaultTimezone || "Asia/Shanghai");
-    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates, savedPlaces, yesterdayMeals] = await Promise.all([
-      repository.getProfile(userID),
-      buildTodayResponse(userID, requestedDate),
-      buildTrendResponse(userID, 20),
-      repository.getMemory(userID),
-      mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
-      repository.listRecentConversations(userID, 12),
-      repository.listTeamFoods(userID),
-      repository.listTemplates(userID),
-      repository.listSavedPlaces(userID),
-      repository.listMealsInRange(userID, addDays(todayDateTmp, -1), addDays(todayDateTmp, -1)),
-    ]);
-    const thisMonday = getMondayOfWeek(todayContext.date);
-    const [weekContext, nextWeekContext] = await Promise.all([
-      buildWeeklyPlanResponse(userID, thisMonday),
-      buildWeeklyPlanResponse(userID, addDays(thisMonday, 7)),
-    ]);
-    const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-
     const controller = new AbortController();
+    const socket = request.raw.socket ?? reply.raw.socket ?? null;
     const onClose = () => {
       if (!reply.raw.writableFinished) controller.abort();
     };
     reply.raw.on("close", onClose);
     request.raw.on("aborted", onClose);
+    socket?.on("close", onClose);
 
-    const contextLoaders = {
-      listSavedPlaces: () => repository.listSavedPlaces(userID),
-      listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
-      listTemplates: () => repository.listTemplates(userID),
-      listTeamFoods: () => repository.listTeamFoods(userID),
-      searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
-      getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
-      generateWeeklyRecipes: ({ week, daysCount, budgetCny, cookingMode, dislikes }) =>
-        generateWeeklyRecipesWithAI({
-          weekStartDate: week.weekStartDate,
-          scheduleDays: week.days,
-          preferences: {
-            daysCount: clamp(Math.round(Number(daysCount) || 5), 1, 7),
-            budgetCny: budgetCny ? Math.round(Number(budgetCny)) : null,
-            cookingMode: COOKING_MODES.includes(cookingMode) ? cookingMode : "mixed",
-            dislikes: Array.isArray(dislikes) ? dislikes.slice(0, 10) : [],
-            includeStaples: true,
-          },
-          profile,
-          userMemory: memory.summaryText,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal: controller.signal,
-        }),
-      searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
-        const savedRecords = await repository.listSavedPlaces(userID);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    let releaseSlot = null;
+    const releaseLaneSlot = () => {
+      const fn = releaseSlot;
+      releaseSlot = null;
+      fn?.();
+    };
+    let releaseImageBudget = () => {};
+    let hijacked = false;
+
+    try {
+      try {
+        releaseSlot = await longAiQueue.acquire(controller.signal);
+      } catch (error) {
+        if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+        return reply.code(499).send({ error: "请求已取消" });
+      }
+
+      const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+      const parsed = await readMultipartOrJson(request, {
+        imageBudget: isMultipart ? imageBudget : null,
+        signal: controller.signal,
+      });
+      releaseImageBudget = parsed.releaseImageBudget;
+      const fields = parsed.fields;
+      const images = parsed.images;
+      let imageBuffer = parsed.imageBuffer;
+      const imageMime = parsed.imageMime;
+      const releaseBufferedImages = () => {
+        images.length = 0;
+        imageBuffer = null;
+        releaseImageBudget();
+      };
+
+      const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
+      if (!message && images.length === 0) {
+        return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
+      }
+      if (message.length > 2000) {
+        return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
+      }
+
+      const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
+      if (aiEndpoint.visionUnsupported) {
+        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+      }
+      if (!aiEndpoint.apiKey) {
+        return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
+      }
+
+      const userID = request.identity.userID;
+      const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
+      const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
+      const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
+      const deepThink =
+        fields.deepThink === true || fields.deepThink === "true"
+          ? true
+          : fields.deepThink === false || fields.deepThink === "false"
+            ? false
+            : undefined;
+      const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
+      const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
+      const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
+      const userCoords =
+        Number.isFinite(rawLat) && Math.abs(rawLat) <= 90 && Number.isFinite(rawLng) && Math.abs(rawLng) <= 180
+          ? { lat: rawLat, lng: rawLng }
+          : null;
+      const wantsStream =
+        fields.stream !== false &&
+        fields.stream !== "false" &&
+        (fields.stream === true ||
+          fields.stream === "true" ||
+          String(request.headers.accept || "").includes("text/event-stream") ||
+          fields.stream === undefined);
+
+      const turnStartedAt = Date.now();
+      const todayDateTmp = requestedDate || formatDateInTimeZone(new Date(), config.defaultTimezone || "Asia/Shanghai");
+      const [profile, todayContext, trendContext, memory, targetMeal, recentHistory, teamFoods, templates, savedPlaces, yesterdayMeals] = await Promise.all([
+        repository.getProfile(userID),
+        buildTodayResponse(userID, requestedDate),
+        buildTrendResponse(userID, 20),
+        repository.getMemory(userID),
+        mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
+        repository.listRecentConversations(userID, 12),
+        repository.listTeamFoods(userID),
+        repository.listTemplates(userID),
+        repository.listSavedPlaces(userID),
+        repository.listMealsInRange(userID, addDays(todayDateTmp, -1), addDays(todayDateTmp, -1)),
+      ]);
+      const thisMonday = getMondayOfWeek(todayContext.date);
+      const [weekContext, nextWeekContext] = await Promise.all([
+        buildWeeklyPlanResponse(userID, thisMonday),
+        buildWeeklyPlanResponse(userID, addDays(thisMonday, 7)),
+      ]);
+      const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+      const contextLoaders = {
+        listSavedPlaces: () => repository.listSavedPlaces(userID),
+        listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
+        listTemplates: () => repository.listTemplates(userID),
+        listTeamFoods: () => repository.listTeamFoods(userID),
+        searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
+        getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
+        generateWeeklyRecipes: ({ week, daysCount, budgetCny, cookingMode, dislikes }) =>
+          generateWeeklyRecipesWithAI({
+            weekStartDate: week.weekStartDate,
+            scheduleDays: week.days,
+            preferences: {
+              daysCount: clamp(Math.round(Number(daysCount) || 5), 1, 7),
+              budgetCny: budgetCny ? Math.round(Number(budgetCny)) : null,
+              cookingMode: COOKING_MODES.includes(cookingMode) ? cookingMode : "mixed",
+              dislikes: Array.isArray(dislikes) ? dislikes.slice(0, 10) : [],
+              includeStaples: true,
+            },
+            profile,
+            userMemory: memory.summaryText,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal: controller.signal,
+          }),
+        searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
+          const savedRecords = await repository.listSavedPlaces(userID);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            return {
+              amapConfigured: amap.configured,
+              hasCoords: false,
+              remainingBudget: todayContext.remaining,
+              savedPlaces: savedRecords.map((saved) => ({
+                poiId: saved.poiId,
+                placeId: saved.id,
+                name: saved.name,
+                category: saved.category,
+                address: saved.address,
+                avgCostCny: saved.avgCostCny ?? null,
+                visitCount: saved.visitCount,
+                dishes: saved.dishes,
+                chainMatches: matchChainItems(saved.name, saved.category),
+              })),
+              discoveredPlaces: [],
+              notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
+            };
+          }
+          let amapResult = { amapConfigured: amap.configured, pois: [] };
+          let notice = null;
+          if (amap.configured) {
+            try {
+              amapResult = await amap.searchNearby({
+                lat,
+                lng,
+                radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
+                signal: controller.signal,
+              });
+            } catch {
+              notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
+            }
+          } else {
+            notice = "服务端未配置高德检索 Key，已展示好店白名单。";
+          }
+          const savedIds = new Set(savedRecords.map((s) => s.poiId));
+          const discoveredPlaces = (amapResult.pois || [])
+            .filter((poi) => !savedIds.has(poi.poiId))
+            .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25)
+            .slice(0, 6)
+            .map((poi) => {
+              const chainMatches = matchChainItems(poi.name, poi.category);
+              const advice = buildRuleFallbackPlaceAdvice({
+                poiName: poi.name,
+                category: poi.category,
+                avgCostCny: poi.avgCostCny,
+                chainMatches,
+                remainingBudget: todayContext.remaining,
+              });
+              return {
+                poiId: poi.poiId,
+                name: poi.name,
+                category: poi.category,
+                address: poi.address,
+                distanceM: poi.distanceM,
+                avgCostCny: poi.avgCostCny ?? null,
+                fitnessScore: advice.fitnessScore,
+                chainMatches,
+                aiSuggestion: advice.aiSuggestion || null,
+              };
+            });
           return {
-            amapConfigured: amap.configured,
-            hasCoords: false,
+            amapConfigured: amapResult.amapConfigured,
+            hasCoords: true,
             remainingBudget: todayContext.remaining,
             savedPlaces: savedRecords.map((saved) => ({
               poiId: saved.poiId,
               placeId: saved.id,
               name: saved.name,
               category: saved.category,
-              address: saved.address,
               avgCostCny: saved.avgCostCny ?? null,
               visitCount: saved.visitCount,
               dishes: saved.dishes,
-              chainMatches: matchChainItems(saved.name, saved.category),
             })),
-            discoveredPlaces: [],
-            notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
+            discoveredPlaces,
+            notice,
           };
-        }
-        let amapResult = { amapConfigured: amap.configured, pois: [] };
-        let notice = null;
-        if (amap.configured) {
-          try {
-            amapResult = await amap.searchNearby({
-              lat,
-              lng,
-              radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
-              signal: controller.signal,
-            });
-          } catch {
-            notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
-          }
-        } else {
-          notice = "服务端未配置高德检索 Key，已展示好店白名单。";
-        }
-        const savedIds = new Set(savedRecords.map((s) => s.poiId));
-        const discoveredPlaces = (amapResult.pois || [])
-          .filter((poi) => !savedIds.has(poi.poiId))
-          .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25)
-          .slice(0, 6)
-          .map((poi) => {
-            const chainMatches = matchChainItems(poi.name, poi.category);
-            const advice = buildRuleFallbackPlaceAdvice({
-              poiName: poi.name,
-              category: poi.category,
-              avgCostCny: poi.avgCostCny,
-              chainMatches,
-              remainingBudget: todayContext.remaining,
-            });
-            return {
-              poiId: poi.poiId,
-              name: poi.name,
-              category: poi.category,
-              address: poi.address,
-              distanceM: poi.distanceM,
-              avgCostCny: poi.avgCostCny ?? null,
-              fitnessScore: advice.fitnessScore,
-              chainMatches,
-              aiSuggestion: advice.aiSuggestion || null,
-            };
+        },
+      };
+
+      const userTurnContent = message || (images.length > 1 ? `（上传 ${images.length} 张图片）` : "（上传图片）");
+      const packCardPayload = (cardsList) => {
+        if (!Array.isArray(cardsList) || cardsList.length === 0) return null;
+        if (cardsList.length === 1) return cardsList[0];
+        return { type: "card_bundle", cards: cardsList };
+      };
+
+      const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+      if (!quota.allowed) {
+        return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+      }
+
+      if (!wantsStream) {
+        try {
+          await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+          const result = await runMealMeterAgent({
+            message,
+            images,
+            imageBuffer,
+            imageMime,
+            mealSlot,
+            oilTier: oil.oilTier,
+            rinsed: oil.rinsed,
+            draftSummary,
+            profile,
+            todayContext,
+            trendContext,
+            weekContext,
+            nextWeekContext,
+            scannedLabels,
+            teamFoods,
+            templates,
+            savedPlaces,
+            yesterdayMeals,
+            userCoords,
+            userMemory: memory.summaryText,
+            targetMeal,
+            recentHistory,
+            userID,
+            repository,
+            contextLoaders,
+            apiKey: aiEndpoint.apiKey,
+            model: aiEndpoint.model,
+            baseURL: aiEndpoint.baseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal: controller.signal,
+            stream: false,
+            deepThink,
+            onImagesReleased: releaseBufferedImages,
           });
-        return {
-          amapConfigured: amapResult.amapConfigured,
-          hasCoords: true,
-          remainingBudget: todayContext.remaining,
-          savedPlaces: savedRecords.map((saved) => ({
-            poiId: saved.poiId,
-            placeId: saved.id,
-            name: saved.name,
-            category: saved.category,
-            avgCostCny: saved.avgCostCny ?? null,
-            visitCount: saved.visitCount,
-            dishes: saved.dishes,
-          })),
-          discoveredPlaces,
-          notice,
-        };
-      },
-    };
-
-    const userTurnContent = message || (images.length > 1 ? `（上传 ${images.length} 张图片）` : "（上传图片）");
-    const packCardPayload = (cardsList) => {
-      if (!Array.isArray(cardsList) || cardsList.length === 0) return null;
-      if (cardsList.length === 1) return cardsList[0];
-      return { type: "card_bundle", cards: cardsList };
-    };
-
-    if (!wantsStream) {
-      let releaseSlot = null;
-      try {
-        releaseSlot = await aiQueue.acquire(controller.signal);
-        const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-        if (!quota.allowed) {
-          return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+          releaseLaneSlot();
+          releaseBufferedImages();
+          const allCards = Array.isArray(result.cards) && result.cards.length > 0
+            ? result.cards
+            : result.card
+              ? [result.card]
+              : [];
+          request.log.info({
+            event: "agent_turn_summary",
+            stream: false,
+            deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
+            toolCalls: result.toolCalls,
+            cardTypes: allCards.map((c) => c.type),
+            retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
+            usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
+            teamFoodsCount: teamFoods.length,
+            templatesCount: templates.length,
+            todayMealsCount: todayContext.meals?.length ?? 0,
+            historyTurns: recentHistory.length,
+            durationMs: Date.now() - turnStartedAt,
+          });
+          const saved = await repository.saveConversationTurn(userID, {
+            role: "assistant",
+            mode: "agent",
+            content: result.reply,
+            cardPayload: packCardPayload(allCards),
+          });
+          return {
+            messageId: saved.id,
+            reply: result.reply,
+            card: result.card,
+            cards: allCards,
+            toolCalls: result.toolCalls,
+            deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
+            quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+          };
+        } catch (error) {
+          if (error?.name === "AbortError" || controller.signal.aborted) {
+            return reply.code(499).send({ error: "请求已取消" });
+          }
+          request.log.error(error);
+          return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
         }
+      }
+
+      hijacked = true;
+      reply.hijack();
+      const headers = {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      };
+      if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
+      reply.raw.writeHead(200, headers);
+
+      try {
         await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+        if (predictedDeepThink) {
+          writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
+        }
         const result = await runMealMeterAgent({
           message,
           images,
@@ -3464,9 +3915,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           timeoutMs: aiTimeoutMs,
           fetchImpl,
           signal: controller.signal,
-          stream: false,
+          stream: true,
           deepThink,
+          onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
+          onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
+          onImagesReleased: releaseBufferedImages,
         });
+        releaseLaneSlot();
+        releaseBufferedImages();
         const allCards = Array.isArray(result.cards) && result.cards.length > 0
           ? result.cards
           : result.card
@@ -3474,7 +3930,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             : [];
         request.log.info({
           event: "agent_turn_summary",
-          stream: false,
+          stream: true,
           deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
           toolCalls: result.toolCalls,
           cardTypes: allCards.map((c) => c.type),
@@ -3486,149 +3942,40 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           historyTurns: recentHistory.length,
           durationMs: Date.now() - turnStartedAt,
         });
+        for (const card of allCards) {
+          writeSseEvent(reply.raw, "card", card);
+        }
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "agent",
           content: result.reply,
           cardPayload: packCardPayload(allCards),
         });
-        return {
+        writeSseEvent(reply.raw, "done", {
           messageId: saved.id,
-          reply: result.reply,
-          card: result.card,
-          cards: allCards,
           toolCalls: result.toolCalls,
           deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
           quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
-        };
+        });
       } catch (error) {
-        if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
-        if (error?.name === "AbortError" || controller.signal.aborted) {
-          return reply.code(499).send({ error: "请求已取消" });
+        if (!controller.signal.aborted) {
+          request.log.error(error);
+          writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
         }
-        request.log.error(error);
-        return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
-      } finally {
-        releaseSlot?.();
-        reply.raw.off("close", onClose);
-        request.raw.off("aborted", onClose);
-      }
-    }
-
-    let releaseSlot = null;
-    let quota = null;
-    try {
-      releaseSlot = await aiQueue.acquire(controller.signal);
-      quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-      if (!quota.allowed) {
-        releaseSlot();
-        releaseSlot = null;
-        return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
       }
     } catch (error) {
-      releaseSlot?.();
-      reply.raw.off("close", onClose);
-      request.raw.off("aborted", onClose);
-      if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
-      return reply.code(499).send({ error: "请求已取消" });
-    }
-
-    reply.hijack();
-    const headers = {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    };
-    if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
-    reply.raw.writeHead(200, headers);
-
-    try {
-      await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
-      if (predictedDeepThink) {
-        writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
+      if (error?.name === "AbortError" || controller.signal.aborted) {
+        if (!hijacked && !reply.sent) return reply.code(499).send({ error: "请求已取消" });
+        return;
       }
-      const result = await runMealMeterAgent({
-        message,
-        images,
-        imageBuffer,
-        imageMime,
-        mealSlot,
-        oilTier: oil.oilTier,
-        rinsed: oil.rinsed,
-        draftSummary,
-        profile,
-        todayContext,
-        trendContext,
-        weekContext,
-        nextWeekContext,
-        scannedLabels,
-        teamFoods,
-        templates,
-        savedPlaces,
-        yesterdayMeals,
-        userCoords,
-        userMemory: memory.summaryText,
-        targetMeal,
-        recentHistory,
-        userID,
-        repository,
-        contextLoaders,
-        apiKey: aiEndpoint.apiKey,
-        model: aiEndpoint.model,
-        baseURL: aiEndpoint.baseURL,
-        timeoutMs: aiTimeoutMs,
-        fetchImpl,
-        signal: controller.signal,
-        stream: true,
-        deepThink,
-        onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
-        onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
-      });
-      const allCards = Array.isArray(result.cards) && result.cards.length > 0
-        ? result.cards
-        : result.card
-          ? [result.card]
-          : [];
-      request.log.info({
-        event: "agent_turn_summary",
-        stream: true,
-        deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-        toolCalls: result.toolCalls,
-        cardTypes: allCards.map((c) => c.type),
-        retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
-        usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
-        teamFoodsCount: teamFoods.length,
-        templatesCount: templates.length,
-        todayMealsCount: todayContext.meals?.length ?? 0,
-        historyTurns: recentHistory.length,
-        durationMs: Date.now() - turnStartedAt,
-      });
-      for (const card of allCards) {
-        writeSseEvent(reply.raw, "card", card);
-      }
-      const saved = await repository.saveConversationTurn(userID, {
-        role: "assistant",
-        mode: "agent",
-        content: result.reply,
-        cardPayload: packCardPayload(allCards),
-      });
-      writeSseEvent(reply.raw, "done", {
-        messageId: saved.id,
-        toolCalls: result.toolCalls,
-        deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-        quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        request.log.error(error);
-        writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
-      }
+      throw error;
     } finally {
-      releaseSlot?.();
+      releaseLaneSlot();
+      releaseImageBudget();
       reply.raw.off("close", onClose);
       request.raw.off("aborted", onClose);
-      if (!reply.raw.writableEnded) reply.raw.end();
+      socket?.off("close", onClose);
+      if (hijacked && !reply.raw.writableEnded) reply.raw.end();
     }
   });
 

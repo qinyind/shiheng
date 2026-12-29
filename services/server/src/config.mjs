@@ -27,7 +27,12 @@ export function parseTrustProxy(value) {
 export const DEFAULT_AI_TIMEOUT_MS = 55_000;
 export const DEFAULT_AI_MAX_CONCURRENT = 4;
 export const DEFAULT_AI_MAX_QUEUE = 16;
+export const DEFAULT_AI_FAST_MAX_CONCURRENT = 2;
+export const DEFAULT_AI_FAST_MAX_QUEUE = 8;
+export const DEFAULT_AI_LONG_MAX_CONCURRENT = 2;
+export const DEFAULT_AI_LONG_MAX_QUEUE = 8;
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MiB binary multipart limit
+export const DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES = 36 * 1024 * 1024; // 36 MiB global in-flight image buffer ceiling
 // Authoritative PCM WAV sizing: 30s * 16,000 Hz * 2 bytes/sample = 960,000 B + 44 B header.
 // 2 MiB accommodates full 30s 16 kHz mono/stereo WAV or Ogg Opus well below DeepSeek ASR 8 MiB and multipart 3 MiB caps.
 export const MAX_AUDIO_UPLOAD_BYTES = 2 * 1024 * 1024;
@@ -93,6 +98,11 @@ export function resolveAiEndpoint(config, { hasImage = false } = {}) {
   };
 }
 
+function readOptionalNumber(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === "") return fallback;
+  return Number(value);
+}
+
 export function readConfig(env = process.env) {
   const appOrigin = String(env.APP_ORIGIN || "").trim().replace(/\/+$/, "");
   const corsOrigin = String(env.CORS_ORIGIN ?? (appOrigin || "")).trim();
@@ -100,12 +110,35 @@ export function readConfig(env = process.env) {
   const aiVisionKey = String(env.AI_VISION_API_KEY || "").trim();
   const aiVisionModel = String(env.AI_VISION_MODEL || "").trim();
   const amapApiKey = String(env.AMAP_API_KEY || "").trim();
-  const amapMaxQps = env.AMAP_MAX_QPS !== undefined && String(env.AMAP_MAX_QPS).trim() !== ""
-    ? Number(env.AMAP_MAX_QPS)
-    : DEFAULT_AMAP_MAX_QPS;
-  const amapCacheTtlHours = env.AMAP_CACHE_TTL_HOURS !== undefined && String(env.AMAP_CACHE_TTL_HOURS).trim() !== ""
-    ? Number(env.AMAP_CACHE_TTL_HOURS)
-    : DEFAULT_AMAP_CACHE_TTL_HOURS;
+  const amapMaxQps = readOptionalNumber(env.AMAP_MAX_QPS, DEFAULT_AMAP_MAX_QPS);
+  const amapCacheTtlHours = readOptionalNumber(env.AMAP_CACHE_TTL_HOURS, DEFAULT_AMAP_CACHE_TTL_HOURS);
+  const aiMaxConcurrent = readOptionalNumber(env.AI_MAX_CONCURRENT, DEFAULT_AI_MAX_CONCURRENT);
+  const aiMaxQueue = readOptionalNumber(env.AI_MAX_QUEUE, DEFAULT_AI_MAX_QUEUE);
+  const aiFastMaxConcurrent = readOptionalNumber(
+    env.AI_FAST_MAX_CONCURRENT,
+    env.AI_MAX_CONCURRENT !== undefined && String(env.AI_MAX_CONCURRENT).trim() !== ""
+      ? Math.max(1, Math.ceil(aiMaxConcurrent / 2))
+      : DEFAULT_AI_FAST_MAX_CONCURRENT,
+  );
+  const aiFastMaxQueue = readOptionalNumber(
+    env.AI_FAST_MAX_QUEUE,
+    env.AI_MAX_QUEUE !== undefined && String(env.AI_MAX_QUEUE).trim() !== ""
+      ? Math.ceil(aiMaxQueue / 2)
+      : DEFAULT_AI_FAST_MAX_QUEUE,
+  );
+  const aiLongMaxConcurrent = readOptionalNumber(
+    env.AI_LONG_MAX_CONCURRENT,
+    env.AI_MAX_CONCURRENT !== undefined && String(env.AI_MAX_CONCURRENT).trim() !== ""
+      ? Math.max(1, Math.floor(aiMaxConcurrent / 2))
+      : DEFAULT_AI_LONG_MAX_CONCURRENT,
+  );
+  const aiLongMaxQueue = readOptionalNumber(
+    env.AI_LONG_MAX_QUEUE,
+    env.AI_MAX_QUEUE !== undefined && String(env.AI_MAX_QUEUE).trim() !== ""
+      ? Math.floor(aiMaxQueue / 2)
+      : DEFAULT_AI_LONG_MAX_QUEUE,
+  );
+  const aiMaxImageBudgetBytes = readOptionalNumber(env.AI_MAX_IMAGE_BUDGET_BYTES, DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES);
 
   const config = {
     nodeEnv: env.NODE_ENV || "development",
@@ -122,8 +155,13 @@ export function readConfig(env = process.env) {
     aiVisionModel,
     aiTimeoutMs: Number(env.AI_TIMEOUT_MS || DEFAULT_AI_TIMEOUT_MS),
     aiDailyLimit: Number(env.AI_DAILY_LIMIT || 100),
-    aiMaxConcurrent: Number(env.AI_MAX_CONCURRENT || DEFAULT_AI_MAX_CONCURRENT),
-    aiMaxQueue: Number(env.AI_MAX_QUEUE || DEFAULT_AI_MAX_QUEUE),
+    aiMaxConcurrent,
+    aiMaxQueue,
+    aiFastMaxConcurrent,
+    aiFastMaxQueue,
+    aiLongMaxConcurrent,
+    aiLongMaxQueue,
+    aiMaxImageBudgetBytes,
     amapApiKey,
     amapMaxQps,
     amapCacheTtlHours,
@@ -152,6 +190,25 @@ export function readConfig(env = process.env) {
   }
   if (!Number.isInteger(config.aiMaxQueue) || config.aiMaxQueue < 0 || config.aiMaxQueue > 200) {
     throw new Error("AI_MAX_QUEUE 无效");
+  }
+  if (!Number.isInteger(config.aiFastMaxConcurrent) || config.aiFastMaxConcurrent < 1 || config.aiFastMaxConcurrent > 20) {
+    throw new Error("AI_FAST_MAX_CONCURRENT 无效");
+  }
+  if (!Number.isInteger(config.aiFastMaxQueue) || config.aiFastMaxQueue < 0 || config.aiFastMaxQueue > 200) {
+    throw new Error("AI_FAST_MAX_QUEUE 无效");
+  }
+  if (!Number.isInteger(config.aiLongMaxConcurrent) || config.aiLongMaxConcurrent < 1 || config.aiLongMaxConcurrent > 20) {
+    throw new Error("AI_LONG_MAX_CONCURRENT 无效");
+  }
+  if (!Number.isInteger(config.aiLongMaxQueue) || config.aiLongMaxQueue < 0 || config.aiLongMaxQueue > 200) {
+    throw new Error("AI_LONG_MAX_QUEUE 无效");
+  }
+  if (
+    !Number.isInteger(config.aiMaxImageBudgetBytes) ||
+    config.aiMaxImageBudgetBytes < MAX_IMAGE_UPLOAD_BYTES ||
+    config.aiMaxImageBudgetBytes > 256 * 1024 * 1024
+  ) {
+    throw new Error("AI_MAX_IMAGE_BUDGET_BYTES 无效");
   }
   if (!Number.isFinite(config.amapMaxQps) || config.amapMaxQps <= 0 || config.amapMaxQps > 3) {
     throw new Error("AMAP_MAX_QPS 需在 (0, 3] 之间（严格不超高德个人 3 QPS 上限）");

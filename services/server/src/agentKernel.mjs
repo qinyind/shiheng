@@ -455,6 +455,37 @@ function buildSavedMealPatchedItems(existingItems, patchItemName, grams, oilTier
 }
 
 /**
+ * Strips raw image buffers/parts from multi-step conversation messages so subsequent
+ * model steps and text-only retries do not retain or re-encode megabyte image buffers.
+ */
+export function pruneImagePartsFromMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages.map((msg) => {
+    if (!msg || !Array.isArray(msg.content)) return msg;
+    let removedImages = 0;
+    const kept = [];
+    for (const part of msg.content) {
+      const isImagePart =
+        part &&
+        (part.type === "image" ||
+          (part.type === "file" && typeof part.mediaType === "string" && part.mediaType.startsWith("image/")));
+      if (isImagePart) {
+        removedImages += 1;
+      } else {
+        kept.push(part);
+      }
+    }
+    if (removedImages === 0) return msg;
+    const markerText = `[已附 ${removedImages} 张图片，已在首步完成视觉解析]`;
+    const hasMarker = kept.some((p) => p?.type === "text" && typeof p.text === "string" && p.text.includes("已在首步完成视觉解析"));
+    if (!hasMarker) {
+      kept.push({ type: "text", text: markerText });
+    }
+    return { ...msg, content: kept };
+  });
+}
+
+/**
  * Unified Meal Meter v2 AI-Native Hub Agent powered by Vercel AI SDK 7 `ToolLoopAgent`.
  *
  * Security & correctness invariants:
@@ -498,6 +529,7 @@ export async function runMealMeterAgent({
   deepThink = undefined,
   onDelta = null,
   onStatus = null,
+  onImagesReleased = null,
 }) {
   const cleanBaseURL = String(baseURL || "https://api.deepseek.com/v1").replace(/\/+$/, "");
   const normalizedOil = normalizeOilSelection(oilTier, rinsed);
@@ -2279,19 +2311,27 @@ ${nextWeekBlock}
 回复保持精炼清晰、克制有条理，尽量减少多余星号装饰。`;
 
   const messages = [];
+  const validImages = imageList.filter((img) => img?.buffer && img.buffer.length > 0);
+  const imageCount = validImages.length;
 
   const userText =
     String(message || "").trim() ||
-    (imageList.length > 0
-      ? imageList.length > 1
-        ? `我上传了 ${imageList.length} 张照片，请分别识别其中的包装营养成分表或餐食并给出确认卡。`
+    (imageCount > 0
+      ? imageCount > 1
+        ? `我上传了 ${imageCount} 张照片，请分别识别其中的包装营养成分表或餐食并给出确认卡。`
         : "请识别这张照片（若是包装营养成分表请调用 preview_food_label，若是餐食请调用 preview_meal_log）。"
       : "");
 
-  if (imageList.length > 0) {
+  const initialTextOnlyMessages = [
+    {
+      role: "user",
+      content: imageCount > 0 ? `${userText}\n[已附 ${imageCount} 张图片，已在首步完成视觉解析]` : userText,
+    },
+  ];
+
+  if (imageCount > 0) {
     const content = [{ type: "text", text: userText }];
-    for (const img of imageList) {
-      if (!img?.buffer || img.buffer.length === 0) continue;
+    for (const img of validImages) {
       const safeMime = /^image\/(jpeg|png|webp)$/.test(img.mime) ? img.mime : "image/jpeg";
       content.push({ type: "image", image: img.buffer, mediaType: safeMime });
     }
@@ -2300,11 +2340,34 @@ ${nextWeekBlock}
     messages.push({ role: "user", content: userText });
   }
 
+  let imagesPruned = false;
+  const releaseInitialImages = () => {
+    if (imagesPruned) return;
+    imagesPruned = true;
+    if (imageCount > 0 && Array.isArray(messages[0]?.content)) {
+      messages[0].content = pruneImagePartsFromMessages([messages[0]])[0].content;
+    }
+    validImages.length = 0;
+    imageList.length = 0;
+    onImagesReleased?.();
+  };
+
   const agent = new ToolLoopAgent({
     model: languageModel,
     instructions,
     tools,
     stopWhen: isStepCount(6),
+    include: { requestBody: false, requestMessages: false, responseBody: false },
+    onStepFinish: () => {
+      if (imageCount > 0) releaseInitialImages();
+    },
+    prepareStep: ({ stepNumber, messages: stepMessages }) => {
+      if (stepNumber >= 1 && imageCount > 0) {
+        releaseInitialImages();
+        return { messages: pruneImagePartsFromMessages(stepMessages) };
+      }
+      return undefined;
+    },
   });
 
   let replyText = "";
@@ -2363,6 +2426,7 @@ ${nextWeekBlock}
   const FALSE_CARD_CLAIM_RE =
     /(?:已生成|先给你|给你|为你(?:准备|整理|生成|出)|出一版|准备了|整理了).{0,14}(?:预览卡|选择卡|确认卡|对比卡|推荐卡|收录卡|校准卡)|已调用.{0,12}(?:引擎|工具)|已启动.{0,12}引擎|核对(?:无误)?后(?:点击)?确认即可|确认后即可(?:生效|记入|应用)|核对确认后即可/;
   if (emittedCards.length === 0 && toolTrace.length === 0 && FALSE_CARD_CLAIM_RE.test(replyText)) {
+    releaseInitialImages();
     try {
       retriedWithRequired = true;
       const retryRes = await generateText({
@@ -2371,7 +2435,7 @@ ${nextWeekBlock}
         tools,
         toolChoice: "required",
         messages: [
-          ...messages,
+          ...initialTextOnlyMessages,
           { role: "assistant", content: replyText.slice(0, 800) },
           {
             role: "user",
