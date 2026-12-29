@@ -32,11 +32,15 @@ export const DEFAULT_AI_FAST_MAX_CONCURRENT = 2;
 export const DEFAULT_AI_FAST_MAX_QUEUE = 8;
 export const DEFAULT_AI_LONG_MAX_CONCURRENT = 2;
 export const DEFAULT_AI_LONG_MAX_QUEUE = 8;
+export const DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS = 2_048;
+export const DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS = 4_096;
+export const DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS = 1_024;
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MiB binary multipart limit
 export const DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES = 36 * 1024 * 1024; // 36 MiB global in-flight image buffer ceiling
 // Authoritative PCM WAV sizing: 30s * 16,000 Hz * 2 bytes/sample = 960,000 B + 44 B header.
-// 2 MiB accommodates full 30s 16 kHz mono/stereo WAV or Ogg Opus well below DeepSeek ASR 8 MiB and multipart 3 MiB caps.
+// 2 MiB accommodates full 30s 16 kHz mono/stereo WAV while compressed codecs cap at 512 KiB.
 export const MAX_AUDIO_UPLOAD_BYTES = 2 * 1024 * 1024;
+export const MAX_COMPRESSED_AUDIO_UPLOAD_BYTES = 512 * 1024;
 export const MAX_AUDIO_DURATION_SEC = 30;
 // AMap personal developer quota guard: personal free tier hard limit is 3 QPS -> default 2 QPS
 export const DEFAULT_AMAP_MAX_QPS = 2;
@@ -141,6 +145,18 @@ export function readConfig(env = process.env) {
       : DEFAULT_AI_LONG_MAX_QUEUE,
   );
   const aiMaxImageBudgetBytes = readOptionalNumber(env.AI_MAX_IMAGE_BUDGET_BYTES, DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES);
+  const aiAgentMaxOutputTokens = readOptionalNumber(
+    env.AI_AGENT_MAX_OUTPUT_TOKENS,
+    DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS,
+  );
+  const aiAgentDeepThinkMaxOutputTokens = readOptionalNumber(
+    env.AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+    DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
+  );
+  const aiAgentRetryMaxOutputTokens = readOptionalNumber(
+    env.AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
+    DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
+  );
 
   const config = {
     nodeEnv: env.NODE_ENV || "development",
@@ -165,6 +181,9 @@ export function readConfig(env = process.env) {
     aiLongMaxConcurrent,
     aiLongMaxQueue,
     aiMaxImageBudgetBytes,
+    aiAgentMaxOutputTokens,
+    aiAgentDeepThinkMaxOutputTokens,
+    aiAgentRetryMaxOutputTokens,
     amapApiKey,
     amapMaxQps,
     amapCacheTtlHours,
@@ -215,6 +234,23 @@ export function readConfig(env = process.env) {
     config.aiMaxImageBudgetBytes > 256 * 1024 * 1024
   ) {
     throw new Error("AI_MAX_IMAGE_BUDGET_BYTES 无效");
+  }
+  if (!Number.isInteger(config.aiAgentMaxOutputTokens) || config.aiAgentMaxOutputTokens < 128 || config.aiAgentMaxOutputTokens > 32_768) {
+    throw new Error("AI_AGENT_MAX_OUTPUT_TOKENS 无效");
+  }
+  if (
+    !Number.isInteger(config.aiAgentDeepThinkMaxOutputTokens) ||
+    config.aiAgentDeepThinkMaxOutputTokens < 128 ||
+    config.aiAgentDeepThinkMaxOutputTokens > 32_768
+  ) {
+    throw new Error("AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS 无效");
+  }
+  if (
+    !Number.isInteger(config.aiAgentRetryMaxOutputTokens) ||
+    config.aiAgentRetryMaxOutputTokens < 128 ||
+    config.aiAgentRetryMaxOutputTokens > 32_768
+  ) {
+    throw new Error("AI_AGENT_RETRY_MAX_OUTPUT_TOKENS 无效");
   }
   if (!Number.isFinite(config.amapMaxQps) || config.amapMaxQps <= 0 || config.amapMaxQps > 3) {
     throw new Error("AMAP_MAX_QPS 需在 (0, 3] 之间（严格不超高德个人 3 QPS 上限）");
