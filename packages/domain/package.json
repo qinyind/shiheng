@@ -47,6 +47,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-test-coverage \"src/**/*.test.ts\""
   },
   "dependencies": {

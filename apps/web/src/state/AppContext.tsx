@@ -444,6 +444,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigate,
       todayDate,
       selectedDate,
+      syncDayRollover,
       planWeekStart,
       nearbyCoords,
       setNearbyCoords,

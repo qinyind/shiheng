@@ -23,7 +23,9 @@
     "test:parity": "npm run build:domain && node --test scripts/cross-layer-parity.test.mjs",
     "test:e2e": "playwright test",
     "test:ui-matrix": "node scripts/ui-state-matrix-audit.mjs",
-    "test:all": "npm run build:domain && npm run test:domain && npm run test:server && npm run test:web && npm run test:parity && npm run build",
+    "typecheck:root": "tsc --noEmit --incremental false",
+    "typecheck": "npm run typecheck --workspace @diet/domain && npm run typecheck:root && npm run build:domain && npm run typecheck --workspace @meal-meter/web",
+    "test:all": "npm run typecheck && npm run test:domain && npm run test:server && npm run test:web && npm run test:parity && npm run build",
     "lint": "eslint ."
   },
   "overrides": {
@@ -39,6 +41,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.4",
+    "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.59.3"
   }

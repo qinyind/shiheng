@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -275,33 +275,38 @@ export function PlanPage() {
     }
   };
 
-  const stopRecording = async (cancel = false) => {
-    const elapsed = Math.max(
-      1,
-      Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
-    );
-    setRecording(false);
-    setRecordingSec(0);
-    if (recordingTimerRef.current) {
-      clearInterval(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    const handle = audioCaptureRef.current;
-    audioCaptureRef.current = null;
-    if (!handle) return;
-    if (cancel) {
-      handle.cancel();
-      return;
-    }
-    const captured = await handle.stop();
-    if (captured.blob.size > 0) {
-      transcribePlanMutation.mutate({
-        blob: captured.blob,
-        mimeType: captured.mimeType,
-        durationSec: elapsed,
-      });
-    }
-  };
+  const transcribePlanMutate = transcribePlanMutation.mutate;
+
+  const stopRecording = useCallback(
+    async (cancel = false) => {
+      const elapsed = Math.max(
+        1,
+        Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+      );
+      setRecording(false);
+      setRecordingSec(0);
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      const handle = audioCaptureRef.current;
+      audioCaptureRef.current = null;
+      if (!handle) return;
+      if (cancel) {
+        handle.cancel();
+        return;
+      }
+      const captured = await handle.stop();
+      if (captured.blob.size > 0) {
+        transcribePlanMutate({
+          blob: captured.blob,
+          mimeType: captured.mimeType,
+          durationSec: elapsed,
+        });
+      }
+    },
+    [transcribePlanMutate]
+  );
 
   useEffect(() => {
     if (!recording) return;
@@ -314,7 +319,7 @@ export function PlanPage() {
     };
     window.addEventListener("pointerup", handleWindowPointerUp);
     return () => window.removeEventListener("pointerup", handleWindowPointerUp);
-  }, [recording]);
+  }, [recording, stopRecording]);
 
   useEffect(() => {
     return () => cleanupRecordingHandles();
