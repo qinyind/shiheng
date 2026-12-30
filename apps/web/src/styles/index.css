@@ -2,30 +2,32 @@
 
 @theme {
   /* Option A · 极净苹果白瓷 Design Tokens (DESIGN.md) */
-  --color-mist: #F3F4F6;
-  --color-ceramic: #FFFFFF;
-  --color-pill-fill: #ECEEF2;
-  --color-pill-muted: #E8EAEE;
+  --color-mist: #f3f4f6;
+  --color-ceramic: #ffffff;
+  --color-pill-fill: #eceef2;
+  --color-pill-muted: #e8eaee;
   --color-obsidian: #111214;
-  --color-obsidian-hover: #27292E;
-  --color-slate-ink: #525B69;
-  --color-silver-ink: #8E96A3;
+  --color-obsidian-hover: #27292e;
+  --color-slate-ink: #525b69;
+  --color-silver-ink: #8e96a3;
 
-  --color-emerald-protein: #10B981;
-  --color-emerald-tint: #ECFDF5;
+  --color-emerald-protein: #10b981;
+  --color-emerald-tint: #ecfdf5;
   --color-emerald-deep: #047857;
-  --color-apricot-carb: #F59E0B;
-  --color-apricot-tint: #FEF3C7;
-  --color-apricot-soft: #FEF7EC;
-  --color-apricot-deep: #B45309;
-  --color-indigo-fat: #6366F1;
-  --color-indigo-tint: #E0E7FF;
-  --color-crimson-danger: #DC2626;
+  --color-apricot-carb: #f59e0b;
+  --color-apricot-tint: #fef3c7;
+  --color-apricot-soft: #fef7ec;
+  --color-apricot-deep: #b45309;
+  --color-indigo-fat: #6366f1;
+  --color-indigo-tint: #e0e7ff;
+  --color-crimson-danger: #dc2626;
 
   --size-touch-min: 44px;
   --spacing-touch-min: 44px;
 
-  --font-sans: "PingFang SC", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-sans:
+    "PingFang SC", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 
 @layer base {
@@ -40,7 +42,7 @@
   body {
     margin: 0;
     padding: 0;
-    background-color: #F3F4F6;
+    background-color: #f3f4f6;
     color: #111214;
     font-family: var(--font-sans);
     overflow-x: hidden;
@@ -63,7 +65,7 @@
 }
 
 .sheet-shadow {
-  box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.10);
+  box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.1);
 }
 
 .glass-nav {

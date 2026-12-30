@@ -120,16 +120,9 @@ interface TouchSegmentGroupProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
-export function TouchSegmentGroup({
-  className = "",
-  children,
-  ...rest
-}: TouchSegmentGroupProps) {
+export function TouchSegmentGroup({ className = "", children, ...rest }: TouchSegmentGroupProps) {
   return (
-    <div
-      className={`rounded-2xl bg-[#F3F4F6] p-1 items-center ${className}`}
-      {...rest}
-    >
+    <div className={`rounded-2xl bg-[#F3F4F6] p-1 items-center ${className}`} {...rest}>
       {children}
     </div>
   );

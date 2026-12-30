@@ -54,7 +54,7 @@ export function PlaceDishDrawer({ place, onClose, onSaved }: PlaceDishDrawerProp
           ? "少油清淡"
           : place.oilRating === "heavy"
             ? "偏油注意控量"
-            : "常规控油"
+            : "常规控油",
       );
     }
   }, [place]);
@@ -193,7 +193,7 @@ export function PlaceDishDrawer({ place, onClose, onSaved }: PlaceDishDrawerProp
                             ? "少油清淡"
                             : meal.oilTier === "heavy"
                               ? "偏油注意控量"
-                              : "常规控油"
+                              : "常规控油",
                       );
                     }}
                     className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 diffuse-shadow text-[12px] font-semibold text-[#111214] active:scale-95 transition-transform"

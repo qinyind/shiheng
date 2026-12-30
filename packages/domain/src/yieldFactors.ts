@@ -163,7 +163,8 @@ export const YIELD_FACTOR_TABLE: readonly YieldFactorEntry[] = [
     yieldFactor: 0.75,
     minYield: 0.72,
     maxYield: 0.79,
-    source: "USDA Cooking Yields (2012) Skinless boneless chicken breast roasted/poached (0.74-0.76)",
+    source:
+      "USDA Cooking Yields (2012) Skinless boneless chicken breast roasted/poached (0.74-0.76)",
   },
   {
     id: "poultry_thigh_skinless:cooked",

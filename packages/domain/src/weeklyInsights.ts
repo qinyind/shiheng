@@ -97,7 +97,10 @@ export interface ComputeWeeklyAdherenceInput {
  */
 export function computeWeeklyAdherence(input: ComputeWeeklyAdherenceInput): WeeklyAdherence {
   const weekDates = isoWeekDates(input.weekStartDate);
-  const targetDays = Math.min(7, Math.max(1, Math.round(input.targetDays ?? DEFAULT_WEEKLY_TARGET_DAYS)));
+  const targetDays = Math.min(
+    7,
+    Math.max(1, Math.round(input.targetDays ?? DEFAULT_WEEKLY_TARGET_DAYS)),
+  );
   const kcalTolerancePct =
     input.kcalTolerancePct !== undefined && input.kcalTolerancePct > 0
       ? input.kcalTolerancePct
@@ -138,7 +141,8 @@ export function computeWeeklyAdherence(input: ComputeWeeklyAdherenceInput): Week
       status = "unlogged";
     } else {
       loggedDays++;
-      const kcalErrPct = targetKcal > 0 ? (Math.abs(consumedKcal - targetKcal) / targetKcal) * 100 : 100;
+      const kcalErrPct =
+        targetKcal > 0 ? (Math.abs(consumedKcal - targetKcal) / targetKcal) * 100 : 100;
       const proteinPct = targetProteinG > 0 ? (proteinG / targetProteinG) * 100 : 100;
       if (kcalErrPct <= kcalTolerancePct && proteinPct >= proteinMinPct) {
         status = "green";
@@ -225,7 +229,10 @@ export interface DetectHiddenPatternsInput {
  *   4. fast_loss_rate / weight_pace_plateau：基于 20 日 EMA 14 天趋势（>1.0% BW/周提醒保肌；连续 14 天持平提示核查）。
  */
 export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternAnalysis {
-  const minRequiredDays = Math.max(1, Math.round(input.minRequiredDays ?? MIN_PATTERN_ANALYSIS_DAYS));
+  const minRequiredDays = Math.max(
+    1,
+    Math.round(input.minRequiredDays ?? MIN_PATTERN_ANALYSIS_DAYS),
+  );
 
   // 去重并过滤截至 asOfDate 的有效记餐日
   const byDate = new Map<DateKey, DailyInsightLog>();
@@ -269,7 +276,8 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
     const avgWeekdayDeficitKcal =
       monThu.reduce((sum, d) => sum + (d.targetKcal - d.consumedKcal), 0) / monThu.length;
     const avgWeekendSurplusPerDay =
-      friSun.reduce((sum, d) => sum + Math.max(0, d.consumedKcal - d.targetKcal), 0) / friSun.length;
+      friSun.reduce((sum, d) => sum + Math.max(0, d.consumedKcal - d.targetKcal), 0) /
+      friSun.length;
     const weeklyMonThuDeficitKcal = avgWeekdayDeficitKcal * 4;
     const weeklyFriSunSurplusKcal = avgWeekendSurplusPerDay * 3;
 
@@ -308,13 +316,21 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
       d.lunchProteinG !== undefined &&
       d.lunchProteinG !== null &&
       Number.isFinite(d.lunchProteinG) &&
-      (d.dinnerKcal !== undefined && d.dinnerKcal !== null || d.snackKcal !== undefined && d.snackKcal !== null),
+      ((d.dinnerKcal !== undefined && d.dinnerKcal !== null) ||
+        (d.snackKcal !== undefined && d.snackKcal !== null)),
   );
 
-  const lowLunchDays = lunchEligible.filter((d) => (d.lunchProteinG as number) < LOW_LUNCH_PROTEIN_THRESHOLD_G);
-  const okLunchDays = lunchEligible.filter((d) => (d.lunchProteinG as number) >= LOW_LUNCH_PROTEIN_THRESHOLD_G);
+  const lowLunchDays = lunchEligible.filter(
+    (d) => (d.lunchProteinG as number) < LOW_LUNCH_PROTEIN_THRESHOLD_G,
+  );
+  const okLunchDays = lunchEligible.filter(
+    (d) => (d.lunchProteinG as number) >= LOW_LUNCH_PROTEIN_THRESHOLD_G,
+  );
 
-  if (lowLunchDays.length >= MIN_LUNCH_GROUP_SAMPLE_DAYS && okLunchDays.length >= MIN_LUNCH_GROUP_SAMPLE_DAYS) {
+  if (
+    lowLunchDays.length >= MIN_LUNCH_GROUP_SAMPLE_DAYS &&
+    okLunchDays.length >= MIN_LUNCH_GROUP_SAMPLE_DAYS
+  ) {
     const isEveningOverage = (d: DailyInsightLog): boolean => {
       const eveningKcal = Math.max(0, d.dinnerKcal ?? 0) + Math.max(0, d.snackKcal ?? 0);
       return (
@@ -337,7 +353,8 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
         severity: "warning",
         title: "午饭蛋白偏低时，晚间更容易超标",
         detail: `午餐蛋白低于 ${LOW_LUNCH_PROTEIN_THRESHOLD_G}g 的 ${lowLunchDays.length} 天里，有 ${lowPct}% 出现晚餐或加餐偏高；而午餐吃足 ≥${LOW_LUNCH_PROTEIN_THRESHOLD_G}g 蛋白的 ${okLunchDays.length} 天里仅 ${okPct}% 超标。`,
-        suggestion: "工作日午饭优先保证至少 1 份掌心大小瘦肉/鸡胸/豆腐或加 2 颗卤蛋，稳住下午与晚间饱腹感。",
+        suggestion:
+          "工作日午饭优先保证至少 1 份掌心大小瘦肉/鸡胸/豆腐或加 2 颗卤蛋，稳住下午与晚间饱腹感。",
         metrics: {
           lowLunchDays: lowLunchDays.length,
           lowLunchOveragePct: lowPct,
@@ -355,7 +372,10 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
   const last14Start = shiftDate(input.asOfDate, -(ADAPTIVE_WINDOW_DAYS - 1));
   const last14Logs = allValidLogs.filter((d) => d.date >= last14Start);
   const total14Kcal = last14Logs.reduce((sum, d) => sum + Math.max(0, d.consumedKcal), 0);
-  const lowConf14Kcal = last14Logs.reduce((sum, d) => sum + Math.max(0, d.lowConfidenceKcal ?? 0), 0);
+  const lowConf14Kcal = last14Logs.reduce(
+    (sum, d) => sum + Math.max(0, d.lowConfidenceKcal ?? 0),
+    0,
+  );
   const lowConfShare = total14Kcal > 0 ? lowConf14Kcal / total14Kcal : 0;
 
   if (lowConfShare > HIGH_LOW_CONFIDENCE_SHARE_THRESHOLD) {
@@ -376,14 +396,20 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
   // -------------------------------------------------------------------------
   // 漏洞 4：基于 20 日 EMA 周降速判定减脂过快（>1.0% BW/周）或连续 14 天停滞
   // -------------------------------------------------------------------------
-  const weights = (input.weights ?? []).filter((w) => w.date <= input.asOfDate && Number.isFinite(w.weightKg));
+  const weights = (input.weights ?? []).filter(
+    (w) => w.date <= input.asOfDate && Number.isFinite(w.weightKg),
+  );
   const recentWeighInDates = new Set(
-    weights.filter((w) => w.date >= shiftDate(input.asOfDate, -ADAPTIVE_WINDOW_DAYS)).map((w) => w.date),
+    weights
+      .filter((w) => w.date >= shiftDate(input.asOfDate, -ADAPTIVE_WINDOW_DAYS))
+      .map((w) => w.date),
   );
 
   if (recentWeighInDates.size >= MIN_WEIGH_INS_FOR_PACE_PATTERN) {
     const series = computeWeightTrendSeries(weights, { asOfDate: input.asOfDate });
-    const startPoint = series.find((p) => p.date === shiftDate(input.asOfDate, -ADAPTIVE_WINDOW_DAYS));
+    const startPoint = series.find(
+      (p) => p.date === shiftDate(input.asOfDate, -ADAPTIVE_WINDOW_DAYS),
+    );
     const endPoint = series.find((p) => p.date === input.asOfDate);
 
     if (startPoint && endPoint && startPoint.emaWeightKg > 0) {
@@ -398,7 +424,8 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
           severity: "warning",
           title: "近期减脂速度偏快，注意保护肌肉",
           detail: `近 14 天 20 日趋势体重下降 ${Math.abs(delta14dKg)} kg（约每周 ${weeklyLossPctBw}% 体重，超过 1.0%/周建议上限），过快掉重容易增加瘦体重流失风险。`,
-          suggestion: "可核对是否日常吃得比目标更少，优先确保蛋白每天 ≥1.8 g/kg，必要时适当回升 100–150 kcal 碳水。",
+          suggestion:
+            "可核对是否日常吃得比目标更少，优先确保蛋白每天 ≥1.8 g/kg，必要时适当回升 100–150 kcal 碳水。",
           metrics: {
             delta14dKg,
             weeklyLossPctBw,
@@ -416,7 +443,8 @@ export function detectHiddenPatterns(input: DetectHiddenPatternsInput): PatternA
           severity: "info",
           title: "趋势体重已连续 14 天基本持平",
           detail: `近 14 天 20 日趋势体重变化仅 ${delta14dKg >= 0 ? "+" : ""}${delta14dKg} kg（${startPoint.emaWeightKg} → ${endPoint.emaWeightKg} kg），进入温和平台期。`,
-          suggestion: "先温和排查烹调油、坚果酱料或零星加餐漏记，也可等待下一次动态 TDEE 自动微调，不必急于大幅节食。",
+          suggestion:
+            "先温和排查烹调油、坚果酱料或零星加餐漏记，也可等待下一次动态 TDEE 自动微调，不必急于大幅节食。",
           metrics: {
             delta14dKg,
             weeklyLossPctBw,

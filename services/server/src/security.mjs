@@ -50,7 +50,14 @@ export async function verifyPassword(password, storedHash) {
   const N = Number(parts[1]);
   const r = Number(parts[2]);
   const p = Number(parts[3]);
-  if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N < 1024 || r < 1 || p < 1) {
+  if (
+    !Number.isInteger(N) ||
+    !Number.isInteger(r) ||
+    !Number.isInteger(p) ||
+    N < 1024 ||
+    r < 1 ||
+    p < 1
+  ) {
     return false;
   }
   const salt = Buffer.from(parts[4], "base64");

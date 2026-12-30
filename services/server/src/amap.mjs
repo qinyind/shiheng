@@ -14,7 +14,8 @@ export class TokenBucketRateLimiter {
     nowFn = () => Date.now(),
     sleepFn = (ms, signal) =>
       new Promise((resolve, reject) => {
-        if (signal?.aborted) return reject(signal.reason || new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted)
+          return reject(signal.reason || new DOMException("Aborted", "AbortError"));
         const timer = setTimeout(() => {
           signal?.removeEventListener("abort", onAbort);
           resolve();
@@ -91,23 +92,35 @@ function normalizeAmapPoi(raw, originLat, originLng) {
   const lat = loc?.lat ?? originLat;
   const lng = loc?.lng ?? originLng;
   const rawDist = Number(raw?.distance);
-  const distanceM = Number.isFinite(rawDist) && rawDist >= 0
-    ? Math.round(rawDist)
-    : haversineDistanceM(originLat, originLng, lat, lng);
+  const distanceM =
+    Number.isFinite(rawDist) && rawDist >= 0
+      ? Math.round(rawDist)
+      : haversineDistanceM(originLat, originLng, lat, lng);
 
   const biz = raw?.business && typeof raw.business === "object" ? raw.business : {};
   const avgCostCny = parseOptionalNumber(biz.cost ?? raw.cost);
-  const businessHours = String(biz.opentime_today || biz.opentime_week || raw.opentime || "").trim().slice(0, 120);
+  const businessHours = String(biz.opentime_today || biz.opentime_week || raw.opentime || "")
+    .trim()
+    .slice(0, 120);
   const rating = parseOptionalNumber(biz.rating ?? raw.rating);
-  const tag = String(biz.tag || biz.keytag || "").trim().slice(0, 120);
-  const address = typeof raw.address === "string"
-    ? raw.address.trim().slice(0, 200)
-    : `${raw.adname || ""}${raw.business_area ? ` · ${raw.business_area}` : ""}`.trim().slice(0, 200);
+  const tag = String(biz.tag || biz.keytag || "")
+    .trim()
+    .slice(0, 120);
+  const address =
+    typeof raw.address === "string"
+      ? raw.address.trim().slice(0, 200)
+      : `${raw.adname || ""}${raw.business_area ? ` · ${raw.business_area}` : ""}`
+          .trim()
+          .slice(0, 200);
 
   return {
     poiId,
     name: name.slice(0, 120),
-    category: String(raw.type || "").split(";").slice(0, 2).join(" · ").slice(0, 100),
+    category: String(raw.type || "")
+      .split(";")
+      .slice(0, 2)
+      .join(" · ")
+      .slice(0, 100),
     address,
     lat,
     lng,
@@ -121,7 +134,9 @@ function normalizeAmapPoi(raw, originLat, originLng) {
 
 function redactKey(text, apiKey) {
   if (!apiKey) return String(text || "");
-  return String(text || "").split(apiKey).join("[REDACTED]");
+  return String(text || "")
+    .split(apiKey)
+    .join("[REDACTED]");
 }
 
 /**

@@ -40,7 +40,14 @@ export function NearbyPlacesPanel() {
     isFetching: nearbyFetching,
     refetch: refetchNearby,
   } = useQuery<NearbyPlacesResponse>({
-    queryKey: ["nearby-places", coords?.lat, coords?.lng, radiusM, budgetCny ?? "all", selectedDate],
+    queryKey: [
+      "nearby-places",
+      coords?.lat,
+      coords?.lng,
+      radiusM,
+      budgetCny ?? "all",
+      selectedDate,
+    ],
     queryFn: () =>
       api.searchNearbyPlaces({
         lat: coords!.lat,
@@ -93,7 +100,7 @@ export function NearbyPlacesPanel() {
         setLocating(false);
         setGeoNotice("未开启定位权限，已为你保留已存好店白名单；开启定位后可探索附近门店。");
       },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 }
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 },
     );
   };
 
@@ -154,7 +161,13 @@ export function NearbyPlacesPanel() {
           >
             <LocateFixed className="w-3.5 h-3.5" />
             <span>
-              {locating ? "定位中…" : nearbyFetching ? "刷新中…" : coords ? "重新定位" : "使用当前定位"}
+              {locating
+                ? "定位中…"
+                : nearbyFetching
+                  ? "刷新中…"
+                  : coords
+                    ? "重新定位"
+                    : "使用当前定位"}
             </span>
           </button>
         </div>
@@ -330,9 +343,7 @@ export function NearbyPlacesPanel() {
                   {typeof score === "number" && (
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
-                        score >= 85
-                          ? "bg-[#ECFDF5] text-[#047857]"
-                          : "bg-[#F3F4F6] text-[#525B69]"
+                        score >= 85 ? "bg-[#ECFDF5] text-[#047857]" : "bg-[#F3F4F6] text-[#525B69]"
                       }`}
                     >
                       友好度 {Math.round(score)}
@@ -348,8 +359,8 @@ export function NearbyPlacesPanel() {
                         长青单品 · {chainItem.name}
                       </div>
                       <div className="text-[11px] font-medium text-[#065F46] tabular-nums mt-0.5">
-                        {formatNumber(chainItem.kcal)} kcal · 蛋白 {Math.round(chainItem.proteinG)}g ·
-                        脂肪 {Math.round(chainItem.fatG)}g
+                        {formatNumber(chainItem.kcal)} kcal · 蛋白 {Math.round(chainItem.proteinG)}g
+                        · 脂肪 {Math.round(chainItem.fatG)}g
                       </div>
                     </div>
                   </div>

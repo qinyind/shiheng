@@ -114,7 +114,8 @@ export function SavedPlacesSheet() {
                       还没有沉淀过的外食好店
                     </span>
                     <span className="text-[12px] leading-relaxed text-[#525B69]">
-                      在「助手 · 附近找店」里挑一家店吃过之后记录实测菜品，下次路过即可一键复点记账。
+                      在「助手 ·
+                      附近找店」里挑一家店吃过之后记录实测菜品，下次路过即可一键复点记账。
                     </span>
                   </div>
                   <button
@@ -144,7 +145,9 @@ export function SavedPlacesSheet() {
                         </div>
                         <p className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5 truncate">
                           {place.category || "外食好店"}
-                          {typeof place.avgCostCny === "number" ? ` · 人均 ¥${place.avgCostCny}` : ""}
+                          {typeof place.avgCostCny === "number"
+                            ? ` · 人均 ¥${place.avgCostCny}`
+                            : ""}
                           {place.visitCount > 0 ? ` · 去过 ${place.visitCount} 次` : ""}
                         </p>
                       </div>
@@ -186,8 +189,8 @@ export function SavedPlacesSheet() {
                                 {dish.name}
                               </div>
                               <div className="text-[11px] font-medium text-[#525B69] tabular-nums mt-0.5 truncate">
-                                {formatNumber(dish.kcal)} kcal · 蛋白 {Math.round(dish.proteinG)}g · 脂肪{" "}
-                                {Math.round(dish.fatG)}g
+                                {formatNumber(dish.kcal)} kcal · 蛋白 {Math.round(dish.proteinG)}g ·
+                                脂肪 {Math.round(dish.fatG)}g
                               </div>
                             </div>
 

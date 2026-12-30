@@ -14,7 +14,7 @@ function renderApp() {
   return render(
     <QueryClientProvider client={queryClient}>
       <App />
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -71,7 +71,9 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     // Oil toggle recalculates live kcal & fat
     const heavyKcal = Number(screen.getByTestId("draft-total-kcal").textContent?.replace(/,/g, ""));
     await user.click(screen.getByRole("button", { name: "过水" }));
-    const rinsedKcal = Number(screen.getByTestId("draft-total-kcal").textContent?.replace(/,/g, ""));
+    const rinsedKcal = Number(
+      screen.getByTestId("draft-total-kcal").textContent?.replace(/,/g, ""),
+    );
     expect(rinsedKcal).toBeLessThan(heavyKcal);
     expect(screen.getByTestId("oil-note")).toHaveTextContent("已过水去油");
 
@@ -82,8 +84,13 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     // Switch to 此刻吃什么 mode
     await user.click(screen.getByRole("button", { name: "吃什么" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "此刻吃什么" })).toBeInTheDocument());
-    expect(screen.getByRole("tab", { name: "冰箱凑一顿" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "此刻吃什么" })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("tab", { name: "冰箱凑一顿" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await user.click(screen.getByRole("tab", { name: "拍菜单" }));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /白灼基围虾/ })).toBeInTheDocument();
@@ -101,7 +108,9 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await waitFor(() => expect(screen.getByText("聚餐吃超了？去恢复")).toBeInTheDocument());
     await user.click(screen.getByText("聚餐吃超了？去恢复"));
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "聚餐恢复" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "聚餐恢复" })).toBeInTheDocument(),
+    );
     expect(await screen.findByText(/全周预算仅多出/)).toBeInTheDocument();
 
     const radios = await screen.findAllByRole("radio");
@@ -178,7 +187,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
             suggestion: null,
             activeRemediation: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/trend")) {
@@ -201,13 +210,13 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
               estimatedTdeeKcal: 2350,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/memory")) {
         return new Response(
           JSON.stringify({ summaryText: "", updatedAt: "2026-12-26T00:00:00Z", maxLength: 300 }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/templates")) {
@@ -230,11 +239,16 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
             triggerDate: "2026-12-26",
             excessKcal: 0,
             weeklyImpactPct: 0,
-            safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45, maxDailyDeductionKcal: 300 },
+            safetyFloors: {
+              minKcal: 1650,
+              minProteinG: 140,
+              minFatRegularG: 45,
+              maxDailyDeductionKcal: 300,
+            },
             proteinRescue: null,
             options: [],
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/profile")) {
@@ -257,7 +271,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       return new Response(JSON.stringify({}), {
@@ -289,7 +303,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await user.click(screen.getByRole("button", { name: "返回今日" }));
     await user.click(screen.getByRole("button", { name: "趋势" }));
     await waitFor(() =>
-      expect(screen.getByText("记录满 2 天晨起体重后自动生成平滑曲线")).toBeInTheDocument()
+      expect(screen.getByText("记录满 2 天晨起体重后自动生成平滑曲线")).toBeInTheDocument(),
     );
     expect(screen.getByText("0 项已存")).toBeInTheDocument();
     expect(screen.getByText("0 套快记")).toBeInTheDocument();
@@ -344,13 +358,17 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await user.click(screen.getByRole("button", { name: "趋势" }));
     await waitFor(() => expect(screen.getByTestId("trend-apply-calibration")).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "采纳新基准" }));
-    await waitFor(() => expect(screen.queryByTestId("trend-apply-calibration")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByTestId("trend-apply-calibration")).not.toBeInTheDocument(),
+    );
 
     // 2. Profile page edit drawer: mild recomposition -10% + live target preview
     await user.click(screen.getByRole("button", { name: "个人主页" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "我的" })).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "编辑" }));
-    await waitFor(() => expect(screen.getByTestId("profile-live-target-preview")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("profile-live-target-preview")).toBeInTheDocument(),
+    );
 
     await user.click(screen.getByRole("button", { name: /温和重组 -10%/ }));
     const previewEl = screen.getByTestId("profile-live-target-preview");
@@ -427,7 +445,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
             suggestion: null,
             activeRemediation: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/meals/repeat-yesterday")) {
@@ -457,7 +475,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
               },
             ],
           }),
-          { status: 201, headers: { "Content-Type": "application/json" } }
+          { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/templates")) {
@@ -559,7 +577,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
             suggestion: null,
             activeRemediation: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/meals/repeat-yesterday")) {
@@ -585,7 +603,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
               },
             ],
           }),
-          { status: 201, headers: { "Content-Type": "application/json" } }
+          { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/templates")) {
@@ -666,7 +684,9 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     // 1. QuickLogSheet primary camera tile -> dish photo flow
     await user.click(screen.getByRole("button", { name: "记一笔" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /拍照识餐/ })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /拍照识餐/ })).toBeInTheDocument(),
+    );
 
     await user.click(screen.getByRole("button", { name: /拍照识餐/ }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -681,7 +701,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
     await waitFor(() =>
-      expect(screen.getByText("识别这张餐食照片的克重与热量")).toBeInTheDocument()
+      expect(screen.getByText("识别这张餐食照片的克重与热量")).toBeInTheDocument(),
     );
     expect(compressSpy).toHaveBeenCalledWith(dishFile, "dish");
     expect(screen.queryByTestId("assistant-photo-mode-popover")).not.toBeInTheDocument();
@@ -694,7 +714,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     await user.click(screen.getByRole("button", { name: "记一笔" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /拍包装营养表/ })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /拍包装营养表/ })).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("button", { name: /拍包装营养表/ }));
@@ -707,7 +727,7 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "助手" })).toBeInTheDocument());
     await waitFor(() =>
-      expect(screen.getAllByText(/低温慢煮黑椒鸡胸肉/).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText(/低温慢煮黑椒鸡胸肉/).length).toBeGreaterThanOrEqual(1),
     );
     expect(compressSpy).toHaveBeenCalledWith(labelFile, "label_ocr");
     expect(screen.queryByTestId("assistant-photo-mode-popover")).not.toBeInTheDocument();
@@ -719,7 +739,9 @@ describe("Meal Meter v2 Web PWA Core Flows", () => {
     await user.click(screen.getByRole("button", { name: "记一笔" }));
     await waitFor(() => expect(screen.getByText("扫码食物库")).toBeInTheDocument());
     await user.click(screen.getByText("扫码食物库"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "拍营养表" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "拍营养表" })).toBeInTheDocument(),
+    );
 
     await user.click(screen.getByRole("button", { name: "拍营养表" }));
     expect(clickSpy).toHaveBeenCalledTimes(3);

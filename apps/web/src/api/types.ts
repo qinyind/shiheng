@@ -658,7 +658,21 @@ export type AssistantChatCardEvent =
           kcalPer100g: number;
           perUnitKcal: number;
         };
-        patch: Partial<Pick<FoodSearchItem, "name" | "brand" | "servingSizeG" | "servingUnit" | "packageNetG" | "servingNote" | "kcalPer100g" | "proteinPer100g" | "carbsPer100g" | "fatPer100g">>;
+        patch: Partial<
+          Pick<
+            FoodSearchItem,
+            | "name"
+            | "brand"
+            | "servingSizeG"
+            | "servingUnit"
+            | "packageNetG"
+            | "servingNote"
+            | "kcalPer100g"
+            | "proteinPer100g"
+            | "carbsPer100g"
+            | "fatPer100g"
+          >
+        >;
       };
     }
   | {

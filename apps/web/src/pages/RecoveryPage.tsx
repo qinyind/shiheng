@@ -13,7 +13,7 @@ export function RecoveryPage() {
   const [selectedOption, setSelectedOption] = useState<RemediationOptionCode>("A");
   const [showSafety, setShowSafety] = useState(false);
   const [customExcessKcal, setCustomExcessKcal] = useState<number | undefined>(
-    mode === "demo" ? 560 : undefined
+    mode === "demo" ? 560 : undefined,
   );
 
   const { data: preview, isLoading } = useQuery({
@@ -186,14 +186,15 @@ export function RecoveryPage() {
           {showSafety && (
             <div className="w-full mt-2 rounded-2xl bg-white p-4 diffuse-shadow text-[12px] leading-relaxed text-[#525B69] text-pretty tabular-nums flex flex-col gap-1.5">
               <p>
-                所有微调方案均自动锁死最低蛋白与健康脂肪底线，不会触发过低热量限制；聚餐日权重会在 20 日趋势线中自动平滑。
+                所有微调方案均自动锁死最低蛋白与健康脂肪底线，不会触发过低热量限制；聚餐日权重会在
+                20 日趋势线中自动平滑。
               </p>
               {preview?.safetyFloors && (
                 <p className="text-[#8E96A3]">
                   当前底线：热量 ≥ {formatNumber(preview.safetyFloors.minKcal)} kcal · 蛋白 ≥{" "}
-                  {preview.safetyFloors.minProteinG}g · 脂肪 ≥{" "}
-                  {preview.safetyFloors.minFatRegularG}g · 单日扣减封顶{" "}
-                  {preview.safetyFloors.maxDailyDeductionKcal ?? 300} kcal（运动净耗按代谢代偿系数 0.72 折算）。
+                  {preview.safetyFloors.minProteinG}g · 脂肪 ≥ {preview.safetyFloors.minFatRegularG}
+                  g · 单日扣减封顶 {preview.safetyFloors.maxDailyDeductionKcal ?? 300}{" "}
+                  kcal（运动净耗按代谢代偿系数 0.72 折算）。
                 </p>
               )}
             </div>

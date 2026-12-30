@@ -198,8 +198,26 @@ async function createInProcessClient() {
     carbsG: 40,
     fatG: 6,
     items: [
-      { id: "tpl-1", name: "水煮鸡胸肉", grams: 150, state: "cooked_boiled", kcal: 246, proteinG: 44, carbsG: 1, fatG: 5 },
-      { id: "tpl-2", name: "熟米饭", grams: 150, state: "cooked_steamed", kcal: 174, proteinG: 4, carbsG: 39, fatG: 1 },
+      {
+        id: "tpl-1",
+        name: "水煮鸡胸肉",
+        grams: 150,
+        state: "cooked_boiled",
+        kcal: 246,
+        proteinG: 44,
+        carbsG: 1,
+        fatG: 5,
+      },
+      {
+        id: "tpl-2",
+        name: "熟米饭",
+        grams: 150,
+        state: "cooked_steamed",
+        kcal: 174,
+        proteinG: 4,
+        carbsG: 39,
+        fatG: 1,
+      },
     ],
   });
   await repository.upsertSavedPlace(user.id, {
@@ -245,7 +263,11 @@ async function createInProcessClient() {
       const templates = await repository.listTemplates(user.id);
       const schedules = await repository.listWeeklySchedules(user.id, "2020-01-01", "2030-01-01");
       return {
-        ok: meals.length === 1 && weights.length === 1 && templates.length === 1 && schedules.length === 0,
+        ok:
+          meals.length === 1 &&
+          weights.length === 1 &&
+          templates.length === 1 &&
+          schedules.length === 0,
         meals: meals.length,
         weights: weights.length,
         templates: templates.length,
@@ -272,7 +294,8 @@ async function createRemoteClient(baseUrl, username, password) {
     return { status: res.status, json: await res.json().catch(() => ({})) };
   };
   const login = await post("/auth/login", { username, password });
-  if (login.status !== 200 || !login.json.token) throw new Error(`Remote login failed: ${login.status}`);
+  if (login.status !== 200 || !login.json.token)
+    throw new Error(`Remote login failed: ${login.status}`);
   const token = login.json.token;
   return {
     seededMealId: null,
@@ -290,7 +313,8 @@ async function createRemoteClient(baseUrl, username, password) {
   };
 }
 
-const getCards = (json) => (Array.isArray(json?.cards) && json.cards.length > 0 ? json.cards : json?.card ? [json.card] : []);
+const getCards = (json) =>
+  Array.isArray(json?.cards) && json.cards.length > 0 ? json.cards : json?.card ? [json.card] : [];
 
 const SCENARIOS = [
   {
@@ -318,7 +342,10 @@ const SCENARIOS = [
     prompt: "我今天已经吃了什么",
     assert(res) {
       const reply = String(res.json?.reply || "");
-      return res.status === 200 && (reply.includes("早餐吐司蛋奶") || (reply.includes("吐司") && reply.includes("蛋")));
+      return (
+        res.status === 200 &&
+        (reply.includes("早餐吐司蛋奶") || (reply.includes("吐司") && reply.includes("蛋")))
+      );
     },
   },
   {
@@ -332,11 +359,11 @@ const SCENARIOS = [
       const milk = items.find((i) => /牛奶|牛乳/.test(i.name));
       return Boolean(
         bread &&
-          milk &&
-          bread.source === "扫码食物库" &&
-          milk.source === "扫码食物库" &&
-          Math.abs(bread.kcal - 128.8) <= 3 &&
-          Math.abs(milk.kcal - 186.5) <= 3
+        milk &&
+        bread.source === "扫码食物库" &&
+        milk.source === "扫码食物库" &&
+        Math.abs(bread.kcal - 128.8) <= 3 &&
+        Math.abs(milk.kcal - 186.5) <= 3,
       );
     },
   },
@@ -347,8 +374,8 @@ const SCENARIOS = [
       const editCard = getCards(res.json).find((c) => c.type === "meal_edit_preview");
       return Boolean(
         editCard &&
-          editCard.payload?.mode === "saved_meal" &&
-          Number(editCard.payload?.after?.kcal) > Number(editCard.payload?.before?.kcal)
+        editCard.payload?.mode === "saved_meal" &&
+        Number(editCard.payload?.after?.kcal) > Number(editCard.payload?.before?.kcal),
       );
     },
   },
@@ -374,7 +401,9 @@ const SCENARIOS = [
     prompt: "今晚火锅吃超了，帮我算下怎么补救",
     assert(res) {
       const rCard = getCards(res.json).find((c) => c.type === "remediation_preview");
-      return Boolean(rCard && Number(rCard.payload?.excessKcal) >= 300 && rCard.payload?.options?.length === 3);
+      return Boolean(
+        rCard && Number(rCard.payload?.excessKcal) >= 300 && rCard.payload?.options?.length === 3,
+      );
     },
   },
   {
@@ -385,8 +414,8 @@ const SCENARIOS = [
       const optB = rCard?.payload?.options?.find((o) => o.code === "B");
       return Boolean(
         rCard &&
-          Number(rCard.payload?.excessKcal) === 600 &&
-          Number(rCard.payload?.spreadDays ?? optB?.spreadDays) === 4
+        Number(rCard.payload?.excessKcal) === 600 &&
+        Number(rCard.payload?.spreadDays ?? optB?.spreadDays) === 4,
       );
     },
   },
@@ -408,8 +437,8 @@ const SCENARIOS = [
       const profCard = getCards(res.json).find((c) => c.type === "profile_update_preview");
       return Boolean(
         profCard &&
-          profCard.payload?.afterProfile?.goal === "cut" &&
-          Number(profCard.payload?.afterTargets?.kcal) > 0
+        profCard.payload?.afterProfile?.goal === "cut" &&
+        Number(profCard.payload?.afterTargets?.kcal) > 0,
       );
     },
   },
@@ -418,7 +447,9 @@ const SCENARIOS = [
     prompt: "把今天早餐存成常吃模板，叫标配吐司蛋奶",
     assert(res) {
       const tplCard = getCards(res.json).find((c) => c.type === "template_save_preview");
-      return Boolean(tplCard && Array.isArray(tplCard.payload?.items) && tplCard.payload.items.length >= 2);
+      return Boolean(
+        tplCard && Array.isArray(tplCard.payload?.items) && tplCard.payload.items.length >= 2,
+      );
     },
   },
   {
@@ -432,13 +463,13 @@ const SCENARIOS = [
       const milk = items.find((i) => /牛奶|牛乳/.test(i.name));
       return Boolean(
         bread &&
-          milk &&
-          bread.source === "扫码食物库" &&
-          milk.source === "扫码食物库" &&
-          Math.abs(bread.grams - 90) <= 5 &&
-          Math.abs(milk.grams - 250) <= 5 &&
-          Math.abs(bread.kcal - 231.8) <= 8 &&
-          Math.abs(milk.kcal - 186.5) <= 5
+        milk &&
+        bread.source === "扫码食物库" &&
+        milk.source === "扫码食物库" &&
+        Math.abs(bread.grams - 90) <= 5 &&
+        Math.abs(milk.grams - 250) <= 5 &&
+        Math.abs(bread.kcal - 231.8) <= 8 &&
+        Math.abs(milk.kcal - 186.5) <= 5,
       );
     },
   },
@@ -455,7 +486,11 @@ const SCENARIOS = [
     prompt: "我刚去了潮味鲜牛肉火锅，点了吊龙 150 克约 280 大卡蛋白 32 克，帮我存进这家好店",
     assert(res) {
       const dishCard = getCards(res.json).find((c) => c.type === "place_dish_save_preview");
-      return Boolean(dishCard && dishCard.payload?.poiId === "EVAL_POI_1" && dishCard.payload?.dish?.name?.includes("吊龙"));
+      return Boolean(
+        dishCard &&
+        dishCard.payload?.poiId === "EVAL_POI_1" &&
+        dishCard.payload?.dish?.name?.includes("吊龙"),
+      );
     },
   },
   {
@@ -465,21 +500,22 @@ const SCENARIOS = [
       const editCard = getCards(res.json).find((c) => c.type === "meal_edit_preview");
       return Boolean(
         editCard &&
-          editCard.payload?.mode === "saved_meal" &&
-          (editCard.payload?.patchPayload?.items?.length || 0) >= 4 &&
-          Number(editCard.payload?.after?.kcal) > Number(editCard.payload?.before?.kcal)
+        editCard.payload?.mode === "saved_meal" &&
+        (editCard.payload?.patchPayload?.items?.length || 0) >= 4 &&
+        Number(editCard.payload?.after?.kcal) > Number(editCard.payload?.before?.kcal),
       );
     },
   },
   {
     id: "17_energy_calibration_lifestyle",
-    prompt: "我平时坐班每天走五千步左右，一周练两次力量，感觉系统给的热量太高根本吃不下，帮我重定基准",
+    prompt:
+      "我平时坐班每天走五千步左右，一周练两次力量，感觉系统给的热量太高根本吃不下，帮我重定基准",
     assert(res) {
       const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
       return Boolean(
         calCard &&
-          Number(calCard.payload?.patch?.currentTdeeKcal) >= 1600 &&
-          Number(calCard.payload?.patch?.currentTdeeKcal) <= 2600
+        Number(calCard.payload?.patch?.currentTdeeKcal) >= 1600 &&
+        Number(calCard.payload?.patch?.currentTdeeKcal) <= 2600,
       );
     },
   },
@@ -499,27 +535,28 @@ const SCENARIOS = [
       const opts = recCard?.payload?.options || [];
       return Boolean(
         recCard &&
-          opts.length >= 2 &&
-          opts.every(
-            (o) =>
-              Number(o.totals?.kcal) > 0 &&
-              Number(o.totals?.kcal) <= 600 &&
-              Number(o.totals?.proteinG) <= 52
-          )
+        opts.length >= 2 &&
+        opts.every(
+          (o) =>
+            Number(o.totals?.kcal) > 0 &&
+            Number(o.totals?.kcal) <= 600 &&
+            Number(o.totals?.proteinG) <= 52,
+        ),
       );
     },
   },
   {
     id: "20_goal_phase_plan_deep_think",
-    prompt: "我180cm 72kg 体脂感觉偏高、肚子有肉，平时坐班一周练3次力量，我该减脂还是增肌？帮我定个阶段目标计划",
+    prompt:
+      "我180cm 72kg 体脂感觉偏高、肚子有肉，平时坐班一周练3次力量，我该减脂还是增肌？帮我定个阶段目标计划",
     assert(res) {
       const calCard = getCards(res.json).find((c) => c.type === "energy_calibration_preview");
       return Boolean(
         res.json?.deepThinkUsed === true &&
-          calCard &&
-          calCard.payload?.phasePlan?.stageName &&
-          Number(calCard.payload?.phasePlan?.durationWeeks) >= 2 &&
-          ["cut", "maintain", "gain"].includes(calCard.payload?.patch?.goal)
+        calCard &&
+        calCard.payload?.phasePlan?.stageName &&
+        Number(calCard.payload?.phasePlan?.durationWeeks) >= 2 &&
+        ["cut", "maintain", "gain"].includes(calCard.payload?.patch?.goal),
       );
     },
   },
@@ -536,12 +573,16 @@ try {
     const username = getArg("--username");
     const password = getArg("--password") || process.env.EVAL_PASSWORD || "";
     if (!url || !username || !password) {
-      throw new Error("Usage: eval-agent.mjs --in-process  OR  --url <origin> --username <u> --password <p>");
+      throw new Error(
+        "Usage: eval-agent.mjs --in-process  OR  --url <origin> --username <u> --password <p>",
+      );
     }
     client = await createRemoteClient(url, username, password);
   }
 
-  console.log(`\nRunning ${SCENARIOS.length} real-LLM scenarios (date=${TODAY}, mode=${inProcess ? "in-process-ram" : "remote"})...\n`);
+  console.log(
+    `\nRunning ${SCENARIOS.length} real-LLM scenarios (date=${TODAY}, mode=${inProcess ? "in-process-ram" : "remote"})...\n`,
+  );
   for (const s of SCENARIOS) {
     const res = await client.sendAgent(s.prompt);
     const ok = Boolean(s.assert(res, client));
@@ -549,7 +590,7 @@ try {
     const cardTypes = getCards(res.json).map((c) => c.type);
     const toolCalls = res.json?.toolCalls || [];
     console.log(
-      `${ok ? "PASS" : "FAIL"} | ${s.id.padEnd(30)} | ${String(res.latencyMs).padStart(5)}ms | tools=${JSON.stringify(toolCalls)} | cards=${JSON.stringify(cardTypes)}`
+      `${ok ? "PASS" : "FAIL"} | ${s.id.padEnd(30)} | ${String(res.latencyMs).padStart(5)}ms | tools=${JSON.stringify(toolCalls)} | cards=${JSON.stringify(cardTypes)}`,
     );
     if (!ok) {
       console.log(`     reply=${JSON.stringify(String(res.json?.reply || "").slice(0, 180))}`);

@@ -285,7 +285,14 @@ function buildSeedYieldFactors() {
 
   for (const entry of YIELD_FACTOR_TABLE) {
     for (const toState of entry.cookingStates) {
-      pushRow(entry.yieldCategory, entry.labelZh, entry.baseState, toState, entry.yieldFactor, entry.source);
+      pushRow(
+        entry.yieldCategory,
+        entry.labelZh,
+        entry.baseState,
+        toState,
+        entry.yieldFactor,
+        entry.source,
+      );
     }
   }
 
@@ -309,7 +316,14 @@ function buildSeedYieldFactors() {
   // Also support oats_rolled with dried baseState (legacy server foods)
   const oatsEntry = lookupYieldFactor("oats_rolled", "cooked_boiled", "raw");
   if (oatsEntry) {
-    pushRow("oats_rolled", oatsEntry.labelZh, "dried", "cooked_boiled", oatsEntry.yieldFactor, oatsEntry.source);
+    pushRow(
+      "oats_rolled",
+      oatsEntry.labelZh,
+      "dried",
+      "cooked_boiled",
+      oatsEntry.yieldFactor,
+      oatsEntry.source,
+    );
   }
 
   return Object.freeze(rows);
@@ -322,54 +336,918 @@ export const SEED_YIELD_FACTORS = buildSeedYieldFactors();
 // ---------------------------------------------------------------------------
 
 export const SEED_CANONICAL_FOODS = Object.freeze([
-  { id: "20000000-0000-4000-8000-000000000001", name: "熟米饭", aliases: ["白米饭", "蒸米饭", "米饭(熟)"], category: "grain_cooked", state: "cooked_steamed", ediblePct: 100, porosityClass: "none", kcalPer100g: 116, proteinPer100g: 2.6, carbsPer100g: 25.9, fatPer100g: 0.3, fiberPer100g: 0.3, sodiumMgPer100g: 2, source: "cfct", tier: 1, sourceCode: "CFCT-01-1-101", yieldCategory: "rice" },
-  { id: "20000000-0000-4000-8000-000000000002", name: "大米", aliases: ["生大米", "粳米(生)", "白米(生)"], category: "grain_raw", state: "raw", ediblePct: 100, porosityClass: "none", kcalPer100g: 346, proteinPer100g: 7.4, carbsPer100g: 77.9, fatPer100g: 0.8, fiberPer100g: 0.7, sodiumMgPer100g: 4, source: "cfct", tier: 1, sourceCode: "CFCT-01-1-001", yieldCategory: "rice" },
-  { id: "20000000-0000-4000-8000-000000000003", name: "糙米饭", aliases: ["熟糙米", "糙米(熟)"], category: "grain_cooked", state: "cooked_steamed", ediblePct: 100, porosityClass: "none", kcalPer100g: 123, proteinPer100g: 2.7, carbsPer100g: 25.6, fatPer100g: 1.0, fiberPer100g: 1.8, sodiumMgPer100g: 4, source: "cfct", tier: 1, sourceCode: "CFCT-01-1-105", yieldCategory: "brown_rice" },
-  { id: "20000000-0000-4000-8000-000000000004", name: "水煮面条", aliases: ["熟面条", "挂面(熟)"], category: "grain_cooked", state: "cooked_boiled", ediblePct: 100, porosityClass: "none", kcalPer100g: 137, proteinPer100g: 4.5, carbsPer100g: 28.0, fatPer100g: 0.6, fiberPer100g: 1.0, sodiumMgPer100g: 120, source: "cfct", tier: 1, sourceCode: "CFCT-01-2-102", yieldCategory: "noodles_dry" },
-  { id: "20000000-0000-4000-8000-000000000005", name: "干挂面", aliases: ["挂面(干)", "干面条"], category: "grain_raw", state: "dried", ediblePct: 100, porosityClass: "none", kcalPer100g: 348, proteinPer100g: 11.2, carbsPer100g: 73.0, fatPer100g: 1.2, fiberPer100g: 2.2, sodiumMgPer100g: 380, source: "cfct", tier: 1, sourceCode: "CFCT-01-2-002", yieldCategory: "noodles_dry" },
-  { id: "20000000-0000-4000-8000-000000000006", name: "燕麦片", aliases: ["生燕麦", "即食燕麦片(干)"], category: "grain_raw", state: "dried", ediblePct: 100, porosityClass: "none", kcalPer100g: 377, proteinPer100g: 13.7, carbsPer100g: 66.9, fatPer100g: 6.7, fiberPer100g: 9.8, sodiumMgPer100g: 5, source: "cfct", tier: 1, sourceCode: "CFCT-01-4-001", yieldCategory: "oats_dry" },
-  { id: "20000000-0000-4000-8000-000000000007", name: "全麦吐司", aliases: ["全麦面包"], category: "grain_cooked", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 247, proteinPer100g: 9.5, carbsPer100g: 43.0, fatPer100g: 3.4, fiberPer100g: 6.0, sodiumMgPer100g: 420, source: "cfct", tier: 1, sourceCode: "CFCT-01-2-201", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000008", name: "蒸红薯", aliases: ["熟红薯", "地瓜(蒸)"], category: "tuber", state: "cooked_steamed", ediblePct: 90, porosityClass: "none", kcalPer100g: 90, proteinPer100g: 1.6, carbsPer100g: 20.7, fatPer100g: 0.2, fiberPer100g: 2.5, sodiumMgPer100g: 28, source: "cfct", tier: 1, sourceCode: "CFCT-02-1-101", yieldCategory: "tuber" },
-  { id: "20000000-0000-4000-8000-000000000009", name: "蒸土豆", aliases: ["熟土豆", "马铃薯(蒸)"], category: "tuber", state: "cooked_steamed", ediblePct: 94, porosityClass: "none", kcalPer100g: 81, proteinPer100g: 2.0, carbsPer100g: 17.8, fatPer100g: 0.1, fiberPer100g: 1.8, sodiumMgPer100g: 4, source: "cfct", tier: 1, sourceCode: "CFCT-02-1-102", yieldCategory: "tuber" },
-  { id: "20000000-0000-4000-8000-000000000010", name: "蒸玉米", aliases: ["甜玉米(熟)", "玉米棒"], category: "tuber", state: "cooked_steamed", ediblePct: 55, porosityClass: "none", kcalPer100g: 106, proteinPer100g: 3.4, carbsPer100g: 22.8, fatPer100g: 1.2, fiberPer100g: 2.9, sodiumMgPer100g: 5, source: "cfct", tier: 1, sourceCode: "CFCT-01-3-101", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000011", name: "馒头", aliases: ["白馒头"], category: "grain_cooked", state: "cooked_steamed", ediblePct: 100, porosityClass: "none", kcalPer100g: 223, proteinPer100g: 7.0, carbsPer100g: 47.0, fatPer100g: 1.1, fiberPer100g: 1.3, sodiumMgPer100g: 165, source: "cfct", tier: 1, sourceCode: "CFCT-01-2-110", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000012", name: "鸡胸肉(生)", aliases: ["生鸡胸肉", "去皮鸡胸肉(生)"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 118, proteinPer100g: 24.6, carbsPer100g: 0.6, fatPer100g: 1.9, fiberPer100g: 0, sodiumMgPer100g: 45, source: "cfct", tier: 1, sourceCode: "CFCT-09-1-001", yieldCategory: "poultry_breast" },
-  { id: "20000000-0000-4000-8000-000000000013", name: "熟鸡胸肉", aliases: ["水煮鸡胸肉", "鸡胸肉(水煮)"], category: "protein_lean", state: "cooked_boiled", ediblePct: 100, porosityClass: "dense", kcalPer100g: 157, proteinPer100g: 31.0, carbsPer100g: 0.5, fatPer100g: 3.2, fiberPer100g: 0, sodiumMgPer100g: 65, source: "cfct", tier: 1, sourceCode: "CFCT-09-1-101", yieldCategory: "poultry_breast" },
-  { id: "20000000-0000-4000-8000-000000000014", name: "煎鸡胸肉", aliases: ["香煎鸡胸肉", "炒鸡胸肉"], category: "protein_lean", state: "cooked_stirfried", ediblePct: 100, porosityClass: "dense", kcalPer100g: 165, proteinPer100g: 31.0, carbsPer100g: 0.6, fatPer100g: 3.6, fiberPer100g: 0, sodiumMgPer100g: 74, source: "cfct", tier: 1, sourceCode: "CFCT-09-1-102", yieldCategory: "poultry_breast" },
-  { id: "20000000-0000-4000-8000-000000000015", name: "去皮鸡腿肉(生)", aliases: ["生鸡腿肉"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 138, proteinPer100g: 19.9, carbsPer100g: 0, fatPer100g: 6.2, fiberPer100g: 0, sodiumMgPer100g: 77, source: "cfct", tier: 1, sourceCode: "CFCT-09-1-005", yieldCategory: "poultry_thigh" },
-  { id: "20000000-0000-4000-8000-000000000016", name: "瘦牛肉(生)", aliases: ["牛里脊(生)", "牛腱子(生)"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 113, proteinPer100g: 21.3, carbsPer100g: 0.2, fatPer100g: 2.8, fiberPer100g: 0, sodiumMgPer100g: 54, source: "cfct", tier: 1, sourceCode: "CFCT-08-2-001", yieldCategory: "lean_beef" },
-  { id: "20000000-0000-4000-8000-000000000017", name: "卤牛肉", aliases: ["酱牛肉", "熟牛腱"], category: "protein_lean", state: "cooked_boiled", ediblePct: 100, porosityClass: "dense", kcalPer100g: 185, proteinPer100g: 31.5, carbsPer100g: 1.5, fatPer100g: 5.5, fiberPer100g: 0, sodiumMgPer100g: 580, source: "cfct", tier: 1, sourceCode: "CFCT-08-2-101", yieldCategory: "lean_beef" },
-  { id: "20000000-0000-4000-8000-000000000018", name: "猪里脊(生)", aliases: ["瘦猪肉(生)"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 143, proteinPer100g: 20.3, carbsPer100g: 1.5, fatPer100g: 6.2, fiberPer100g: 0, sodiumMgPer100g: 57, source: "cfct", tier: 1, sourceCode: "CFCT-08-1-002", yieldCategory: "lean_pork" },
-  { id: "20000000-0000-4000-8000-000000000019", name: "虾仁(生)", aliases: ["基围虾仁(生)", "生虾仁"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 85, proteinPer100g: 18.6, carbsPer100g: 0.8, fatPer100g: 0.8, fiberPer100g: 0, sodiumMgPer100g: 133, source: "cfct", tier: 1, sourceCode: "CFCT-12-3-001", yieldCategory: "shrimp" },
-  { id: "20000000-0000-4000-8000-000000000020", name: "白灼虾仁", aliases: ["熟虾仁", "水煮虾仁"], category: "protein_lean", state: "cooked_boiled", ediblePct: 100, porosityClass: "dense", kcalPer100g: 106, proteinPer100g: 23.0, carbsPer100g: 0.9, fatPer100g: 1.0, fiberPer100g: 0, sodiumMgPer100g: 165, source: "cfct", tier: 1, sourceCode: "CFCT-12-3-101", yieldCategory: "shrimp" },
-  { id: "20000000-0000-4000-8000-000000000021", name: "三文鱼(生)", aliases: ["大西洋鲑(生)"], category: "protein_fatty", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 208, proteinPer100g: 20.4, carbsPer100g: 0, fatPer100g: 13.4, fiberPer100g: 0, sodiumMgPer100g: 59, source: "cfct", tier: 1, sourceCode: "CFCT-12-1-018", yieldCategory: "fish" },
-  { id: "20000000-0000-4000-8000-000000000022", name: "清蒸鲈鱼", aliases: ["鲈鱼(蒸)"], category: "protein_lean", state: "cooked_steamed", ediblePct: 72, porosityClass: "dense", kcalPer100g: 124, proteinPer100g: 23.5, carbsPer100g: 0.2, fatPer100g: 3.1, fiberPer100g: 0, sodiumMgPer100g: 140, source: "cfct", tier: 1, sourceCode: "CFCT-12-1-109", yieldCategory: "fish" },
-  { id: "20000000-0000-4000-8000-000000000023", name: "水煮鸡蛋", aliases: ["白煮蛋", "鸡蛋(熟)"], category: "protein_lean", state: "cooked_boiled", ediblePct: 88, porosityClass: "none", kcalPer100g: 144, proteinPer100g: 12.8, carbsPer100g: 1.1, fatPer100g: 9.8, fiberPer100g: 0, sodiumMgPer100g: 131, source: "cfct", tier: 1, sourceCode: "CFCT-11-1-101", yieldCategory: "egg" },
-  { id: "20000000-0000-4000-8000-000000000024", name: "鸡蛋(生)", aliases: ["生鸡蛋", "全蛋"], category: "protein_lean", state: "raw", ediblePct: 88, porosityClass: "medium", kcalPer100g: 143, proteinPer100g: 12.6, carbsPer100g: 0.7, fatPer100g: 9.5, fiberPer100g: 0, sodiumMgPer100g: 142, source: "cfct", tier: 1, sourceCode: "CFCT-11-1-001", yieldCategory: "egg" },
-  { id: "20000000-0000-4000-8000-000000000025", name: "北豆腐", aliases: ["老豆腐", "卤水豆腐"], category: "soy", state: "raw", ediblePct: 100, porosityClass: "medium", kcalPer100g: 98, proteinPer100g: 12.2, carbsPer100g: 1.5, fatPer100g: 4.8, fiberPer100g: 0.4, sodiumMgPer100g: 7, source: "cfct", tier: 1, sourceCode: "CFCT-03-1-002", yieldCategory: "tofu" },
-  { id: "20000000-0000-4000-8000-000000000026", name: "油豆泡", aliases: ["豆腐泡", "油豆腐"], category: "soy", state: "cooked_fried", ediblePct: 100, porosityClass: "sponge", kcalPer100g: 244, proteinPer100g: 17.1, carbsPer100g: 5.5, fatPer100g: 17.6, fiberPer100g: 0.8, sodiumMgPer100g: 12, source: "cfct", tier: 1, sourceCode: "CFCT-03-1-015", yieldCategory: "tofu" },
-  { id: "20000000-0000-4000-8000-000000000027", name: "西兰花(焯水)", aliases: ["熟西兰花", "水煮西兰花"], category: "vegetable", state: "cooked_boiled", ediblePct: 100, porosityClass: "dense", kcalPer100g: 35, proteinPer100g: 2.8, carbsPer100g: 6.6, fatPer100g: 0.4, fiberPer100g: 3.0, sodiumMgPer100g: 33, source: "cfct", tier: 1, sourceCode: "CFCT-04-4-101", yieldCategory: "vegetable_cruciferous" },
-  { id: "20000000-0000-4000-8000-000000000028", name: "西兰花(生)", aliases: ["生西兰花"], category: "vegetable", state: "raw", ediblePct: 81, porosityClass: "dense", kcalPer100g: 34, proteinPer100g: 2.8, carbsPer100g: 6.6, fatPer100g: 0.4, fiberPer100g: 2.6, sodiumMgPer100g: 33, source: "cfct", tier: 1, sourceCode: "CFCT-04-4-001", yieldCategory: "vegetable_cruciferous" },
-  { id: "20000000-0000-4000-8000-000000000029", name: "生菜", aliases: ["球生菜", "叶用莴苣"], category: "vegetable", state: "raw", ediblePct: 92, porosityClass: "dense", kcalPer100g: 16, proteinPer100g: 1.4, carbsPer100g: 2.2, fatPer100g: 0.3, fiberPer100g: 1.0, sodiumMgPer100g: 28, source: "cfct", tier: 1, sourceCode: "CFCT-04-3-004", yieldCategory: "vegetable_leafy" },
-  { id: "20000000-0000-4000-8000-000000000030", name: "上海青(生)", aliases: ["小白菜", "青菜(生)"], category: "vegetable", state: "raw", ediblePct: 90, porosityClass: "dense", kcalPer100g: 15, proteinPer100g: 1.5, carbsPer100g: 2.3, fatPer100g: 0.2, fiberPer100g: 1.1, sodiumMgPer100g: 65, source: "cfct", tier: 1, sourceCode: "CFCT-04-3-001", yieldCategory: "vegetable_leafy" },
-  { id: "20000000-0000-4000-8000-000000000031", name: "茄子(生)", aliases: ["长茄子(生)", "紫茄子"], category: "vegetable", state: "raw", ediblePct: 86, porosityClass: "sponge", kcalPer100g: 25, proteinPer100g: 1.0, carbsPer100g: 5.9, fatPer100g: 0.2, fiberPer100g: 2.5, sodiumMgPer100g: 2, source: "cfct", tier: 1, sourceCode: "CFCT-04-5-003", yieldCategory: "vegetable_sponge" },
-  { id: "20000000-0000-4000-8000-000000000032", name: "番茄", aliases: ["西红柿"], category: "vegetable", state: "raw", ediblePct: 97, porosityClass: "medium", kcalPer100g: 18, proteinPer100g: 0.9, carbsPer100g: 3.9, fatPer100g: 0.2, fiberPer100g: 1.2, sodiumMgPer100g: 5, source: "cfct", tier: 1, sourceCode: "CFCT-04-5-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000033", name: "黄瓜", aliases: ["青瓜"], category: "vegetable", state: "raw", ediblePct: 94, porosityClass: "dense", kcalPer100g: 16, proteinPer100g: 0.8, carbsPer100g: 2.9, fatPer100g: 0.2, fiberPer100g: 0.5, sodiumMgPer100g: 4, source: "cfct", tier: 1, sourceCode: "CFCT-04-5-006", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000034", name: "香蕉", aliases: ["香蕉果肉"], category: "fruit", state: "raw", ediblePct: 64, porosityClass: "none", kcalPer100g: 89, proteinPer100g: 1.1, carbsPer100g: 22.8, fatPer100g: 0.3, fiberPer100g: 2.6, sodiumMgPer100g: 1, source: "cfct", tier: 1, sourceCode: "CFCT-06-4-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000035", name: "苹果", aliases: ["红富士苹果"], category: "fruit", state: "raw", ediblePct: 86, porosityClass: "none", kcalPer100g: 52, proteinPer100g: 0.3, carbsPer100g: 13.8, fatPer100g: 0.2, fiberPer100g: 2.4, sodiumMgPer100g: 1, source: "cfct", tier: 1, sourceCode: "CFCT-06-1-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000036", name: "蓝莓", aliases: ["鲜蓝莓"], category: "fruit", state: "raw", ediblePct: 100, porosityClass: "none", kcalPer100g: 57, proteinPer100g: 0.7, carbsPer100g: 14.5, fatPer100g: 0.3, fiberPer100g: 2.4, sodiumMgPer100g: 1, source: "cfct", tier: 1, sourceCode: "CFCT-06-3-004", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000037", name: "全脂纯牛奶", aliases: ["纯牛奶", "牛奶"], category: "dairy", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 62, proteinPer100g: 3.2, carbsPer100g: 4.8, fatPer100g: 3.3, fiberPer100g: 0, sodiumMgPer100g: 43, source: "cfct", tier: 1, sourceCode: "CFCT-10-1-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000038", name: "脱脂牛奶", aliases: ["0脂纯牛奶"], category: "dairy", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 34, proteinPer100g: 3.4, carbsPer100g: 5.0, fatPer100g: 0.1, fiberPer100g: 0, sodiumMgPer100g: 44, source: "cfct", tier: 1, sourceCode: "CFCT-10-1-003", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000039", name: "无糖希腊酸奶", aliases: ["希腊酸奶", "0蔗糖酸奶"], category: "dairy", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 59, proteinPer100g: 10.2, carbsPer100g: 3.6, fatPer100g: 0.4, fiberPer100g: 0, sodiumMgPer100g: 36, source: "tfda", tier: 1, sourceCode: "TFDA-D-102", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000040", name: "烹调植物油", aliases: ["食用油", "花生油", "菜籽油", "橄榄油"], category: "oil_fat", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 899, proteinPer100g: 0, carbsPer100g: 0, fatPer100g: 99.9, fiberPer100g: 0, sodiumMgPer100g: 0, source: "cfct", tier: 1, sourceCode: "CFCT-18-1-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000041", name: "巴旦木", aliases: ["大杏仁", "原味巴旦木"], category: "nut_seed", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 579, proteinPer100g: 21.2, carbsPer100g: 21.6, fatPer100g: 49.9, fiberPer100g: 12.5, sodiumMgPer100g: 1, source: "cfct", tier: 1, sourceCode: "CFCT-07-1-003", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000042", name: "美式黑咖啡", aliases: ["黑咖啡", "冰美式"], category: "beverage", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 2, proteinPer100g: 0.1, carbsPer100g: 0, fatPer100g: 0, fiberPer100g: 0, sodiumMgPer100g: 2, source: "tfda", tier: 1, sourceCode: "TFDA-B-001", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000043", name: "乳清蛋白粉", aliases: ["分离乳清蛋白", "Whey Protein"], category: "protein_lean", state: "dried", ediblePct: 100, porosityClass: "none", kcalPer100g: 393, proteinPer100g: 80.0, carbsPer100g: 8.0, fatPer100g: 4.5, fiberPer100g: 0, sodiumMgPer100g: 210, source: "usda_sr_legacy", tier: 2, sourceCode: "USDA-16160", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000044", name: "牛油果", aliases: ["鳄梨", "Avocado"], category: "fruit", state: "raw", ediblePct: 74, porosityClass: "none", kcalPer100g: 160, proteinPer100g: 2.0, carbsPer100g: 8.5, fatPer100g: 14.7, fiberPer100g: 6.7, sodiumMgPer100g: 7, source: "usda_foundation", tier: 2, sourceCode: "USDA-171705", yieldCategory: null },
-  { id: "20000000-0000-4000-8000-000000000045", name: "鸡胸肉(USDA生)", aliases: ["Chicken breast raw"], category: "protein_lean", state: "raw", ediblePct: 100, porosityClass: "dense", kcalPer100g: 120, proteinPer100g: 22.5, carbsPer100g: 0, fatPer100g: 2.6, fiberPer100g: 0, sodiumMgPer100g: 45, source: "usda_foundation", tier: 2, sourceCode: "USDA-171077", yieldCategory: "poultry_breast" },
-  { id: "20000000-0000-4000-8000-000000000046", name: "熟意面", aliases: ["水煮意大利面", "Pasta cooked"], category: "grain_cooked", state: "cooked_boiled", ediblePct: 100, porosityClass: "none", kcalPer100g: 158, proteinPer100g: 5.8, carbsPer100g: 30.9, fatPer100g: 0.9, fiberPer100g: 1.8, sodiumMgPer100g: 1, source: "usda_sr_legacy", tier: 2, sourceCode: "USDA-20121", yieldCategory: "pasta_dry" },
-  { id: "20000000-0000-4000-8000-000000000047", name: "烤三文鱼", aliases: ["香煎三文鱼", "Salmon baked"], category: "protein_fatty", state: "cooked_baked", ediblePct: 100, porosityClass: "dense", kcalPer100g: 206, proteinPer100g: 22.1, carbsPer100g: 0, fatPer100g: 12.4, fiberPer100g: 0, sodiumMgPer100g: 61, source: "usda_sr_legacy", tier: 2, sourceCode: "USDA-15209", yieldCategory: "fish" },
-  { id: "20000000-0000-4000-8000-000000000048", name: "无糖花生酱", aliases: ["纯花生酱", "Peanut butter"], category: "nut_seed", state: "ready_to_eat", ediblePct: 100, porosityClass: "none", kcalPer100g: 598, proteinPer100g: 22.2, carbsPer100g: 22.3, fatPer100g: 51.4, fiberPer100g: 5.0, sodiumMgPer100g: 17, source: "usda_foundation", tier: 2, sourceCode: "USDA-172470", yieldCategory: null },
+  {
+    id: "20000000-0000-4000-8000-000000000001",
+    name: "熟米饭",
+    aliases: ["白米饭", "蒸米饭", "米饭(熟)"],
+    category: "grain_cooked",
+    state: "cooked_steamed",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 116,
+    proteinPer100g: 2.6,
+    carbsPer100g: 25.9,
+    fatPer100g: 0.3,
+    fiberPer100g: 0.3,
+    sodiumMgPer100g: 2,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-1-101",
+    yieldCategory: "rice",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000002",
+    name: "大米",
+    aliases: ["生大米", "粳米(生)", "白米(生)"],
+    category: "grain_raw",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 346,
+    proteinPer100g: 7.4,
+    carbsPer100g: 77.9,
+    fatPer100g: 0.8,
+    fiberPer100g: 0.7,
+    sodiumMgPer100g: 4,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-1-001",
+    yieldCategory: "rice",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000003",
+    name: "糙米饭",
+    aliases: ["熟糙米", "糙米(熟)"],
+    category: "grain_cooked",
+    state: "cooked_steamed",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 123,
+    proteinPer100g: 2.7,
+    carbsPer100g: 25.6,
+    fatPer100g: 1.0,
+    fiberPer100g: 1.8,
+    sodiumMgPer100g: 4,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-1-105",
+    yieldCategory: "brown_rice",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000004",
+    name: "水煮面条",
+    aliases: ["熟面条", "挂面(熟)"],
+    category: "grain_cooked",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 137,
+    proteinPer100g: 4.5,
+    carbsPer100g: 28.0,
+    fatPer100g: 0.6,
+    fiberPer100g: 1.0,
+    sodiumMgPer100g: 120,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-2-102",
+    yieldCategory: "noodles_dry",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000005",
+    name: "干挂面",
+    aliases: ["挂面(干)", "干面条"],
+    category: "grain_raw",
+    state: "dried",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 348,
+    proteinPer100g: 11.2,
+    carbsPer100g: 73.0,
+    fatPer100g: 1.2,
+    fiberPer100g: 2.2,
+    sodiumMgPer100g: 380,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-2-002",
+    yieldCategory: "noodles_dry",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000006",
+    name: "燕麦片",
+    aliases: ["生燕麦", "即食燕麦片(干)"],
+    category: "grain_raw",
+    state: "dried",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 377,
+    proteinPer100g: 13.7,
+    carbsPer100g: 66.9,
+    fatPer100g: 6.7,
+    fiberPer100g: 9.8,
+    sodiumMgPer100g: 5,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-4-001",
+    yieldCategory: "oats_dry",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000007",
+    name: "全麦吐司",
+    aliases: ["全麦面包"],
+    category: "grain_cooked",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 247,
+    proteinPer100g: 9.5,
+    carbsPer100g: 43.0,
+    fatPer100g: 3.4,
+    fiberPer100g: 6.0,
+    sodiumMgPer100g: 420,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-2-201",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000008",
+    name: "蒸红薯",
+    aliases: ["熟红薯", "地瓜(蒸)"],
+    category: "tuber",
+    state: "cooked_steamed",
+    ediblePct: 90,
+    porosityClass: "none",
+    kcalPer100g: 90,
+    proteinPer100g: 1.6,
+    carbsPer100g: 20.7,
+    fatPer100g: 0.2,
+    fiberPer100g: 2.5,
+    sodiumMgPer100g: 28,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-02-1-101",
+    yieldCategory: "tuber",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000009",
+    name: "蒸土豆",
+    aliases: ["熟土豆", "马铃薯(蒸)"],
+    category: "tuber",
+    state: "cooked_steamed",
+    ediblePct: 94,
+    porosityClass: "none",
+    kcalPer100g: 81,
+    proteinPer100g: 2.0,
+    carbsPer100g: 17.8,
+    fatPer100g: 0.1,
+    fiberPer100g: 1.8,
+    sodiumMgPer100g: 4,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-02-1-102",
+    yieldCategory: "tuber",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000010",
+    name: "蒸玉米",
+    aliases: ["甜玉米(熟)", "玉米棒"],
+    category: "tuber",
+    state: "cooked_steamed",
+    ediblePct: 55,
+    porosityClass: "none",
+    kcalPer100g: 106,
+    proteinPer100g: 3.4,
+    carbsPer100g: 22.8,
+    fatPer100g: 1.2,
+    fiberPer100g: 2.9,
+    sodiumMgPer100g: 5,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-3-101",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000011",
+    name: "馒头",
+    aliases: ["白馒头"],
+    category: "grain_cooked",
+    state: "cooked_steamed",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 223,
+    proteinPer100g: 7.0,
+    carbsPer100g: 47.0,
+    fatPer100g: 1.1,
+    fiberPer100g: 1.3,
+    sodiumMgPer100g: 165,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-01-2-110",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000012",
+    name: "鸡胸肉(生)",
+    aliases: ["生鸡胸肉", "去皮鸡胸肉(生)"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 118,
+    proteinPer100g: 24.6,
+    carbsPer100g: 0.6,
+    fatPer100g: 1.9,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 45,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-09-1-001",
+    yieldCategory: "poultry_breast",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000013",
+    name: "熟鸡胸肉",
+    aliases: ["水煮鸡胸肉", "鸡胸肉(水煮)"],
+    category: "protein_lean",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 157,
+    proteinPer100g: 31.0,
+    carbsPer100g: 0.5,
+    fatPer100g: 3.2,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 65,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-09-1-101",
+    yieldCategory: "poultry_breast",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000014",
+    name: "煎鸡胸肉",
+    aliases: ["香煎鸡胸肉", "炒鸡胸肉"],
+    category: "protein_lean",
+    state: "cooked_stirfried",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 165,
+    proteinPer100g: 31.0,
+    carbsPer100g: 0.6,
+    fatPer100g: 3.6,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 74,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-09-1-102",
+    yieldCategory: "poultry_breast",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000015",
+    name: "去皮鸡腿肉(生)",
+    aliases: ["生鸡腿肉"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 138,
+    proteinPer100g: 19.9,
+    carbsPer100g: 0,
+    fatPer100g: 6.2,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 77,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-09-1-005",
+    yieldCategory: "poultry_thigh",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000016",
+    name: "瘦牛肉(生)",
+    aliases: ["牛里脊(生)", "牛腱子(生)"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 113,
+    proteinPer100g: 21.3,
+    carbsPer100g: 0.2,
+    fatPer100g: 2.8,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 54,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-08-2-001",
+    yieldCategory: "lean_beef",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000017",
+    name: "卤牛肉",
+    aliases: ["酱牛肉", "熟牛腱"],
+    category: "protein_lean",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 185,
+    proteinPer100g: 31.5,
+    carbsPer100g: 1.5,
+    fatPer100g: 5.5,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 580,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-08-2-101",
+    yieldCategory: "lean_beef",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000018",
+    name: "猪里脊(生)",
+    aliases: ["瘦猪肉(生)"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 143,
+    proteinPer100g: 20.3,
+    carbsPer100g: 1.5,
+    fatPer100g: 6.2,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 57,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-08-1-002",
+    yieldCategory: "lean_pork",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000019",
+    name: "虾仁(生)",
+    aliases: ["基围虾仁(生)", "生虾仁"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 85,
+    proteinPer100g: 18.6,
+    carbsPer100g: 0.8,
+    fatPer100g: 0.8,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 133,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-12-3-001",
+    yieldCategory: "shrimp",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000020",
+    name: "白灼虾仁",
+    aliases: ["熟虾仁", "水煮虾仁"],
+    category: "protein_lean",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 106,
+    proteinPer100g: 23.0,
+    carbsPer100g: 0.9,
+    fatPer100g: 1.0,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 165,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-12-3-101",
+    yieldCategory: "shrimp",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000021",
+    name: "三文鱼(生)",
+    aliases: ["大西洋鲑(生)"],
+    category: "protein_fatty",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 208,
+    proteinPer100g: 20.4,
+    carbsPer100g: 0,
+    fatPer100g: 13.4,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 59,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-12-1-018",
+    yieldCategory: "fish",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000022",
+    name: "清蒸鲈鱼",
+    aliases: ["鲈鱼(蒸)"],
+    category: "protein_lean",
+    state: "cooked_steamed",
+    ediblePct: 72,
+    porosityClass: "dense",
+    kcalPer100g: 124,
+    proteinPer100g: 23.5,
+    carbsPer100g: 0.2,
+    fatPer100g: 3.1,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 140,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-12-1-109",
+    yieldCategory: "fish",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000023",
+    name: "水煮鸡蛋",
+    aliases: ["白煮蛋", "鸡蛋(熟)"],
+    category: "protein_lean",
+    state: "cooked_boiled",
+    ediblePct: 88,
+    porosityClass: "none",
+    kcalPer100g: 144,
+    proteinPer100g: 12.8,
+    carbsPer100g: 1.1,
+    fatPer100g: 9.8,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 131,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-11-1-101",
+    yieldCategory: "egg",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000024",
+    name: "鸡蛋(生)",
+    aliases: ["生鸡蛋", "全蛋"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 88,
+    porosityClass: "medium",
+    kcalPer100g: 143,
+    proteinPer100g: 12.6,
+    carbsPer100g: 0.7,
+    fatPer100g: 9.5,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 142,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-11-1-001",
+    yieldCategory: "egg",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000025",
+    name: "北豆腐",
+    aliases: ["老豆腐", "卤水豆腐"],
+    category: "soy",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "medium",
+    kcalPer100g: 98,
+    proteinPer100g: 12.2,
+    carbsPer100g: 1.5,
+    fatPer100g: 4.8,
+    fiberPer100g: 0.4,
+    sodiumMgPer100g: 7,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-03-1-002",
+    yieldCategory: "tofu",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000026",
+    name: "油豆泡",
+    aliases: ["豆腐泡", "油豆腐"],
+    category: "soy",
+    state: "cooked_fried",
+    ediblePct: 100,
+    porosityClass: "sponge",
+    kcalPer100g: 244,
+    proteinPer100g: 17.1,
+    carbsPer100g: 5.5,
+    fatPer100g: 17.6,
+    fiberPer100g: 0.8,
+    sodiumMgPer100g: 12,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-03-1-015",
+    yieldCategory: "tofu",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000027",
+    name: "西兰花(焯水)",
+    aliases: ["熟西兰花", "水煮西兰花"],
+    category: "vegetable",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 35,
+    proteinPer100g: 2.8,
+    carbsPer100g: 6.6,
+    fatPer100g: 0.4,
+    fiberPer100g: 3.0,
+    sodiumMgPer100g: 33,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-4-101",
+    yieldCategory: "vegetable_cruciferous",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000028",
+    name: "西兰花(生)",
+    aliases: ["生西兰花"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 81,
+    porosityClass: "dense",
+    kcalPer100g: 34,
+    proteinPer100g: 2.8,
+    carbsPer100g: 6.6,
+    fatPer100g: 0.4,
+    fiberPer100g: 2.6,
+    sodiumMgPer100g: 33,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-4-001",
+    yieldCategory: "vegetable_cruciferous",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000029",
+    name: "生菜",
+    aliases: ["球生菜", "叶用莴苣"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 92,
+    porosityClass: "dense",
+    kcalPer100g: 16,
+    proteinPer100g: 1.4,
+    carbsPer100g: 2.2,
+    fatPer100g: 0.3,
+    fiberPer100g: 1.0,
+    sodiumMgPer100g: 28,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-3-004",
+    yieldCategory: "vegetable_leafy",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000030",
+    name: "上海青(生)",
+    aliases: ["小白菜", "青菜(生)"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 90,
+    porosityClass: "dense",
+    kcalPer100g: 15,
+    proteinPer100g: 1.5,
+    carbsPer100g: 2.3,
+    fatPer100g: 0.2,
+    fiberPer100g: 1.1,
+    sodiumMgPer100g: 65,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-3-001",
+    yieldCategory: "vegetable_leafy",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000031",
+    name: "茄子(生)",
+    aliases: ["长茄子(生)", "紫茄子"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 86,
+    porosityClass: "sponge",
+    kcalPer100g: 25,
+    proteinPer100g: 1.0,
+    carbsPer100g: 5.9,
+    fatPer100g: 0.2,
+    fiberPer100g: 2.5,
+    sodiumMgPer100g: 2,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-5-003",
+    yieldCategory: "vegetable_sponge",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000032",
+    name: "番茄",
+    aliases: ["西红柿"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 97,
+    porosityClass: "medium",
+    kcalPer100g: 18,
+    proteinPer100g: 0.9,
+    carbsPer100g: 3.9,
+    fatPer100g: 0.2,
+    fiberPer100g: 1.2,
+    sodiumMgPer100g: 5,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-5-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000033",
+    name: "黄瓜",
+    aliases: ["青瓜"],
+    category: "vegetable",
+    state: "raw",
+    ediblePct: 94,
+    porosityClass: "dense",
+    kcalPer100g: 16,
+    proteinPer100g: 0.8,
+    carbsPer100g: 2.9,
+    fatPer100g: 0.2,
+    fiberPer100g: 0.5,
+    sodiumMgPer100g: 4,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-04-5-006",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000034",
+    name: "香蕉",
+    aliases: ["香蕉果肉"],
+    category: "fruit",
+    state: "raw",
+    ediblePct: 64,
+    porosityClass: "none",
+    kcalPer100g: 89,
+    proteinPer100g: 1.1,
+    carbsPer100g: 22.8,
+    fatPer100g: 0.3,
+    fiberPer100g: 2.6,
+    sodiumMgPer100g: 1,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-06-4-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000035",
+    name: "苹果",
+    aliases: ["红富士苹果"],
+    category: "fruit",
+    state: "raw",
+    ediblePct: 86,
+    porosityClass: "none",
+    kcalPer100g: 52,
+    proteinPer100g: 0.3,
+    carbsPer100g: 13.8,
+    fatPer100g: 0.2,
+    fiberPer100g: 2.4,
+    sodiumMgPer100g: 1,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-06-1-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000036",
+    name: "蓝莓",
+    aliases: ["鲜蓝莓"],
+    category: "fruit",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 57,
+    proteinPer100g: 0.7,
+    carbsPer100g: 14.5,
+    fatPer100g: 0.3,
+    fiberPer100g: 2.4,
+    sodiumMgPer100g: 1,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-06-3-004",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000037",
+    name: "全脂纯牛奶",
+    aliases: ["纯牛奶", "牛奶"],
+    category: "dairy",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 62,
+    proteinPer100g: 3.2,
+    carbsPer100g: 4.8,
+    fatPer100g: 3.3,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 43,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-10-1-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000038",
+    name: "脱脂牛奶",
+    aliases: ["0脂纯牛奶"],
+    category: "dairy",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 34,
+    proteinPer100g: 3.4,
+    carbsPer100g: 5.0,
+    fatPer100g: 0.1,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 44,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-10-1-003",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000039",
+    name: "无糖希腊酸奶",
+    aliases: ["希腊酸奶", "0蔗糖酸奶"],
+    category: "dairy",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 59,
+    proteinPer100g: 10.2,
+    carbsPer100g: 3.6,
+    fatPer100g: 0.4,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 36,
+    source: "tfda",
+    tier: 1,
+    sourceCode: "TFDA-D-102",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000040",
+    name: "烹调植物油",
+    aliases: ["食用油", "花生油", "菜籽油", "橄榄油"],
+    category: "oil_fat",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 899,
+    proteinPer100g: 0,
+    carbsPer100g: 0,
+    fatPer100g: 99.9,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 0,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-18-1-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000041",
+    name: "巴旦木",
+    aliases: ["大杏仁", "原味巴旦木"],
+    category: "nut_seed",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 579,
+    proteinPer100g: 21.2,
+    carbsPer100g: 21.6,
+    fatPer100g: 49.9,
+    fiberPer100g: 12.5,
+    sodiumMgPer100g: 1,
+    source: "cfct",
+    tier: 1,
+    sourceCode: "CFCT-07-1-003",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000042",
+    name: "美式黑咖啡",
+    aliases: ["黑咖啡", "冰美式"],
+    category: "beverage",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 2,
+    proteinPer100g: 0.1,
+    carbsPer100g: 0,
+    fatPer100g: 0,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 2,
+    source: "tfda",
+    tier: 1,
+    sourceCode: "TFDA-B-001",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000043",
+    name: "乳清蛋白粉",
+    aliases: ["分离乳清蛋白", "Whey Protein"],
+    category: "protein_lean",
+    state: "dried",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 393,
+    proteinPer100g: 80.0,
+    carbsPer100g: 8.0,
+    fatPer100g: 4.5,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 210,
+    source: "usda_sr_legacy",
+    tier: 2,
+    sourceCode: "USDA-16160",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000044",
+    name: "牛油果",
+    aliases: ["鳄梨", "Avocado"],
+    category: "fruit",
+    state: "raw",
+    ediblePct: 74,
+    porosityClass: "none",
+    kcalPer100g: 160,
+    proteinPer100g: 2.0,
+    carbsPer100g: 8.5,
+    fatPer100g: 14.7,
+    fiberPer100g: 6.7,
+    sodiumMgPer100g: 7,
+    source: "usda_foundation",
+    tier: 2,
+    sourceCode: "USDA-171705",
+    yieldCategory: null,
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000045",
+    name: "鸡胸肉(USDA生)",
+    aliases: ["Chicken breast raw"],
+    category: "protein_lean",
+    state: "raw",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 120,
+    proteinPer100g: 22.5,
+    carbsPer100g: 0,
+    fatPer100g: 2.6,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 45,
+    source: "usda_foundation",
+    tier: 2,
+    sourceCode: "USDA-171077",
+    yieldCategory: "poultry_breast",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000046",
+    name: "熟意面",
+    aliases: ["水煮意大利面", "Pasta cooked"],
+    category: "grain_cooked",
+    state: "cooked_boiled",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 158,
+    proteinPer100g: 5.8,
+    carbsPer100g: 30.9,
+    fatPer100g: 0.9,
+    fiberPer100g: 1.8,
+    sodiumMgPer100g: 1,
+    source: "usda_sr_legacy",
+    tier: 2,
+    sourceCode: "USDA-20121",
+    yieldCategory: "pasta_dry",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000047",
+    name: "烤三文鱼",
+    aliases: ["香煎三文鱼", "Salmon baked"],
+    category: "protein_fatty",
+    state: "cooked_baked",
+    ediblePct: 100,
+    porosityClass: "dense",
+    kcalPer100g: 206,
+    proteinPer100g: 22.1,
+    carbsPer100g: 0,
+    fatPer100g: 12.4,
+    fiberPer100g: 0,
+    sodiumMgPer100g: 61,
+    source: "usda_sr_legacy",
+    tier: 2,
+    sourceCode: "USDA-15209",
+    yieldCategory: "fish",
+  },
+  {
+    id: "20000000-0000-4000-8000-000000000048",
+    name: "无糖花生酱",
+    aliases: ["纯花生酱", "Peanut butter"],
+    category: "nut_seed",
+    state: "ready_to_eat",
+    ediblePct: 100,
+    porosityClass: "none",
+    kcalPer100g: 598,
+    proteinPer100g: 22.2,
+    carbsPer100g: 22.3,
+    fatPer100g: 51.4,
+    fiberPer100g: 5.0,
+    sodiumMgPer100g: 17,
+    source: "usda_foundation",
+    tier: 2,
+    sourceCode: "USDA-172470",
+    yieldCategory: null,
+  },
 ]);
 
 // ---------------------------------------------------------------------------
@@ -389,21 +1267,27 @@ export function clamp(value, min, max) {
 }
 
 export function normalizeGoal(value) {
-  const clean = String(value || "cut").trim().toLowerCase();
+  const clean = String(value || "cut")
+    .trim()
+    .toLowerCase();
   if (clean === "bulk" || clean === "gain") return "gain";
   if (clean === "maintain") return "maintain";
   return "cut";
 }
 
 export function normalizeBmrFormula(value) {
-  const clean = String(value || "mifflin_st_jeor").trim().toLowerCase();
+  const clean = String(value || "mifflin_st_jeor")
+    .trim()
+    .toLowerCase();
   if (clean === "tinsley" || clean === "tinsley_bw") return "tinsley_bw";
   if (clean === "katch" || clean === "katch_mcardle") return "katch_mcardle";
   return "mifflin_st_jeor";
 }
 
 export function normalizeOilSelection(oilTier = "normal", rinsed = false) {
-  const rawTier = String(oilTier || "normal").trim().toLowerCase();
+  const rawTier = String(oilTier || "normal")
+    .trim()
+    .toLowerCase();
   if (rawTier === "rinsed") {
     return { oilTier: "normal", rinsed: true };
   }
@@ -501,11 +1385,15 @@ export function buildExplicitCookingOilItem({
   if (note) {
     notes.push(String(note));
   } else {
-    notes.push(`AI 结合菜品油度估算实际摄入烹调油约 ${safeGrams}g（+${kcal} kcal），可在确认卡或详情页直接微调`);
+    notes.push(
+      `AI 结合菜品油度估算实际摄入烹调油约 ${safeGrams}g（+${kcal} kcal），可在确认卡或详情页直接微调`,
+    );
   }
   return {
     id: randomUUID(),
-    name: String(name || "烹调油（估算）").trim().slice(0, 80),
+    name: String(name || "烹调油（估算）")
+      .trim()
+      .slice(0, 80),
     foodId: null,
     foodTier: null,
     state: "ready_to_eat",
@@ -559,7 +1447,8 @@ export function calculateAbsorbedOil({
 }
 
 export function checkAtwaterConsistency({ kcal, proteinG, carbsG, fatG, tolerance = 0.15 }) {
-  const calc = proteinG * ATWATER_KCAL.protein + carbsG * ATWATER_KCAL.carbs + fatG * ATWATER_KCAL.fat;
+  const calc =
+    proteinG * ATWATER_KCAL.protein + carbsG * ATWATER_KCAL.carbs + fatG * ATWATER_KCAL.fat;
   const declared = Number(kcal) || 0;
   const denom = Math.max(calc, declared, 1);
   const deviationPct = Math.abs(declared - calc) / denom;
@@ -582,10 +1471,14 @@ export function verifyMealItem({
   skipOilAbsorption = false,
 }) {
   const normalizedOil = normalizeOilSelection(rawItem.oilTier ?? oilTier, rawItem.rinsed ?? rinsed);
-  const state = FOOD_STATES.includes(rawItem.state) ? rawItem.state : matchedFood?.state || "ready_to_eat";
+  const state = FOOD_STATES.includes(rawItem.state)
+    ? rawItem.state
+    : matchedFood?.state || "ready_to_eat";
   const weightBasis = WEIGHT_BASES.includes(rawItem.weightBasis) ? rawItem.weightBasis : "edible";
   const grams = Math.max(0.1, Number(rawItem.grams) || 100);
-  const ediblePct = Number(rawItem.ediblePct ?? matchedFood?.ediblePct ?? rawFoodFallback?.ediblePct ?? 100);
+  const ediblePct = Number(
+    rawItem.ediblePct ?? matchedFood?.ediblePct ?? rawFoodFallback?.ediblePct ?? 100,
+  );
   const porosityClass = POROSITY_CLASSES.includes(rawItem.porosityClass)
     ? rawItem.porosityClass
     : matchedFood?.porosityClass || rawFoodFallback?.porosityClass || "none";
@@ -671,9 +1564,9 @@ export function verifyMealItem({
     (/油/.test(String(rawItem.name || "")) && porosityClass === "none");
   const isAlreadyOiledCookedMatch = Boolean(
     matchedFood &&
-      matchedFood.state === state &&
-      (state === "cooked_stirfried" || state === "cooked_fried") &&
-      Number(matchedFood.fatPer100g) >= 4.0,
+    matchedFood.state === state &&
+    (state === "cooked_stirfried" || state === "cooked_fried") &&
+    Number(matchedFood.fatPer100g) >= 4.0,
   );
   // Conservative physical guard: stir-fried / baked / fried dishes must never default to 0% oil absorption
   const effectivePorosityClass =
@@ -809,7 +1702,8 @@ export function verifyMealItem({
 
   // Gate 3: Dual-track cross-check (lookup+yield+oil vs AI independent estimate >40% deviation)
   if ((matchedFood || rawFoodFallback) && aiEstimate.kcal > 20 && finalKcal > 20) {
-    const dualDiff = Math.abs(finalKcal - aiEstimate.kcal) / Math.max(finalKcal, aiEstimate.kcal, 1);
+    const dualDiff =
+      Math.abs(finalKcal - aiEstimate.kcal) / Math.max(finalKcal, aiEstimate.kcal, 1);
     if (dualDiff > 0.4) {
       needsConfirmation = true;
       verificationNotes.push(
@@ -820,7 +1714,9 @@ export function verifyMealItem({
 
   return {
     id: rawItem.id || randomUUID(),
-    name: String(rawItem.name || "未命名食材").trim().slice(0, 80),
+    name: String(rawItem.name || "未命名食材")
+      .trim()
+      .slice(0, 80),
     foodId,
     foodTier,
     state,
@@ -855,15 +1751,22 @@ export function verifyGb28050Label(input) {
   const carbsG = Math.max(0, Number(input.carbsG ?? input.carbs) || 0);
   const fatG = Math.max(0, Number(input.fatG ?? input.fat) || 0);
   const rawFiber = input.fiberG ?? input.fiber;
-  const fiberG = rawFiber !== undefined && rawFiber !== null && Number.isFinite(Number(rawFiber))
-    ? Math.max(0, Number(rawFiber))
-    : undefined;
+  const fiberG =
+    rawFiber !== undefined && rawFiber !== null && Number.isFinite(Number(rawFiber))
+      ? Math.max(0, Number(rawFiber))
+      : undefined;
   const rawSodium = input.sodiumMg;
-  const sodiumMg = rawSodium !== undefined && rawSodium !== null && Number.isFinite(Number(rawSodium))
-    ? Math.max(0, Number(rawSodium))
-    : undefined;
-  const declaredEnergy = Math.max(0, Number(input.energyValue ?? input.declaredEnergy ?? input.kcal) || 0);
-  const rawUnit = String(input.energyUnit || "auto").trim().toLowerCase();
+  const sodiumMg =
+    rawSodium !== undefined && rawSodium !== null && Number.isFinite(Number(rawSodium))
+      ? Math.max(0, Number(rawSodium))
+      : undefined;
+  const declaredEnergy = Math.max(
+    0,
+    Number(input.energyValue ?? input.declaredEnergy ?? input.kcal) || 0,
+  );
+  const rawUnit = String(input.energyUnit || "auto")
+    .trim()
+    .toLowerCase();
   const energyUnit = rawUnit === "kj" ? "kJ" : rawUnit === "kcal" ? "kcal" : "unknown";
 
   const domainRes = domainVerifyGb28050Label({
@@ -911,8 +1814,12 @@ export function verifyGb28050Label(input) {
   }
 
   return {
-    name: String(input.name || input.productName || "未命名包装食品").trim().slice(0, 100),
-    brand: String(input.brand || "").trim().slice(0, 80),
+    name: String(input.name || input.productName || "未命名包装食品")
+      .trim()
+      .slice(0, 100),
+    brand: String(input.brand || "")
+      .trim()
+      .slice(0, 80),
     barcode: input.barcode ? String(input.barcode).trim().slice(0, 64) : null,
     basis,
     servingSizeG: round1(servingSizeG),
@@ -963,14 +1870,12 @@ export function estimateBodyFatFromCircumference({ sex, heightCm, waistCm, neckC
   if (isFemale) {
     const hip = Number(hipCm);
     if (!Number.isFinite(hip) || w + hip <= n) return null;
-    const raw =
-      495 / (1.29579 - 0.35004 * Math.log10(w + hip - n) + 0.221 * Math.log10(h)) - 450;
+    const raw = 495 / (1.29579 - 0.35004 * Math.log10(w + hip - n) + 0.221 * Math.log10(h)) - 450;
     if (!Number.isFinite(raw)) return null;
     return { bodyFatPct: round1(clamp(raw, 4, 60)), method: "us_navy_1984" };
   }
   if (w <= n) return null;
-  const raw =
-    495 / (1.0324 - 0.19077 * Math.log10(w - n) + 0.15456 * Math.log10(h)) - 450;
+  const raw = 495 / (1.0324 - 0.19077 * Math.log10(w - n) + 0.15456 * Math.log10(h)) - 450;
   if (!Number.isFinite(raw)) return null;
   return { bodyFatPct: round1(clamp(raw, 4, 60)), method: "us_navy_1984" };
 }
@@ -1012,7 +1917,12 @@ export function estimateDecomposedTdee({
     if (navy) {
       resolvedBodyFatPct = navy.bodyFatPct;
       bodyFatSource = navy.method;
-    } else if (profile?.bodyFatPct != null && Number.isFinite(Number(profile.bodyFatPct)) && Number(profile.bodyFatPct) >= 4 && Number(profile.bodyFatPct) <= 60) {
+    } else if (
+      profile?.bodyFatPct != null &&
+      Number.isFinite(Number(profile.bodyFatPct)) &&
+      Number(profile.bodyFatPct) >= 4 &&
+      Number(profile.bodyFatPct) <= 60
+    ) {
       resolvedBodyFatPct = round1(Number(profile.bodyFatPct));
       bodyFatSource = "profile";
     } else if (physiqueHint && ACE_PHYSIQUE_BF_MIDPOINTS[sex]?.[physiqueHint] != null) {
@@ -1021,8 +1931,13 @@ export function estimateDecomposedTdee({
     }
   }
 
-  const bmrFormulaUsed = resolvedBodyFatPct != null ? "katch_mcardle" : normalizeBmrFormula(profile?.bmrFormula);
-  const bmrKcal = estimateBmrKcal({ ...profile, bodyFatPct: resolvedBodyFatPct, bmrFormula: bmrFormulaUsed });
+  const bmrFormulaUsed =
+    resolvedBodyFatPct != null ? "katch_mcardle" : normalizeBmrFormula(profile?.bmrFormula);
+  const bmrKcal = estimateBmrKcal({
+    ...profile,
+    bodyFatPct: resolvedBodyFatPct,
+    bmrFormula: bmrFormulaUsed,
+  });
 
   const resolvedNeatBand = NEAT_STEP_BAND_PAL[neatBand]
     ? neatBand
@@ -1040,7 +1955,8 @@ export function estimateDecomposedTdee({
   const formulaTdeeKcal = Math.round(bmrKcal * neatPal + exerciseDailyKcal);
 
   const selfReportNum = Number(selfReportedMaintenanceKcal);
-  const hasSelfReport = Number.isFinite(selfReportNum) && selfReportNum >= 1100 && selfReportNum <= 5000;
+  const hasSelfReport =
+    Number.isFinite(selfReportNum) && selfReportNum >= 1100 && selfReportNum <= 5000;
   const recommendedTdeeKcal = hasSelfReport ? Math.round(selfReportNum) : formulaTdeeKcal;
 
   return {
@@ -1069,9 +1985,13 @@ export function calculateSafetyFloors(profile, baseTargetKcal = null) {
   const minKcal = computeBaseCalorieFloor(sex, bmr, ffm);
   // ISSN (2017) / Helms et al. (2014) lean mass retention protein floor
   const minProteinG = Math.round(weightKg * (goal === "cut" ? 1.8 : 1.6));
-  const referenceKcal = baseTargetKcal || Math.max(minKcal, Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] || 1.55)));
+  const referenceKcal =
+    baseTargetKcal ||
+    Math.max(minKcal, Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] || 1.55)));
   // Hormonal health fat floors: regular max(0.6 g/kg, 20% kcal), emergency single-day >= 0.5 g/kg
-  const minFatRegularG = Math.round(Math.max(weightKg * 0.6, (referenceKcal * 0.2) / ATWATER_KCAL.fat));
+  const minFatRegularG = Math.round(
+    Math.max(weightKg * 0.6, (referenceKcal * 0.2) / ATWATER_KCAL.fat),
+  );
   const minFatEmergencyG = Math.round(weightKg * 0.5);
   // Maximum daily remediation deduction: min(15% target, 300 kcal), never breaching minKcal
   const maxDailyDeductionKcal = Math.max(
@@ -1090,14 +2010,18 @@ export function calculateSafetyFloors(profile, baseTargetKcal = null) {
   };
 }
 
-export function calculateDailyTargets(profile, { dayType = "rest", remediationDeltaKcal = 0, trainingDaysPerWeek = null } = {}) {
+export function calculateDailyTargets(
+  profile,
+  { dayType = "rest", remediationDeltaKcal = 0, trainingDaysPerWeek = null } = {},
+) {
   const weightKg = clamp(Number(profile.weightKg) || 70, 30, 250);
   const bmr = estimateBmrKcal(profile);
   const activityMult = ACTIVITY_MULTIPLIERS[profile.activityLevel] || ACTIVITY_MULTIPLIERS.moderate;
   const coldStartTdee = Math.round(bmr * activityMult);
-  const tdee = profile.currentTdeeKcal && profile.currentTdeeKcal > 800
-    ? Math.round(profile.currentTdeeKcal)
-    : coldStartTdee;
+  const tdee =
+    profile.currentTdeeKcal && profile.currentTdeeKcal > 800
+      ? Math.round(profile.currentTdeeKcal)
+      : coldStartTdee;
 
   const goal = normalizeGoal(profile.goal);
   let ratePct = Number(profile.goalRatePct);
@@ -1115,7 +2039,11 @@ export function calculateDailyTargets(profile, { dayType = "rest", remediationDe
 
   // Weekly-conserved training-day vs rest-day carb tilt (never restricts pre-workout protein)
   let dayTiltKcal = 0;
-  const nTrain = clamp(Math.round(Number(trainingDaysPerWeek ?? profile.trainingDaysPerWeek ?? 3)), 0, 7);
+  const nTrain = clamp(
+    Math.round(Number(trainingDaysPerWeek ?? profile.trainingDaysPerWeek ?? 3)),
+    0,
+    7,
+  );
   const nRest = 7 - nTrain;
   if (profile.trainingDayCarbSplit && nTrain >= 1 && nRest >= 1) {
     const desiredTrainBonus = Math.round(baseKcal * 0.08);
@@ -1129,14 +2057,21 @@ export function calculateDailyTargets(profile, { dayType = "rest", remediationDe
   const delta = Number(remediationDeltaKcal) || 0;
   const kcal = Math.max(floors.minKcal, Math.round(baseKcal + delta));
 
-  const targetProteinPerKg = clamp(Number(profile.proteinGPerKg) || 2.0, goal === "cut" ? 1.8 : 1.6, 3.0);
+  const targetProteinPerKg = clamp(
+    Number(profile.proteinGPerKg) || 2.0,
+    goal === "cut" ? 1.8 : 1.6,
+    3.0,
+  );
   const proteinG = Math.max(floors.minProteinG, Math.round(weightKg * targetProteinPerKg));
 
   const targetFatPerKg = clamp(Number(profile.fatGPerKg) || 0.75, 0.5, 1.5);
   const fatFloor = delta < 0 ? floors.minFatEmergencyG : floors.minFatRegularG;
   const fatG = Math.max(fatFloor, Math.round(weightKg * targetFatPerKg));
 
-  const remainingForCarbsKcal = Math.max(0, kcal - proteinG * ATWATER_KCAL.protein - fatG * ATWATER_KCAL.fat);
+  const remainingForCarbsKcal = Math.max(
+    0,
+    kcal - proteinG * ATWATER_KCAL.protein - fatG * ATWATER_KCAL.fat,
+  );
   const carbsG = Math.round(remainingForCarbsKcal / ATWATER_KCAL.carbs);
 
   return {
@@ -1195,7 +2130,10 @@ export function calculateRemediationPreview({
       );
       const targetCarbsG = Math.max(
         0,
-        Math.round((targetKcal - targetProteinG * ATWATER_KCAL.protein - targetFatG * ATWATER_KCAL.fat) / ATWATER_KCAL.carbs),
+        Math.round(
+          (targetKcal - targetProteinG * ATWATER_KCAL.protein - targetFatG * ATWATER_KCAL.fat) /
+            ATWATER_KCAL.carbs,
+        ),
       );
 
       dailyAdjustments.push({
@@ -1206,11 +2144,15 @@ export function calculateRemediationPreview({
         targetCarbsG,
         targetFatG,
         exerciseKcalNet: i === 1 && exercise ? exercise.effectiveNetKcal : 0,
-        exerciseSuggestion: i === 1 && exercise ? `${exercise.activity} ${exercise.durationMin} 分钟` : null,
+        exerciseSuggestion:
+          i === 1 && exercise ? `${exercise.activity} ${exercise.durationMin} 分钟` : null,
       });
     }
 
-    const totalDeductedKcal = dailyAdjustments.reduce((sum, item) => sum + Math.abs(item.deltaKcal), 0);
+    const totalDeductedKcal = dailyAdjustments.reduce(
+      (sum, item) => sum + Math.abs(item.deltaKcal),
+      0,
+    );
     const writtenOffKcal = Math.max(0, kcalToSpread - totalDeductedKcal);
     return { dailyAdjustments, totalDeductedKcal, writtenOffKcal };
   };
@@ -1219,9 +2161,10 @@ export function calculateRemediationPreview({
     code: "A",
     key: REMEDIATION_OPTIONS.A,
     title: "一键翻篇",
-    description: safeExcess > 0
-      ? `本周预算仅浮动 ${weeklyImpactPct}%，明天照常吃就能自然消化`
-      : "今日未超标，保持正常节奏即可",
+    description:
+      safeExcess > 0
+        ? `本周预算仅浮动 ${weeklyImpactPct}%，明天照常吃就能自然消化`
+        : "今日未超标，保持正常节奏即可",
     recommended: true,
     spreadDays: 0,
     dailyDeltaKcal: 0,
@@ -1238,9 +2181,10 @@ export function calculateRemediationPreview({
     code: "B",
     key: REMEDIATION_OPTIONS.B,
     title: `未来 ${safeSpreadDays} 天温和微调`,
-    description: planB.dailyAdjustments.length > 0
-      ? `每天微调约 ${Math.abs(perDayDeltaB)} kcal，严守蛋白与代谢底线${planB.writtenOffKcal > 0 ? `，余下 ${planB.writtenOffKcal} kcal 直接核销` : ""}`
-      : "已接近代谢保护底线，建议直接翻篇不扣减",
+    description:
+      planB.dailyAdjustments.length > 0
+        ? `每天微调约 ${Math.abs(perDayDeltaB)} kcal，严守蛋白与代谢底线${planB.writtenOffKcal > 0 ? `，余下 ${planB.writtenOffKcal} kcal 直接核销` : ""}`
+        : "已接近代谢保护底线，建议直接翻篇不扣减",
     recommended: false,
     spreadDays: planB.dailyAdjustments.length,
     dailyDeltaKcal: perDayDeltaB,
@@ -1256,21 +2200,30 @@ export function calculateRemediationPreview({
   const durationHours = durationMin / 60;
   const grossKcal = Math.round(BRISK_WALK_MET * weightKg * durationHours);
   const netKcalBeforeComp = Math.round((BRISK_WALK_MET - 1) * weightKg * durationHours);
-  const effectiveNetKcal = safeExcess > 0
-    ? Math.min(EXERCISE_NET_CAP_KCAL, Math.round(netKcalBeforeComp * PONTZER_NET_RETENTION), safeExcess)
-    : 0;
-  const exerciseSuggestion = effectiveNetKcal > 0
-    ? {
-        activity: "快走",
-        met: BRISK_WALK_MET,
-        durationMin,
-        grossKcal,
-        netKcalBeforeComp,
-        effectiveNetKcal,
-      }
-    : null;
+  const effectiveNetKcal =
+    safeExcess > 0
+      ? Math.min(
+          EXERCISE_NET_CAP_KCAL,
+          Math.round(netKcalBeforeComp * PONTZER_NET_RETENTION),
+          safeExcess,
+        )
+      : 0;
+  const exerciseSuggestion =
+    effectiveNetKcal > 0
+      ? {
+          activity: "快走",
+          met: BRISK_WALK_MET,
+          durationMin,
+          grossKcal,
+          netKcalBeforeComp,
+          effectiveNetKcal,
+        }
+      : null;
   const remainingAfterExercise = Math.max(0, safeExcess - effectiveNetKcal);
-  const spreadDaysC = Math.min(safeSpreadDays, remainingAfterExercise > 0 ? Math.max(2, safeSpreadDays - 1) : 0);
+  const spreadDaysC = Math.min(
+    safeSpreadDays,
+    remainingAfterExercise > 0 ? Math.max(2, safeSpreadDays - 1) : 0,
+  );
   const planC = buildAdjustments(remainingAfterExercise, spreadDaysC, exerciseSuggestion);
   const perDayDeltaC = planC.dailyAdjustments[0]?.deltaKcal ?? 0;
   const optionC = {
@@ -1291,15 +2244,17 @@ export function calculateRemediationPreview({
   };
 
   const safeProteinDeficit = Math.max(0, round1(Number(proteinDeficitG) || 0));
-  const proteinRescue = safeProteinDeficit > 15
-    ? {
-        triggered: true,
-        proteinDeficitG: safeProteinDeficit,
-        suggestion: safeProteinDeficit >= 25
-          ? "蛋白缺口较大，可补 1 勺分离乳清蛋白（约 120 kcal / 24g 蛋白）"
-          : "可补 1 杯无糖脱脂希腊酸奶或 2 个蛋白（约 90 kcal / 16g 蛋白）",
-      }
-    : null;
+  const proteinRescue =
+    safeProteinDeficit > 15
+      ? {
+          triggered: true,
+          proteinDeficitG: safeProteinDeficit,
+          suggestion:
+            safeProteinDeficit >= 25
+              ? "蛋白缺口较大，可补 1 勺分离乳清蛋白（约 120 kcal / 24g 蛋白）"
+              : "可补 1 杯无糖脱脂希腊酸奶或 2 个蛋白（约 90 kcal / 16g 蛋白）",
+        }
+      : null;
 
   return {
     triggerDate,
@@ -1326,7 +2281,9 @@ export function calculateTrendAndCalibration({
   todayDate,
 }) {
   const safeDays = clamp(Math.round(Number(days) || 20), 7, 90);
-  const endDate = isValidIsoDate(todayDate) ? todayDate : formatDateInTimeZone(new Date(), profile.timezone);
+  const endDate = isValidIsoDate(todayDate)
+    ? todayDate
+    : formatDateInTimeZone(new Date(), profile.timezone);
   const sortedWeights = [...weightLogs]
     .filter((w) => isValidIsoDate(w.logDate) && Number.isFinite(Number(w.weightKg)))
     .sort((a, b) => a.logDate.localeCompare(b.logDate));
@@ -1344,9 +2301,10 @@ export function calculateTrendAndCalibration({
   const domainTrendSeries = computeWeightTrendSeries(domainRawWeights, { asOfDate: endDate });
   const domainPointByDate = new Map(domainTrendSeries.map((p) => [p.date, p]));
 
-  const earliestDate = sortedWeights[0]?.logDate && sortedWeights[0].logDate < windowStart
-    ? sortedWeights[0].logDate
-    : windowStart;
+  const earliestDate =
+    sortedWeights[0]?.logDate && sortedWeights[0].logDate < windowStart
+      ? sortedWeights[0].logDate
+      : windowStart;
   const totalSpan = Math.max(0, diffDays(earliestDate, endDate));
   const fullSeries = [];
   for (let i = 0; i <= totalSpan; i += 1) {
@@ -1382,9 +2340,10 @@ export function calculateTrendAndCalibration({
   const latestEmaPoint = [...fullSeries].reverse().find((p) => p.emaWeightKg != null) || null;
   const emaByDate = new Map(fullSeries.map((p) => [p.date, p.emaWeightKg]));
   const ema7dAgo = emaByDate.get(addDays(endDate, -7));
-  const weeklyDeltaKg = latestEmaPoint?.emaWeightKg != null && ema7dAgo != null
-    ? round2(latestEmaPoint.emaWeightKg - ema7dAgo)
-    : null;
+  const weeklyDeltaKg =
+    latestEmaPoint?.emaWeightKg != null && ema7dAgo != null
+      ? round2(latestEmaPoint.emaWeightKg - ema7dAgo)
+      : null;
   const syncedToday = weightByDate.has(endDate);
 
   let fluctuation = null;
@@ -1419,12 +2378,13 @@ export function calculateTrendAndCalibration({
 
   const bmr = estimateBmrKcal(profile);
   const coldStartTdee = Math.round(bmr * (ACTIVITY_MULTIPLIERS[profile.activityLevel] || 1.55));
-  const previousTdeeKcal = profile.currentTdeeKcal ? Math.round(profile.currentTdeeKcal) : coldStartTdee;
+  const previousTdeeKcal = profile.currentTdeeKcal
+    ? Math.round(profile.currentTdeeKcal)
+    : coldStartTdee;
 
-  const allDates = [
-    ...sortedWeights.map((w) => w.logDate),
-    ...dailyCaloriesByDate.keys(),
-  ].filter(isValidIsoDate).sort();
+  const allDates = [...sortedWeights.map((w) => w.logDate), ...dailyCaloriesByDate.keys()]
+    .filter(isValidIsoDate)
+    .sort();
   const daysTracked = allDates.length > 0 ? diffDays(allDates[0], endDate) + 1 : 0;
 
   const last7Dates = Array.from({ length: 7 }, (_, idx) => addDays(endDate, -idx));
@@ -1465,16 +2425,24 @@ export function calculateTrendAndCalibration({
   const recentGoalChange = profile.goalChangedAt
     ? (Date.now() - new Date(profile.goalChangedAt).getTime()) / 86_400_000 <= 14
     : false;
-  const dampingLambda = recentGoalChange || recentFeastWithin7d || lowConfidenceKcalShare > TDEE_LOW_CONFIDENCE_SHARE_LIMIT
-    ? TDEE_BASE_DAMPING_LAMBDA / 2
-    : TDEE_BASE_DAMPING_LAMBDA;
+  const dampingLambda =
+    recentGoalChange ||
+    recentFeastWithin7d ||
+    lowConfidenceKcalShare > TDEE_LOW_CONFIDENCE_SHARE_LIMIT
+      ? TDEE_BASE_DAMPING_LAMBDA / 2
+      : TDEE_BASE_DAMPING_LAMBDA;
 
   // Delegate 14-day adaptive TDEE window calculation to @diet/domain calibrateAdaptiveTdee
   const trackingStartDate = allDates.length > 0 ? allDates[0] : endDate;
-  const lastFeastDate = last14Dates
-    .filter((d) => (dayStatusesByDate.get(d)?.dayStatus || "complete") === "feast" && diffDays(d, endDate) <= 7)
-    .sort()
-    .pop() || null;
+  const lastFeastDate =
+    last14Dates
+      .filter(
+        (d) =>
+          (dayStatusesByDate.get(d)?.dayStatus || "complete") === "feast" &&
+          diffDays(d, endDate) <= 7,
+      )
+      .sort()
+      .pop() || null;
   const goalChangedDate = profile.goalChangedAt
     ? formatDateInTimeZone(new Date(profile.goalChangedAt), profile.timezone)
     : null;
@@ -1532,7 +2500,9 @@ export function calculateTrendAndCalibration({
       lowConfidenceKcalShare <= TDEE_LOW_CONFIDENCE_SHARE_LIMIT
     ) {
       const avgIntake7d = totalKcal7d / completeMealDaysLast7d;
-      const observed7d = Math.round(avgIntake7d - ((emaEnd - ema7dAgo) * KCAL_PER_KG_BODY_MASS) / 7);
+      const observed7d = Math.round(
+        avgIntake7d - ((emaEnd - ema7dAgo) * KCAL_PER_KG_BODY_MASS) / 7,
+      );
       if (Math.abs(observed7d - previousTdeeKcal) >= 200) {
         status = "early_check";
         observedTdeeKcal = observed7d;
@@ -1564,7 +2534,12 @@ export function calculateTrendAndCalibration({
     skipReason = `近 7 天完整记餐仅 ${completeMealDaysLast7d} 天（需至少 ${TDEE_MIN_COMPLETE_DAYS_7D} 天，已剔除聚餐与残缺日），本周跳过动态校准`;
     statusNote = "本周完整记餐不足，暂维持当前热量基准";
     nextAdjustLabel = `再记 ${TDEE_MIN_COMPLETE_DAYS_7D - completeMealDaysLast7d} 天完整饮食解锁`;
-  } else if (emaEnd == null || emaStart == null || validIntakeDays14d < 7 || !domainCalibration.updated) {
+  } else if (
+    emaEnd == null ||
+    emaStart == null ||
+    validIntakeDays14d < 7 ||
+    !domainCalibration.updated
+  ) {
     status = "insufficient_data";
     skipReason = "14 天连续趋势样本不足，暂维持当前热量基准";
     statusNote = "14 天趋势样本积累中，暂维持当前热量基准";
@@ -1574,9 +2549,10 @@ export function calculateTrendAndCalibration({
     weeklyDeltaKcal = domainCalibration.weeklyDeltaKcal;
     clamped = domainCalibration.clamped;
     recommendedTdeeKcal = domainCalibration.recommendedTdeeKcal;
-    statusNote = weeklyDeltaKcal === 0
-      ? "实际体重变化与预期一致，热量基准维持稳定"
-      : `已按平滑趋势微调 ${weeklyDeltaKcal > 0 ? `+${weeklyDeltaKcal}` : weeklyDeltaKcal} kcal/日`;
+    statusNote =
+      weeklyDeltaKcal === 0
+        ? "实际体重变化与预期一致，热量基准维持稳定"
+        : `已按平滑趋势微调 ${weeklyDeltaKcal > 0 ? `+${weeklyDeltaKcal}` : weeklyDeltaKcal} kcal/日`;
   }
 
   return {
@@ -1607,7 +2583,8 @@ export function calculateTrendAndCalibration({
       weeklyDeltaKcal,
       clamped,
       skipReason,
-      canApplyCalibration: (status === "calibrated" || status === "early_check") && Math.abs(weeklyDeltaKcal) >= 25,
+      canApplyCalibration:
+        (status === "calibrated" || status === "early_check") && Math.abs(weeklyDeltaKcal) >= 25,
       tdeeSource: profile.currentTdeeKcal ? "calibrated" : "cold_start",
     },
   };
@@ -1650,7 +2627,10 @@ export function buildYesterdayHandoff({
   // Priority 1: Suspected incomplete / under-reported log (protects 7d/14d dynamic TDEE calibration)
   const bmrKcal = estimateBmrKcal(profile);
   const incompleteCutoffKcal = Math.round(
-    Math.min(targetKcal * INCOMPLETE_LOG_TARGET_SHARE_CAP, bmrKcal * GOLDBERG_SINGLE_DAY_EI_BMR_LOWER_CL),
+    Math.min(
+      targetKcal * INCOMPLETE_LOG_TARGET_SHARE_CAP,
+      bmrKcal * GOLDBERG_SINGLE_DAY_EI_BMR_LOWER_CL,
+    ),
   );
   if (status === "complete" && consumed > 0 && consumed < incompleteCutoffKcal) {
     const roundedConsumed = Math.round(consumed);
@@ -1847,9 +2827,7 @@ export function planRemainingBudgetOptions({
   const maxMealProteinG = Math.round(clamp(weightKg * PER_MEAL_MPS_PROTEIN_G_PER_KG, 25, 50));
   const lightProteinG = Math.round(clamp(weightKg * LIGHT_SNACK_PROTEIN_G_PER_KG, 20, 40));
   const singleMealKcalCap =
-    slot === "snack"
-      ? Math.min(Math.max(remKcal, 0), 500)
-      : Math.min(Math.max(remKcal, 0), 750);
+    slot === "snack" ? Math.min(Math.max(remKcal, 0), 500) : Math.min(Math.max(remKcal, 0), 750);
   const fatTight = remFatG <= FAT_TIGHT_REMAINING_G_THRESHOLD;
 
   if ((remKcal <= 80 && remProteinG <= 10) || (remKcal <= 0 && remProteinG <= 15)) {
@@ -2048,8 +3026,7 @@ export function planRemainingBudgetOptions({
   if (allowCombo) {
     const carbTargetKcal = Math.min(singleMealKcalCap * 0.55, 320);
     const carbTargetGramsByKcal = (carbTargetKcal / Math.max(bestCarb.kcalPer100g, 1)) * 100;
-    const carbTargetGramsByCarb =
-      ((remCarbsG * 0.65) / Math.max(bestCarb.carbsPer100g, 1)) * 100;
+    const carbTargetGramsByCarb = ((remCarbsG * 0.65) / Math.max(bestCarb.carbsPer100g, 1)) * 100;
     const carbTargetGrams = Math.min(carbTargetGramsByKcal, carbTargetGramsByCarb);
     const carbPortion = quantizeFoodPortion(
       bestCarb,
@@ -2101,9 +3078,7 @@ export function planRemainingBudgetOptions({
     options,
     excludedItems,
     note:
-      options.length === 0
-        ? "当前剩余热量较小，暂不建议额外加餐；可优先喝水或无糖饮品。"
-        : null,
+      options.length === 0 ? "当前剩余热量较小，暂不建议额外加餐；可优先喝水或无糖饮品。" : null,
   };
 }
 
@@ -2116,7 +3091,8 @@ export function sumMealItems(items = []) {
       carbsG: round1(acc.carbsG + (Number(item.carbsG ?? item.carbs) || 0)),
       fatG: round1(acc.fatG + (Number(item.fatG ?? item.fat) || 0)),
       absorbedOilG: round1(
-        acc.absorbedOilG + (isCookingOilItem(item) ? Number(item.grams) || 0 : Number(item.absorbedOilG) || 0),
+        acc.absorbedOilG +
+          (isCookingOilItem(item) ? Number(item.grams) || 0 : Number(item.absorbedOilG) || 0),
       ),
     }),
     { totalGrams: 0, kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, absorbedOilG: 0 },

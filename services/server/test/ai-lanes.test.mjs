@@ -123,19 +123,23 @@ function makeOpenAiToolCallResponse(toolCallId, name, argsObj) {
       id: "chatcmpl-tc",
       object: "chat.completion",
       model: "gemini-3.7-flash-high",
-      choices: [{
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: toolCallId,
-            type: "function",
-            function: { name, arguments: JSON.stringify(argsObj) },
-          }],
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: toolCallId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(argsObj) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
-        finish_reason: "tool_calls",
-      }],
+      ],
       usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
     }),
     { status: 200, headers: { "content-type": "application/json" } },
@@ -193,7 +197,10 @@ test("config 支持按快慢泳道与全局图片内存预算配置，并保留�
 
   assert.throws(() => readConfig({ AI_FAST_MAX_CONCURRENT: "0" }), /AI_FAST_MAX_CONCURRENT/);
   assert.throws(() => readConfig({ AI_LONG_MAX_QUEUE: "-1" }), /AI_LONG_MAX_QUEUE/);
-  assert.throws(() => readConfig({ AI_MAX_IMAGE_BUDGET_BYTES: "1024" }), /AI_MAX_IMAGE_BUDGET_BYTES/);
+  assert.throws(
+    () => readConfig({ AI_MAX_IMAGE_BUDGET_BYTES: "1024" }),
+    /AI_MAX_IMAGE_BUDGET_BYTES/,
+  );
 
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
   assert.match(compose, /AI_FAST_MAX_CONCURRENT:/);
@@ -239,12 +246,22 @@ test("泳道隔离：4 个饱和的 /assistant/agent 不会阻塞或导致 /pars
       );
     }
 
-    if (systemText.includes("冰箱") || systemText.includes("菜单") || userText.includes("鸡胸和西兰花")) {
+    if (
+      systemText.includes("冰箱") ||
+      systemText.includes("菜单") ||
+      userText.includes("鸡胸和西兰花")
+    ) {
       return makeOpenAiJsonResponse(
         JSON.stringify({
           headline: "优先选鸡胸配西兰花",
           recommendations: [
-            { title: "香煎鸡胸配西兰花", estimatedKcal: 420, proteinG: 42, reason: "高蛋白低脂", oilNote: "少油" },
+            {
+              title: "香煎鸡胸配西兰花",
+              estimatedKcal: 420,
+              proteinG: 42,
+              reason: "高蛋白低脂",
+              oilNote: "少油",
+            },
           ],
           avoidList: ["油炸鸡排"],
         }),
@@ -257,7 +274,17 @@ test("泳道隔离：4 个饱和的 /assistant/agent 不会阻塞或导致 /pars
         confidence: "high",
         summary: "高蛋白轻食",
         ingredients: [
-          { name: "鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 248, proteinG: 46.5, carbsG: 0, fatG: 5.4 },
+          {
+            name: "鸡胸肉",
+            state: "cooked_boiled",
+            weightBasis: "edible",
+            grams: 150,
+            porosityClass: "none",
+            kcal: 248,
+            proteinG: 46.5,
+            carbsG: 0,
+            fatG: 5.4,
+          },
         ],
       }),
     );
@@ -289,7 +316,11 @@ test("泳道隔离：4 个饱和的 /assistant/agent 不会阻塞或导致 /pars
   await fourAgentsStarted.promise;
 
   // Verify /api/v1/ai/status reports both backward-compatible aggregates and per-lane stats
-  const statusRes = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  const statusRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/ai/status",
+    headers: alice.headers,
+  });
   assert.equal(statusRes.statusCode, 200);
   const status = statusRes.json();
   assert.equal(status.activeRequests, 4);
@@ -366,7 +397,17 @@ test("队列满时 multipart 图片上传在读取文件流之前即返回 503�
         confidence: "high",
         summary: "OK",
         ingredients: [
-          { name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.4, carbsG: 20.7, fatG: 0.3 },
+          {
+            name: "苹果",
+            state: "raw",
+            weightBasis: "edible",
+            grams: 150,
+            porosityClass: "none",
+            kcal: 78,
+            proteinG: 0.4,
+            carbsG: 20.7,
+            fatG: 0.3,
+          },
         ],
       }),
     );
@@ -425,7 +466,14 @@ test("队列满时 multipart 图片上传在读取文件流之前即返回 503�
   spyActive = true;
   const mpAgent = buildMultipartBody({
     fields: { message: "帮我看看这张图", stream: "false" },
-    files: [{ fieldName: "images", filename: "dish.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(64 * 1024) }],
+    files: [
+      {
+        fieldName: "images",
+        filename: "dish.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(64 * 1024),
+      },
+    ],
   });
   const rejectedAgent = await app.inject({
     method: "POST",
@@ -450,7 +498,14 @@ test("队列满时 multipart 图片上传在读取文件流之前即返回 503�
   spyActive = true;
   const mpFast = buildMultipartBody({
     fields: { description: "一碗牛肉面" },
-    files: [{ fieldName: "image", filename: "noodle.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(64 * 1024) }],
+    files: [
+      {
+        fieldName: "image",
+        filename: "noodle.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(64 * 1024),
+      },
+    ],
   });
   const rejectedFast = await app.inject({
     method: "POST",
@@ -462,7 +517,11 @@ test("队列满时 multipart 图片上传在读取文件流之前即返回 503�
   assert.equal(partsInvocations, 0);
   assert.equal(toBufferInvocations, 0);
 
-  const statusAfterRejects = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  const statusAfterRejects = await app.inject({
+    method: "GET",
+    url: "/api/v1/ai/status",
+    headers: alice.headers,
+  });
   assert.equal(statusAfterRejects.json().imageBudget.activeBytes, 0);
 
   holdLong.resolve();
@@ -518,7 +577,14 @@ test("排队等待中的 multipart 请求不占用图片内存预算，且客户
     // 2) Enqueue a 2nd multipart image request on long lane with an AbortController
     const mp = buildMultipartBody({
       fields: { message: "排队中的图片请求", stream: "false" },
-      files: [{ fieldName: "images", filename: "queued.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(4 * 1024) }],
+      files: [
+        {
+          fieldName: "images",
+          filename: "queued.jpg",
+          contentType: "image/jpeg",
+          buffer: makeFakeJpeg(4 * 1024),
+        },
+      ],
     });
     const ac = new AbortController();
     const queuedReq = fetch(`${baseURL}/api/v1/assistant/agent`, {
@@ -538,7 +604,11 @@ test("排队等待中的 multipart 请求不占用图片内存预算，且客户
     }
     assert.equal(queuedStatus.lanes.long.activeRequests, 1);
     assert.equal(queuedStatus.lanes.long.queuedRequests, 1);
-    assert.equal(queuedStatus.imageBudget.activeBytes, 0, "排队中的 multipart 请求不应将图片读入内存预算");
+    assert.equal(
+      queuedStatus.imageBudget.activeBytes,
+      0,
+      "排队中的 multipart 请求不应将图片读入内存预算",
+    );
 
     // 3) Abort the queued client and verify waiter is removed without reading image bytes
     ac.abort();
@@ -559,7 +629,14 @@ test("排队等待中的 multipart 请求不占用图片内存预算，且客户
     // 4) Enqueue a large 200 KiB multipart request and verify it holds 0 image budget bytes while queued
     const largeMp = buildMultipartBody({
       fields: { message: "排队中的大图请求", stream: "false" },
-      files: [{ fieldName: "images", filename: "large.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(200 * 1024) }],
+      files: [
+        {
+          fieldName: "images",
+          filename: "large.jpg",
+          contentType: "image/jpeg",
+          buffer: makeFakeJpeg(200 * 1024),
+        },
+      ],
     });
     const largeQueuedReq = fetch(`${baseURL}/api/v1/assistant/agent`, {
       method: "POST",
@@ -574,14 +651,20 @@ test("排队等待中的 multipart 请求不占用图片内存预算，且客户
       await new Promise((r) => setTimeout(r, 15));
     }
     assert.equal(largeQueuedStatus.lanes.long.queuedRequests, 1);
-    assert.equal(largeQueuedStatus.imageBudget.activeBytes, 0, "排队中的 200 KiB 大图在获取槽位前不应缓冲");
+    assert.equal(
+      largeQueuedStatus.imageBudget.activeBytes,
+      0,
+      "排队中的 200 KiB 大图在获取槽位前不应缓冲",
+    );
 
     // 5) Release active request and verify both active and queued requests complete cleanly
     holdActive.resolve();
     const [activeRes, largeRes] = await Promise.all([activeReq, largeQueuedReq]);
     assert.equal(activeRes.status, 200);
     assert.equal(largeRes.status, 200);
-    const finalStatus = await (await fetch(`${baseURL}/api/v1/ai/status`, { headers: authHeaders })).json();
+    const finalStatus = await (
+      await fetch(`${baseURL}/api/v1/ai/status`, { headers: authHeaders })
+    ).json();
     assert.equal(finalStatus.imageBudget.activeBytes, 0);
   } finally {
     holdActive.resolve();
@@ -617,7 +700,14 @@ test("全局活跃图片字节预算：超出内存上限的并发图片上传�
 
   const mp1 = buildMultipartBody({
     fields: { message: "第一张图", stream: "false" },
-    files: [{ fieldName: "images", filename: "a.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(400 * 1024) }],
+    files: [
+      {
+        fieldName: "images",
+        filename: "a.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(400 * 1024),
+      },
+    ],
   });
   const req1 = app.inject({
     method: "POST",
@@ -627,13 +717,22 @@ test("全局活跃图片字节预算：超出内存上限的并发图片上传�
   });
   await firstStarted.promise;
 
-  const midStatus = (await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })).json();
+  const midStatus = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
   assert.equal(midStatus.imageBudget.activeBytes, 400 * 1024);
 
   // 2nd concurrent upload of 300 KiB exceeds 512 KiB global budget -> 503
   const mp2 = buildMultipartBody({
     fields: { message: "第二张超预算图", stream: "false" },
-    files: [{ fieldName: "images", filename: "b.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(300 * 1024) }],
+    files: [
+      {
+        fieldName: "images",
+        filename: "b.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(300 * 1024),
+      },
+    ],
   });
   const req2 = await app.inject({
     method: "POST",
@@ -644,14 +743,18 @@ test("全局活跃图片字节预算：超出内存上限的并发图片上传�
   assert.equal(req2.statusCode, 503);
 
   // Active budget remains intact at 400 KiB
-  const afterReject = (await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })).json();
+  const afterReject = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
   assert.equal(afterReject.imageBudget.activeBytes, 400 * 1024);
 
   holdFirst.resolve();
   const res1 = await req1;
   assert.equal(res1.statusCode, 200);
 
-  const finalStatus = (await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })).json();
+  const finalStatus = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
   assert.equal(finalStatus.imageBudget.activeBytes, 0);
   await app.close();
 });
@@ -692,8 +795,14 @@ test("/api/v1/assistant/agent 在 AI 执行完成后、最终 saveConversationTu
     await assistantSaveReached.promise;
 
     // Slot MUST already be released while final saveConversationTurn is pending!
-    const status = (await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })).json();
-    assert.equal(status.lanes.long.activeRequests, 0, `stream=${wantsStream}: 写库前应已释放 long 泳道槽位`);
+    const status = (
+      await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+    ).json();
+    assert.equal(
+      status.lanes.long.activeRequests,
+      0,
+      `stream=${wantsStream}: 写库前应已释放 long 泳道槽位`,
+    );
 
     allowAssistantSave.resolve();
     const res = await agentReq;
@@ -715,8 +824,14 @@ test("agentKernel 多步工具调用在首步后裁剪原始图片 Buffer，且 
     },
   ]);
   assert.equal(pruned.length, 1);
-  assert.equal(pruned[0].content.some((p) => p.type === "image"), false);
-  assert.equal(pruned[0].content.some((p) => p.type === "text" && p.text.includes("帮我看看这张图")), true);
+  assert.equal(
+    pruned[0].content.some((p) => p.type === "image"),
+    false,
+  );
+  assert.equal(
+    pruned[0].content.some((p) => p.type === "text" && p.text.includes("帮我看看这张图")),
+    true,
+  );
 
   // 2) End-to-end multi-step agent turn with image: step 1 includes image_url, step 2 drops it
   const repository = new MemoryRepository();
@@ -733,12 +848,24 @@ test("agentKernel 多步工具调用在首步后裁剪原始图片 Buffer，且 
     return makeOpenAiJsonResponse("已结合今日余量完成分析。");
   };
 
-  const app1 = await buildApp({ config: baseConfig, repository, fetchImpl: fetchMultiStep, logger: false });
+  const app1 = await buildApp({
+    config: baseConfig,
+    repository,
+    fetchImpl: fetchMultiStep,
+    logger: false,
+  });
   const alice1 = await createAuthedUser(app1, repository);
 
   const mp1 = buildMultipartBody({
     fields: { message: "看看这顿饭和今日余量", stream: "false" },
-    files: [{ fieldName: "images", filename: "meal.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(8192) }],
+    files: [
+      {
+        fieldName: "images",
+        filename: "meal.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(8192),
+      },
+    ],
   });
   const multiRes = await app1.inject({
     method: "POST",
@@ -749,7 +876,11 @@ test("agentKernel 多步工具调用在首步后裁剪原始图片 Buffer，且 
   assert.equal(multiRes.statusCode, 200);
   assert.equal(capturedBodies.length, 2);
   assert.equal(JSON.stringify(capturedBodies[0]).includes("image_url"), true, "首步请求应包含图片");
-  assert.equal(JSON.stringify(capturedBodies[1]).includes("image_url"), false, "第二步请求必须裁剪原始图片");
+  assert.equal(
+    JSON.stringify(capturedBodies[1]).includes("image_url"),
+    false,
+    "第二步请求必须裁剪原始图片",
+  );
   await app1.close();
 
   // 3) End-to-end toolChoice='required' fallback retry with image: retry payload omits image_url
@@ -767,12 +898,24 @@ test("agentKernel 多步工具调用在首步后裁剪原始图片 Buffer，且 
   };
 
   const repo2 = new MemoryRepository();
-  const app2 = await buildApp({ config: baseConfig, repository: repo2, fetchImpl: fetchRetry, logger: false });
+  const app2 = await buildApp({
+    config: baseConfig,
+    repository: repo2,
+    fetchImpl: fetchRetry,
+    logger: false,
+  });
   const alice2 = await createAuthedUser(app2, repo2);
 
   const mp2 = buildMultipartBody({
     fields: { message: "今早体重 70.5kg，顺便看图", stream: "false" },
-    files: [{ fieldName: "images", filename: "scale.jpg", contentType: "image/jpeg", buffer: makeFakeJpeg(8192) }],
+    files: [
+      {
+        fieldName: "images",
+        filename: "scale.jpg",
+        contentType: "image/jpeg",
+        buffer: makeFakeJpeg(8192),
+      },
+    ],
   });
   const retryRes = await app2.inject({
     method: "POST",
@@ -784,6 +927,10 @@ test("agentKernel 多步工具调用在首步后裁剪原始图片 Buffer，且 
   assert.equal(retryBodies.length, 2);
   assert.equal(JSON.stringify(retryBodies[0]).includes("image_url"), true, "首步请求应包含图片");
   assert.equal(retryBodies[1].tool_choice, "required");
-  assert.equal(JSON.stringify(retryBodies[1]).includes("image_url"), false, "toolChoice='required' 重试不得重传图片");
+  assert.equal(
+    JSON.stringify(retryBodies[1]).includes("image_url"),
+    false,
+    "toolChoice='required' 重试不得重传图片",
+  );
   await app2.close();
 });

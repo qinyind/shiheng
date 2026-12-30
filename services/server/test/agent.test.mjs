@@ -72,19 +72,23 @@ function makeToolCallChunks(toolCallId, name, argsObj) {
       id: "chatcmpl-tc",
       object: "chat.completion.chunk",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        delta: {
-          role: "assistant",
-          tool_calls: [{
-            index: 0,
-            id: toolCallId,
-            type: "function",
-            function: { name, arguments: JSON.stringify(argsObj) },
-          }],
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: toolCallId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(argsObj) },
+              },
+            ],
+          },
+          finish_reason: null,
         },
-        finish_reason: null,
-      }],
+      ],
     },
     {
       id: "chatcmpl-tc",
@@ -101,11 +105,13 @@ function makeJsonTextResponse(text) {
       id: "chatcmpl-json-1",
       object: "chat.completion",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        message: { role: "assistant", content: text },
-        finish_reason: "stop",
-      }],
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: text },
+          finish_reason: "stop",
+        },
+      ],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -117,19 +123,23 @@ function makeJsonToolCallResponse(toolCallId, name, argsObj) {
       id: "chatcmpl-json-tc",
       object: "chat.completion",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: toolCallId,
-            type: "function",
-            function: { name, arguments: JSON.stringify(argsObj) },
-          }],
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: toolCallId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(argsObj) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
-        finish_reason: "tool_calls",
-      }],
+      ],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -172,7 +182,10 @@ test("Vercel AI SDK ToolLoopAgent：普通营养问答直接流式回复，零�
   assert.match(res.body, /event: done/);
   assert.ok(seenBodies[0].tools?.length >= 5, "应向模型暴露受控工具集");
   assert.equal(seenBodies[0].reasoning_effort, "none");
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -189,13 +202,35 @@ test("Vercel AI SDK ToolLoopAgent：记餐描述触发 preview_meal_log 工具�
           confidence: "high",
           summary: "高蛋白低脂午餐",
           ingredients: [
-            { name: "熟鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 180, porosityClass: "dense", kcal: 282, proteinG: 55.8, carbsG: 0.9, fatG: 5.8 },
-            { name: "熟米饭", state: "cooked_steamed", weightBasis: "edible", grams: 160, porosityClass: "none", kcal: 186, proteinG: 4.2, carbsG: 41.4, fatG: 0.5 },
+            {
+              name: "熟鸡胸肉",
+              state: "cooked_boiled",
+              weightBasis: "edible",
+              grams: 180,
+              porosityClass: "dense",
+              kcal: 282,
+              proteinG: 55.8,
+              carbsG: 0.9,
+              fatG: 5.8,
+            },
+            {
+              name: "熟米饭",
+              state: "cooked_steamed",
+              weightBasis: "edible",
+              grams: 160,
+              porosityClass: "none",
+              kcal: 186,
+              proteinG: 4.2,
+              carbsG: 41.4,
+              fatG: 0.5,
+            },
           ],
         }),
       );
     }
-    return makeSseResponse(makeTextChunks("已为你生成午餐预览卡，核对克重和油度后点确认即可记入。"));
+    return makeSseResponse(
+      makeTextChunks("已为你生成午餐预览卡，核对克重和油度后点确认即可记入。"),
+    );
   };
 
   const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
@@ -216,7 +251,10 @@ test("Vercel AI SDK ToolLoopAgent：记餐描述触发 preview_meal_log 工具�
   assert.match(res.body, /event: done/);
   assert.equal(callIndex, 2);
   // Strict red line: ZERO direct writes to meal_logs
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -229,8 +267,20 @@ test("Vercel AI SDK ToolLoopAgent：周计划指令触发 preview_weekly_plan �
       return makeJsonToolCallResponse("call_plan_1", "preview_weekly_plan", {
         summary: "一三五力训，周五晚聚餐温和预留缓冲",
         changes: [
-          { planDate: "2026-12-21", dayType: "training", eventType: "normal", bufferKcal: 0, note: "上肢力训" },
-          { planDate: "2026-12-25", dayType: "training", eventType: "feast", bufferKcal: 600, note: "团队聚餐" },
+          {
+            planDate: "2026-12-21",
+            dayType: "training",
+            eventType: "normal",
+            bufferKcal: 0,
+            note: "上肢力训",
+          },
+          {
+            planDate: "2026-12-25",
+            dayType: "training",
+            eventType: "feast",
+            bufferKcal: 600,
+            note: "团队聚餐",
+          },
         ],
       });
     }
@@ -244,7 +294,14 @@ test("Vercel AI SDK ToolLoopAgent：周计划指令触发 preview_weekly_plan �
     method: "PUT",
     url: "/api/v1/profile",
     headers: alice.headers,
-    payload: { sex: "male", age: 28, heightCm: 180, weightKg: 72, activityLevel: "moderate", goal: "maintain" },
+    payload: {
+      sex: "male",
+      age: 28,
+      heightCm: 180,
+      weightKg: 72,
+      activityLevel: "moderate",
+      goal: "maintain",
+    },
   });
 
   const res = await app.inject({
@@ -263,10 +320,16 @@ test("Vercel AI SDK ToolLoopAgent：周计划指令触发 preview_weekly_plan �
   assert.equal(json.card?.type, "weekly_plan_preview");
   const friChange = json.card.payload.changes.find((c) => c.planDate === "2026-12-25");
   assert.ok(friChange, "应包含周五聚餐变更");
-  assert.ok(friChange.after.bufferKcal <= 350, `应按 IOC 红线封顶 <= 350 kcal，实际 ${friChange.after.bufferKcal}`);
+  assert.ok(
+    friChange.after.bufferKcal <= 350,
+    `应按 IOC 红线封顶 <= 350 kcal，实际 ${friChange.after.bufferKcal}`,
+  );
   assert.ok(json.card.payload.warnings.length >= 1, "应附带安全封顶提示");
   // Strict red line: ZERO direct writes to weekly_schedules
-  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length, 0);
+  assert.equal(
+    (await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -279,10 +342,13 @@ test("Vercel AI SDK ToolLoopAgent：query_user_context 只读工具严格按 use
       const reqBody = JSON.parse(opts.body);
       const hasToolMsg = reqBody.messages.some((m) => m.role === "tool");
       if (!hasToolMsg) {
-        return makeJsonToolCallResponse("call_ctx_1", "query_user_context", { scope: "saved_places" });
+        return makeJsonToolCallResponse("call_ctx_1", "query_user_context", {
+          scope: "saved_places",
+        });
       }
       const toolMsg = reqBody.messages.find((m) => m.role === "tool");
-      const contentStr = typeof toolMsg.content === "string" ? toolMsg.content : JSON.stringify(toolMsg.content);
+      const contentStr =
+        typeof toolMsg.content === "string" ? toolMsg.content : JSON.stringify(toolMsg.content);
       assert.match(contentStr, /Alice常去潮汕牛肉/);
       assert.doesNotMatch(contentStr, /Bob私密餐厅/);
       return makeJsonTextResponse("你常去的「Alice常去潮汕牛肉」最适合今晚补蛋白。");
@@ -292,8 +358,18 @@ test("Vercel AI SDK ToolLoopAgent：query_user_context 只读工具严格按 use
 
   const alice = await createAuthedUser(aliceApp, repository, "alice");
   const bob = await createAuthedUser(aliceApp, repository, "bob");
-  await repository.upsertSavedPlace(alice.user.id, { poiId: "POI_ALICE", name: "Alice常去潮汕牛肉", category: "火锅", avgCostCny: 72 });
-  await repository.upsertSavedPlace(bob.user.id, { poiId: "POI_BOB", name: "Bob私密餐厅", category: "日料", avgCostCny: 120 });
+  await repository.upsertSavedPlace(alice.user.id, {
+    poiId: "POI_ALICE",
+    name: "Alice常去潮汕牛肉",
+    category: "火锅",
+    avgCostCny: 72,
+  });
+  await repository.upsertSavedPlace(bob.user.id, {
+    poiId: "POI_BOB",
+    name: "Bob私密餐厅",
+    category: "日料",
+    avgCostCny: 120,
+  });
 
   const res = await aliceApp.inject({
     method: "POST",
@@ -313,16 +389,18 @@ test("POST /api/v1/assistant/parse-meal 非食物空食材返回 422 NO_INGREDIE
   const fetchImpl = async () =>
     new Response(
       JSON.stringify({
-        choices: [{
-          message: {
-            content: JSON.stringify({
-              title: "非食物咨询",
-              confidence: "low",
-              summary: "未包含具体食材",
-              ingredients: [],
-            }),
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: "非食物咨询",
+                confidence: "low",
+                summary: "未包含具体食材",
+                ingredients: [],
+              }),
+            },
           },
-        }],
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
@@ -348,24 +426,52 @@ test("GET/DELETE /api/v1/assistant/history 严格按 user_id 隔离读写与清�
   const alice = await createAuthedUser(app, repository, "alice");
   const bob = await createAuthedUser(app, repository, "bob");
 
-  await repository.saveConversationTurn(alice.user.id, { role: "user", mode: "agent", content: "Alice 午餐吃了什么" });
-  await repository.saveConversationTurn(alice.user.id, { role: "assistant", mode: "agent", content: "Alice 回答" });
-  await repository.saveConversationTurn(bob.user.id, { role: "user", mode: "agent", content: "Bob 私密提问" });
+  await repository.saveConversationTurn(alice.user.id, {
+    role: "user",
+    mode: "agent",
+    content: "Alice 午餐吃了什么",
+  });
+  await repository.saveConversationTurn(alice.user.id, {
+    role: "assistant",
+    mode: "agent",
+    content: "Alice 回答",
+  });
+  await repository.saveConversationTurn(bob.user.id, {
+    role: "user",
+    mode: "agent",
+    content: "Bob 私密提问",
+  });
 
-  const aliceGet = await app.inject({ method: "GET", url: "/api/v1/assistant/history?limit=10", headers: alice.headers });
+  const aliceGet = await app.inject({
+    method: "GET",
+    url: "/api/v1/assistant/history?limit=10",
+    headers: alice.headers,
+  });
   assert.equal(aliceGet.statusCode, 200);
   assert.equal(aliceGet.json().messages.length, 2);
   assert.equal(aliceGet.json().messages[0].content, "Alice 午餐吃了什么");
 
-  const delRes = await app.inject({ method: "DELETE", url: "/api/v1/assistant/history", headers: alice.headers });
+  const delRes = await app.inject({
+    method: "DELETE",
+    url: "/api/v1/assistant/history",
+    headers: alice.headers,
+  });
   assert.equal(delRes.statusCode, 200);
   assert.equal(delRes.json().ok, true);
   assert.equal(delRes.json().deleted, 2);
 
-  const aliceAfter = await app.inject({ method: "GET", url: "/api/v1/assistant/history", headers: alice.headers });
+  const aliceAfter = await app.inject({
+    method: "GET",
+    url: "/api/v1/assistant/history",
+    headers: alice.headers,
+  });
   assert.equal(aliceAfter.json().messages.length, 0);
 
-  const bobAfter = await app.inject({ method: "GET", url: "/api/v1/assistant/history", headers: bob.headers });
+  const bobAfter = await app.inject({
+    method: "GET",
+    url: "/api/v1/assistant/history",
+    headers: bob.headers,
+  });
   assert.equal(bobAfter.json().messages.length, 1);
   assert.equal(bobAfter.json().messages[0].content, "Bob 私密提问");
 
@@ -397,7 +503,8 @@ test("agentKernel 系统提示包含准确中文星期日期对照（2026-12-25 
   const fetchImpl = async (_url, opts) => {
     const reqBody = JSON.parse(opts.body);
     const sysMsg = reqBody.messages.find((m) => m.role === "system");
-    capturedSystem = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+    capturedSystem =
+      typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
     return makeJsonTextResponse("好的，周五是 2026-12-25。");
   };
 
@@ -424,18 +531,51 @@ test("跨周排班预览：周日规划下周（含跨年 2027-01）正确归属
     if (callIndex === 1) {
       const reqBody = JSON.parse(opts.body);
       const sysMsg = reqBody.messages.find((m) => m.role === "system");
-      const sysText = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+      const sysText =
+        typeof sysMsg?.content === "string"
+          ? sysMsg.content
+          : JSON.stringify(sysMsg?.content || "");
       assert.match(sysText, /下周 7 天现状/);
       assert.match(sysText, /2026-12-28（周一）/);
       assert.match(sysText, /2027-01-03（周日）/);
       return makeJsonToolCallResponse("call_next_wk", "preview_weekly_plan", {
         summary: "已规划下周力训、出差与周末外出",
         changes: [
-          { planDate: "2026-12-28", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力量训练" },
-          { planDate: "2026-12-29", dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差" },
-          { planDate: "2026-12-30", dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差" },
-          { planDate: "2026-12-31", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力量训练" },
-          { planDate: "2027-01-02", dayType: "rest", eventType: "feast", bufferKcal: 300, note: "出去玩" },
+          {
+            planDate: "2026-12-28",
+            dayType: "training",
+            eventType: "normal",
+            bufferKcal: 0,
+            note: "力量训练",
+          },
+          {
+            planDate: "2026-12-29",
+            dayType: "rest",
+            eventType: "travel",
+            bufferKcal: 0,
+            note: "出差",
+          },
+          {
+            planDate: "2026-12-30",
+            dayType: "rest",
+            eventType: "travel",
+            bufferKcal: 0,
+            note: "出差",
+          },
+          {
+            planDate: "2026-12-31",
+            dayType: "training",
+            eventType: "normal",
+            bufferKcal: 0,
+            note: "力量训练",
+          },
+          {
+            planDate: "2027-01-02",
+            dayType: "rest",
+            eventType: "feast",
+            bufferKcal: 300,
+            note: "出去玩",
+          },
         ],
       });
     }
@@ -461,7 +601,10 @@ test("跨周排班预览：周日规划下周（含跨年 2027-01）正确归属
   assert.equal(json.card?.type, "weekly_plan_preview");
   assert.equal(json.card.payload.weekStartDate, "2026-12-28");
   assert.ok(json.card.payload.changes.length >= 4);
-  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-28", "2027-01-03")).length, 0);
+  assert.equal(
+    (await repository.listWeeklySchedules(alice.user.id, "2026-12-28", "2027-01-03")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -474,7 +617,13 @@ test("preview_weekly_plan 变更数为 0 时拒发空预览卡（card === null�
       return makeJsonToolCallResponse("call_empty_wk", "preview_weekly_plan", {
         summary: "测试越界日期",
         changes: [
-          { planDate: "2029-05-01", dayType: "training", eventType: "normal", bufferKcal: 0, note: "无效日期" },
+          {
+            planDate: "2029-05-01",
+            dayType: "training",
+            eventType: "normal",
+            bufferKcal: 0,
+            note: "无效日期",
+          },
         ],
       });
     }
@@ -512,7 +661,17 @@ test("POST /api/v1/meals 过滤临时 blob: 图片地址并保留合法 JPEG 缩
       oilTier: "light",
       rinsed: false,
       photoUrl: "blob:https://meal.test/abc-123",
-      items: [{ name: "鸡胸肉", grams: 150, state: "cooked_boiled", kcal: 240, proteinG: 45, carbsG: 0, fatG: 5 }],
+      items: [
+        {
+          name: "鸡胸肉",
+          grams: 150,
+          state: "cooked_boiled",
+          kcal: 240,
+          proteinG: 45,
+          carbsG: 0,
+          fatG: 5,
+        },
+      ],
     },
   });
   assert.equal(blobRes.statusCode, 201);
@@ -530,7 +689,17 @@ test("POST /api/v1/meals 过滤临时 blob: 图片地址并保留合法 JPEG 缩
       oilTier: "light",
       rinsed: false,
       photoUrl: thumb,
-      items: [{ name: "牛肉", grams: 120, state: "cooked_boiled", kcal: 220, proteinG: 30, carbsG: 0, fatG: 10 }],
+      items: [
+        {
+          name: "牛肉",
+          grams: 120,
+          state: "cooked_boiled",
+          kcal: 220,
+          proteinG: 30,
+          carbsG: 0,
+          fatG: 10,
+        },
+      ],
     },
   });
   assert.equal(thumbRes.statusCode, 201);
@@ -557,56 +726,58 @@ test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严�
           id: "multi-tc-1",
           object: "chat.completion",
           model: "deepseek-chat",
-          choices: [{
-            index: 0,
-            message: {
-              role: "assistant",
-              content: null,
-              tool_calls: [
-                {
-                  id: "tc_lbl_1",
-                  type: "function",
-                  function: {
-                    name: "preview_food_label",
-                    arguments: JSON.stringify({
-                      name: "低脂鲜牛奶",
-                      brand: "光明",
-                      basis: "per_100g",
-                      servingSizeG: 100,
-                      energyValue: 180,
-                      energyUnit: "kJ",
-                      proteinG: 3.4,
-                      carbsG: 4.9,
-                      fatG: 1.0,
-                      netContentG: 250,
-                      netContentNote: "整瓶 250ml",
-                    }),
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: "tc_lbl_1",
+                    type: "function",
+                    function: {
+                      name: "preview_food_label",
+                      arguments: JSON.stringify({
+                        name: "低脂鲜牛奶",
+                        brand: "光明",
+                        basis: "per_100g",
+                        servingSizeG: 100,
+                        energyValue: 180,
+                        energyUnit: "kJ",
+                        proteinG: 3.4,
+                        carbsG: 4.9,
+                        fatG: 1.0,
+                        netContentG: 250,
+                        netContentNote: "整瓶 250ml",
+                      }),
+                    },
                   },
-                },
-                {
-                  id: "tc_lbl_2",
-                  type: "function",
-                  function: {
-                    name: "preview_food_label",
-                    arguments: JSON.stringify({
-                      name: "全麦吐司面包",
-                      brand: "山姆",
-                      basis: "per_100g",
-                      servingSizeG: 100,
-                      energyValue: 1004,
-                      energyUnit: "kJ",
-                      proteinG: 10.5,
-                      carbsG: 42.0,
-                      fatG: 3.2,
-                      netContentG: 50,
-                      netContentNote: "每片约 50g",
-                    }),
+                  {
+                    id: "tc_lbl_2",
+                    type: "function",
+                    function: {
+                      name: "preview_food_label",
+                      arguments: JSON.stringify({
+                        name: "全麦吐司面包",
+                        brand: "山姆",
+                        basis: "per_100g",
+                        servingSizeG: 100,
+                        energyValue: 1004,
+                        energyUnit: "kJ",
+                        proteinG: 10.5,
+                        carbsG: 42.0,
+                        fatG: 3.2,
+                        netContentG: 50,
+                        netContentNote: "每片约 50g",
+                      }),
+                    },
                   },
-                },
-              ],
+                ],
+              },
+              finish_reason: "tool_calls",
             },
-            finish_reason: "tool_calls",
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -654,7 +825,9 @@ test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严�
   const alice = await createAuthedUser(app, repository, "alice");
 
   const boundary = "----MealMeterMultiImgBoundary";
-  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  const fakeJpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+  ]);
   const parts = [
     `--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n我吃了1片50克这个面包和1瓶250克这个牛奶\r\n`,
     `--${boundary}\r\nContent-Disposition: form-data; name="stream"\r\n\r\nfalse\r\n`,
@@ -663,7 +836,9 @@ test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严�
   const payloadBuf = Buffer.concat([
     Buffer.from(parts.join("")),
     fakeJpeg,
-    Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="bread.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
+    Buffer.from(
+      `\r\n--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="bread.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`,
+    ),
     fakeJpeg,
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ]);
@@ -687,8 +862,14 @@ test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严�
   assert.ok(mealCard, "应包含 meal_log_preview");
   const milkItem = mealCard.payload.items.find((it) => it.name.includes("牛奶"));
   assert.equal(milkItem.source, "实拍营养表", "实拍营养表食材应跳过通用库覆盖");
-  assert.ok(Math.abs(milkItem.kcal - 108) <= 5, `低脂鲜牛奶 250g 应约 108 kcal，实际 ${milkItem.kcal}`);
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.ok(
+    Math.abs(milkItem.kcal - 108) <= 5,
+    `低脂鲜牛奶 250g 应约 108 kcal，实际 ${milkItem.kcal}`,
+  );
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -797,13 +978,18 @@ test("AI 深度中枢：体重、恢复方案、档案修改、删餐(user_id隔
         return makeJsonToolCallResponse("tc_rem", "preview_remediation", { excessKcal: 600 });
       }
       if (lastUserText.includes("改成减脂")) {
-        return makeJsonToolCallResponse("tc_prof", "preview_profile_update", { goal: "cut", weightKg: 71 });
+        return makeJsonToolCallResponse("tc_prof", "preview_profile_update", {
+          goal: "cut",
+          weightKg: 71,
+        });
       }
       if (lastUserText.includes("模板")) {
         return makeJsonToolCallResponse("tc_lk", "lookup_food_and_templates", { query: "鸡胸" });
       }
       if (lastUserText.includes("Bob 的餐")) {
-        const bobMealId = lastUserText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+        const bobMealId = lastUserText.match(
+          /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i,
+        )?.[0];
         return makeJsonToolCallResponse("tc_del", "preview_meal_delete", { mealId: bobMealId });
       }
       return makeJsonTextResponse("ok");
@@ -876,7 +1062,9 @@ test("AI 深度中枢：体重、恢复方案、档案修改、删餐(user_id隔
 test("AI 深度中枢防幻觉护栏：模型跳过 preview_remediation 空口编造方案时仍确定性兜底发卡且零写库", async () => {
   const repository = new MemoryRepository();
   const fetchImpl = async () =>
-    makeJsonTextResponse("已启动恢复方案引擎，生成 A/B/C 三套方案选择卡：超出 600 kcal，默认分 3 天温和摊平。");
+    makeJsonTextResponse(
+      "已启动恢复方案引擎，生成 A/B/C 三套方案选择卡：超出 600 kcal，默认分 3 天温和摊平。",
+    );
 
   const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
   const alice = await createAuthedUser(app, repository, "alice");
@@ -899,8 +1087,14 @@ test("AI 深度中枢防幻觉护栏：模型跳过 preview_remediation 空口�
   assert.ok(json.card.payload.options.length >= 3);
   assert.ok(json.toolCalls.includes("preview_remediation_fallback"));
   assert.match(json.reply, /IOC 安全底线/);
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
-  assert.equal((await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length, 0);
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
+  assert.equal(
+    (await repository.listWeeklySchedules(alice.user.id, "2026-12-21", "2026-12-27")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -927,7 +1121,17 @@ test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐�
       confidence: "high",
       summary: "高纤蛋白早餐",
       ingredients: [
-        { name: "熟鸡蛋", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8 },
+        {
+          name: "熟鸡蛋",
+          state: "cooked_boiled",
+          weightBasis: "edible",
+          grams: 100,
+          porosityClass: "none",
+          kcal: 144,
+          proteinG: 12.8,
+          carbsG: 1.1,
+          fatG: 9.8,
+        },
       ],
     });
   };
@@ -956,7 +1160,10 @@ test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐�
   assert.equal(json.card?.type, "meal_log_preview");
   assert.deepEqual(json.toolCalls, ["preview_meal_log"]);
   assert.equal(seenToolChoices[1], "required");
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
   await app.close();
 });
 
@@ -1079,9 +1286,18 @@ test("个人扫码食物库 team_foods：系统提示透传、空关键词检索
   const milkItem = mealCard.payload.items.find((i) => i.name.includes("牛奶"));
   assert.equal(toastItem.source, "扫码食物库");
   assert.equal(milkItem.source, "扫码食物库");
-  assert.ok(Math.abs(toastItem.kcal - 128.8) <= 1, `50g 吐司应约 128.8 kcal，实际 ${toastItem.kcal}`);
-  assert.ok(Math.abs(milkItem.kcal - 186.5) <= 1, `250g 纯牛乳应约 186.5 kcal，实际 ${milkItem.kcal}`);
-  assert.equal((await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length, 0);
+  assert.ok(
+    Math.abs(toastItem.kcal - 128.8) <= 1,
+    `50g 吐司应约 128.8 kcal，实际 ${toastItem.kcal}`,
+  );
+  assert.ok(
+    Math.abs(milkItem.kcal - 186.5) <= 1,
+    `250g 纯牛乳应约 186.5 kcal，实际 ${milkItem.kcal}`,
+  );
+  assert.equal(
+    (await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01")).length,
+    0,
+  );
 
   // 4. GET /api/v1/foods/search matches brand ("伊利") and synonym ("面包" -> 吐司) with Tier 0 first
   const brandRes = await app.inject({
@@ -1116,27 +1332,29 @@ test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览�
       new Response(
         JSON.stringify({
           id: "ocr-scoop-explicit",
-          choices: [{
-            index: 0,
-            message: {
-              role: "assistant",
-              content: JSON.stringify({
-                name: "乳清蛋白粉",
-                brand: "京东京造",
-                basis: "per_serving",
-                servingSizeG: 25,
-                energyValue: 400.5,
-                energyUnit: "kJ",
-                proteinG: 19.8,
-                carbsG: 1.8,
-                fatG: 0.9,
-                servingUnit: "勺",
-                servingUnitG: 5,
-                netContentG: 600,
-              }),
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  name: "乳清蛋白粉",
+                  brand: "京东京造",
+                  basis: "per_serving",
+                  servingSizeG: 25,
+                  energyValue: 400.5,
+                  energyUnit: "kJ",
+                  proteinG: 19.8,
+                  carbsG: 1.8,
+                  fatG: 0.9,
+                  servingUnit: "勺",
+                  servingUnitG: 5,
+                  netContentG: 600,
+                }),
+              },
+              finish_reason: "stop",
             },
-            finish_reason: "stop",
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
@@ -1154,27 +1372,29 @@ test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览�
       new Response(
         JSON.stringify({
           id: "ocr-scoop-fallback",
-          choices: [{
-            index: 0,
-            message: {
-              role: "assistant",
-              content: JSON.stringify({
-                name: "乳清蛋白粉",
-                brand: "京东京造",
-                basis: "per_serving",
-                servingSizeG: 25,
-                energyValue: 400.5,
-                energyUnit: "kJ",
-                proteinG: 19.8,
-                carbsG: 1.8,
-                fatG: 0.9,
-                servingUnit: "勺",
-                servingUnitG: null,
-                netContentG: 600,
-              }),
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  name: "乳清蛋白粉",
+                  brand: "京东京造",
+                  basis: "per_serving",
+                  servingSizeG: 25,
+                  energyValue: 400.5,
+                  energyUnit: "kJ",
+                  proteinG: 19.8,
+                  carbsG: 1.8,
+                  fatG: 0.9,
+                  servingUnit: "勺",
+                  servingUnitG: null,
+                  netContentG: 600,
+                }),
+              },
+              finish_reason: "stop",
             },
-            finish_reason: "stop",
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
@@ -1218,7 +1438,12 @@ test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览�
       ],
     });
   };
-  const app = await buildApp({ config: baseConfig, repository, fetchImpl: fetchRetry, logger: false });
+  const app = await buildApp({
+    config: baseConfig,
+    repository,
+    fetchImpl: fetchRetry,
+    logger: false,
+  });
   const alice = await createAuthedUser(app, repository);
 
   // Seed canonical team_foods (382.9 / 79.1) + stale OCR conversation (rounded 383 / 79)
@@ -1254,13 +1479,20 @@ test("线上会话回归：OCR 小勺克重保留与缺失回退、口语预览�
     payload: { message: "今天的余量已录入食品中选择", date: "2026-12-27", stream: false },
   });
   assert.equal(res.statusCode, 200);
-  assert.equal(retrySawRequired, true, "口语「我先给你一版预览卡」必须触发 toolChoice='required' 重试");
+  assert.equal(
+    retrySawRequired,
+    true,
+    "口语「我先给你一版预览卡」必须触发 toolChoice='required' 重试",
+  );
   const mealCard = res.json().cards?.find((c) => c.type === "meal_log_preview");
   assert.ok(mealCard, "重试后必须真实生成 meal_log_preview 卡片");
   const whey = mealCard.payload.items[0];
   assert.equal(whey.source, "扫码食物库", "已收录 team_foods 必须优先于旧 OCR 历史记录");
   assert.equal(whey.foodTier, 0);
-  assert.ok(Math.abs(whey.kcal - 191.5) <= 1, `应按 team_foods 382.9 kcal/100g 算 50g ≈ 191.5，实际 ${whey.kcal}`);
+  assert.ok(
+    Math.abs(whey.kcal - 191.5) <= 1,
+    `应按 team_foods 382.9 kcal/100g 算 50g ≈ 191.5，实际 ${whey.kcal}`,
+  );
 
   await app.close();
 });
@@ -1464,7 +1696,13 @@ test("按需深思考：自动意图分流、手动覆盖、SSE 不泄漏 reason
             id: "s-1",
             object: "chat.completion.chunk",
             model: "deepseek-chat",
-            choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "INTERNAL_SECRET_REASONING" }, finish_reason: null }],
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", reasoning_content: "INTERNAL_SECRET_REASONING" },
+                finish_reason: null,
+              },
+            ],
           },
           ...makeTextChunks("建议先进行 8 周干净减脂。"),
         ]);
@@ -1474,7 +1712,13 @@ test("按需深思考：自动意图分流、手动覆盖、SSE 不泄漏 reason
           id: "s-0",
           object: "chat.completion.chunk",
           model: "deepseek-chat",
-          choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "STEP0_THINKING" }, finish_reason: null }],
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", reasoning_content: "STEP0_THINKING" },
+              finish_reason: null,
+            },
+          ],
         },
         ...makeToolCallChunks("tc-gp-s", "preview_energy_calibration", {
           mode: "goal_plan",
@@ -1515,7 +1759,11 @@ test("按需深思考：自动意图分流、手动覆盖、SSE 不泄漏 reason
     method: "POST",
     url: "/api/v1/assistant/agent",
     headers: alice.headers,
-    payload: { message: "我180cm 72kg，该减脂还是增肌？帮我定目标计划", date: "2026-12-27", stream: false },
+    payload: {
+      message: "我180cm 72kg，该减脂还是增肌？帮我定目标计划",
+      date: "2026-12-27",
+      stream: false,
+    },
   });
   assert.equal(nonStreamRes.statusCode, 200);
   const json = nonStreamRes.json();
@@ -1582,11 +1830,62 @@ test("防模糊误匹配 + 显式 foodId 锁定 + 炒菜重油吸油护栏（复
       confidence: "medium",
       summary: "精确核算本底与炒菜吸油",
       ingredients: [
-        { name: "皮蛋", state: "ready_to_eat", weightBasis: "edible", grams: 30, porosityClass: "none", kcal: 51, proteinG: 4.3, carbsG: 1.4, fatG: 3.2 },
-        { name: "青椒", state: "cooked_stirfried", weightBasis: "edible", grams: 45, porosityClass: "none", kcal: 10, proteinG: 0.4, carbsG: 2.1, fatG: 0.1 },
-        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", kcal: 200, proteinG: 20, carbsG: 2, fatG: 12 },
-        { name: "米饭", state: "cooked_steamed", weightBasis: "edible", grams: 250, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8 },
-        { foodId: savedToastId, name: "全麦吐司加餐", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 100, proteinG: 5, carbsG: 15, fatG: 1 },
+        {
+          name: "皮蛋",
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          grams: 30,
+          porosityClass: "none",
+          kcal: 51,
+          proteinG: 4.3,
+          carbsG: 1.4,
+          fatG: 3.2,
+        },
+        {
+          name: "青椒",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 45,
+          porosityClass: "none",
+          kcal: 10,
+          proteinG: 0.4,
+          carbsG: 2.1,
+          fatG: 0.1,
+        },
+        {
+          name: "牛肉（炒）",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 100,
+          porosityClass: "dense",
+          kcal: 200,
+          proteinG: 20,
+          carbsG: 2,
+          fatG: 12,
+        },
+        {
+          name: "米饭",
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          grams: 250,
+          porosityClass: "none",
+          kcal: 290,
+          proteinG: 6.5,
+          carbsG: 64.8,
+          fatG: 0.8,
+        },
+        {
+          foodId: savedToastId,
+          name: "全麦吐司加餐",
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          grams: 50,
+          porosityClass: "none",
+          kcal: 100,
+          proteinG: 5,
+          carbsG: 15,
+          fatG: 1,
+        },
       ],
     });
   };
@@ -1607,7 +1906,10 @@ test("防模糊误匹配 + 显式 foodId 锁定 + 炒菜重油吸油护栏（复
   savedToastId = toast.id;
 
   // Verify human UI search no longer matches 皮蛋 -> 酵母蛋白全麦吐司 via single char overlap
-  const uiSearch = await repository.searchFoods(alice.user.id, { q: "皮蛋", state: "ready_to_eat" });
+  const uiSearch = await repository.searchFoods(alice.user.id, {
+    q: "皮蛋",
+    state: "ready_to_eat",
+  });
   assert.ok(!uiSearch.some((f) => f.id === toast.id), "搜索皮蛋不应匹配酵母蛋白全麦吐司");
 
   // 1. Light oil run
@@ -1675,9 +1977,39 @@ test("Agent explicit AI cookingOilG creates transparent oil row without double-c
       confidence: "high",
       summary: "已拆解食材并单独估算烹调油 20g。",
       ingredients: [
-        { name: "米饭", state: "cooked_steamed", weightBasis: "edible", grams: 250, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8 },
-        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", kcal: 161, proteinG: 30.4, carbsG: 0.3, fatG: 4.0 },
-        { name: "菜苔", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", kcal: 35, proteinG: 2.7, carbsG: 5.4, fatG: 0.6 },
+        {
+          name: "米饭",
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          grams: 250,
+          porosityClass: "none",
+          kcal: 290,
+          proteinG: 6.5,
+          carbsG: 64.8,
+          fatG: 0.8,
+        },
+        {
+          name: "牛肉（炒）",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 100,
+          porosityClass: "dense",
+          kcal: 161,
+          proteinG: 30.4,
+          carbsG: 0.3,
+          fatG: 4.0,
+        },
+        {
+          name: "菜苔",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 150,
+          porosityClass: "dense",
+          kcal: 35,
+          proteinG: 2.7,
+          carbsG: 5.4,
+          fatG: 0.6,
+        },
       ],
     });
   };
@@ -1736,7 +2068,10 @@ test("Agent explicit AI cookingOilG creates transparent oil row without double-c
   const patchedMeal = patchRes.json().meal;
   const patchedOil = patchedMeal.items.find((i) => i.source === "ai_oil_estimate");
   const patchedVeg = patchedMeal.items.find((i) => i.name === "菜苔");
-  assert.ok(patchedOil.grams < 12 && patchedOil.grams > 7, `heavy(20g) -> light 应缩放到约 8.9g，实际 ${patchedOil.grams}`);
+  assert.ok(
+    patchedOil.grams < 12 && patchedOil.grams > 7,
+    `heavy(20g) -> light 应缩放到约 8.9g，实际 ${patchedOil.grams}`,
+  );
   assert.equal(patchedVeg.absorbedOilG, 0);
   assert.equal(patchedVeg.fatG, 0.6);
 
@@ -1788,9 +2123,39 @@ test("草稿优先护栏：存在未保存草稿时说「苹果去掉」强制�
       oilTier: "normal",
       rinsed: false,
       items: [
-        { name: "酵母蛋白全麦吐司", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 129, proteinG: 7.8, carbsG: 19.1, fatG: 0.9 },
-        { name: "鸡蛋", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8 },
-        { name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.5, carbsG: 20.7, fatG: 0.3 },
+        {
+          name: "酵母蛋白全麦吐司",
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          grams: 50,
+          porosityClass: "none",
+          kcal: 129,
+          proteinG: 7.8,
+          carbsG: 19.1,
+          fatG: 0.9,
+        },
+        {
+          name: "鸡蛋",
+          state: "cooked_boiled",
+          weightBasis: "edible",
+          grams: 100,
+          porosityClass: "none",
+          kcal: 144,
+          proteinG: 12.8,
+          carbsG: 1.1,
+          fatG: 9.8,
+        },
+        {
+          name: "苹果",
+          state: "raw",
+          weightBasis: "edible",
+          grams: 150,
+          porosityClass: "none",
+          kcal: 78,
+          proteinG: 0.5,
+          carbsG: 20.7,
+          fatG: 0.3,
+        },
       ],
     },
   });
@@ -1805,7 +2170,8 @@ test("草稿优先护栏：存在未保存草稿时说「苹果去掉」强制�
     payload: {
       message: "苹果去掉",
       date: "2026-12-28",
-      draftSummary: "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
+      draftSummary:
+        "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
       stream: false,
     },
   });
@@ -1824,7 +2190,8 @@ test("草稿优先护栏：存在未保存草稿时说「苹果去掉」强制�
     payload: {
       message: "把已记的早餐里的苹果去掉",
       date: "2026-12-28",
-      draftSummary: "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
+      draftSummary:
+        "草稿「早餐：吐司+牛奶+2个水煮蛋+苹果」：酵母蛋白全麦吐司50g、鸡蛋100g、苹果150g（油度 常规）",
       stream: false,
     },
   });
@@ -1859,7 +2226,8 @@ test("服务端防双重叠油与生产环境真实今日护栏：旧缓存前�
   const fetchImpl = async (_url, opts) => {
     const reqBody = JSON.parse(opts.body);
     const sysMsg = reqBody.messages.find((m) => m.role === "system");
-    capturedSystem = typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
+    capturedSystem =
+      typeof sysMsg?.content === "string" ? sysMsg.content : JSON.stringify(sysMsg?.content || "");
     return makeJsonTextResponse("收到");
   };
 
@@ -1883,9 +2251,43 @@ test("服务端防双重叠油与生产环境真实今日护栏：旧缓存前�
       oilTier: "normal",
       rinsed: false,
       items: [
-        { name: "牛肉（炒）", state: "cooked_stirfried", weightBasis: "edible", grams: 100, porosityClass: "dense", absorbedOilG: 6.4, kcal: 219, proteinG: 30.4, carbsG: 0, fatG: 10.4 },
-        { name: "菜苔", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", absorbedOilG: 6.8, kcal: 95, proteinG: 2.4, carbsG: 5.6, fatG: 7.2 },
-        { name: "烹调油（估算）", state: "ready_to_eat", weightBasis: "edible", grams: 18, porosityClass: "none", absorbedOilG: 0, kcal: 162, proteinG: 0, carbsG: 0, fatG: 18, source: "ai_oil_estimate" },
+        {
+          name: "牛肉（炒）",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 100,
+          porosityClass: "dense",
+          absorbedOilG: 6.4,
+          kcal: 219,
+          proteinG: 30.4,
+          carbsG: 0,
+          fatG: 10.4,
+        },
+        {
+          name: "菜苔",
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          grams: 150,
+          porosityClass: "dense",
+          absorbedOilG: 6.8,
+          kcal: 95,
+          proteinG: 2.4,
+          carbsG: 5.6,
+          fatG: 7.2,
+        },
+        {
+          name: "烹调油（估算）",
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          grams: 18,
+          porosityClass: "none",
+          absorbedOilG: 0,
+          kcal: 162,
+          proteinG: 0,
+          carbsG: 0,
+          fatG: 18,
+          source: "ai_oil_estimate",
+        },
       ],
     },
   });
@@ -1909,8 +2311,14 @@ test("服务端防双重叠油与生产环境真实今日护栏：旧缓存前�
     payload: { message: "今天吃了啥", date: "2020-01-01", stream: false },
   });
   assert.equal(agentRes.statusCode, 200);
-  assert.ok(!capturedSystem.includes("今日：2020-01-01"), "生产环境绝不能把旧缓存客户端的过期日期当今天");
-  assert.ok(capturedSystem.includes("查看历史日期 2020-01-01"), "过期日期应仅作为 viewingDate 提示");
+  assert.ok(
+    !capturedSystem.includes("今日：2020-01-01"),
+    "生产环境绝不能把旧缓存客户端的过期日期当今天",
+  );
+  assert.ok(
+    capturedSystem.includes("查看历史日期 2020-01-01"),
+    "过期日期应仅作为 viewingDate 提示",
+  );
 
   await prodApp.close();
 });

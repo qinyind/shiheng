@@ -52,7 +52,9 @@ function buildMultipartPayload({ fields = {}, file = null }) {
   const chunks = [];
   for (const [key, val] of Object.entries(fields)) {
     chunks.push(
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${val}\r\n`),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${val}\r\n`,
+      ),
     );
   }
   if (file) {
@@ -254,7 +256,11 @@ test("Spoofed image uploads with JPEG/PNG/WebP MIME headers return 400 and never
   assert.equal(upstreamCalls, 1);
   assert.ok(capturedImageDataUrl.startsWith("data:image/jpeg;base64,"));
   const decodedSent = Buffer.from(capturedImageDataUrl.split(",")[1], "base64");
-  assert.equal(decodedSent.includes("LAT_31.23_LON_121.47_SECRET"), false, "EXIF metadata must be stripped");
+  assert.equal(
+    decodedSent.includes("LAT_31.23_LON_121.47_SECRET"),
+    false,
+    "EXIF metadata must be stripped",
+  );
 
   await app.close();
 });
@@ -300,7 +306,11 @@ test("POST /api/v1/assistant/ocr-label rejects rawText > 4000 chars with 400 wit
   assert.equal(oversized.statusCode, 400);
   assert.equal(upstreamCalls, 0);
 
-  const statusBefore = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  const statusBefore = await app.inject({
+    method: "GET",
+    url: "/api/v1/ai/status",
+    headers: alice.headers,
+  });
   assert.equal(statusBefore.json().usedToday, 0, "Oversized rawText must not consume AI quota");
 
   // Exactly 4000 chars is accepted
@@ -321,7 +331,15 @@ test("POST/PATCH /api/v1/meals rejects javascript:, non-image data:, http://, an
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   const alice = await createAuthedUser(app, repository, "meal_user");
 
-  const validItem = { name: "鸡胸肉", grams: 150, state: "cooked_boiled", kcal: 220, proteinG: 42, carbsG: 0, fatG: 4 };
+  const validItem = {
+    name: "鸡胸肉",
+    grams: 150,
+    state: "cooked_boiled",
+    kcal: 220,
+    proteinG: 42,
+    carbsG: 0,
+    fatG: 4,
+  };
 
   const badUrls = [
     "javascript:alert(1)",
@@ -387,7 +405,11 @@ test("POST/PATCH /api/v1/meals rejects javascript:, non-image data:, http://, an
       headers: alice.headers,
       payload: { photoUrl },
     });
-    assert.equal(patchRes.statusCode, 400, `Expected 400 on PATCH for disallowed photoUrl: ${photoUrl}`);
+    assert.equal(
+      patchRes.statusCode,
+      400,
+      `Expected 400 on PATCH for disallowed photoUrl: ${photoUrl}`,
+    );
   }
 
   // PATCH with app-relative path succeeds
@@ -431,7 +453,11 @@ test("Weights, reminders, profile, and repository guards reject invalid timestam
       headers: alice.headers,
       payload,
     });
-    assert.equal(res.statusCode, 400, `Expected 400 for reminders payload: ${JSON.stringify(payload)}`);
+    assert.equal(
+      res.statusCode,
+      400,
+      `Expected 400 for reminders payload: ${JSON.stringify(payload)}`,
+    );
   }
 
   // Invalid timezone on PUT /api/v1/profile

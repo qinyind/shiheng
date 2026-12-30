@@ -96,7 +96,9 @@ export function sanitizeUntrustedFoodText(value, maxLen = 80) {
 function formatUntrustedFoodRecord(food, provenance, { includePackaging = false } = {}) {
   const safeName = sanitizeUntrustedFoodText(food?.name, 80);
   const safeBrand = food?.brand ? sanitizeUntrustedFoodText(food.brand, 60) : null;
-  const safeServingNote = food?.servingNote ? sanitizeUntrustedFoodText(food.servingNote, 80) : null;
+  const safeServingNote = food?.servingNote
+    ? sanitizeUntrustedFoodText(food.servingNote, 80)
+    : null;
   const base = {
     id: food.id,
     name: safeName,
@@ -160,7 +162,11 @@ function stripRemovedItemFromTitle(title, removeItemName) {
   if (parts.length <= 1) return cleanTitle;
   const remaining = parts.filter((part) => {
     const pNorm = normalizeLabelKey(part);
-    return !(pNorm.includes(remNorm) || remNorm.includes(pNorm) || matchBySynonymGroup(remNorm, pNorm));
+    return !(
+      pNorm.includes(remNorm) ||
+      remNorm.includes(pNorm) ||
+      matchBySynonymGroup(remNorm, pNorm)
+    );
   });
   if (remaining.length === 0 || remaining.length === parts.length) return cleanTitle;
   return `${prefix}${remaining.join("+")}`;
@@ -243,7 +249,9 @@ function mergeDuplicateMealItems(items) {
     const acc = merged[existingIdx];
     acc.grams = round1((Number(acc.grams) || 0) + (Number(item.grams) || 0));
     if (acc.rawEquivGrams != null || item.rawEquivGrams != null) {
-      acc.rawEquivGrams = round1((Number(acc.rawEquivGrams) || 0) + (Number(item.rawEquivGrams) || 0));
+      acc.rawEquivGrams = round1(
+        (Number(acc.rawEquivGrams) || 0) + (Number(item.rawEquivGrams) || 0),
+      );
     }
     acc.absorbedOilG = round1((Number(acc.absorbedOilG) || 0) + (Number(item.absorbedOilG) || 0));
     acc.kcal = round1((Number(acc.kcal) || 0) + (Number(item.kcal) || 0));
@@ -275,7 +283,10 @@ function buildCardFallbackReply(card) {
     case "food_label_preview":
       return `已识别「${card.payload?.name || "包装食品"}」每 100g 约 ${Math.round(Number(card.payload?.per100g?.kcal) || 0)} kcal，核对后可一键收录。`;
     case "weekly_plan_preview":
-      return card.payload?.summary || `已生成 ${card.payload?.changes?.length || 0} 项排班调整预览，确认后生效。`;
+      return (
+        card.payload?.summary ||
+        `已生成 ${card.payload?.changes?.length || 0} 项排班调整预览，确认后生效。`
+      );
     case "meal_edit_preview":
       return "已按你的要求生成修改对比卡，确认后保存。";
     case "meal_delete_preview":
@@ -329,7 +340,9 @@ export function buildWeeklyPlanDiffPreview({
       continue;
     }
     const nextDayType = DAY_TYPES.includes(proposed.dayType) ? proposed.dayType : beforeDay.dayType;
-    const nextEventType = EVENT_TYPES.includes(proposed.eventType) ? proposed.eventType : beforeDay.eventType;
+    const nextEventType = EVENT_TYPES.includes(proposed.eventType)
+      ? proposed.eventType
+      : beforeDay.eventType;
     const dayTargets = calculateDailyTargets(profile, { dayType: nextDayType });
 
     let preFeastBuffer = null;
@@ -359,7 +372,9 @@ export function buildWeeklyPlanDiffPreview({
       dayType: nextDayType,
       eventType: nextEventType,
       bufferKcal: safeBufferKcal,
-      note: String(proposed.note ?? beforeDay.note ?? "").trim().slice(0, 200),
+      note: String(proposed.note ?? beforeDay.note ?? "")
+        .trim()
+        .slice(0, 200),
     };
 
     const changed =
@@ -384,8 +399,13 @@ export function buildWeeklyPlanDiffPreview({
 
   return {
     weekStartDate: targetWeekStart,
-    summary: String(summary || "").trim().slice(0, 140) ||
-      (changes.length > 0 ? "已生成排班调整预览，确认后点击应用。" : "拟定排班与当前现状一致，无需改动。"),
+    summary:
+      String(summary || "")
+        .trim()
+        .slice(0, 140) ||
+      (changes.length > 0
+        ? "已生成排班调整预览，确认后点击应用。"
+        : "拟定排班与当前现状一致，无需改动。"),
     changes,
     warnings,
     unmatchedDates,
@@ -491,7 +511,9 @@ export function pruneImagePartsFromMessages(messages) {
       const isImagePart =
         part &&
         (part.type === "image" ||
-          (part.type === "file" && typeof part.mediaType === "string" && part.mediaType.startsWith("image/")));
+          (part.type === "file" &&
+            typeof part.mediaType === "string" &&
+            part.mediaType.startsWith("image/")));
       if (isImagePart) {
         removedImages += 1;
       } else {
@@ -500,7 +522,10 @@ export function pruneImagePartsFromMessages(messages) {
     }
     if (removedImages === 0) return msg;
     const markerText = `[已附 ${removedImages} 张图片，已在首步完成视觉解析]`;
-    const hasMarker = kept.some((p) => p?.type === "text" && typeof p.text === "string" && p.text.includes("已在首步完成视觉解析"));
+    const hasMarker = kept.some(
+      (p) =>
+        p?.type === "text" && typeof p.text === "string" && p.text.includes("已在首步完成视觉解析"),
+    );
     if (!hasMarker) {
       kept.push({ type: "text", text: markerText });
     }
@@ -520,12 +545,18 @@ export function resolveAgentMaxOutputTokens({
   deepThinkMaxOutputTokens = DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
   retryMaxOutputTokens = DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
 } = {}) {
-  const standardCap = normalizePositiveTokenCap(maxOutputTokens, DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS);
+  const standardCap = normalizePositiveTokenCap(
+    maxOutputTokens,
+    DEFAULT_AI_AGENT_MAX_OUTPUT_TOKENS,
+  );
   const deepThinkCap = normalizePositiveTokenCap(
     deepThinkMaxOutputTokens,
     DEFAULT_AI_AGENT_DEEP_THINK_MAX_OUTPUT_TOKENS,
   );
-  const retryCap = normalizePositiveTokenCap(retryMaxOutputTokens, DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS);
+  const retryCap = normalizePositiveTokenCap(
+    retryMaxOutputTokens,
+    DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
+  );
   return {
     stepMaxOutputTokens: deepThink ? deepThinkCap : standardCap,
     retryMaxOutputTokens: retryCap,
@@ -593,11 +624,12 @@ export async function runMealMeterAgent({
     retryMaxOutputTokens,
   });
 
-  const imageList = Array.isArray(images) && images.length > 0
-    ? images.slice(0, 4)
-    : imageBuffer && imageBuffer.length > 0
-      ? [{ buffer: imageBuffer, mime: imageMime || "image/jpeg" }]
-      : [];
+  const imageList =
+    Array.isArray(images) && images.length > 0
+      ? images.slice(0, 4)
+      : imageBuffer && imageBuffer.length > 0
+        ? [{ buffer: imageBuffer, mime: imageMime || "image/jpeg" }]
+        : [];
 
   const provider = createOpenAICompatible({
     name: "meal-meter-llm",
@@ -622,7 +654,10 @@ export async function runMealMeterAgent({
   const liveTemplates = Array.isArray(templates) ? [...templates] : [];
   const liveSavedPlaces = Array.isArray(savedPlaces) ? [...savedPlaces] : [];
   const liveYesterdayMeals = Array.isArray(yesterdayMeals) ? [...yesterdayMeals] : [];
-  const userMessageMentionsLibrary = /(扫码库|食物库|库里|已收录|刚才|这个|那款|两片|一盒|一瓶|一片|半盒|半瓶|\d+\s*[片盒瓶袋个根勺杯罐])/.test(String(message || ""));
+  const userMessageMentionsLibrary =
+    /(扫码库|食物库|库里|已收录|刚才|这个|那款|两片|一盒|一瓶|一片|半盒|半瓶|\d+\s*[片盒瓶袋个根勺杯罐])/.test(
+      String(message || ""),
+    );
   const toolTrace = [];
   let retriedWithRequired = false;
   let usedRemediationFallback = false;
@@ -633,37 +668,48 @@ export async function runMealMeterAgent({
       .string()
       .regex(/^[0-9a-f-]{36}$/i)
       .optional()
-      .describe("若命中上方【用户的扫码食物库】某一条目，直接填入其 UUID（精确锁定，避免名称误匹配）"),
+      .describe(
+        "若命中上方【用户的扫码食物库】某一条目，直接填入其 UUID（精确锁定，避免名称误匹配）",
+      ),
     name: z.string().min(1).max(60).describe("基础食材名（禁止合并成模糊菜名）"),
     state: z
       .enum(FOOD_STATES)
       .describe(
         "准确的生熟干湿状态：干重计填 dried，吸水煮熟/蒸熟后按熟重计填 cooked_boiled/cooked_steamed，未吸水即食填 ready_to_eat；必须与 grams 和 kcal/fatG 保持同一干湿口径",
       ),
-    weightBasis: z.enum(WEIGHT_BASES).default("edible").describe("edible 可食部净重 / as_purchased 带皮带骨毛重"),
+    weightBasis: z
+      .enum(WEIGHT_BASES)
+      .default("edible")
+      .describe("edible 可食部净重 / as_purchased 带皮带骨毛重"),
     grams: z
       .number()
       .positive()
       .max(3000)
-      .describe("与 state 和 kcal/fatG 同一干湿口径的实际克重（g 或 ml），严禁用吸水增重后的湿重乘干态热量"),
+      .describe(
+        "与 state 和 kcal/fatG 同一干湿口径的实际克重（g 或 ml），严禁用吸水增重后的湿重乘干态热量",
+      ),
     porosityClass: z
       .enum(POROSITY_CLASSES)
       .describe(
         "吸油孔隙分级（必填）：水煮/清蒸/生食/即食/米饭/包装食品填 none；炒/烤/炸菜按质地填：瘦肉/鸡胸/鱼虾/根茎(胡萝卜土豆)/常规绿叶茎菜(菜苔青菜西兰花青椒)=dense，炒蛋/豆腐/番茄=medium，茄子/油豆泡/干煸豆角/菌菇=sponge",
       ),
-    kcal: z.number().nonnegative().max(10000).describe("食材无油本底热量（不含额外炒菜烹调油，烹调油统一由 cookingOilG 单独估算）"),
+    kcal: z
+      .number()
+      .nonnegative()
+      .max(10000)
+      .describe("食材无油本底热量（不含额外炒菜烹调油，烹调油统一由 cookingOilG 单独估算）"),
     proteinG: z.number().nonnegative().max(500),
     carbsG: z.number().nonnegative().max(1000),
-    fatG: z.number().nonnegative().max(500).describe("食材无油本底脂肪（不含额外炒菜烹调油，瘦牛肉约3-5g/100g、蔬菜约0.2-0.5g/100g）"),
+    fatG: z
+      .number()
+      .nonnegative()
+      .max(500)
+      .describe("食材无油本底脂肪（不含额外炒菜烹调油，瘦牛肉约3-5g/100g、蔬菜约0.2-0.5g/100g）"),
     fromScannedLabel: z
       .boolean()
       .optional()
       .describe("当该食材营养数值来自实拍包装营养成分表时必须设为 true，防止被通用食物库覆盖"),
-    labelName: z
-      .string()
-      .max(80)
-      .optional()
-      .describe("对应的实拍营养表品名（可空）"),
+    labelName: z.string().max(80).optional().describe("对应的实拍营养表品名（可空）"),
   });
 
   const tools = {
@@ -671,7 +717,11 @@ export async function runMealMeterAgent({
       description:
         "只读检索用户的扫码食物库（teamFoods）、权威食物库、常吃模板与昨天餐食。当用户问「扫码食物库里面有什么」「跟昨天午饭一样」「用我的常吃模板」「查一下扫码库里某食品热量」时优先调用；不传关键词也会返回完整个人扫码食物库。",
       inputSchema: z.object({
-        query: z.string().max(80).optional().describe("食材/品牌搜索关键词（查看全部扫码库时留空）"),
+        query: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("食材/品牌搜索关键词（查看全部扫码库时留空）"),
         includeTemplates: z.boolean().default(true),
         includeYesterdayMeals: z.boolean().default(true),
       }),
@@ -679,7 +729,8 @@ export async function runMealMeterAgent({
         const result = {
           dataNotice: FOOD_METADATA_DATA_NOTICE,
         };
-        const formatTeamFood = (f) => formatUntrustedFoodRecord(f, "personal", { includePackaging: true });
+        const formatTeamFood = (f) =>
+          formatUntrustedFoodRecord(f, "personal", { includePackaging: true });
         const allTeamFoods = contextLoaders.listTeamFoods
           ? await contextLoaders.listTeamFoods()
           : repository?.listTeamFoods
@@ -698,7 +749,8 @@ export async function runMealMeterAgent({
             })
           : allTeamFoods || [];
         // Even if query didn't match by keyword, expose full personal library so model never calls a non-empty library empty
-        const shownTeamFoods = filteredTeamFoods.length > 0 ? filteredTeamFoods : allTeamFoods || [];
+        const shownTeamFoods =
+          filteredTeamFoods.length > 0 ? filteredTeamFoods : allTeamFoods || [];
         result.teamFoodsCount = (allTeamFoods || []).length;
         result.teamFoods = shownTeamFoods.slice(0, 30).map(formatTeamFood);
 
@@ -707,7 +759,9 @@ export async function runMealMeterAgent({
             ? await contextLoaders.searchFoods({ q: cleanQuery, limit: 8 })
             : await repository.searchFoods(userID, { q: cleanQuery, limit: 8 });
           result.foods = (foods || []).slice(0, 8).map((f) =>
-            formatUntrustedFoodRecord(f, f.tier === 0 ? "personal" : "canonical", { includePackaging: false }),
+            formatUntrustedFoodRecord(f, f.tier === 0 ? "personal" : "canonical", {
+              includePackaging: false,
+            }),
           );
         }
         if (includeTemplates) {
@@ -760,9 +814,27 @@ export async function runMealMeterAgent({
         fatG: z.number().nonnegative().max(100),
         fiberG: z.number().nonnegative().max(100).default(0),
         sodiumMg: z.number().nonnegative().max(20000).default(0),
-        servingUnit: z.enum(SERVING_UNITS).nullable().optional().describe("单个食用计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
-        servingUnitG: z.number().positive().max(5000).nullable().optional().describe("单个食用单位净重（g或ml，如单盒250ml填250；未知片数的整袋吐司填null，绝不要把整袋重当成1片！）"),
-        netContentG: z.number().positive().max(20000).nullable().optional().describe("整包装净含量数字（g或ml）"),
+        servingUnit: z
+          .enum(SERVING_UNITS)
+          .nullable()
+          .optional()
+          .describe("单个食用计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
+        servingUnitG: z
+          .number()
+          .positive()
+          .max(5000)
+          .nullable()
+          .optional()
+          .describe(
+            "单个食用单位净重（g或ml，如单盒250ml填250；未知片数的整袋吐司填null，绝不要把整袋重当成1片！）",
+          ),
+        netContentG: z
+          .number()
+          .positive()
+          .max(20000)
+          .nullable()
+          .optional()
+          .describe("整包装净含量数字（g或ml）"),
         netContentNote: z.string().max(60).optional().describe("如 整盒 250ml / 整袋 400g 共 8 片"),
       }),
       execute: async (args) => {
@@ -809,9 +881,16 @@ export async function runMealMeterAgent({
         "当用户描述自己实际吃下/喝下的具体餐食，或上传餐盘照片时调用。若食材来自用户刚拍的包装营养成分表（含本轮或上一轮），必须把 fromScannedLabel 设为 true 并严格按标签每 100g 数值换算，绝不被通用库覆盖。仅生成待确认预览卡（绝不直接写库）。",
       inputSchema: z.object({
         title: z.string().min(1).max(80).describe("简短菜名"),
-        logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日；仅当用户明确提到昨天/昨晚/某天吃过时填写对应 YYYY-MM-DD 日期"),
+        logDate: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("默认今日；仅当用户明确提到昨天/昨晚/某天吃过时填写对应 YYYY-MM-DD 日期"),
         mealSlot: z.enum(MEAL_SLOTS).optional().describe("早/午/晚/加餐"),
-        oilTier: z.enum(["light", "normal", "heavy"]).optional().describe("若用户明确说了少油/重油/偏油则填入，否则留空沿用当前选择"),
+        oilTier: z
+          .enum(["light", "normal", "heavy"])
+          .optional()
+          .describe("若用户明确说了少油/重油/偏油则填入，否则留空沿用当前选择"),
         rinsed: z.boolean().optional().describe("若用户明确说了过水去油则填 true"),
         cookingOilG: z
           .number()
@@ -829,7 +908,10 @@ export async function runMealMeterAgent({
         const slot = MEAL_SLOTS.includes(args.mealSlot) ? args.mealSlot : safeSlot;
         const effectiveOil =
           args.oilTier !== undefined || args.rinsed !== undefined
-            ? normalizeOilSelection(args.oilTier ?? normalizedOil.oilTier, args.rinsed ?? normalizedOil.rinsed)
+            ? normalizeOilSelection(
+                args.oilTier ?? normalizedOil.oilTier,
+                args.rinsed ?? normalizedOil.rinsed,
+              )
             : normalizedOil;
         const hasExplicitCookingOil =
           typeof args.cookingOilG === "number" && Number.isFinite(args.cookingOilG);
@@ -841,7 +923,9 @@ export async function runMealMeterAgent({
         for (const raw of args.ingredients) {
           const state = FOOD_STATES.includes(raw.state) ? raw.state : "ready_to_eat";
           const weightBasis = WEIGHT_BASES.includes(raw.weightBasis) ? raw.weightBasis : "edible";
-          const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : undefined;
+          const porosityClass = POROSITY_CLASSES.includes(raw.porosityClass)
+            ? raw.porosityClass
+            : undefined;
           const grams = Math.max(1, Number(raw.grams) || 100);
 
           // Always prefer saved team_foods by exact UUID first, then strict/contextual match
@@ -906,7 +990,9 @@ export async function runMealMeterAgent({
             const scale = grams / 100;
             const srcPer100 = matchedLabel.per100g || null;
             const aiKcal = srcPer100 ? round1(srcPer100.kcal * scale) : Number(raw.kcal) || 0;
-            const aiProteinG = srcPer100 ? round1(srcPer100.proteinG * scale) : Number(raw.proteinG) || 0;
+            const aiProteinG = srcPer100
+              ? round1(srcPer100.proteinG * scale)
+              : Number(raw.proteinG) || 0;
             const aiCarbsG = srcPer100 ? round1(srcPer100.carbsG * scale) : Number(raw.carbsG) || 0;
             const aiFatG = srcPer100 ? round1(srcPer100.fatG * scale) : Number(raw.fatG) || 0;
 
@@ -984,7 +1070,11 @@ export async function runMealMeterAgent({
           }
 
           const lookup = repository
-            ? await repository.findBestFoodMatch(userID, { foodId: raw.foodId || null, name: raw.name, state })
+            ? await repository.findBestFoodMatch(userID, {
+                foodId: raw.foodId || null,
+                name: raw.name,
+                state,
+              })
             : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
 
           const matchedRef = lookup.matchedFood || lookup.rawFoodFallback || null;
@@ -992,7 +1082,9 @@ export async function runMealMeterAgent({
             verifiedFoodProvenance.push({
               name: sanitizeUntrustedFoodText(matchedRef.name, 80),
               brand: matchedRef.brand ? sanitizeUntrustedFoodText(matchedRef.brand, 60) : null,
-              servingNote: matchedRef.servingNote ? sanitizeUntrustedFoodText(matchedRef.servingNote, 80) : null,
+              servingNote: matchedRef.servingNote
+                ? sanitizeUntrustedFoodText(matchedRef.servingNote, 80)
+                : null,
               provenance: matchedRef.tier === 0 ? "personal" : "canonical",
               untrustedData: true,
             });
@@ -1047,22 +1139,31 @@ export async function runMealMeterAgent({
           .filter((item) => item.needsConfirmation)
           .flatMap((item) => item.verificationNotes.map((n) => `${item.name}：${n}`));
 
-        const confidence = needsConfirmation && args.confidence === "high" ? "medium" : args.confidence;
+        const confidence =
+          needsConfirmation && args.confidence === "high" ? "medium" : args.confidence;
         const resolvedLogDate =
           args.logDate && /^\d{4}-\d{2}-\d{2}$/.test(args.logDate)
             ? args.logDate
             : todayContext.date;
         const preview = {
-          title: String(args.title || "").trim().slice(0, 100) ||
-            mergedItems.map((i) => i.name).join(" + ").slice(0, 100),
+          title:
+            String(args.title || "")
+              .trim()
+              .slice(0, 100) ||
+            mergedItems
+              .map((i) => i.name)
+              .join(" + ")
+              .slice(0, 100),
           logDate: resolvedLogDate,
           mealSlot: slot,
           oilTier: effectiveOil.oilTier,
           rinsed: effectiveOil.rinsed,
           confidence,
           needsConfirmation,
-          summary: String(args.summary || "").trim().slice(0, 140) ||
-            "已完成食材拆解与核验，确认后记入餐次。",
+          summary:
+            String(args.summary || "")
+              .trim()
+              .slice(0, 140) || "已完成食材拆解与核验，确认后记入餐次。",
           totals: {
             grams: totals.totalGrams,
             kcal: totals.kcal,
@@ -1143,9 +1244,17 @@ export async function runMealMeterAgent({
       description:
         "口语微调当前页面草稿 OR 修改一条已记入数据库的餐食（传 mealId，支持改克重、改油度、删某样菜 removeItemName 或补加菜 addItems）。重要：若页面上存在未保存的【当前页面草稿】且用户只是说「苹果去掉」「米饭改150g」「改少油」等未明确指明修改已记餐食的话，必须留空 mealId 修改当前草稿，绝不要传已记餐食的 mealId！只生成确认卡，绝不直接写库。",
       inputSchema: z.object({
-        mealId: z.string().optional().describe("已记餐食的 UUID（若当前页面存在未保存草稿且用户未明确要求改已记餐食，必须留空！）"),
+        mealId: z
+          .string()
+          .optional()
+          .describe(
+            "已记餐食的 UUID（若当前页面存在未保存草稿且用户未明确要求改已记餐食，必须留空！）",
+          ),
         title: z.string().max(100).optional(),
-        logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        logDate: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional(),
         mealSlot: z.enum(MEAL_SLOTS).optional(),
         oilTier: z.enum(["light", "normal", "heavy"]).optional(),
         rinsed: z.boolean().optional(),
@@ -1175,14 +1284,19 @@ export async function runMealMeterAgent({
         // overwrite an already-saved meal in the database.
         const hasActiveDraft = Boolean(draftSummary && draftSummary.trim());
         const explicitlyTargetsSavedMeal =
-          /(已记|已保存|记好的|存好的|记录里|库里|历史|昨天|前天|刚才记|之前记|那顿已)/.test(String(message || ""));
+          /(已记|已保存|记好的|存好的|记录里|库里|历史|昨天|前天|刚才记|之前记|那顿已)/.test(
+            String(message || ""),
+          );
         const draftMatchesEditTarget = (() => {
           if (!hasActiveDraft) return false;
           const normDraft = normalizeLabelKey(draftSummary);
           const itemTarget = args.removeItemName || args.patchItemName;
           if (itemTarget) {
             const normTarget = normalizeLabelKey(itemTarget);
-            return Boolean(normTarget) && (normDraft.includes(normTarget) || matchBySynonymGroup(normTarget, normDraft));
+            return (
+              Boolean(normTarget) &&
+              (normDraft.includes(normTarget) || matchBySynonymGroup(normTarget, normDraft))
+            );
           }
           return true;
         })();
@@ -1192,12 +1306,15 @@ export async function runMealMeterAgent({
           !forceDraftEdit && args.mealId && UUID_PATTERN.test(args.mealId)
             ? args.mealId
             : !forceDraftEdit
-              ? targetMeal?.id ?? null
+              ? (targetMeal?.id ?? null)
               : null;
         if (requestedMealId && repository?.getMealById) {
           const existing = await repository.getMealById(userID, requestedMealId);
           if (!existing) {
-            return { status: "not_found", reason: "未找到该餐食记录，请先通过 query_user_context(recent_meals) 确认 ID" };
+            return {
+              status: "not_found",
+              reason: "未找到该餐食记录，请先通过 query_user_context(recent_meals) 确认 ID",
+            };
           }
           const resolvedOil = normalizeOilSelection(
             args.oilTier ?? existing.oilTier,
@@ -1214,18 +1331,37 @@ export async function runMealMeterAgent({
             const remNorm = normalizeLabelKey(args.removeItemName);
             const filtered = patchedItems.filter((it) => {
               const nm = normalizeLabelKey(it.name || "");
-              return !(nm.includes(remNorm) || remNorm.includes(nm) || matchBySynonymGroup(remNorm, nm));
+              return !(
+                nm.includes(remNorm) ||
+                remNorm.includes(nm) ||
+                matchBySynonymGroup(remNorm, nm)
+              );
             });
             if (filtered.length > 0) patchedItems = filtered;
           }
           const editVerifiedFoods = [];
           if (Array.isArray(args.addItems) && args.addItems.length > 0) {
             for (const add of args.addItems) {
-              const matchedTf = findMatchingTeamFood(liveTeamFoods, add.name, "", userMessageMentionsLibrary);
+              const matchedTf = findMatchingTeamFood(
+                liveTeamFoods,
+                add.name,
+                "",
+                userMessageMentionsLibrary,
+              );
               if (matchedTf) {
                 const st = FOOD_STATES.includes(matchedTf.state) ? matchedTf.state : "ready_to_eat";
                 const v = verifyMealItem({
-                  rawItem: { name: add.name, state: st, weightBasis: "edible", grams: add.grams, porosityClass: matchedTf.porosityClass || "none", aiKcal: add.kcal, aiProteinG: add.proteinG, aiCarbsG: add.carbsG, aiFatG: add.fatG },
+                  rawItem: {
+                    name: add.name,
+                    state: st,
+                    weightBasis: "edible",
+                    grams: add.grams,
+                    porosityClass: matchedTf.porosityClass || "none",
+                    aiKcal: add.kcal,
+                    aiProteinG: add.proteinG,
+                    aiCarbsG: add.carbsG,
+                    aiFatG: add.fatG,
+                  },
                   matchedFood: { ...matchedTf, state: st },
                   oilTier: resolvedOil.oilTier,
                   rinsed: resolvedOil.rinsed,
@@ -1235,20 +1371,29 @@ export async function runMealMeterAgent({
                 editVerifiedFoods.push({
                   name: sanitizeUntrustedFoodText(matchedTf.name, 80),
                   brand: matchedTf.brand ? sanitizeUntrustedFoodText(matchedTf.brand, 60) : null,
-                  servingNote: matchedTf.servingNote ? sanitizeUntrustedFoodText(matchedTf.servingNote, 80) : null,
+                  servingNote: matchedTf.servingNote
+                    ? sanitizeUntrustedFoodText(matchedTf.servingNote, 80)
+                    : null,
                   provenance: "personal",
                   untrustedData: true,
                 });
               } else {
                 const lookup = repository
-                  ? await repository.findBestFoodMatch(userID, { name: add.name, state: add.state || "ready_to_eat" })
+                  ? await repository.findBestFoodMatch(userID, {
+                      name: add.name,
+                      state: add.state || "ready_to_eat",
+                    })
                   : { matchedFood: null, rawFoodFallback: null, yieldFactor: null };
                 const matchedRef = lookup.matchedFood || lookup.rawFoodFallback || null;
                 if (matchedRef) {
                   editVerifiedFoods.push({
                     name: sanitizeUntrustedFoodText(matchedRef.name, 80),
-                    brand: matchedRef.brand ? sanitizeUntrustedFoodText(matchedRef.brand, 60) : null,
-                    servingNote: matchedRef.servingNote ? sanitizeUntrustedFoodText(matchedRef.servingNote, 80) : null,
+                    brand: matchedRef.brand
+                      ? sanitizeUntrustedFoodText(matchedRef.brand, 60)
+                      : null,
+                    servingNote: matchedRef.servingNote
+                      ? sanitizeUntrustedFoodText(matchedRef.servingNote, 80)
+                      : null,
                     provenance: matchedRef.tier === 0 ? "personal" : "canonical",
                     untrustedData: true,
                   });
@@ -1263,7 +1408,16 @@ export async function runMealMeterAgent({
                 }
                 patchedItems.push(
                   verifyMealItem({
-                    rawItem: { name: add.name, state: add.state || "ready_to_eat", weightBasis: "edible", grams: add.grams, aiKcal: add.kcal, aiProteinG: add.proteinG, aiCarbsG: add.carbsG, aiFatG: add.fatG },
+                    rawItem: {
+                      name: add.name,
+                      state: add.state || "ready_to_eat",
+                      weightBasis: "edible",
+                      grams: add.grams,
+                      aiKcal: add.kcal,
+                      aiProteinG: add.proteinG,
+                      aiCarbsG: add.carbsG,
+                      aiFatG: add.fatG,
+                    },
                     matchedFood: lookup.matchedFood,
                     rawFoodFallback: lookup.rawFoodFallback,
                     yieldFactor: lookup.yieldFactor,
@@ -1277,7 +1431,9 @@ export async function runMealMeterAgent({
           const totals = sumMealItems(patchedItems);
           const nextTitle =
             args.title ||
-            (args.removeItemName ? stripRemovedItemFromTitle(existing.title, args.removeItemName) : existing.title);
+            (args.removeItemName
+              ? stripRemovedItemFromTitle(existing.title, args.removeItemName)
+              : existing.title);
           const payload = {
             mode: "saved_meal",
             mealId: existing.id,
@@ -1314,7 +1470,10 @@ export async function runMealMeterAgent({
             status: "preview_ready",
             mode: "saved_meal",
             dataNotice: FOOD_METADATA_DATA_NOTICE,
-            before: { ...payload.before, title: sanitizeUntrustedFoodText(payload.before.title, 100) },
+            before: {
+              ...payload.before,
+              title: sanitizeUntrustedFoodText(payload.before.title, 100),
+            },
             after: { ...payload.after, title: sanitizeUntrustedFoodText(payload.after.title, 100) },
             verifiedFoods: editVerifiedFoods,
             itemCount: patchedItems.length,
@@ -1331,7 +1490,10 @@ export async function runMealMeterAgent({
           title: args.title || undefined,
           logDate: args.logDate || undefined,
           mealSlot: args.mealSlot || undefined,
-          oilTier: args.oilTier !== undefined || args.rinsed !== undefined ? resolvedOil.oilTier : undefined,
+          oilTier:
+            args.oilTier !== undefined || args.rinsed !== undefined
+              ? resolvedOil.oilTier
+              : undefined,
           rinsed: args.rinsed !== undefined ? resolvedOil.rinsed : undefined,
           patchItemName: args.patchItemName || undefined,
           grams: args.grams !== undefined ? Math.round(args.grams) : undefined,
@@ -1347,7 +1509,10 @@ export async function runMealMeterAgent({
       description:
         "当用户明确要求删除某一条已记餐食时调用（可先用 query_user_context(recent_meals) 获取准确的 mealId）。仅生成删除确认卡，绝不直接删库。",
       inputSchema: z.object({
-        mealId: z.string().regex(/^[0-9a-f-]{36}$/i).describe("要删除的餐食 UUID"),
+        mealId: z
+          .string()
+          .regex(/^[0-9a-f-]{36}$/i)
+          .describe("要删除的餐食 UUID"),
         reason: z.string().max(120).optional(),
       }),
       execute: async ({ mealId, reason }) => {
@@ -1377,20 +1542,26 @@ export async function runMealMeterAgent({
         "当用户口述称重体重（如「今早空腹称了 71.5 公斤」「体重 72.1」）时调用。生成体重录入确认卡并结合 20 日 EMA 趋势解读（绝不直接写库）。",
       inputSchema: z.object({
         weightKg: z.number().min(25).max(250).describe("体重（kg）"),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("默认今日 YYYY-MM-DD"),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("默认今日 YYYY-MM-DD"),
         bodyFatPct: z.number().min(4).max(60).nullable().optional().describe("可选体脂率（%）"),
         note: z.string().max(120).optional(),
       }),
       execute: async ({ weightKg, date, bodyFatPct, note }) => {
         const cleanKg = round1(weightKg);
         const logDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayContext.date;
-        const prevKg = typeof trendContext?.latestWeightKg === "number" ? trendContext.latestWeightKg : null;
+        const prevKg =
+          typeof trendContext?.latestWeightKg === "number" ? trendContext.latestWeightKg : null;
         const payload = {
           weightKg: cleanKg,
           date: logDate,
           bodyFatPct: typeof bodyFatPct === "number" ? round1(bodyFatPct) : null,
           deltaFromLastKg: prevKg !== null ? round1(cleanKg - prevKg) : null,
-          latestEmaKg: typeof trendContext?.latestEmaKg === "number" ? trendContext.latestEmaKg : null,
+          latestEmaKg:
+            typeof trendContext?.latestEmaKg === "number" ? trendContext.latestEmaKg : null,
           note: note || "",
         };
         pushCard({ type: "weight_log_preview", payload });
@@ -1406,11 +1577,23 @@ export async function runMealMeterAgent({
         changes: z
           .array(
             z.object({
-              planDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("必须严格取自上下文中本周或下周共 14 天日期"),
+              planDate: z
+                .string()
+                .regex(/^\d{4}-\d{2}-\d{2}$/)
+                .describe("必须严格取自上下文中本周或下周共 14 天日期"),
               dayType: z.enum(DAY_TYPES),
               eventType: z.enum(EVENT_TYPES),
-              bufferKcal: z.number().nonnegative().max(1200).default(0).describe("仅聚餐日可填预留蓄水大卡（常规建议 300-350）"),
-              note: z.string().max(120).optional().describe("简短备注，如 上肢力训 / 团队聚餐 / 外出游玩"),
+              bufferKcal: z
+                .number()
+                .nonnegative()
+                .max(1200)
+                .default(0)
+                .describe("仅聚餐日可填预留蓄水大卡（常规建议 300-350）"),
+              note: z
+                .string()
+                .max(120)
+                .optional()
+                .describe("简短备注，如 上肢力训 / 团队聚餐 / 外出游玩"),
             }),
           )
           .min(1)
@@ -1474,7 +1657,8 @@ export async function runMealMeterAgent({
           };
         }
         weeklyRecipeCalls += 1;
-        const targetWeek = weekTarget === "next_week" && nextWeekContext ? nextWeekContext : weekContext;
+        const targetWeek =
+          weekTarget === "next_week" && nextWeekContext ? nextWeekContext : weekContext;
         const plan = await contextLoaders.generateWeeklyRecipes({
           week: targetWeek,
           daysCount,
@@ -1503,13 +1687,27 @@ export async function runMealMeterAgent({
       description:
         "当用户表示聚餐吃超了、火锅/外卖超标、询问接下来几天怎么温和补救时必须调用。由确定性 IOC 安全恢复引擎算出 A/B/C 三套方案与安全底线并输出选择卡（绝不靠大模型手算，绝不直接写库）。",
       inputSchema: z.object({
-        excessKcal: z.number().nonnegative().max(4000).optional().describe("超出的热量；未指定时默认按今日超出值或 500 估算"),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        excessKcal: z
+          .number()
+          .nonnegative()
+          .max(4000)
+          .optional()
+          .describe("超出的热量；未指定时默认按今日超出值或 500 估算"),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional(),
         spreadDays: z.number().int().min(2).max(4).default(3),
       }),
       execute: async ({ excessKcal, date, spreadDays }) => {
         const triggerDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayContext.date;
-        const inferredExcess = Math.max(0, Math.round((todayContext.consumed?.kcal || 0) - (todayContext.targets?.baseKcal || todayContext.targets?.kcal || 2000)));
+        const inferredExcess = Math.max(
+          0,
+          Math.round(
+            (todayContext.consumed?.kcal || 0) -
+              (todayContext.targets?.baseKcal || todayContext.targets?.kcal || 2000),
+          ),
+        );
         const targetExcess =
           excessKcal !== undefined && excessKcal > 0
             ? Math.round(excessKcal)
@@ -1529,7 +1727,11 @@ export async function runMealMeterAgent({
           excessKcal: preview.excessKcal,
           spreadDays: preview.spreadDays,
           weeklyImpactPct: preview.weeklyImpactPct,
-          options: preview.options.map((o) => ({ code: o.code, title: o.title, dailyDeltaKcal: o.dailyDeltaKcal })),
+          options: preview.options.map((o) => ({
+            code: o.code,
+            title: o.title,
+            dailyDeltaKcal: o.dailyDeltaKcal,
+          })),
         };
       },
     }),
@@ -1595,15 +1797,18 @@ export async function runMealMeterAgent({
         if (args.age !== undefined) patch.age = args.age;
         if (args.heightCm !== undefined) patch.heightCm = round1(args.heightCm);
         if (args.weightKg !== undefined) patch.weightKg = round1(args.weightKg);
-        if (args.bodyFatPct !== undefined) patch.bodyFatPct = args.bodyFatPct === null ? null : round1(args.bodyFatPct);
+        if (args.bodyFatPct !== undefined)
+          patch.bodyFatPct = args.bodyFatPct === null ? null : round1(args.bodyFatPct);
         if (args.activityLevel !== undefined) patch.activityLevel = args.activityLevel;
         if (args.goal !== undefined) patch.goal = normalizeGoal(args.goal);
         if (args.goalRatePct !== undefined) patch.goalRatePct = args.goalRatePct;
         if (args.currentTdeeKcal !== undefined) {
-          patch.currentTdeeKcal = args.currentTdeeKcal === null ? null : Math.round(args.currentTdeeKcal);
+          patch.currentTdeeKcal =
+            args.currentTdeeKcal === null ? null : Math.round(args.currentTdeeKcal);
         }
         if (args.bmrFormula !== undefined) patch.bmrFormula = normalizeBmrFormula(args.bmrFormula);
-        if (args.trainingDayCarbSplit !== undefined) patch.trainingDayCarbSplit = args.trainingDayCarbSplit;
+        if (args.trainingDayCarbSplit !== undefined)
+          patch.trainingDayCarbSplit = args.trainingDayCarbSplit;
         if (Object.keys(patch).length === 0) {
           return { status: "no_changes", reason: "未检测到需要修改的档案字段" };
         }
@@ -1651,7 +1856,11 @@ export async function runMealMeterAgent({
         "当用户要求把某顿已记餐食或常吃搭配存为模板时调用，生成模板保存确认卡（绝不直接写库）。若来自今日或近期已记餐食，务必传入 fromMealId（UUID）以完整保留多食材明细；否则请尽量传入真实 items 列表。",
       inputSchema: z.object({
         name: z.string().min(1).max(60),
-        fromMealId: z.string().regex(/^[0-9a-f-]{36}$/i).optional().describe("来源餐食 UUID（优先填此项以完整保留所有分项食材）"),
+        fromMealId: z
+          .string()
+          .regex(/^[0-9a-f-]{36}$/i)
+          .optional()
+          .describe("来源餐食 UUID（优先填此项以完整保留所有分项食材）"),
         mealSlot: z.enum(MEAL_SLOTS).default("lunch"),
         oilTier: z.enum(["light", "normal", "heavy"]).default("light"),
         rinsed: z.boolean().default(false),
@@ -1692,7 +1901,9 @@ export async function runMealMeterAgent({
               weightBasis: WEIGHT_BASES.includes(it.weightBasis) ? it.weightBasis : "edible",
               ediblePct: Number(it.ediblePct ?? 100),
               yieldFactor: Number(it.yieldFactor ?? 1),
-              porosityClass: POROSITY_CLASSES.includes(it.porosityClass) ? it.porosityClass : "none",
+              porosityClass: POROSITY_CLASSES.includes(it.porosityClass)
+                ? it.porosityClass
+                : "none",
               rawEquivGrams: Number(it.rawEquivGrams ?? it.grams ?? 100),
               absorbedOilG: Number(it.absorbedOilG ?? 0),
               kcal: round1(Math.max(0, Number(it.kcal) || 0)),
@@ -1725,7 +1936,10 @@ export async function runMealMeterAgent({
         if (resolvedItems.length === 0) {
           const fallbackKcal = Math.round(args.kcal ?? 0);
           if (fallbackKcal <= 0) {
-            return { status: "missing_items", reason: "请提供 fromMealId、真实 items 明细或热量数值" };
+            return {
+              status: "missing_items",
+              reason: "请提供 fromMealId、真实 items 明细或热量数值",
+            };
           }
           resolvedItems = [
             {
@@ -1764,7 +1978,14 @@ export async function runMealMeterAgent({
       description:
         "只读查询用户个人数据（本周/下周排班、常去好店、近 7 天餐食记录含 ID、本周弹性达标与跨周洞察、常吃模板、个人扫码食物库 team_foods）。",
       inputSchema: z.object({
-        scope: z.enum(["weekly_plan", "saved_places", "recent_meals", "weekly_insights", "templates", "team_foods"]),
+        scope: z.enum([
+          "weekly_plan",
+          "saved_places",
+          "recent_meals",
+          "weekly_insights",
+          "templates",
+          "team_foods",
+        ]),
       }),
       execute: async ({ scope }) => {
         if (scope === "weekly_plan") {
@@ -1878,13 +2099,34 @@ export async function runMealMeterAgent({
       description:
         "当用户口语补录或修改扫码食物库里已有包装食品的规格（如「伊利纯牛乳一盒 250ml」「吐司每片 45g」「整袋 400g」）或热量参数时调用。仅输出更新确认卡，绝不直接写库。",
       inputSchema: z.object({
-        foodId: z.string().regex(/^[0-9a-f-]{36}$/i).optional(),
-        foodName: z.string().max(80).optional().describe("库内食品关键词（可与 brand 组合或用吐司/牛奶等简称）"),
+        foodId: z
+          .string()
+          .regex(/^[0-9a-f-]{36}$/i)
+          .optional(),
+        foodName: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("库内食品关键词（可与 brand 组合或用吐司/牛奶等简称）"),
         name: z.string().max(100).optional(),
         brand: z.string().max(80).optional(),
-        servingSizeG: z.number().positive().max(5000).optional().describe("单个食用单位净重（g或ml）"),
-        servingUnit: z.enum(SERVING_UNITS).optional().describe("计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
-        packageNetG: z.number().positive().max(20000).nullable().optional().describe("整包装净含量（g或ml）"),
+        servingSizeG: z
+          .number()
+          .positive()
+          .max(5000)
+          .optional()
+          .describe("单个食用单位净重（g或ml）"),
+        servingUnit: z
+          .enum(SERVING_UNITS)
+          .optional()
+          .describe("计数单位：片/盒/瓶/袋/个/根/勺/杯/罐/份"),
+        packageNetG: z
+          .number()
+          .positive()
+          .max(20000)
+          .nullable()
+          .optional()
+          .describe("整包装净含量（g或ml）"),
         servingNote: z.string().max(80).optional(),
         kcalPer100g: z.number().nonnegative().max(1000).optional(),
         proteinPer100g: z.number().nonnegative().max(100).optional(),
@@ -1894,7 +2136,9 @@ export async function runMealMeterAgent({
       execute: async (args) => {
         const target =
           (args.foodId && liveTeamFoods.find((f) => f.id === args.foodId)) ||
-          (args.foodId && repository?.getTeamFoodById ? await repository.getTeamFoodById(userID, args.foodId) : null) ||
+          (args.foodId && repository?.getTeamFoodById
+            ? await repository.getTeamFoodById(userID, args.foodId)
+            : null) ||
           findMatchingTeamFood(liveTeamFoods, args.foodName || args.name || "", "", true);
         if (!target) {
           return { status: "not_found", reason: "未在你的扫码食物库中找到对应食品，请先确认品名" };
@@ -1904,7 +2148,8 @@ export async function runMealMeterAgent({
         if (args.brand !== undefined) patch.brand = args.brand.trim();
         if (args.servingSizeG !== undefined) patch.servingSizeG = round1(args.servingSizeG);
         if (args.servingUnit !== undefined) patch.servingUnit = args.servingUnit;
-        if (args.packageNetG !== undefined) patch.packageNetG = args.packageNetG === null ? null : round1(args.packageNetG);
+        if (args.packageNetG !== undefined)
+          patch.packageNetG = args.packageNetG === null ? null : round1(args.packageNetG);
         if (args.servingNote !== undefined) patch.servingNote = args.servingNote.trim();
         for (const k of ["kcalPer100g", "proteinPer100g", "carbsPer100g", "fatPer100g"]) {
           if (args[k] !== undefined) patch[k] = round1(args[k]);
@@ -1932,7 +2177,10 @@ export async function runMealMeterAgent({
           kcalPer100g: afterKcal100,
           perUnitKcal: round1((afterKcal100 * afterSize) / 100),
         };
-        pushCard({ type: "team_food_update_preview", payload: { foodId: target.id, before, after, patch } });
+        pushCard({
+          type: "team_food_update_preview",
+          payload: { foodId: target.id, before, after, patch },
+        });
         return { status: "preview_ready", foodId: target.id, before, after };
       },
     }),
@@ -1941,13 +2189,18 @@ export async function runMealMeterAgent({
       description:
         "当用户明确要求从扫码食物库里删除某款包装食品时调用。仅输出删除确认卡，绝不直接删库。",
       inputSchema: z.object({
-        foodId: z.string().regex(/^[0-9a-f-]{36}$/i).optional(),
+        foodId: z
+          .string()
+          .regex(/^[0-9a-f-]{36}$/i)
+          .optional(),
         foodName: z.string().max(80).optional(),
       }),
       execute: async (args) => {
         const target =
           (args.foodId && liveTeamFoods.find((f) => f.id === args.foodId)) ||
-          (args.foodId && repository?.getTeamFoodById ? await repository.getTeamFoodById(userID, args.foodId) : null) ||
+          (args.foodId && repository?.getTeamFoodById
+            ? await repository.getTeamFoodById(userID, args.foodId)
+            : null) ||
           findMatchingTeamFood(liveTeamFoods, args.foodName || "", "", true);
         if (!target) {
           return { status: "not_found", reason: "未在你的扫码食物库中找到对应食品" };
@@ -2008,7 +2261,12 @@ export async function runMealMeterAgent({
           },
         };
         pushCard({ type: "place_dish_save_preview", payload });
-        return { status: "preview_ready", poiId: resolvedPoiId, placeName: payload.placeName, isNewPlace: payload.isNewPlace };
+        return {
+          status: "preview_ready",
+          poiId: resolvedPoiId,
+          placeName: payload.placeName,
+          isNewPlace: payload.isNewPlace,
+        };
       },
     }),
 
@@ -2033,12 +2291,40 @@ export async function runMealMeterAgent({
         goal: z.enum(["cut", "maintain", "gain"]).optional(),
         goalRatePct: z.number().min(-25).max(15).optional(),
         trainingDayCarbSplit: z.boolean().optional(),
-        proteinGPerKg: z.number().min(1.4).max(2.6).optional().describe("建议蛋白系数 g/kg，减脂/身体重组常用 1.8-2.2"),
-        fatGPerKg: z.number().min(0.6).max(1.2).optional().describe("建议健康脂肪系数 g/kg，减脂常用 0.7-0.8"),
-        stageName: z.string().max(40).optional().describe("阶段定位名称，如 阶段一：干净减脂 / 身体重组期 / 精益增肌期"),
-        durationWeeks: z.number().int().min(2).max(24).optional().describe("建议执行周期（周），如 8 或 10"),
-        milestoneTarget: z.string().max(80).optional().describe("阶段可量化目标，如 体脂降至 16-17% 或腰围减少 3-4cm"),
-        checkinRule: z.string().max(120).optional().describe("复核与调整信号，如 每两周看 20 日均重与晨起腰围，周均降幅 0.35-0.55kg"),
+        proteinGPerKg: z
+          .number()
+          .min(1.4)
+          .max(2.6)
+          .optional()
+          .describe("建议蛋白系数 g/kg，减脂/身体重组常用 1.8-2.2"),
+        fatGPerKg: z
+          .number()
+          .min(0.6)
+          .max(1.2)
+          .optional()
+          .describe("建议健康脂肪系数 g/kg，减脂常用 0.7-0.8"),
+        stageName: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("阶段定位名称，如 阶段一：干净减脂 / 身体重组期 / 精益增肌期"),
+        durationWeeks: z
+          .number()
+          .int()
+          .min(2)
+          .max(24)
+          .optional()
+          .describe("建议执行周期（周），如 8 或 10"),
+        milestoneTarget: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("阶段可量化目标，如 体脂降至 16-17% 或腰围减少 3-4cm"),
+        checkinRule: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("复核与调整信号，如 每两周看 20 日均重与晨起腰围，周均降幅 0.35-0.55kg"),
         rationale: z.string().max(240).optional(),
       }),
       execute: async (args) => {
@@ -2269,7 +2555,8 @@ export async function runMealMeterAgent({
     : "";
 
   const unsavedScannedLabels = liveScannedLabels.filter(
-    (lbl) => !findMatchingTeamFood(liveTeamFoods, lbl.name, `${lbl.brand || ""} ${lbl.name}`, false),
+    (lbl) =>
+      !findMatchingTeamFood(liveTeamFoods, lbl.name, `${lbl.brand || ""} ${lbl.name}`, false),
   );
   const scannedLabelsBlock =
     unsavedScannedLabels.length > 0
@@ -2323,7 +2610,10 @@ export async function runMealMeterAgent({
       ? `\n【用户的常去好店（共 ${liveSavedPlaces.length} 家）】\n${liveSavedPlaces
           .slice(0, 10)
           .map((p, idx) => {
-            const dishesStr = (p.dishes || []).slice(0, 3).map((d) => `${d.name}${Math.round(d.kcal)}kcal`).join("、");
+            const dishesStr = (p.dishes || [])
+              .slice(0, 3)
+              .map((d) => `${d.name}${Math.round(d.kcal)}kcal`)
+              .join("、");
             return `${idx + 1}. poiId=${p.poiId} | ${p.name}${p.category ? `（${p.category}）` : ""}${dishesStr ? ` [${dishesStr}]` : ""}`;
           })
           .join("\n")}\n`
@@ -2437,7 +2727,10 @@ ${nextWeekBlock}
   const initialTextOnlyMessages = [
     {
       role: "user",
-      content: imageCount > 0 ? `${userText}\n[已附 ${imageCount} 张图片，已在首步完成视觉解析]` : userText,
+      content:
+        imageCount > 0
+          ? `${userText}\n[已附 ${imageCount} 张图片，已在首步完成视觉解析]`
+          : userText,
     },
   ];
 
@@ -2570,8 +2863,9 @@ ${nextWeekBlock}
 
   // Deterministic safety net: prevent LLM from hallucinating remediation A/B/C text without emitting the card
   const asksRemediation =
-    /(吃超|超标|超了\s*\d+|聚餐.*(?:补救|恢复)|火锅.*(?:补救|恢复)|(?:补救|恢复)方案)/.test(userText) ||
-    /(恢复方案引擎|A\/B\/C\s*三套方案|方案选择卡)/.test(replyText);
+    /(吃超|超标|超了\s*\d+|聚餐.*(?:补救|恢复)|火锅.*(?:补救|恢复)|(?:补救|恢复)方案)/.test(
+      userText,
+    ) || /(恢复方案引擎|A\/B\/C\s*三套方案|方案选择卡)/.test(replyText);
   if (emittedCards.length === 0 && asksRemediation) {
     const excessMatch = userText.match(/(\d{2,4})\s*(?:大卡|千卡|kcal)/i);
     const inferredExcess = Math.max(

@@ -14,12 +14,12 @@
 
 ## 技术栈
 
-| 层 | 技术 |
-|----|------|
+| 层       | 技术                                                                                                                           |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 前端 PWA | `apps/web`（React 19、TypeScript、Vite 6、Tailwind CSS v4、TanStack Query、Vaul、vite-plugin-pwa / Workbox、Capacitor 7 配置） |
-| 领域逻辑 | `packages/domain`（`@diet/domain`，纯 TS + Zod v4 + `node:test`，含 189 条中式/USDA 种子食物库） |
-| 后端服务 | `services/server`（Fastify 5 + Drizzle ORM + PostgreSQL 17，独立 `package-lock.json` 与 Docker 部署） |
-| 测试 | `node:test`（domain & server）、Vitest + Testing Library（web）、Playwright（Web PWA 冒烟） |
+| 领域逻辑 | `packages/domain`（`@diet/domain`，纯 TS + Zod v4 + `node:test`，含 189 条中式/USDA 种子食物库）                               |
+| 后端服务 | `services/server`（Fastify 5 + Drizzle ORM + PostgreSQL 17，独立 `package-lock.json` 与 Docker 部署）                          |
+| 测试     | `node:test`（domain & server）、Vitest + Testing Library（web）、Playwright（Web PWA 冒烟）                                    |
 
 ## 项目结构
 

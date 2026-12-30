@@ -104,10 +104,7 @@ export const ROM_WHITELIST_GUIDES: Record<RomWhitelistGuide["vendor"], RomWhitel
   generic: {
     vendor: "generic",
     brandName: "标准 Android 设备",
-    steps: [
-      "系统设置 -> 应用 -> 食衡 -> 电池设为「不受限制」",
-      "开启「闹钟和提醒」与「通知」权限",
-    ],
+    steps: ["系统设置 -> 应用 -> 食衡 -> 电池设为「不受限制」", "开启「闹钟和提醒」与「通知」权限"],
   },
 };
 
@@ -115,7 +112,7 @@ export function detectRuntimePlatform(
   userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
   standalone = typeof window !== "undefined" &&
     (window.matchMedia?.("(display-mode: standalone)").matches ||
-      Boolean((navigator as Navigator & { standalone?: boolean }).standalone))
+      Boolean((navigator as Navigator & { standalone?: boolean }).standalone)),
 ): RuntimePlatform {
   try {
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
@@ -132,7 +129,7 @@ export function detectRuntimePlatform(
 }
 
 export function detectAndroidVendor(
-  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : ""
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): RomWhitelistGuide["vendor"] {
   const ua = userAgent.toLowerCase();
   if (ua.includes("xiaomi") || ua.includes("miui") || ua.includes("redmi") || ua.includes("poco")) {
@@ -171,11 +168,13 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 /**
  * 浏览器 / iOS 主屏 PWA：发起 VAPID Web Push 订阅。
  */
-export async function subscribeWebPush(
-  vapidPublicKey: string
-): Promise<
+export async function subscribeWebPush(vapidPublicKey: string): Promise<
   | { ok: true; subscription: SerializedPushSubscription }
-  | { ok: false; reason: "unsupported" | "denied" | "ios_not_installed" | "missing_key" | "error"; message: string }
+  | {
+      ok: false;
+      reason: "unsupported" | "denied" | "ios_not_installed" | "missing_key" | "error";
+      message: string;
+    }
 > {
   const platform = detectRuntimePlatform();
   if (platform === "ios_web") {
@@ -255,7 +254,7 @@ export async function subscribeWebPush(
  */
 export async function syncAndroidLocalAlarms(
   enabled: boolean,
-  slots: LocalReminderSlot[]
+  slots: LocalReminderSlot[],
 ): Promise<{ ok: boolean; scheduledCount: number; message: string }> {
   const cappedSlots = slots.slice(0, 2);
   const plugin =

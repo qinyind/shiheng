@@ -6,11 +6,11 @@
 
 ## 环境准备
 
-| 平台 | 方式 | 命令 |
-|------|------|------|
-| Web | Chrome 打开静态产物 | `npm run build && npm run start` → http://localhost:3000 |
-| iOS | iPhone + Expo Go（与电脑同一 Wi-Fi） | `npm run dev` → 手机相机扫码 |
-| Android | 安卓手机 + Expo Go（与电脑同一 Wi-Fi） | `npm run dev` → 手机相机扫码 |
+| 平台    | 方式                                   | 命令                                                     |
+| ------- | -------------------------------------- | -------------------------------------------------------- |
+| Web     | Chrome 打开静态产物                    | `npm run build && npm run start` → http://localhost:3000 |
+| iOS     | iPhone + Expo Go（与电脑同一 Wi-Fi）   | `npm run dev` → 手机相机扫码                             |
+| Android | 安卓手机 + Expo Go（与电脑同一 Wi-Fi） | `npm run dev` → 手机相机扫码                             |
 
 配对同步需要先起 server：
 
@@ -63,11 +63,11 @@ curl http://127.0.0.1:18080/health   # 应返回 ok
 
 ## 结果记录
 
-| 日期 | 平台 | 测试人 | 结果 | 备注 |
-|------|------|--------|------|------|
-|      | Web  |        |      |      |
-|      | iOS  |        |      |      |
-|      | Android |      |      |      |
+| 日期 | 平台    | 测试人 | 结果 | 备注 |
+| ---- | ------- | ------ | ---- | ---- |
+|      | Web     |        |      |      |
+|      | iOS     |        |      |      |
+|      | Android |        |      |      |
 
 ## 已知限制
 

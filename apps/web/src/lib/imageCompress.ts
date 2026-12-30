@@ -25,7 +25,7 @@ export const IMAGE_COMPRESSION_SPECS: Record<ImageCompressionMode, CompressionSp
   },
   label_ocr: {
     maxLongEdge: 1600,
-    quality: 0.80,
+    quality: 0.8,
     mimeType: "image/jpeg",
     maxBytes: 3 * 1024 * 1024,
   },
@@ -45,7 +45,7 @@ export interface ScaledDimensions {
 export function computeScaledDimensions(
   width: number,
   height: number,
-  maxLongEdge: number
+  maxLongEdge: number,
 ): ScaledDimensions {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error("无效的图片尺寸");
@@ -108,11 +108,7 @@ async function loadImageSource(file: File): Promise<{
   });
 }
 
-function canvasToBlob(
-  canvas: HTMLCanvasElement,
-  mimeType: string,
-  quality: number
-): Promise<Blob> {
+function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
@@ -123,7 +119,7 @@ function canvasToBlob(
         resolve(blob);
       },
       mimeType,
-      quality
+      quality,
     );
   });
 }
@@ -138,7 +134,7 @@ function toJpegFileName(originalName: string, mode: ImageCompressionMode): strin
  */
 export async function compressImageFile(
   file: File,
-  mode: ImageCompressionMode = "dish"
+  mode: ImageCompressionMode = "dish",
 ): Promise<CompressedImageResult> {
   const spec = IMAGE_COMPRESSION_SPECS[mode];
   const previewUrl =
@@ -168,7 +164,7 @@ export async function compressImageFile(
     const { width, height } = computeScaledDimensions(
       loaded.width,
       loaded.height,
-      spec.maxLongEdge
+      spec.maxLongEdge,
     );
 
     const canvas = document.createElement("canvas");

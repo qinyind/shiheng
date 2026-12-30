@@ -31,8 +31,16 @@ export function parseCreateUserArgs(argv = process.argv.slice(2), env = process.
   return args;
 }
 
-export async function createUserAccount({ repository, username, password, displayName, timezone = "Asia/Shanghai" }) {
-  const cleanUsername = String(username || "").trim().toLowerCase();
+export async function createUserAccount({
+  repository,
+  username,
+  password,
+  displayName,
+  timezone = "Asia/Shanghai",
+}) {
+  const cleanUsername = String(username || "")
+    .trim()
+    .toLowerCase();
   if (!/^[a-z0-9._@-]{2,64}$/.test(cleanUsername)) {
     throw new Error("username 仅支持 2-64 位字母、数字及 . _ @ -");
   }
@@ -48,7 +56,9 @@ export async function createUserAccount({ repository, username, password, displa
 async function main() {
   const args = parseCreateUserArgs();
   if (!args.username || !args.password) {
-    console.error("用法: npm run user:create -- --username <账号> --password <密码(>=8位)> [--name <昵称>]");
+    console.error(
+      "用法: npm run user:create -- --username <账号> --password <密码(>=8位)> [--name <昵称>]",
+    );
     process.exit(1);
   }
   const config = readConfig();
@@ -62,12 +72,18 @@ async function main() {
       displayName: args.displayName,
       timezone: args.timezone,
     });
-    console.log(JSON.stringify({
-      ok: true,
-      id: created.id,
-      username: created.username,
-      displayName: created.displayName,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          id: created.id,
+          username: created.username,
+          displayName: created.displayName,
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     await repository.close();
   }

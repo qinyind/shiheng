@@ -34,12 +34,12 @@
 
 证据写在：
 
-| 条件 | 记在 |
-|------|------|
-| 两周试用 / 无人催促 | `data/seed-users/S?.md`（gitignore） |
-| 同一价值方向 | `docs/feedback.md`（别名 S1–S5） |
-| 月预算 | `docs/cost.md` |
-| 数据丢失 | `data/dogfood/week-N.md`（gitignore） |
+| 条件                | 记在                                  |
+| ------------------- | ------------------------------------- |
+| 两周试用 / 无人催促 | `data/seed-users/S?.md`（gitignore）  |
+| 同一价值方向        | `docs/feedback.md`（别名 S1–S5）      |
+| 月预算              | `docs/cost.md`                        |
+| 数据丢失            | `data/dogfood/week-N.md`（gitignore） |
 
 ## 计法
 

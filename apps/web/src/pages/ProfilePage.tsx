@@ -73,16 +73,25 @@ export function ProfilePage() {
       setAge(String(profileData.profile.age));
       setActivityLevel(profileData.profile.activityLevel);
       setGoal(profileData.profile.goal);
-      setGoalRatePct(String(profileData.profile.goalRatePct ?? (profileData.profile.goal === "cut" ? -15 : profileData.profile.goal === "gain" ? 10 : 0)));
+      setGoalRatePct(
+        String(
+          profileData.profile.goalRatePct ??
+            (profileData.profile.goal === "cut"
+              ? -15
+              : profileData.profile.goal === "gain"
+                ? 10
+                : 0),
+        ),
+      );
       setCurrentTdeeKcal(
         profileData.profile.currentTdeeKcal != null && profileData.profile.currentTdeeKcal > 0
           ? String(Math.round(profileData.profile.currentTdeeKcal))
-          : ""
+          : "",
       );
       setHeightCm(String(profileData.profile.heightCm));
       setWeightKg(String(profileData.profile.weightKg));
       setBodyFatPct(
-        profileData.profile.bodyFatPct !== null ? String(profileData.profile.bodyFatPct) : ""
+        profileData.profile.bodyFatPct !== null ? String(profileData.profile.bodyFatPct) : "",
       );
       setBmrFormula(profileData.profile.bmrFormula);
     }
@@ -137,8 +146,22 @@ export function ProfilePage() {
       const [lh, lm] = lunch.split(":").map(Number);
       const [dh, dm] = dinner.split(":").map(Number);
       const result = await syncAndroidLocalAlarms(next, [
-        { id: 101, title: "食衡 · 午饭轻提醒", body: "午饭还没记录？拍一张 3 秒搞定。", hour: lh || 12, minute: lm || 30, mealSlot: "lunch" },
-        { id: 102, title: "食衡 · 晚饭轻提醒", body: "看看今晚剩余蛋白与热量预算。", hour: dh || 19, minute: dm || 30, mealSlot: "dinner" },
+        {
+          id: 101,
+          title: "食衡 · 午饭轻提醒",
+          body: "午饭还没记录？拍一张 3 秒搞定。",
+          hour: lh || 12,
+          minute: lm || 30,
+          mealSlot: "lunch",
+        },
+        {
+          id: 102,
+          title: "食衡 · 晚饭轻提醒",
+          body: "看看今晚剩余蛋白与热量预算。",
+          hour: dh || 19,
+          minute: dm || 30,
+          mealSlot: "dinner",
+        },
       ]);
       showToast(result.message);
     } else if (next) {
@@ -185,7 +208,8 @@ export function ProfilePage() {
     bodyFatPct: bodyFatPct.trim() ? Number(bodyFatPct) : null,
     activityLevel,
     goal,
-    goalRatePct: goal === "cut" ? Number(goalRatePct) || -15 : goal === "gain" ? Number(goalRatePct) || 10 : 0,
+    goalRatePct:
+      goal === "cut" ? Number(goalRatePct) || -15 : goal === "gain" ? Number(goalRatePct) || 10 : 0,
     bmrFormula,
     trainingDayCarbSplit: p?.trainingDayCarbSplit ?? true,
     proteinGPerKg: p?.proteinGPerKg ?? 2.0,
@@ -197,11 +221,7 @@ export function ProfilePage() {
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-[#F3F4F6] px-5 pt-5 pb-10 safe-pb flex flex-col gap-5">
       {/* 1. Minimal Header */}
       <header className="flex items-center gap-3 pt-1">
-        <TouchIconButton
-          variant="surface"
-          onClick={() => navigate("today")}
-          aria-label="返回今日"
-        >
+        <TouchIconButton variant="surface" onClick={() => navigate("today")} aria-label="返回今日">
           <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
         </TouchIconButton>
         <h1 className="text-[22px] font-bold tracking-tight text-[#111214] leading-none">我的</h1>
@@ -363,9 +383,7 @@ export function ProfilePage() {
           退出登录
         </button>
         {mode === "demo" && (
-          <span className="text-[11px] font-medium text-[#8E96A3]">
-            当前处于本地演示数据模式
-          </span>
+          <span className="text-[11px] font-medium text-[#8E96A3]">当前处于本地演示数据模式</span>
         )}
       </div>
 
@@ -382,10 +400,7 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 编辑个人资料
               </Drawer.Title>
-              <SheetCloseButton
-                label="关闭编辑资料"
-                onClick={() => setEditProfileOpen(false)}
-              />
+              <SheetCloseButton label="关闭编辑资料" onClick={() => setEditProfileOpen(false)} />
             </div>
 
             <form
@@ -416,195 +431,199 @@ export function ProfilePage() {
               className="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
               <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 flex flex-col gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-[12px] font-semibold text-[#525B69]">昵称</span>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[14px] font-semibold text-[#111214] outline-none"
-                />
-              </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[12px] font-semibold text-[#525B69]">昵称</span>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[14px] font-semibold text-[#111214] outline-none"
+                  />
+                </label>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="flex flex-col gap-1">
-                  <span className="text-[12px] font-semibold text-[#525B69]">性别</span>
-                  <div className="grid grid-cols-2 gap-1 rounded-2xl bg-[#F3F4F6] p-1 h-[44px]">
-                    {(
-                      [
-                        { id: "male", label: "男" },
-                        { id: "female", label: "女" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSex(opt.id)}
-                        className={`rounded-xl text-[13px] font-semibold ${
-                          sex === opt.id ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[12px] font-semibold text-[#525B69]">性别</span>
+                    <div className="grid grid-cols-2 gap-1 rounded-2xl bg-[#F3F4F6] p-1 h-[44px]">
+                      {(
+                        [
+                          { id: "male", label: "男" },
+                          { id: "female", label: "女" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSex(opt.id)}
+                          className={`rounded-xl text-[13px] font-semibold ${
+                            sex === opt.id ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[12px] font-semibold text-[#525B69]">年龄</span>
+                    <input
+                      type="number"
+                      min="14"
+                      max="95"
+                      value={age}
+                      onChange={(e) => setAge(e.target.value)}
+                      className="h-[44px] rounded-2xl bg-[#F3F4F6] px-4 text-[14px] font-bold text-[#111214] tabular-nums outline-none"
+                    />
+                  </label>
+                </div>
+
+                <TouchSegmentGroup className="grid grid-cols-3 gap-1.5">
+                  {(["cut", "maintain", "gain"] as GoalType[]).map((g) => (
+                    <TouchSegmentButton
+                      key={g}
+                      active={goal === g}
+                      onClick={() => {
+                        setGoal(g);
+                        setGoalRatePct(g === "cut" ? "-15" : g === "gain" ? "10" : "0");
+                      }}
+                    >
+                      {goalLabel(g)}
+                    </TouchSegmentButton>
+                  ))}
+                </TouchSegmentGroup>
+
+                {goal === "cut" && (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-[12px]">
+                      <span className="font-semibold text-[#525B69]">缺口幅度</span>
+                      <label className="flex items-center gap-1 tabular-nums">
+                        <input
+                          type="number"
+                          aria-label="自定义缺口百分比"
+                          min={-25}
+                          max={-5}
+                          step={1}
+                          value={goalRatePct}
+                          onChange={(e) => setGoalRatePct(e.target.value)}
+                          className="w-12 rounded-lg bg-[#F3F4F6] px-1.5 py-0.5 text-center text-[12px] font-bold text-[#111214] outline-none"
+                        />
+                        <span className="text-[#525B69]">%</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { label: "温和重组", rate: "-10" },
+                        { label: "标准减脂", rate: "-15" },
+                        { label: "积极减脂", rate: "-20" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.rate}
+                          type="button"
+                          onClick={() => setGoalRatePct(opt.rate)}
+                          className={`rounded-xl py-1.5 text-[11px] font-semibold tabular-nums ${
+                            String(Number(goalRatePct)) === opt.rate
+                              ? "bg-[#111214] text-white"
+                              : "bg-[#F3F4F6] text-[#525B69]"
+                          }`}
+                        >
+                          {opt.label} {opt.rate}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 tabular-nums">
+                  <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
+                    <div className="text-[11px] text-[#525B69]">身高 cm</div>
+                    <input
+                      type="number"
+                      value={heightCm}
+                      onChange={(e) => setHeightCm(e.target.value)}
+                      className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
+                    />
+                  </label>
+                  <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
+                    <div className="text-[11px] text-[#525B69]">体重 kg</div>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={weightKg}
+                      onChange={(e) => setWeightKg(e.target.value)}
+                      className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
+                    />
+                  </label>
+                  <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
+                    <div className="text-[11px] text-[#525B69]">体脂 %</div>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={bodyFatPct}
+                      onChange={(e) => setBodyFatPct(e.target.value)}
+                      placeholder="选填"
+                      className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
+                    />
+                  </label>
                 </div>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[12px] font-semibold text-[#525B69]">年龄</span>
-                  <input
-                    type="number"
-                    min="14"
-                    max="95"
-                    value={age}
-                    onChange={(e) => setAge(e.target.value)}
-                    className="h-[44px] rounded-2xl bg-[#F3F4F6] px-4 text-[14px] font-bold text-[#111214] tabular-nums outline-none"
-                  />
-                </label>
-              </div>
-
-              <TouchSegmentGroup className="grid grid-cols-3 gap-1.5">
-                {(["cut", "maintain", "gain"] as GoalType[]).map((g) => (
-                  <TouchSegmentButton
-                    key={g}
-                    active={goal === g}
-                    onClick={() => {
-                      setGoal(g);
-                      setGoalRatePct(g === "cut" ? "-15" : g === "gain" ? "10" : "0");
-                    }}
+                  <span className="text-[12px] font-semibold text-[#525B69]">日常活动水平</span>
+                  <select
+                    value={activityLevel}
+                    onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                    className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
                   >
-                    {goalLabel(g)}
-                  </TouchSegmentButton>
-                ))}
-              </TouchSegmentGroup>
-
-              {goal === "cut" && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-semibold text-[#525B69]">缺口幅度</span>
-                    <label className="flex items-center gap-1 tabular-nums">
-                      <input
-                        type="number"
-                        aria-label="自定义缺口百分比"
-                        min={-25}
-                        max={-5}
-                        step={1}
-                        value={goalRatePct}
-                        onChange={(e) => setGoalRatePct(e.target.value)}
-                        className="w-12 rounded-lg bg-[#F3F4F6] px-1.5 py-0.5 text-center text-[12px] font-bold text-[#111214] outline-none"
-                      />
-                      <span className="text-[#525B69]">%</span>
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { label: "温和重组", rate: "-10" },
-                      { label: "标准减脂", rate: "-15" },
-                      { label: "积极减脂", rate: "-20" },
-                    ].map((opt) => (
-                      <button
-                        key={opt.rate}
-                        type="button"
-                        onClick={() => setGoalRatePct(opt.rate)}
-                        className={`rounded-xl py-1.5 text-[11px] font-semibold tabular-nums ${
-                          String(Number(goalRatePct)) === opt.rate
-                            ? "bg-[#111214] text-white"
-                            : "bg-[#F3F4F6] text-[#525B69]"
-                        }`}
-                      >
-                        {opt.label} {opt.rate}%
-                      </button>
+                    {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
                     ))}
+                  </select>
+                </label>
+
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-[#525B69]">
+                      每日消耗基准 (kcal)
+                    </span>
+                    {currentTdeeKcal.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setCurrentTdeeKcal("")}
+                        className="text-[11px] font-semibold text-[#047857]"
+                      >
+                        恢复公式
+                      </button>
+                    )}
                   </div>
+                  <input
+                    type="number"
+                    aria-label="每日消耗基准"
+                    min={1000}
+                    max={6000}
+                    step={10}
+                    value={currentTdeeKcal}
+                    onChange={(e) => setCurrentTdeeKcal(e.target.value)}
+                    placeholder="留空按公式估算"
+                    className="rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] font-bold text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
+                  />
                 </div>
-              )}
 
-              <div className="grid grid-cols-3 gap-2 tabular-nums">
-                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
-                  <div className="text-[11px] text-[#525B69]">身高 cm</div>
-                  <input
-                    type="number"
-                    value={heightCm}
-                    onChange={(e) => setHeightCm(e.target.value)}
-                    className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
-                  />
+                <label className="flex flex-col gap-1">
+                  <span className="text-[12px] font-semibold text-[#525B69]">
+                    冷启动代谢估算方式
+                  </span>
+                  <select
+                    value={bmrFormula}
+                    onChange={(e) => setBmrFormula(e.target.value as BmrFormula)}
+                    className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
+                  >
+                    <option value="mifflin_st_jeor">常规推荐（均衡稳健）</option>
+                    <option value="tinsley_bw">力量训练者专用</option>
+                    <option value="katch_mcardle">按去脂体重估算（需填体脂）</option>
+                  </select>
                 </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
-                  <div className="text-[11px] text-[#525B69]">体重 kg</div>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={weightKg}
-                    onChange={(e) => setWeightKg(e.target.value)}
-                    className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
-                  />
-                </label>
-                <label className="rounded-2xl bg-[#F3F4F6] px-3 py-2.5">
-                  <div className="text-[11px] text-[#525B69]">体脂 %</div>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={bodyFatPct}
-                    onChange={(e) => setBodyFatPct(e.target.value)}
-                    placeholder="选填"
-                    className="w-full bg-transparent text-[15px] font-bold text-[#111214] outline-none"
-                  />
-                </label>
-              </div>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-[12px] font-semibold text-[#525B69]">日常活动水平</span>
-                <select
-                  value={activityLevel}
-                  onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
-                  className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
-                >
-                  {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-semibold text-[#525B69]">每日消耗基准 (kcal)</span>
-                  {currentTdeeKcal.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setCurrentTdeeKcal("")}
-                      className="text-[11px] font-semibold text-[#047857]"
-                    >
-                      恢复公式
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="number"
-                  aria-label="每日消耗基准"
-                  min={1000}
-                  max={6000}
-                  step={10}
-                  value={currentTdeeKcal}
-                  onChange={(e) => setCurrentTdeeKcal(e.target.value)}
-                  placeholder="留空按公式估算"
-                  className="rounded-2xl bg-[#F3F4F6] px-4 py-2.5 text-[14px] font-bold text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
-                />
-              </div>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-[12px] font-semibold text-[#525B69]">冷启动代谢估算方式</span>
-                <select
-                  value={bmrFormula}
-                  onChange={(e) => setBmrFormula(e.target.value as BmrFormula)}
-                  className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"
-                >
-                  <option value="mifflin_st_jeor">常规推荐（均衡稳健）</option>
-                  <option value="tinsley_bw">力量训练者专用</option>
-                  <option value="katch_mcardle">按去脂体重估算（需填体脂）</option>
-                </select>
-              </label>
               </div>
 
               <div className="shrink-0 bg-white px-5 pt-3 pb-6 safe-pb flex flex-col gap-2 shadow-[0_-8px_24px_rgba(15,23,42,0.05)]">
@@ -669,16 +688,14 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 恢复安全底线
               </Drawer.Title>
-              <SheetCloseButton
-                label="关闭安全底线"
-                onClick={() => setSafetyOpen(false)}
-              />
+              <SheetCloseButton label="关闭安全底线" onClick={() => setSafetyOpen(false)} />
             </div>
 
             <div className="rounded-[22px] bg-[#ECFDF5] p-4 flex items-start gap-2.5 text-[12px] leading-relaxed text-[#065F46]">
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#047857]" />
               <span>
-                无论减脂或聚餐恢复，系统都锁定热量下限（≥{floors?.minKcal ?? 1715} kcal）、蛋白下限与脂肪底线，防止过度节食流失肌肉与激素紊乱。
+                无论减脂或聚餐恢复，系统都锁定热量下限（≥{floors?.minKcal ?? 1715}{" "}
+                kcal）、蛋白下限与脂肪底线，防止过度节食流失肌肉与激素紊乱。
               </span>
             </div>
 
@@ -749,10 +766,7 @@ export function ProfilePage() {
               <Drawer.Title className="text-[20px] font-extrabold text-[#111214]">
                 导出与隐私
               </Drawer.Title>
-              <SheetCloseButton
-                label="关闭导出与隐私"
-                onClick={() => setPrivacyOpen(false)}
-              />
+              <SheetCloseButton label="关闭导出与隐私" onClick={() => setPrivacyOpen(false)} />
             </div>
 
             <button
@@ -804,7 +818,9 @@ export function ProfilePage() {
                 </span>
                 <div>
                   <div className="text-[14px] font-bold text-[#111214]">通知与后台保活引导</div>
-                  <div className="text-[12px] text-[#525B69]">Android 省电白名单与 iOS 桌面推送</div>
+                  <div className="text-[12px] text-[#525B69]">
+                    Android 省电白名单与 iOS 桌面推送
+                  </div>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-[#525B69]" />

@@ -39,7 +39,14 @@ function parseNumeric(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string") return null;
   const cleaned = value.trim().replace(/,/g, "");
-  if (!cleaned || cleaned === "-" || cleaned === "—" || cleaned === "Tr" || cleaned === "tr" || cleaned === "微量") {
+  if (
+    !cleaned ||
+    cleaned === "-" ||
+    cleaned === "—" ||
+    cleaned === "Tr" ||
+    cleaned === "tr" ||
+    cleaned === "微量"
+  ) {
     return cleaned === "Tr" || cleaned === "tr" || cleaned === "微量" ? 0 : null;
   }
   const match = cleaned.match(/^-?\d+(\.\d+)?/);
@@ -119,7 +126,10 @@ export function inferFoodState(name, explicitState) {
   if (explicitState && validStates.has(explicitState)) return explicitState;
 
   const s = String(name || "").toLowerCase();
-  if (/(油炸|炸鸡|炸薯|油条|油豆腐|豆泡|deep.?fried|breaded.*fried|\bfried\b)/i.test(s) && !/(stir.?fried|pan.?fried)/i.test(s)) {
+  if (
+    /(油炸|炸鸡|炸薯|油条|油豆腐|豆泡|deep.?fried|breaded.*fried|\bfried\b)/i.test(s) &&
+    !/(stir.?fried|pan.?fried)/i.test(s)
+  ) {
     return "cooked_fried";
   }
   if (/(清炒|爆炒|小炒|炒饭|炒蛋|炒面|煎蛋|滑蛋|stir.?fried|sauteed|pan.?fried)/i.test(s)) {
@@ -134,10 +144,18 @@ export function inferFoodState(name, explicitState) {
   if (/(水煮|白灼|卤|炖|焖|涮|煮面|粥|水饺|云吞|boiled|poached|braised|stewed|cooked)/i.test(s)) {
     return "cooked_boiled";
   }
-  if (/(干|粉|面条|挂面|意面|燕麦片|腐竹|木耳干|牛肉干|dried|dehydrated|powder|uncooked.*dry|pasta, dry)/i.test(s)) {
+  if (
+    /(干|粉|面条|挂面|意面|燕麦片|腐竹|木耳干|牛肉干|dried|dehydrated|powder|uncooked.*dry|pasta, dry)/i.test(
+      s,
+    )
+  ) {
     return "dried";
   }
-  if (/(即食|酸奶|牛奶|豆浆|奶酪|芝士|吐司|面包|贝果|罐头|酱油|蚝油|食用油|橄榄油|花生酱|坚果|巴旦木|核桃|咖啡|奶茶|yogurt|milk|cheese|bread|bagel|canned|oil|sauce|ready)/i.test(s)) {
+  if (
+    /(即食|酸奶|牛奶|豆浆|奶酪|芝士|吐司|面包|贝果|罐头|酱油|蚝油|食用油|橄榄油|花生酱|坚果|巴旦木|核桃|咖啡|奶茶|yogurt|milk|cheese|bread|bagel|canned|oil|sauce|ready)/i.test(
+      s,
+    )
+  ) {
     return "ready_to_eat";
   }
   return "raw";
@@ -147,29 +165,58 @@ export function inferCategory(name, rawCategory = "") {
   const text = `${name} ${rawCategory}`.toLowerCase();
   if (/(鸡|鸭|鹅|火鸡|禽|chicken|turkey|duck|poultry)/i.test(text)) return "poultry";
   if (/(牛|猪|羊|肉|肝|排骨|beef|pork|lamb|steak)/i.test(text)) return "red_meat";
-  if (/(鱼|虾|蟹|贝|鱿鱼|牡蛎|生蚝|金枪鱼|三文鱼|fish|shrimp|salmon|cod|tuna|squid|seafood)/i.test(text)) return "seafood";
+  if (
+    /(鱼|虾|蟹|贝|鱿鱼|牡蛎|生蚝|金枪鱼|三文鱼|fish|shrimp|salmon|cod|tuna|squid|seafood)/i.test(
+      text,
+    )
+  )
+    return "seafood";
   if (/(蛋|egg)/i.test(text)) return "egg";
   if (/(豆腐|豆干|腐竹|千张|百叶|豆泡|tofu|yuba)/i.test(text)) return "soy_tofu";
   if (/(奶|酸奶|乳清|芝士|干酪|milk|yogurt|cheese|whey|dairy)/i.test(text)) return "dairy";
   if (/(挂面|面条|意面|荞麦面|米粉|米线|noodle|pasta|soba|vermicelli)/i.test(text)) return "noodle";
-  if (/(红薯|紫薯|番薯|地瓜|土豆|马铃薯|山药|芋头|南瓜|sweet potato|potato|yam|taro)/i.test(text)) return "tuber";
-  if (/(米|燕麦|藜麦|馒头|吐司|面包|贝果|玉米|粥|rice|oat|quinoa|wheat|bread|corn|grain)/i.test(text)) return "grain";
+  if (/(红薯|紫薯|番薯|地瓜|土豆|马铃薯|山药|芋头|南瓜|sweet potato|potato|yam|taro)/i.test(text))
+    return "tuber";
+  if (
+    /(米|燕麦|藜麦|馒头|吐司|面包|贝果|玉米|粥|rice|oat|quinoa|wheat|bread|corn|grain)/i.test(text)
+  )
+    return "grain";
   if (/(菇|木耳|菌|mushroom|fungus|shiitake)/i.test(text)) return "mushroom";
-  if (/(毛豆|鹰嘴豆|黄豆|红豆|绿豆|黑豆|bean|lentil|chickpea|edamame|legume)/i.test(text)) return "legume";
-  if (/(坚果|巴旦木|核桃|腰果|花生酱|奇亚籽|almond|walnut|cashew|peanut|nut|seed)/i.test(text)) return "nut_seed";
-  if (/(植物油|橄榄油|菜籽油|花生油|食用油|猪油|黄油|olive oil|cooking oil|butter)/i.test(text)) return "oil_fat";
-  if (/(生抽|酱油|蚝油|醋|辣椒油|芝麻酱|soy sauce|vinegar|condiment)/i.test(text)) return "condiment";
+  if (/(毛豆|鹰嘴豆|黄豆|红豆|绿豆|黑豆|bean|lentil|chickpea|edamame|legume)/i.test(text))
+    return "legume";
+  if (/(坚果|巴旦木|核桃|腰果|花生酱|奇亚籽|almond|walnut|cashew|peanut|nut|seed)/i.test(text))
+    return "nut_seed";
+  if (/(植物油|橄榄油|菜籽油|花生油|食用油|猪油|黄油|olive oil|cooking oil|butter)/i.test(text))
+    return "oil_fat";
+  if (/(生抽|酱油|蚝油|醋|辣椒油|芝麻酱|soy sauce|vinegar|condiment)/i.test(text))
+    return "condiment";
   if (/(咖啡|豆浆|燕麦奶|奶茶|茶|饮|coffee|tea|beverage|drink)/i.test(text)) return "beverage";
-  if (/(苹果|香蕉|蓝莓|草莓|橙|柚|桃|梨|西瓜|葡萄|猕猴桃|牛油果|火龙果|apple|banana|berry|fruit|avocado)/i.test(text)) return "fruit";
+  if (
+    /(苹果|香蕉|蓝莓|草莓|橙|柚|桃|梨|西瓜|葡萄|猕猴桃|牛油果|火龙果|apple|banana|berry|fruit|avocado)/i.test(
+      text,
+    )
+  )
+    return "fruit";
   if (/(水饺|包子|蛋白棒|云吞|dumpling|bar)/i.test(text)) return "snack_prepared";
   return "vegetable";
 }
 
 export function inferPorosity(name, category) {
   const s = String(name || "").toLowerCase();
-  if (/(茄子|豆泡|油豆腐|香菇|腐竹|挂糊|油炸|eggplant|tofu puff|shiitake)/i.test(s)) return "sponge";
-  if (/(炒蛋|鸡蛋|豆腐|西葫芦|青椒|番茄|土豆|胡萝卜|杏鲍菇|金针菇|炒饭|egg|tofu|tomato|zucchini)/i.test(s)) return "medium";
-  if (category === "poultry" || category === "red_meat" || category === "seafood" || category === "vegetable") {
+  if (/(茄子|豆泡|油豆腐|香菇|腐竹|挂糊|油炸|eggplant|tofu puff|shiitake)/i.test(s))
+    return "sponge";
+  if (
+    /(炒蛋|鸡蛋|豆腐|西葫芦|青椒|番茄|土豆|胡萝卜|杏鲍菇|金针菇|炒饭|egg|tofu|tomato|zucchini)/i.test(
+      s,
+    )
+  )
+    return "medium";
+  if (
+    category === "poultry" ||
+    category === "red_meat" ||
+    category === "seafood" ||
+    category === "vegetable"
+  ) {
     return "dense";
   }
   return "none";
@@ -250,7 +297,9 @@ export function normalizeCfct6Record(raw, idx) {
   const category = inferCategory(nameZh, raw.category ?? raw["食物分类"] ?? "");
   const state = inferFoodState(nameZh, raw.state);
 
-  const energyKcal = parseNumeric(raw.energyKCal ?? raw.energy_kcal ?? raw.kcal ?? raw["能量(千卡)"] ?? raw["能量"]);
+  const energyKcal = parseNumeric(
+    raw.energyKCal ?? raw.energy_kcal ?? raw.kcal ?? raw["能量(千卡)"] ?? raw["能量"],
+  );
   const energyKj = parseNumeric(raw.energyKJ ?? raw.energy_kj ?? raw["能量(千焦)"]);
   const kcal = energyKcal !== null ? energyKcal : energyKj !== null ? energyKj / KJ_PER_KCAL : null;
 
@@ -285,7 +334,9 @@ export function normalizeCfct6Record(raw, idx) {
  * 解析台湾食药署 TFDA 食品营养成分资料库 OGDL (`json` / `csv`)
  */
 export function normalizeTfdaRecord(raw, idx) {
-  const nameZh = String(raw["樣品名稱"] ?? raw["样品名称"] ?? raw.sampleName ?? raw.name ?? "").trim();
+  const nameZh = String(
+    raw["樣品名稱"] ?? raw["样品名称"] ?? raw.sampleName ?? raw.name ?? "",
+  ).trim();
   const code = String(raw["整合編號"] ?? raw["整合编号"] ?? raw.id ?? idx).trim();
   const rawCat = String(raw["食品分類"] ?? raw["食品分类"] ?? raw.category ?? "");
   const category = inferCategory(nameZh, rawCat);
@@ -311,7 +362,9 @@ export function normalizeTfdaRecord(raw, idx) {
     sourceRef: `TFDA-${code}`,
     barcode: null,
     per100g: {
-      kcal: parseNumeric(raw["修正熱量(kcal)"] ?? raw["熱量(kcal)"] ?? raw["热量(kcal)"] ?? raw.kcal),
+      kcal: parseNumeric(
+        raw["修正熱量(kcal)"] ?? raw["熱量(kcal)"] ?? raw["热量(kcal)"] ?? raw.kcal,
+      ),
       proteinG: parseNumeric(raw["粗蛋白(g)"] ?? raw["蛋白质(g)"] ?? raw.proteinG),
       carbsG: parseNumeric(raw["總碳水化合物(g)"] ?? raw["碳水化合物(g)"] ?? raw.carbsG),
       fatG: parseNumeric(raw["粗脂肪(g)"] ?? raw["脂肪(g)"] ?? raw.fatG),
@@ -421,10 +474,18 @@ export function runFoodCatalogEtl(sources) {
   if (sources.cfct6) processBatch(sources.cfct6, normalizeCfct6Record, "cfct6");
   if (sources.tfda) processBatch(sources.tfda, normalizeTfdaRecord, "tfda");
   if (sources.usdaFoundation) {
-    processBatch(sources.usdaFoundation, (r, i) => normalizeUsdaRecord(r, i, "usda_foundation"), "usda_foundation");
+    processBatch(
+      sources.usdaFoundation,
+      (r, i) => normalizeUsdaRecord(r, i, "usda_foundation"),
+      "usda_foundation",
+    );
   }
   if (sources.usdaSrLegacy) {
-    processBatch(sources.usdaSrLegacy, (r, i) => normalizeUsdaRecord(r, i, "usda_sr_legacy"), "usda_sr_legacy");
+    processBatch(
+      sources.usdaSrLegacy,
+      (r, i) => normalizeUsdaRecord(r, i, "usda_sr_legacy"),
+      "usda_sr_legacy",
+    );
   }
 
   // 严格按 (nameZh, state) 去重：绝不把不同生熟态合并成一条！

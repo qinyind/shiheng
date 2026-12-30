@@ -1,6 +1,20 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createApiClient, getStoredAuth, persistAuth, type ApiMode, type MealMeterApi } from "../api/client";
+import {
+  createApiClient,
+  getStoredAuth,
+  persistAuth,
+  type ApiMode,
+  type MealMeterApi,
+} from "../api/client";
 import type { AuthUser, DecideMode } from "../api/types";
 import { loadDemoStore } from "../api/demoStoreLoader";
 import { getTodayIsoDate } from "../lib/format";
@@ -48,7 +62,7 @@ function writeStoredNearbyCoords(coords: NearbyCoords | null): void {
     }
     window.sessionStorage.setItem(
       NEARBY_COORDS_KEY,
-      JSON.stringify({ lat: coords.lat, lng: coords.lng, savedAt: Date.now() })
+      JSON.stringify({ lat: coords.lat, lng: coords.lng, savedAt: Date.now() }),
     );
   } catch {
     // ignore storage errors
@@ -150,9 +164,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [todayDate, setTodayDate] = useState<string>(getTodayIsoDate);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoDate);
   const [planWeekStart, setPlanWeekStart] = useState<string>(() =>
-    getWeekStartIsoDate(getTodayIsoDate())
+    getWeekStartIsoDate(getTodayIsoDate()),
   );
-  const [nearbyCoords, setNearbyCoordsState] = useState<NearbyCoords | null>(readStoredNearbyCoords);
+  const [nearbyCoords, setNearbyCoordsState] = useState<NearbyCoords | null>(
+    readStoredNearbyCoords,
+  );
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [foodSearchOpen, setFoodSearchOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -198,7 +214,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleUnauthorized = useCallback(() => {
-    if (unauthorizedGuardRef.current || !sessionRef.current.token || sessionRef.current.mode === "demo") {
+    if (
+      unauthorizedGuardRef.current ||
+      !sessionRef.current.token ||
+      sessionRef.current.mode === "demo"
+    ) {
       return;
     }
     unauthorizedGuardRef.current = true;
@@ -223,7 +243,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createApiClient(() => sessionRef.current, {
         onUnauthorized: handleUnauthorized,
       }),
-    [handleUnauthorized]
+    [handleUnauthorized],
   );
 
   // Restore demo user asynchronously when session was persisted in demo mode
@@ -283,17 +303,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  const navigate = useCallback((next: AppRoute) => {
-    syncDayRollover();
-    setRoute(next);
-    if (typeof window !== "undefined") {
-      const targetHash = next === "today" ? "" : `#/${next}`;
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
+  const navigate = useCallback(
+    (next: AppRoute) => {
+      syncDayRollover();
+      setRoute(next);
+      if (typeof window !== "undefined") {
+        const targetHash = next === "today" ? "" : `#/${next}`;
+        if (window.location.hash !== targetHash) {
+          window.location.hash = targetHash;
+        }
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
       }
-      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    }
-  }, [syncDayRollover]);
+    },
+    [syncDayRollover],
+  );
 
   const openAssistant = useCallback(
     (intent: Omit<AssistantLaunchIntent, "nonce">) => {
@@ -301,7 +324,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAssistantIntent({ ...intent, nonce: Date.now() });
       navigate("assistant");
     },
-    [navigate, syncDayRollover]
+    [navigate, syncDayRollover],
   );
 
   const clearPendingPhotoUpload = useCallback((nonce?: number) => {
@@ -320,7 +343,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       input.value = "";
       input.click();
     },
-    []
+    [],
   );
 
   const handlePhotoInputChange = useCallback(
@@ -342,7 +365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       openAssistant({ tab: targetTab });
     },
-    [openAssistant]
+    [openAssistant],
   );
 
   const signInLive = useCallback(
@@ -363,7 +386,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       queryClient.clear();
       navigate("today");
     },
-    [api, navigate, queryClient, setNearbyCoords]
+    [api, navigate, queryClient, setNearbyCoords],
   );
 
   const enterDemoMode = useCallback(async () => {
@@ -469,7 +492,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       handlePhotoInputChange,
       toast,
       showToast,
-    ]
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

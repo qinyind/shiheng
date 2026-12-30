@@ -152,7 +152,9 @@ function inferCurrentMealSlotInTimeZone(date = new Date(), timeZone = "Asia/Shan
 }
 function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed = false) {
   if (!raw || typeof raw !== "object") return null;
-  const name = String(raw.name || "").trim().slice(0, 80);
+  const name = String(raw.name || "")
+    .trim()
+    .slice(0, 80);
   if (!name) return null;
   const grams = Number(raw.grams);
   const kcal = Number(raw.kcal);
@@ -160,7 +162,8 @@ function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed 
   const carbsG = Number(raw.carbsG ?? raw.carbs ?? 0);
   const fatG = Number(raw.fatG ?? raw.fat ?? 0);
   if (!Number.isFinite(grams) || grams <= 0 || grams > 10_000) return null;
-  if (![kcal, proteinG, carbsG, fatG].every((v) => Number.isFinite(v) && v >= 0 && v <= 20_000)) return null;
+  if (![kcal, proteinG, carbsG, fatG].every((v) => Number.isFinite(v) && v >= 0 && v <= 20_000))
+    return null;
 
   const oil = normalizeOilSelection(raw.oilTier ?? defaultOilTier, raw.rinsed ?? defaultRinsed);
   return {
@@ -171,18 +174,29 @@ function normalizeInboundMealItem(raw, defaultOilTier = "normal", defaultRinsed 
     state: FOOD_STATES.includes(raw.state) ? raw.state : "ready_to_eat",
     weightBasis: WEIGHT_BASES.includes(raw.weightBasis) ? raw.weightBasis : "edible",
     grams: round1(grams),
-    rawEquivGrams: Number.isFinite(Number(raw.rawEquivGrams)) ? round1(Number(raw.rawEquivGrams)) : null,
-    yieldFactor: Number.isFinite(Number(raw.yieldFactor)) && Number(raw.yieldFactor) > 0 ? Number(raw.yieldFactor) : null,
-    ediblePct: Number.isFinite(Number(raw.ediblePct)) ? Math.min(100, Math.max(1, Number(raw.ediblePct))) : 100,
+    rawEquivGrams: Number.isFinite(Number(raw.rawEquivGrams))
+      ? round1(Number(raw.rawEquivGrams))
+      : null,
+    yieldFactor:
+      Number.isFinite(Number(raw.yieldFactor)) && Number(raw.yieldFactor) > 0
+        ? Number(raw.yieldFactor)
+        : null,
+    ediblePct: Number.isFinite(Number(raw.ediblePct))
+      ? Math.min(100, Math.max(1, Number(raw.ediblePct)))
+      : 100,
     porosityClass: POROSITY_CLASSES.includes(raw.porosityClass) ? raw.porosityClass : "none",
     oilTier: oil.oilTier,
     rinsed: oil.rinsed,
-    absorbedOilG: Number.isFinite(Number(raw.absorbedOilG)) ? Math.max(0, round1(Number(raw.absorbedOilG))) : 0,
+    absorbedOilG: Number.isFinite(Number(raw.absorbedOilG))
+      ? Math.max(0, round1(Number(raw.absorbedOilG)))
+      : 0,
     kcal: round1(kcal),
     proteinG: round1(proteinG),
     carbsG: round1(carbsG),
     fatG: round1(fatG),
-    source: String(raw.source || "manual").trim().slice(0, 40),
+    source: String(raw.source || "manual")
+      .trim()
+      .slice(0, 40),
     needsConfirmation: Boolean(raw.needsConfirmation),
     verificationNotes: Array.isArray(raw.verificationNotes)
       ? raw.verificationNotes.map((n) => String(n).slice(0, 160)).slice(0, 8)
@@ -282,7 +296,10 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
         throw err;
       }
       const rawContentLength = Number(request.headers?.["content-length"]);
-      if (Number.isFinite(rawContentLength) && rawContentLength > budgetStats.availableBytes + MULTIPART_FRAMING_SLACK_BYTES) {
+      if (
+        Number.isFinite(rawContentLength) &&
+        rawContentLength > budgetStats.availableBytes + MULTIPART_FRAMING_SLACK_BYTES
+      ) {
         const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
         err.code = "IMAGE_BUDGET_EXCEEDED";
         err.statusCode = 503;
@@ -300,7 +317,11 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
           throw new DOMException("Aborted", "AbortError");
         }
         if (part.type === "file") {
-          if (part.fieldname !== "image" && part.fieldname !== "images" && part.fieldname !== "file") {
+          if (
+            part.fieldname !== "image" &&
+            part.fieldname !== "images" &&
+            part.fieldname !== "file"
+          ) {
             part.file.resume();
             continue;
           }
@@ -349,7 +370,8 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
             images.push({ buffer: sanitized.buffer, mime: sanitized.mime });
           }
         } else {
-          fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
+          fields[part.fieldname] =
+            typeof part.value === "string" ? part.value : String(part.value ?? "");
         }
       }
       return {
@@ -365,7 +387,13 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
     }
   }
   const body = request.body && typeof request.body === "object" ? request.body : {};
-  return { fields: body, images: [], imageBuffer: null, imageMime: "", releaseImageBudget: () => {} };
+  return {
+    fields: body,
+    images: [],
+    imageBuffer: null,
+    imageMime: "",
+    releaseImageBudget: () => {},
+  };
 }
 
 async function readAudioMultipart(request) {
@@ -383,10 +411,15 @@ async function readAudioMultipart(request) {
         part.file.resume();
         continue;
       }
-      const baseMime = String(part.mimetype || "").split(";")[0].trim().toLowerCase();
+      const baseMime = String(part.mimetype || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
       if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
         part.file.resume();
-        const err = new Error("音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式");
+        const err = new Error(
+          "音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式",
+        );
         err.statusCode = 400;
         throw err;
       }
@@ -397,7 +430,9 @@ async function readAudioMultipart(request) {
         totalBytes += chunk.length;
         if (totalBytes > maxAudioBytes) {
           part.file.resume();
-          const err = new Error(isWavAudioMime(baseMime) ? "音频文件不能超过 2MB" : "压缩音频文件不能超过 512KB");
+          const err = new Error(
+            isWavAudioMime(baseMime) ? "音频文件不能超过 2MB" : "压缩音频文件不能超过 512KB",
+          );
           err.statusCode = 413;
           throw err;
         }
@@ -406,7 +441,8 @@ async function readAudioMultipart(request) {
       audioMime = baseMime;
       audioBuffer = Buffer.concat(chunks);
     } else {
-      fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
+      fields[part.fieldname] =
+        typeof part.value === "string" ? part.value : String(part.value ?? "");
     }
   }
   let parsedDurationSec = null;
@@ -422,7 +458,14 @@ function writeSseEvent(rawResponse, event, data) {
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-export async function buildApp({ config, repository, fetchImpl = fetch, amapClient = null, pushLookup = undefined, logger = true }) {
+export async function buildApp({
+  config,
+  repository,
+  fetchImpl = fetch,
+  amapClient = null,
+  pushLookup = undefined,
+  logger = true,
+}) {
   const app = Fastify({
     logger,
     bodyLimit: 1_048_576, // 1 MiB for JSON routes; binary images use @fastify/multipart (3 MiB limit)
@@ -464,13 +507,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   const aiTimeoutMs = config.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
-  const amap = amapClient || new AmapClient({
-    apiKey: config.amapApiKey || "",
-    maxQps: config.amapMaxQps,
-    cacheTtlHours: config.amapCacheTtlHours,
-    repository,
-    fetchImpl,
-  });
+  const amap =
+    amapClient ||
+    new AmapClient({
+      apiKey: config.amapApiKey || "",
+      maxQps: config.amapMaxQps,
+      cacheTtlHours: config.amapCacheTtlHours,
+      repository,
+      fetchImpl,
+    });
 
   await app.register(multipart, {
     limits: {
@@ -489,7 +534,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       return reply.code(400).send({ error: "单次最多上传 4 张图片" });
     }
     if (error.code === "IMAGE_BUDGET_EXCEEDED") {
-      return reply.code(503).send({ error: error.message || "当前图片处理并发内存已达上限，请稍后重试" });
+      return reply
+        .code(503)
+        .send({ error: error.message || "当前图片处理并发内存已达上限，请稍后重试" });
     }
     if (error.code === "QUEUE_FULL") {
       return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
@@ -541,9 +588,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   }
 
   async function buildTodayResponse(userID, requestedDate, preloaded = {}) {
-    const profile = preloaded.profile ?? await repository.getProfile(userID);
+    const profile = preloaded.profile ?? (await repository.getProfile(userID));
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const date = isValidIsoDate(requestedDate) ? requestedDate : formatDateInTimeZone(new Date(), tz);
+    const date = isValidIsoDate(requestedDate)
+      ? requestedDate
+      : formatDateInTimeZone(new Date(), tz);
     const weekStart = addDays(date, -6);
     const yesterday = addDays(date, -1);
 
@@ -551,12 +600,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const weekRangeEnd = addDays(weekRangeStart, 6);
     const scheduleFetchStart = yesterday < weekRangeStart ? yesterday : weekRangeStart;
 
-    const [
-      statusRows,
-      allSchedules,
-      rawWeekMeals,
-      activeRemediation,
-    ] = await Promise.all([
+    const [statusRows, allSchedules, rawWeekMeals, activeRemediation] = await Promise.all([
       preloaded.dayStatuses !== undefined
         ? Promise.resolve(preloaded.dayStatuses)
         : repository.getDayStatusesInRange(userID, yesterday, date),
@@ -572,25 +616,29 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     ]);
 
     const dayStatus = statusRows.find((s) => s.date === date) || defaultDayStatus(date);
-    const yesterdayStatus = statusRows.find((s) => s.date === yesterday) || defaultDayStatus(yesterday);
+    const yesterdayStatus =
+      statusRows.find((s) => s.date === yesterday) || defaultDayStatus(yesterday);
     const weeklySchedule = allSchedules.find((s) => s.planDate === date) || null;
     const yesterdaySchedule = allSchedules.find((s) => s.planDate === yesterday) || null;
     const weekScheduleRows = allSchedules.filter(
       (s) => s.planDate >= weekRangeStart && s.planDate <= weekRangeEnd,
     );
-    const weekMeals = preloaded.weekMeals !== undefined
-      ? rawWeekMeals.filter((m) => m.logDate >= weekStart && m.logDate <= date)
-      : rawWeekMeals;
+    const weekMeals =
+      preloaded.weekMeals !== undefined
+        ? rawWeekMeals.filter((m) => m.logDate >= weekStart && m.logDate <= date)
+        : rawWeekMeals;
     const meals = weekMeals.filter((m) => m.logDate === date);
     const yesterdayMeals = weekMeals.filter((m) => m.logDate === yesterday);
 
-    const effectiveDayType = dayStatus.updatedAt == null && weeklySchedule?.dayType
-      ? weeklySchedule.dayType
-      : dayStatus.dayType;
+    const effectiveDayType =
+      dayStatus.updatedAt == null && weeklySchedule?.dayType
+        ? weeklySchedule.dayType
+        : dayStatus.dayType;
 
-    const scheduledTrainingDays = weekScheduleRows.length >= 4
-      ? weekScheduleRows.filter((d) => d.dayType === "training").length
-      : 3;
+    const scheduledTrainingDays =
+      weekScheduleRows.length >= 4
+        ? weekScheduleRows.filter((d) => d.dayType === "training").length
+        : 3;
 
     const yesterdayEffectiveDayType =
       yesterdayStatus.updatedAt == null && yesterdaySchedule?.dayType
@@ -600,9 +648,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       dayType: yesterdayEffectiveDayType,
       trainingDaysPerWeek: scheduledTrainingDays,
     });
-    const yesterdayConsumedKcal = round1(
-      yesterdayMeals.reduce((sum, m) => sum + m.kcal, 0),
-    );
+    const yesterdayConsumedKcal = round1(yesterdayMeals.reduce((sum, m) => sum + m.kcal, 0));
     const yesterdayHandoff = buildYesterdayHandoff({
       profile,
       yesterdayDate: yesterday,
@@ -620,14 +666,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       trainingDaysPerWeek: scheduledTrainingDays,
     });
 
-    const preFeastBuffer = weeklySchedule?.eventType === "feast" && weeklySchedule.bufferKcal > 0
-      ? computePreFeastBuffer({
-          profile,
-          baseTargetKcal: baseTargets.kcal,
-          requestedBufferKcal: weeklySchedule.bufferKcal,
-          dayType: effectiveDayType,
-        })
-      : null;
+    const preFeastBuffer =
+      weeklySchedule?.eventType === "feast" && weeklySchedule.bufferKcal > 0
+        ? computePreFeastBuffer({
+            profile,
+            baseTargetKcal: baseTargets.kcal,
+            requestedBufferKcal: weeklySchedule.bufferKcal,
+            dayType: effectiveDayType,
+          })
+        : null;
 
     const targets = {
       ...baseTargets,
@@ -652,7 +699,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       fatG: round1(targets.fatG - consumed.fatG),
     };
 
-    const pct = (value, target) => (target > 0 ? Math.min(200, Math.round((value / target) * 100)) : 0);
+    const pct = (value, target) =>
+      target > 0 ? Math.min(200, Math.round((value / target) * 100)) : 0;
     const progress = {
       kcalPct: pct(consumed.kcal, targets.kcal),
       proteinPct: pct(consumed.proteinG, targets.proteinG),
@@ -728,20 +776,26 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   }) {
     const dayType = DAY_TYPES.includes(scheduleRow?.dayType)
       ? scheduleRow.dayType
-      : (DAY_TYPES.includes(dayStatusRow?.dayType) ? dayStatusRow.dayType : "rest");
-    const eventType = EVENT_TYPES.includes(scheduleRow?.eventType) ? scheduleRow.eventType : "normal";
+      : DAY_TYPES.includes(dayStatusRow?.dayType)
+        ? dayStatusRow.dayType
+        : "rest";
+    const eventType = EVENT_TYPES.includes(scheduleRow?.eventType)
+      ? scheduleRow.eventType
+      : "normal";
     const targets = calculateDailyTargets(profile, { dayType, remediationDeltaKcal });
-    const rawRequested = eventType === "feast"
-      ? Math.max(0, Math.round(Number(requestedBufferOverride ?? scheduleRow?.bufferKcal ?? 0)))
-      : 0;
-    const preFeastBuffer = eventType === "feast" && rawRequested > 0
-      ? computePreFeastBuffer({
-          profile,
-          baseTargetKcal: targets.kcal,
-          requestedBufferKcal: rawRequested,
-          dayType,
-        })
-      : null;
+    const rawRequested =
+      eventType === "feast"
+        ? Math.max(0, Math.round(Number(requestedBufferOverride ?? scheduleRow?.bufferKcal ?? 0)))
+        : 0;
+    const preFeastBuffer =
+      eventType === "feast" && rawRequested > 0
+        ? computePreFeastBuffer({
+            profile,
+            baseTargetKcal: targets.kcal,
+            requestedBufferKcal: rawRequested,
+            dayType,
+          })
+        : null;
 
     return {
       planDate,
@@ -763,7 +817,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   }
 
   async function buildWeeklyPlanResponse(userID, requestedStartDate, preloaded = {}) {
-    const profile = preloaded.profile ?? await repository.getProfile(userID);
+    const profile = preloaded.profile ?? (await repository.getProfile(userID));
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
     const weekStartDate = isValidIsoDate(requestedStartDate)
@@ -774,7 +828,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const [schedules, statuses, plans, activeRemediation] = await Promise.all([
       preloaded.schedules !== undefined
         ? Promise.resolve(
-            preloaded.schedules.filter((s) => s.planDate >= weekStartDate && s.planDate <= weekEndDate),
+            preloaded.schedules.filter(
+              (s) => s.planDate >= weekStartDate && s.planDate <= weekEndDate,
+            ),
           )
         : repository.listWeeklySchedules(userID, weekStartDate, weekEndDate),
       preloaded.dayStatuses !== undefined
@@ -783,9 +839,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           )
         : repository.getDayStatusesInRange(userID, weekStartDate, weekEndDate),
       preloaded.mealPlans !== undefined
-        ? Promise.resolve(
-            preloaded.mealPlans.filter((p) => p.weekStartDate === weekStartDate),
-          )
+        ? Promise.resolve(preloaded.mealPlans.filter((p) => p.weekStartDate === weekStartDate))
         : repository.listMealPlans(userID, { weekStartDate }),
       preloaded.activeRemediation !== undefined
         ? Promise.resolve(preloaded.activeRemediation)
@@ -795,7 +849,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const scheduleByDate = new Map(schedules.map((s) => [s.planDate, s]));
     const statusByDate = new Map(statuses.map((s) => [s.date, s]));
     const remByDate = new Map(
-      (activeRemediation?.dailyAdjustments || []).map((adj) => [adj.date, Number(adj.deltaKcal) || 0]),
+      (activeRemediation?.dailyAdjustments || []).map((adj) => [
+        adj.date,
+        Number(adj.deltaKcal) || 0,
+      ]),
     );
 
     const days = Array.from({ length: 7 }, (_, idx) => {
@@ -822,7 +879,7 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   }
 
   async function buildTrendResponse(userID, days = 20, preloaded = {}) {
-    const profile = preloaded.profile ?? await repository.getProfile(userID);
+    const profile = preloaded.profile ?? (await repository.getProfile(userID));
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
     const lookbackStart = addDays(todayDate, -Math.max(days + 14, 45));
@@ -846,9 +903,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const dailyCaloriesByDate = new Map();
     const dailyLowConfCaloriesByDate = new Map();
     for (const meal of mealsList) {
-      dailyCaloriesByDate.set(meal.logDate, (dailyCaloriesByDate.get(meal.logDate) || 0) + meal.kcal);
+      dailyCaloriesByDate.set(
+        meal.logDate,
+        (dailyCaloriesByDate.get(meal.logDate) || 0) + meal.kcal,
+      );
       if (meal.confidence === "low") {
-        dailyLowConfCaloriesByDate.set(meal.logDate, (dailyLowConfCaloriesByDate.get(meal.logDate) || 0) + meal.kcal);
+        dailyLowConfCaloriesByDate.set(
+          meal.logDate,
+          (dailyLowConfCaloriesByDate.get(meal.logDate) || 0) + meal.kcal,
+        );
       }
     }
     const dayStatusesByDate = new Map(statusList.map((s) => [s.date, s]));
@@ -949,7 +1012,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         const slotToUse = ownedRelease;
         ownedRelease = null;
         const controller = new AbortController();
-        const created = { controller, waiters: new Set([waiterToken]), owner: waiterToken, promise: null };
+        const created = {
+          controller,
+          waiters: new Set([waiterToken]),
+          owner: waiterToken,
+          promise: null,
+        };
         created.promise = (async () => {
           let releaseSlot = slotToUse;
           try {
@@ -967,21 +1035,31 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             return {
               statusCode: 200,
               result,
-              quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
+              quota: {
+                dailyLimit: quota.dailyLimit,
+                usedToday: quota.usedToday,
+                remaining: quota.remaining,
+              },
             };
           } catch (error) {
             if (error?.code === "QUEUE_FULL") {
               return { statusCode: 503, body: { error: "AI 助手繁忙，请稍后重试" } };
             }
             if (error?.code === "IMAGE_BUDGET_EXCEEDED") {
-              return { statusCode: 503, body: { error: error.message || "当前图片处理并发内存已达上限，请稍后重试" } };
+              return {
+                statusCode: 503,
+                body: { error: error.message || "当前图片处理并发内存已达上限，请稍后重试" },
+              };
             }
             if (error instanceof AudioFallbackError || error?.fallback === "dictation") {
               request.log.warn({ kind, reason: error.message }, "Audio fallback triggered");
               return { statusCode: 422, body: { error: error.message, fallback: "dictation" } };
             }
             if (error instanceof NoMealIngredientsError || error?.code === "NO_INGREDIENTS_FOUND") {
-              return { statusCode: 422, body: { error: error.message, code: "NO_INGREDIENTS_FOUND" } };
+              return {
+                statusCode: 422,
+                body: { error: error.message, code: "NO_INGREDIENTS_FOUND" },
+              };
             }
             if (error?.name === "AbortError" || controller.signal.aborted) {
               return { statusCode: 499, body: { error: "请求已取消" } };
@@ -1066,44 +1144,54 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   // Authentication (No invite codes, no public signup; CLI-provisioned users)
   // -------------------------------------------------------------------------
 
-  app.post("/api/v1/auth/login", {
-    bodyLimit: 16_384,
-    config: { rateLimit: { max: 10, timeWindow: "15 minutes", groupId: "auth-login" } },
-  }, async (request, reply) => {
-    const rawBody = request.body && typeof request.body === "object" ? request.body : {};
-    const parsed = parseWithSchema(
-      LoginRequestSchema,
-      {
-        username: typeof rawBody.username === "string" ? rawBody.username.trim().toLowerCase() : rawBody.username,
-        password: rawBody.password,
-        deviceName: typeof rawBody.deviceName === "string" ? rawBody.deviceName.trim().slice(0, 80) : rawBody.deviceName,
-      },
-      { reply, fallbackMessage: "请填写用户名与密码" },
-    );
-    if (!parsed.ok) return;
-    const username = parsed.data.username;
-    const password = parsed.data.password;
-    const deviceName = parsed.data.deviceName || "Web PWA";
-    const user = await repository.findUserByUsername(username);
-    const dummyHash = await DUMMY_PASSWORD_HASH_PROMISE;
-    const valid = await verifyPassword(password, user ? user.passwordHash : dummyHash);
-    if (!user || !valid) {
-      return reply.code(401).send({ error: "用户名或密码错误" });
-    }
+  app.post(
+    "/api/v1/auth/login",
+    {
+      bodyLimit: 16_384,
+      config: { rateLimit: { max: 10, timeWindow: "15 minutes", groupId: "auth-login" } },
+    },
+    async (request, reply) => {
+      const rawBody = request.body && typeof request.body === "object" ? request.body : {};
+      const parsed = parseWithSchema(
+        LoginRequestSchema,
+        {
+          username:
+            typeof rawBody.username === "string"
+              ? rawBody.username.trim().toLowerCase()
+              : rawBody.username,
+          password: rawBody.password,
+          deviceName:
+            typeof rawBody.deviceName === "string"
+              ? rawBody.deviceName.trim().slice(0, 80)
+              : rawBody.deviceName,
+        },
+        { reply, fallbackMessage: "请填写用户名与密码" },
+      );
+      if (!parsed.ok) return;
+      const username = parsed.data.username;
+      const password = parsed.data.password;
+      const deviceName = parsed.data.deviceName || "Web PWA";
+      const user = await repository.findUserByUsername(username);
+      const dummyHash = await DUMMY_PASSWORD_HASH_PROMISE;
+      const valid = await verifyPassword(password, user ? user.passwordHash : dummyHash);
+      if (!user || !valid) {
+        return reply.code(401).send({ error: "用户名或密码错误" });
+      }
 
-    const token = createDeviceToken();
-    await repository.createDevice({ id: randomUUID(), userID: user.id, deviceName, token });
-    const profile = await repository.getProfile(user.id);
-    return reply.code(200).send({
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        displayName: user.displayName,
-        onboardingCompleted: Boolean(profile.onboardingCompleted),
-      },
-    });
-  });
+      const token = createDeviceToken();
+      await repository.createDevice({ id: randomUUID(), userID: user.id, deviceName, token });
+      const profile = await repository.getProfile(user.id);
+      return reply.code(200).send({
+        token,
+        user: {
+          id: user.id,
+          username: user.username,
+          displayName: user.displayName,
+          onboardingCompleted: Boolean(profile.onboardingCompleted),
+        },
+      });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Bearer Auth Guard for all remaining /api/v1/* endpoints
@@ -1205,7 +1293,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     await repository.upsertDayStatus(request.identity.userID, date, {
       dayType: body.dayType,
       dayStatus: body.dayStatus,
-      note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 200) : undefined,
+      note:
+        body.note !== undefined
+          ? String(body.note ?? "")
+              .trim()
+              .slice(0, 200)
+          : undefined,
     });
     if (body.dayType !== undefined) {
       const existingSchedule = await repository.getWeeklySchedule(request.identity.userID, date);
@@ -1241,29 +1334,34 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       const weekRangeEnd = addDays(weekRangeStart, 6);
       const yesterdayWeekStart = getMondayOfWeek(yesterdayDate);
       const yesterdayWeekEnd = addDays(yesterdayWeekStart, 6);
-      const scheduleFetchStart = yesterdayWeekStart < weekRangeStart ? yesterdayWeekStart : weekRangeStart;
+      const scheduleFetchStart =
+        yesterdayWeekStart < weekRangeStart ? yesterdayWeekStart : weekRangeStart;
 
-      const [dayStatusRows, weekMeals, allSchedules, yesterdayActiveRemediation] = await Promise.all([
-        repository.getDayStatusesInRange(userID, yesterdayDate, targetDate),
-        repository.listMealsInRange(userID, weekStart, targetDate),
-        repository.listWeeklySchedules(userID, scheduleFetchStart, weekRangeEnd),
-        repository.getActiveRemediationPlan(userID, yesterdayDate),
-      ]);
+      const [dayStatusRows, weekMeals, allSchedules, yesterdayActiveRemediation] =
+        await Promise.all([
+          repository.getDayStatusesInRange(userID, yesterdayDate, targetDate),
+          repository.listMealsInRange(userID, weekStart, targetDate),
+          repository.listWeeklySchedules(userID, scheduleFetchStart, weekRangeEnd),
+          repository.getActiveRemediationPlan(userID, yesterdayDate),
+        ]);
 
-      const yesterdayStatus = dayStatusRows.find((s) => s.date === yesterdayDate) || defaultDayStatus(yesterdayDate);
+      const yesterdayStatus =
+        dayStatusRows.find((s) => s.date === yesterdayDate) || defaultDayStatus(yesterdayDate);
       const todayStatusRow = dayStatusRows.find((s) => s.date === targetDate) || null;
       const yesterdayMeals = weekMeals.filter((m) => m.logDate === yesterdayDate);
       const yesterdayWeekSchedules = allSchedules.filter(
         (s) => s.planDate >= yesterdayWeekStart && s.planDate <= yesterdayWeekEnd,
       );
-      const yesterdaySchedule = yesterdayWeekSchedules.find((s) => s.planDate === yesterdayDate) || null;
+      const yesterdaySchedule =
+        yesterdayWeekSchedules.find((s) => s.planDate === yesterdayDate) || null;
       const yEffectiveDayType =
         yesterdayStatus.updatedAt == null && yesterdaySchedule?.dayType
           ? yesterdaySchedule.dayType
           : yesterdayStatus.dayType;
-      const yScheduledTrainingDays = yesterdayWeekSchedules.length >= 4
-        ? yesterdayWeekSchedules.filter((d) => d.dayType === "training").length
-        : 3;
+      const yScheduledTrainingDays =
+        yesterdayWeekSchedules.length >= 4
+          ? yesterdayWeekSchedules.filter((d) => d.dayType === "training").length
+          : 3;
       const yTargets = calculateDailyTargets(profile, {
         dayType: yEffectiveDayType,
         remediationDeltaKcal: yesterdayActiveRemediation?.dailyDeltaKcal || 0,
@@ -1366,16 +1464,27 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const mealSlot = body.mealSlot;
     const oil = normalizeOilSelection(body.oilTier, body.rinsed);
-    const normalizedItems = body.items.map((item) => normalizeInboundMealItem(item, oil.oilTier, oil.rinsed));
+    const normalizedItems = body.items.map((item) =>
+      normalizeInboundMealItem(item, oil.oilTier, oil.rinsed),
+    );
     if (normalizedItems.some((item) => !item)) {
       return reply.code(400).send({ error: "食材克重或营养数值格式无效" });
     }
     const items = stripDoubleCountedOil(normalizedItems);
 
     const totals = sumMealItems(items);
-    const title = String(body.title || "").trim().slice(0, 100) || items.map((i) => i.name).join(" + ").slice(0, 100);
+    const title =
+      String(body.title || "")
+        .trim()
+        .slice(0, 100) ||
+      items
+        .map((i) => i.name)
+        .join(" + ")
+        .slice(0, 100);
     const confidence = body.confidence;
-    const source = String(body.source || "manual").trim().slice(0, 40);
+    const source = String(body.source || "manual")
+      .trim()
+      .slice(0, 40);
 
     const meal = await repository.createMeal(request.identity.userID, {
       logDate,
@@ -1391,7 +1500,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       proteinG: totals.proteinG,
       carbsG: totals.carbsG,
       fatG: totals.fatG,
-      note: String(body.note || "").trim().slice(0, 300),
+      note: String(body.note || "")
+        .trim()
+        .slice(0, 300),
       photoUrl: body.photoUrl ?? null,
       items,
     });
@@ -1412,13 +1523,16 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!existing) return reply.code(404).send({ error: "餐次记录不存在" });
 
     const patchLogDate = body.logDate ?? body.date;
-    const nextOil = body.oilTier !== undefined || body.rinsed !== undefined
-      ? normalizeOilSelection(body.oilTier ?? existing.oilTier, body.rinsed ?? existing.rinsed)
-      : { oilTier: existing.oilTier, rinsed: existing.rinsed };
+    const nextOil =
+      body.oilTier !== undefined || body.rinsed !== undefined
+        ? normalizeOilSelection(body.oilTier ?? existing.oilTier, body.rinsed ?? existing.rinsed)
+        : { oilTier: existing.oilTier, rinsed: existing.rinsed };
 
     let nextItems = null;
     if (Array.isArray(body.items)) {
-      const normalized = body.items.map((item) => normalizeInboundMealItem(item, nextOil.oilTier, nextOil.rinsed));
+      const normalized = body.items.map((item) =>
+        normalizeInboundMealItem(item, nextOil.oilTier, nextOil.rinsed),
+      );
       if (normalized.some((i) => !i)) return reply.code(400).send({ error: "食材数据格式无效" });
       nextItems = stripDoubleCountedOil(normalized);
     } else if (body.oilTier !== undefined || body.rinsed !== undefined) {
@@ -1429,7 +1543,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const updated = await repository.updateMeal(request.identity.userID, mealID, {
       logDate: patchLogDate !== undefined ? patchLogDate : existing.logDate,
       mealSlot: body.mealSlot ?? existing.mealSlot,
-      title: body.title !== undefined ? String(body.title).trim().slice(0, 100) || existing.title : existing.title,
+      title:
+        body.title !== undefined
+          ? String(body.title).trim().slice(0, 100) || existing.title
+          : existing.title,
       confidence: body.confidence ?? existing.confidence,
       oilTier: nextOil.oilTier,
       rinsed: nextOil.rinsed,
@@ -1438,7 +1555,12 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       proteinG: totals.proteinG,
       carbsG: totals.carbsG,
       fatG: totals.fatG,
-      note: body.note !== undefined ? String(body.note ?? "").trim().slice(0, 300) : existing.note,
+      note:
+        body.note !== undefined
+          ? String(body.note ?? "")
+              .trim()
+              .slice(0, 300)
+          : existing.note,
       photoUrl: body.photoUrl !== undefined ? body.photoUrl : existing.photoUrl,
       ...(nextItems ? { items: nextItems } : {}),
     });
@@ -1544,14 +1666,20 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.post("/api/v1/foods/team", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "").trim().slice(0, 100);
+    const name = String(body.name || "")
+      .trim()
+      .slice(0, 100);
     if (!name) return reply.code(400).send({ error: "请填写食物名称" });
 
     const kcalPer100g = Number(body.kcalPer100g ?? body.kcal);
     const proteinPer100g = Number(body.proteinPer100g ?? body.proteinG ?? body.protein ?? 0);
     const carbsPer100g = Number(body.carbsPer100g ?? body.carbsG ?? body.carbs ?? 0);
     const fatPer100g = Number(body.fatPer100g ?? body.fatG ?? body.fat ?? 0);
-    if (![kcalPer100g, proteinPer100g, carbsPer100g, fatPer100g].every((v) => Number.isFinite(v) && v >= 0 && v <= 1000)) {
+    if (
+      ![kcalPer100g, proteinPer100g, carbsPer100g, fatPer100g].every(
+        (v) => Number.isFinite(v) && v >= 0 && v <= 1000,
+      )
+    ) {
       return reply.code(400).send({ error: "每 100g 营养数值无效" });
     }
     if (proteinPer100g + carbsPer100g + fatPer100g > 105) {
@@ -1572,21 +1700,35 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     }
 
     const state = FOOD_STATES.includes(body.state) ? body.state : "ready_to_eat";
-    const porosityClass = POROSITY_CLASSES.includes(body.porosityClass) ? body.porosityClass : "none";
+    const porosityClass = POROSITY_CLASSES.includes(body.porosityClass)
+      ? body.porosityClass
+      : "none";
     const food = await repository.createTeamFood(request.identity.userID, {
       name,
-      brand: String(body.brand || "").trim().slice(0, 80),
+      brand: String(body.brand || "")
+        .trim()
+        .slice(0, 80),
       barcode: body.barcode ? String(body.barcode).trim().slice(0, 64) : null,
       state,
-      ediblePct: Number.isFinite(Number(body.ediblePct)) ? Math.min(100, Math.max(1, Number(body.ediblePct))) : 100,
+      ediblePct: Number.isFinite(Number(body.ediblePct))
+        ? Math.min(100, Math.max(1, Number(body.ediblePct)))
+        : 100,
       porosityClass,
       servingSizeG:
-        Number.isFinite(Number(body.servingSizeG)) && Number(body.servingSizeG) > 0 && Number(body.servingSizeG) <= 5000
+        Number.isFinite(Number(body.servingSizeG)) &&
+        Number(body.servingSizeG) > 0 &&
+        Number(body.servingSizeG) <= 5000
           ? round1(Number(body.servingSizeG))
           : 100,
-      servingUnit: String(body.servingUnit || "份").trim().slice(0, 10) || "份",
+      servingUnit:
+        String(body.servingUnit || "份")
+          .trim()
+          .slice(0, 10) || "份",
       packageNetG:
-        body.packageNetG !== undefined && body.packageNetG !== null && Number.isFinite(Number(body.packageNetG)) && Number(body.packageNetG) > 0
+        body.packageNetG !== undefined &&
+        body.packageNetG !== null &&
+        Number.isFinite(Number(body.packageNetG)) &&
+        Number(body.packageNetG) > 0
           ? Math.min(20000, round1(Number(body.packageNetG)))
           : null,
       servingNote: body.servingNote ? String(body.servingNote).trim().slice(0, 80) : null,
@@ -1596,7 +1738,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       fatPer100g: round1(fatPer100g),
       fiberPer100g: Math.max(0, round1(Number(body.fiberPer100g ?? body.fiberG ?? 0) || 0)),
       sodiumMgPer100g: Math.max(0, round1(Number(body.sodiumMgPer100g ?? body.sodiumMg ?? 0) || 0)),
-      source: String(body.source || "user_custom").trim().slice(0, 40),
+      source: String(body.source || "user_custom")
+        .trim()
+        .slice(0, 40),
       sharedWithTeam: false,
     });
     return reply.code(201).send({ food });
@@ -1611,12 +1755,18 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const body = request.body && typeof request.body === "object" ? request.body : {};
     const patch = {};
     if (body.name !== undefined) {
-      const n = String(body.name || "").trim().slice(0, 100);
+      const n = String(body.name || "")
+        .trim()
+        .slice(0, 100);
       if (!n) return reply.code(400).send({ error: "食物名称不能为空" });
       patch.name = n;
     }
-    if (body.brand !== undefined) patch.brand = String(body.brand || "").trim().slice(0, 80);
-    if (body.barcode !== undefined) patch.barcode = body.barcode ? String(body.barcode).trim().slice(0, 64) : null;
+    if (body.brand !== undefined)
+      patch.brand = String(body.brand || "")
+        .trim()
+        .slice(0, 80);
+    if (body.barcode !== undefined)
+      patch.barcode = body.barcode ? String(body.barcode).trim().slice(0, 64) : null;
     if (body.servingSizeG !== undefined) {
       const s = Number(body.servingSizeG);
       if (!Number.isFinite(s) || s <= 0 || s > 5000) {
@@ -1625,7 +1775,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       patch.servingSizeG = round1(s);
     }
     if (body.servingUnit !== undefined) {
-      patch.servingUnit = String(body.servingUnit || "份").trim().slice(0, 10) || "份";
+      patch.servingUnit =
+        String(body.servingUnit || "份")
+          .trim()
+          .slice(0, 10) || "份";
     }
     if (body.packageNetG !== undefined) {
       patch.packageNetG =
@@ -1666,7 +1819,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.post("/api/v1/templates", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "").trim().slice(0, 80);
+    const name = String(body.name || "")
+      .trim()
+      .slice(0, 80);
     const rawItems = Array.isArray(body.items) ? body.items : [];
     if (!name || rawItems.length === 0 || rawItems.length > 30) {
       return reply.code(400).send({ error: "请提供模板名称与至少 1 条食材" });
@@ -1697,8 +1852,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const rawApplyDate = body.logDate ?? body.date;
     const logDate = rawApplyDate ? String(rawApplyDate) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
-    const scale = Number.isFinite(Number(body.scale)) ? Math.min(5, Math.max(0.25, Number(body.scale))) : 1;
+    if (!isValidIsoDate(logDate))
+      return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
+    const scale = Number.isFinite(Number(body.scale))
+      ? Math.min(5, Math.max(0.25, Number(body.scale)))
+      : 1;
     const oil = normalizeOilSelection(
       body.oilTier ?? template.items[0]?.oilTier ?? "normal",
       body.rinsed ?? template.items[0]?.rinsed ?? false,
@@ -1788,7 +1946,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     );
     if (!parsedBody.ok) return;
     const body = parsedBody.data;
-    const bodyFatPct = body.bodyFatPct != null && body.bodyFatPct !== "" ? Number(body.bodyFatPct) : null;
+    const bodyFatPct =
+      body.bodyFatPct != null && body.bodyFatPct !== "" ? Number(body.bodyFatPct) : null;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const logDate = body.logDate ?? body.date ?? formatDateInTimeZone(new Date(), tz);
@@ -1798,7 +1957,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       weightKg: Math.round(body.weightKg * 100) / 100,
       bodyFatPct,
       source: body.source,
-      note: String(body.note || "").trim().slice(0, 160),
+      note: String(body.note || "")
+        .trim()
+        .slice(0, 160),
       measuredAt: body.measuredAt || new Date().toISOString(),
     });
     return reply.code(201).send({ weightLog });
@@ -1814,7 +1975,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const parsedBody = parseWithSchema(
       UpdateMemoryRequestSchema,
       {
-        summaryText: typeof rawBody.summaryText === "string" ? rawBody.summaryText.trim() : rawBody.summaryText,
+        summaryText:
+          typeof rawBody.summaryText === "string"
+            ? rawBody.summaryText.trim()
+            : rawBody.summaryText,
         content: typeof rawBody.content === "string" ? rawBody.content.trim() : rawBody.content,
       },
       { reply, fallbackMessage: "个人饮食记忆卡格式无效（不能超过 300 字）" },
@@ -1850,21 +2014,27 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (body.heightCm !== undefined) patch.heightCm = body.heightCm;
     if (body.weightKg !== undefined) patch.weightKg = body.weightKg;
     if (body.currentTdeeKcal !== undefined) {
-      patch.currentTdeeKcal = body.currentTdeeKcal === null || body.currentTdeeKcal === "" ? null : Math.round(body.currentTdeeKcal);
+      patch.currentTdeeKcal =
+        body.currentTdeeKcal === null || body.currentTdeeKcal === ""
+          ? null
+          : Math.round(body.currentTdeeKcal);
     }
     if (body.bodyFatPct !== undefined) {
-      patch.bodyFatPct = body.bodyFatPct === null || body.bodyFatPct === "" ? null : body.bodyFatPct;
+      patch.bodyFatPct =
+        body.bodyFatPct === null || body.bodyFatPct === "" ? null : body.bodyFatPct;
     }
     if (body.activityLevel !== undefined) patch.activityLevel = body.activityLevel;
     if (body.goal !== undefined) patch.goal = normalizeGoal(body.goal);
     if (body.goalRatePct !== undefined) patch.goalRatePct = body.goalRatePct;
     if (body.bmrFormula !== undefined) patch.bmrFormula = normalizeBmrFormula(body.bmrFormula);
-    const splitVal = body.trainingDayCarbSplit ?? body.trainingDaySplit ?? body.trainingDayCarbSplitEnabled;
+    const splitVal =
+      body.trainingDayCarbSplit ?? body.trainingDaySplit ?? body.trainingDayCarbSplitEnabled;
     if (splitVal !== undefined) patch.trainingDayCarbSplit = Boolean(splitVal);
     if (body.proteinGPerKg !== undefined) patch.proteinGPerKg = body.proteinGPerKg;
     if (body.fatGPerKg !== undefined) patch.fatGPerKg = body.fatGPerKg;
     if (body.timezone !== undefined) patch.timezone = body.timezone;
-    if (body.onboardingCompleted !== undefined) patch.onboardingCompleted = Boolean(body.onboardingCompleted);
+    if (body.onboardingCompleted !== undefined)
+      patch.onboardingCompleted = Boolean(body.onboardingCompleted);
 
     const profile = await repository.updateProfile(request.identity.userID, patch);
     const targets = calculateDailyTargets(profile);
@@ -1877,65 +2047,73 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.get("/api/v1/export", async (request) => repository.exportUserData(request.identity.userID));
 
-  app.delete("/api/v1/ai/cache", {
-    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
-  }, async (request) => {
-    const analysesCleared = await repository.clearAiCache(request.identity.userID);
-    return { ok: true, analysesCleared };
-  });
+  app.delete(
+    "/api/v1/ai/cache",
+    {
+      config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "data-rights" } },
+    },
+    async (request) => {
+      const analysesCleared = await repository.clearAiCache(request.identity.userID);
+      return { ok: true, analysesCleared };
+    },
+  );
 
-  app.get("/api/v1/ai/status", {
-    config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
-  }, async (request) => {
-    const fastStats = fastAiQueue.stats;
-    const longStats = longAiQueue.stats;
-    const queueStatus = {
-      activeRequests: fastStats.active + longStats.active,
-      queuedRequests: fastStats.queued + longStats.queued,
-      maxConcurrent: fastStats.maxConcurrent + longStats.maxConcurrent,
-      lanes: {
-        fast: {
-          activeRequests: fastStats.active,
-          queuedRequests: fastStats.queued,
-          maxConcurrent: fastStats.maxConcurrent,
-          maxQueue: fastStats.maxQueue,
+  app.get(
+    "/api/v1/ai/status",
+    {
+      config: { rateLimit: { max: 60, timeWindow: "1 minute", groupId: "ai-status" } },
+    },
+    async (request) => {
+      const fastStats = fastAiQueue.stats;
+      const longStats = longAiQueue.stats;
+      const queueStatus = {
+        activeRequests: fastStats.active + longStats.active,
+        queuedRequests: fastStats.queued + longStats.queued,
+        maxConcurrent: fastStats.maxConcurrent + longStats.maxConcurrent,
+        lanes: {
+          fast: {
+            activeRequests: fastStats.active,
+            queuedRequests: fastStats.queued,
+            maxConcurrent: fastStats.maxConcurrent,
+            maxQueue: fastStats.maxQueue,
+          },
+          long: {
+            activeRequests: longStats.active,
+            queuedRequests: longStats.queued,
+            maxConcurrent: longStats.maxConcurrent,
+            maxQueue: longStats.maxQueue,
+          },
         },
-        long: {
-          activeRequests: longStats.active,
-          queuedRequests: longStats.queued,
-          maxConcurrent: longStats.maxConcurrent,
-          maxQueue: longStats.maxQueue,
-        },
-      },
-      imageBudget: imageBudget.stats,
-    };
-    const visionEndpoint = resolveAiEndpoint(config, { hasImage: true });
-    const visionConfigured = Boolean(visionEndpoint.apiKey) && !visionEndpoint.visionUnsupported;
-    const amapConfigured = Boolean(amap.configured);
-    if (!config.aiKey) {
+        imageBudget: imageBudget.stats,
+      };
+      const visionEndpoint = resolveAiEndpoint(config, { hasImage: true });
+      const visionConfigured = Boolean(visionEndpoint.apiKey) && !visionEndpoint.visionUnsupported;
+      const amapConfigured = Boolean(amap.configured);
+      if (!config.aiKey) {
+        return {
+          configured: false,
+          visionConfigured,
+          amapConfigured,
+          dailyLimit: config.aiDailyLimit,
+          usedToday: 0,
+          remaining: 0,
+          ...queueStatus,
+        };
+      }
+      const profile = await repository.getProfile(request.identity.userID);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+      const quota = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit, tz);
       return {
-        configured: false,
+        configured: true,
         visionConfigured,
         amapConfigured,
-        dailyLimit: config.aiDailyLimit,
-        usedToday: 0,
-        remaining: 0,
+        dailyLimit: quota.dailyLimit,
+        usedToday: quota.usedToday,
+        remaining: quota.remaining,
         ...queueStatus,
       };
-    }
-    const profile = await repository.getProfile(request.identity.userID);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const quota = await repository.peekAIQuota(request.identity.userID, config.aiDailyLimit, tz);
-    return {
-      configured: true,
-      visionConfigured,
-      amapConfigured,
-      dailyLimit: quota.dailyLimit,
-      usedToday: quota.usedToday,
-      remaining: quota.remaining,
-      ...queueStatus,
-    };
-  });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Deterministic Post-Feast Remediation
@@ -1954,12 +2132,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const triggerDate = body.date ?? formatDateInTimeZone(new Date(), tz);
 
     const today = await buildTodayResponse(request.identity.userID, triggerDate);
-    const excessKcal = body.excessKcal !== undefined
-      ? Math.max(0, body.excessKcal)
-      : Math.max(0, Math.round(today.consumed.kcal - today.targets.baseKcal));
-    const proteinDeficitG = body.proteinDeficitG !== undefined
-      ? Math.max(0, body.proteinDeficitG)
-      : Math.max(0, round1(today.targets.proteinG - today.consumed.proteinG));
+    const excessKcal =
+      body.excessKcal !== undefined
+        ? Math.max(0, body.excessKcal)
+        : Math.max(0, Math.round(today.consumed.kcal - today.targets.baseKcal));
+    const proteinDeficitG =
+      body.proteinDeficitG !== undefined
+        ? Math.max(0, body.proteinDeficitG)
+        : Math.max(0, round1(today.targets.proteinG - today.consumed.proteinG));
 
     return calculateRemediationPreview({
       profile,
@@ -1984,13 +2164,21 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const triggerDate = body.date ?? formatDateInTimeZone(new Date(), tz);
 
     const rawCode = body.optionCode ?? body.optionKey;
-    const codeMap = { A: "A", B: "B", C: "C", flip_page: "A", gentle_spread: "B", eat_move_combo: "C" };
+    const codeMap = {
+      A: "A",
+      B: "B",
+      C: "C",
+      flip_page: "A",
+      gentle_spread: "B",
+      eat_move_combo: "C",
+    };
     const optionCode = codeMap[rawCode];
 
     const today = await buildTodayResponse(request.identity.userID, triggerDate);
-    const excessKcal = body.excessKcal !== undefined
-      ? Math.max(0, Number(body.excessKcal) || 0)
-      : Math.max(0, Math.round(today.consumed.kcal - today.targets.baseKcal));
+    const excessKcal =
+      body.excessKcal !== undefined
+        ? Math.max(0, Number(body.excessKcal) || 0)
+        : Math.max(0, Math.round(today.consumed.kcal - today.targets.baseKcal));
     const preview = calculateRemediationPreview({
       profile,
       triggerDate,
@@ -2012,7 +2200,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     if (optionCode === "A") {
       // Mark triggerDate as feast so dynamic TDEE automatically excludes it
-      await repository.upsertDayStatus(request.identity.userID, triggerDate, { dayStatus: "feast" });
+      await repository.upsertDayStatus(request.identity.userID, triggerDate, {
+        dayStatus: "feast",
+      });
     }
 
     return reply.code(201).send({ plan });
@@ -2022,473 +2212,621 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   // Built-in AI Assistant (Never bypasses user confirmation to mutate meals!)
   // -------------------------------------------------------------------------
 
-  app.post("/api/v1/assistant/parse-meal", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
-    let preAcquired = null;
-    if (isMultipart) {
-      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+  app.post(
+    "/api/v1/assistant/parse-meal",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+      let preAcquired = null;
+      if (isMultipart) {
+        preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+        if (!preAcquired.ok) return;
+      }
+      let releasePreSlot = preAcquired?.releaseSlot ?? null;
+      let releaseImageBudget = () => {};
+      try {
+        const parsed = await readMultipartOrJson(request, {
+          imageBudget: isMultipart ? imageBudget : null,
+          signal: preAcquired?.controller.signal ?? null,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const { fields, imageBuffer, imageMime } = parsed;
+        const validated = parseWithSchema(ParseMealRequestSchema, fields, {
+          reply,
+          fallbackMessage: "餐食解析参数格式无效",
+        });
+        if (!validated.ok) return;
+        const description = String(validated.data.description ?? validated.data.text ?? "").trim();
+        if (!description && !imageBuffer) {
+          return reply.code(400).send({ error: "请上传菜品照片或输入食物描述" });
+        }
+        const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+        if (aiEndpoint.visionUnsupported) {
+          return reply
+            .code(422)
+            .send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+        }
+
+        const mealSlot = validated.data.mealSlot ?? "lunch";
+        const oil = normalizeOilSelection(validated.data.oilTier, validated.data.rinsed);
+        const memory = await repository.getMemory(request.identity.userID);
+
+        const inputHash = buildInputHash("parse_meal", [
+          description,
+          imageBuffer || "",
+          mealSlot,
+          oil.oilTier,
+          oil.rinsed,
+          memory.summaryText,
+          aiEndpoint.model,
+        ]);
+
+        preAcquired?.detach();
+        const handedOffRelease = releasePreSlot;
+        releasePreSlot = null;
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "parse_meal",
+          lane: "fast",
+          preAcquiredRelease: handedOffRelease,
+          inputHash,
+          apiKeyOverride: aiEndpoint.apiKey,
+          taskFn: ({ signal }) =>
+            parseMealWithAI({
+              description,
+              imageBuffer,
+              imageMime,
+              mealSlot,
+              oilTier: oil.oilTier,
+              rinsed: oil.rinsed,
+              userMemory: memory.summaryText,
+              userID: request.identity.userID,
+              repository,
+              apiKey: aiEndpoint.apiKey,
+              model: aiEndpoint.model,
+              baseURL: aiEndpoint.baseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
+      } catch (error) {
+        if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+          if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
+        }
+        throw error;
+      } finally {
+        preAcquired?.detach();
+        releasePreSlot?.();
+        releaseImageBudget();
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/assistant/ocr-label",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+      let preAcquired = null;
+      if (isMultipart) {
+        preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+        if (!preAcquired.ok) return;
+      }
+      let releasePreSlot = preAcquired?.releaseSlot ?? null;
+      let releaseImageBudget = () => {};
+      try {
+        const parsed = await readMultipartOrJson(request, {
+          imageBudget: isMultipart ? imageBudget : null,
+          signal: preAcquired?.controller.signal ?? null,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const { fields, imageBuffer, imageMime } = parsed;
+        const validated = parseWithSchema(OcrLabelRequestSchema, fields, {
+          reply,
+          fallbackMessage: "营养标签 OCR 参数格式无效（标签文字不能超过 4000 字）",
+        });
+        if (!validated.ok) return;
+        const rawText = String(validated.data.rawText ?? validated.data.text ?? "").trim();
+        const barcode = validated.data.barcode ? validated.data.barcode.trim() : null;
+        const productName = String(validated.data.productName ?? validated.data.name ?? "").trim();
+        if (!imageBuffer && !rawText) {
+          return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
+        }
+        const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+        if (aiEndpoint.visionUnsupported) {
+          return reply
+            .code(422)
+            .send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+        }
+
+        const inputHash = buildInputHash("ocr_label", [
+          imageBuffer || "",
+          rawText,
+          barcode || "",
+          productName,
+          aiEndpoint.model,
+        ]);
+        preAcquired?.detach();
+        const handedOffRelease = releasePreSlot;
+        releasePreSlot = null;
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "ocr_label",
+          lane: "fast",
+          preAcquiredRelease: handedOffRelease,
+          inputHash,
+          apiKeyOverride: aiEndpoint.apiKey,
+          taskFn: ({ signal }) =>
+            ocrLabelWithAI({
+              imageBuffer,
+              imageMime,
+              rawText,
+              barcode,
+              productName,
+              apiKey: aiEndpoint.apiKey,
+              model: aiEndpoint.model,
+              baseURL: aiEndpoint.baseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        const p = outcome.result;
+        const netText = p.netContentG
+          ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
+          : "";
+        const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
+        const saved = await repository.saveConversationTurn(request.identity.userID, {
+          role: "assistant",
+          mode: "ocr_label",
+          content: ocrSummary,
+          cardPayload: { type: "food_label_preview", payload: p },
+        });
+        return {
+          preview: outcome.result,
+          cached: outcome.cached,
+          quota: outcome.quota,
+          messageId: saved.id,
+        };
+      } catch (error) {
+        if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+          if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
+        }
+        throw error;
+      } finally {
+        preAcquired?.detach();
+        releasePreSlot?.();
+        releaseImageBudget();
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/assistant/decide",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+      let preAcquired = null;
+      if (isMultipart) {
+        preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+        if (!preAcquired.ok) return;
+      }
+      let releasePreSlot = preAcquired?.releaseSlot ?? null;
+      let releaseImageBudget = () => {};
+      try {
+        const parsed = await readMultipartOrJson(request, {
+          imageBudget: isMultipart ? imageBudget : null,
+          signal: preAcquired?.controller.signal ?? null,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const { fields, imageBuffer, imageMime } = parsed;
+        const validated = parseWithSchema(
+          AssistantDecideRequestSchema,
+          {
+            mode: fields.mode === "" ? undefined : fields.mode,
+            prompt: fields.prompt,
+            text: fields.text,
+            date: fields.date === "" ? undefined : fields.date,
+          },
+          { reply, fallbackMessage: "点餐决策参数格式无效" },
+        );
+        if (!validated.ok) return;
+        const mode = validated.data.mode;
+        const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
+        if (aiEndpoint.visionUnsupported) {
+          return reply
+            .code(422)
+            .send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+        }
+        const prompt = String(validated.data.prompt ?? validated.data.text ?? "").trim();
+        const requestedDate = validated.data.date;
+        const [today, memory] = await Promise.all([
+          buildTodayResponse(request.identity.userID, requestedDate),
+          repository.getMemory(request.identity.userID),
+        ]);
+
+        preAcquired?.detach();
+        const handedOffRelease = releasePreSlot;
+        releasePreSlot = null;
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "decide",
+          lane: "fast",
+          preAcquiredRelease: handedOffRelease,
+          inputHash: null,
+          apiKeyOverride: aiEndpoint.apiKey,
+          taskFn: ({ signal }) =>
+            decideMealWithAI({
+              mode,
+              prompt,
+              imageBuffer,
+              imageMime,
+              remainingBudget: today.remaining,
+              userMemory: memory.summaryText,
+              apiKey: aiEndpoint.apiKey,
+              model: aiEndpoint.model,
+              baseURL: aiEndpoint.baseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        return { ...outcome.result, quota: outcome.quota };
+      } catch (error) {
+        if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
+          if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
+        }
+        throw error;
+      } finally {
+        preAcquired?.detach();
+        releasePreSlot?.();
+        releaseImageBudget();
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/assistant/parse-audio",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
       if (!preAcquired.ok) return;
-    }
-    let releasePreSlot = preAcquired?.releaseSlot ?? null;
-    let releaseImageBudget = () => {};
-    try {
-      const parsed = await readMultipartOrJson(request, {
-        imageBudget: isMultipart ? imageBudget : null,
-        signal: preAcquired?.controller.signal ?? null,
-      });
-      releaseImageBudget = parsed.releaseImageBudget;
-      const { fields, imageBuffer, imageMime } = parsed;
-      const validated = parseWithSchema(ParseMealRequestSchema, fields, {
-        reply,
-        fallbackMessage: "餐食解析参数格式无效",
-      });
-      if (!validated.ok) return;
-      const description = String(validated.data.description ?? validated.data.text ?? "").trim();
-      if (!description && !imageBuffer) {
-        return reply.code(400).send({ error: "请上传菜品照片或输入食物描述" });
+      let releasePreSlot = preAcquired.releaseSlot;
+      try {
+        const { fields, audioBuffer, audioMime, parsedDurationSec } =
+          await readAudioMultipart(request);
+        if (!audioBuffer || audioBuffer.length === 0) {
+          return reply.code(400).send({ error: "请上传有效音频文件" });
+        }
+        if (
+          !Number.isFinite(parsedDurationSec) ||
+          parsedDurationSec <= 0 ||
+          parsedDurationSec > MAX_AUDIO_DURATION_SEC
+        ) {
+          return reply
+            .code(400)
+            .send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+        }
+        let durationSec = round1(parsedDurationSec);
+        if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+          const parsedDuration = Number(fields.durationSec);
+          if (
+            !Number.isFinite(parsedDuration) ||
+            parsedDuration <= 0 ||
+            parsedDuration > MAX_AUDIO_DURATION_SEC
+          ) {
+            return reply
+              .code(400)
+              .send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+          }
+          durationSec = round1(parsedDuration);
+        }
+
+        if (!config.aiKey) {
+          return reply.code(422).send({
+            error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+            fallback: "dictation",
+          });
+        }
+
+        const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+        const oil = normalizeOilSelection(
+          fields.oilTier,
+          fields.rinsed === true || fields.rinsed === "true",
+        );
+        const memory = await repository.getMemory(request.identity.userID);
+
+        preAcquired.detach();
+        const handedOffRelease = releasePreSlot;
+        releasePreSlot = null;
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "parse_audio",
+          lane: "fast",
+          preAcquiredRelease: handedOffRelease,
+          inputHash: null,
+          taskFn: ({ signal }) =>
+            parseAudioWithAI({
+              audioBuffer,
+              audioMime,
+              durationSec,
+              mealSlot,
+              oilTier: oil.oilTier,
+              rinsed: oil.rinsed,
+              userMemory: memory.summaryText,
+              userID: request.identity.userID,
+              repository,
+              apiKey: config.aiKey,
+              model: config.aiModel,
+              baseURL: config.aiBaseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        return {
+          intent: outcome.result.intent || "meal",
+          transcript: outcome.result.transcript,
+          durationSec: outcome.result.durationSec,
+          preview: outcome.result.preview,
+          quota: outcome.quota,
+        };
+      } finally {
+        preAcquired.detach();
+        releasePreSlot?.();
       }
-      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-      if (aiEndpoint.visionUnsupported) {
-        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-      }
+    },
+  );
 
-      const mealSlot = validated.data.mealSlot ?? "lunch";
-      const oil = normalizeOilSelection(validated.data.oilTier, validated.data.rinsed);
-      const memory = await repository.getMemory(request.identity.userID);
-
-      const inputHash = buildInputHash("parse_meal", [
-        description,
-        imageBuffer || "",
-        mealSlot,
-        oil.oilTier,
-        oil.rinsed,
-        memory.summaryText,
-        aiEndpoint.model,
-      ]);
-
-      preAcquired?.detach();
-      const handedOffRelease = releasePreSlot;
-      releasePreSlot = null;
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "parse_meal",
-        lane: "fast",
-        preAcquiredRelease: handedOffRelease,
-        inputHash,
-        apiKeyOverride: aiEndpoint.apiKey,
-        taskFn: ({ signal }) =>
-          parseMealWithAI({
-            description,
-            imageBuffer,
-            imageMime,
-            mealSlot,
-            oilTier: oil.oilTier,
-            rinsed: oil.rinsed,
-            userMemory: memory.summaryText,
-            userID: request.identity.userID,
-            repository,
-            apiKey: aiEndpoint.apiKey,
-            model: aiEndpoint.model,
-            baseURL: aiEndpoint.baseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      return { preview: outcome.result, cached: outcome.cached, quota: outcome.quota };
-    } catch (error) {
-      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
-        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
-        return;
-      }
-      throw error;
-    } finally {
-      preAcquired?.detach();
-      releasePreSlot?.();
-      releaseImageBudget();
-    }
-  });
-
-  app.post("/api/v1/assistant/ocr-label", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
-    let preAcquired = null;
-    if (isMultipart) {
-      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
+  app.post(
+    "/api/v1/assistant/transcribe-audio",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
       if (!preAcquired.ok) return;
-    }
-    let releasePreSlot = preAcquired?.releaseSlot ?? null;
-    let releaseImageBudget = () => {};
-    try {
-      const parsed = await readMultipartOrJson(request, {
-        imageBudget: isMultipart ? imageBudget : null,
-        signal: preAcquired?.controller.signal ?? null,
-      });
-      releaseImageBudget = parsed.releaseImageBudget;
-      const { fields, imageBuffer, imageMime } = parsed;
-      const validated = parseWithSchema(OcrLabelRequestSchema, fields, {
-        reply,
-        fallbackMessage: "营养标签 OCR 参数格式无效（标签文字不能超过 4000 字）",
-      });
-      if (!validated.ok) return;
-      const rawText = String(validated.data.rawText ?? validated.data.text ?? "").trim();
-      const barcode = validated.data.barcode ? validated.data.barcode.trim() : null;
-      const productName = String(validated.data.productName ?? validated.data.name ?? "").trim();
-      if (!imageBuffer && !rawText) {
-        return reply.code(400).send({ error: "请上传营养成分表照片或提供标签文字" });
-      }
-      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-      if (aiEndpoint.visionUnsupported) {
-        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-      }
+      let releasePreSlot = preAcquired.releaseSlot;
+      try {
+        const { fields, audioBuffer, audioMime, parsedDurationSec } =
+          await readAudioMultipart(request);
+        if (!audioBuffer || audioBuffer.length === 0) {
+          return reply.code(400).send({ error: "请上传有效音频文件" });
+        }
+        if (
+          !Number.isFinite(parsedDurationSec) ||
+          parsedDurationSec <= 0 ||
+          parsedDurationSec > MAX_AUDIO_DURATION_SEC
+        ) {
+          return reply
+            .code(400)
+            .send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+        }
+        let durationSec = round1(parsedDurationSec);
+        if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
+          const parsedDuration = Number(fields.durationSec);
+          if (
+            !Number.isFinite(parsedDuration) ||
+            parsedDuration <= 0 ||
+            parsedDuration > MAX_AUDIO_DURATION_SEC
+          ) {
+            return reply
+              .code(400)
+              .send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+          }
+          durationSec = round1(parsedDuration);
+        }
 
-      const inputHash = buildInputHash("ocr_label", [
-        imageBuffer || "",
-        rawText,
-        barcode || "",
-        productName,
-        aiEndpoint.model,
-      ]);
-      preAcquired?.detach();
-      const handedOffRelease = releasePreSlot;
-      releasePreSlot = null;
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "ocr_label",
-        lane: "fast",
-        preAcquiredRelease: handedOffRelease,
-        inputHash,
-        apiKeyOverride: aiEndpoint.apiKey,
-        taskFn: ({ signal }) =>
-          ocrLabelWithAI({
-            imageBuffer,
-            imageMime,
-            rawText,
-            barcode,
-            productName,
-            apiKey: aiEndpoint.apiKey,
-            model: aiEndpoint.model,
-            baseURL: aiEndpoint.baseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      const p = outcome.result;
-      const netText = p.netContentG
-        ? `，包装净含量约 ${p.netContentG}g/ml${p.netContentNote ? `（${p.netContentNote}）` : ""}`
-        : "";
-      const ocrSummary = `[实拍营养表] ${p.brand ? `${p.brand} ` : ""}${p.name}：每 100g 热量 ${Math.round(p.per100g.kcal)} kcal、蛋白 ${p.per100g.proteinG}g、碳水 ${p.per100g.carbsG}g、脂肪 ${p.per100g.fatG}g${netText}${p.convertedFromKj ? "（已将千焦换算为千卡）" : ""}。`;
-      const saved = await repository.saveConversationTurn(request.identity.userID, {
-        role: "assistant",
-        mode: "ocr_label",
-        content: ocrSummary,
-        cardPayload: { type: "food_label_preview", payload: p },
-      });
-      return {
-        preview: outcome.result,
-        cached: outcome.cached,
-        quota: outcome.quota,
-        messageId: saved.id,
-      };
-    } catch (error) {
-      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
-        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
-        return;
-      }
-      throw error;
-    } finally {
-      preAcquired?.detach();
-      releasePreSlot?.();
-      releaseImageBudget();
-    }
-  });
+        if (!config.aiKey) {
+          return reply.code(422).send({
+            error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
+            fallback: "dictation",
+          });
+        }
 
-  app.post("/api/v1/assistant/decide", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
-    let preAcquired = null;
-    if (isMultipart) {
-      preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
-      if (!preAcquired.ok) return;
-    }
-    let releasePreSlot = preAcquired?.releaseSlot ?? null;
-    let releaseImageBudget = () => {};
-    try {
-      const parsed = await readMultipartOrJson(request, {
-        imageBudget: isMultipart ? imageBudget : null,
-        signal: preAcquired?.controller.signal ?? null,
-      });
-      releaseImageBudget = parsed.releaseImageBudget;
-      const { fields, imageBuffer, imageMime } = parsed;
-      const validated = parseWithSchema(
-        AssistantDecideRequestSchema,
-        {
-          mode: fields.mode === "" ? undefined : fields.mode,
-          prompt: fields.prompt,
-          text: fields.text,
-          date: fields.date === "" ? undefined : fields.date,
-        },
-        { reply, fallbackMessage: "点餐决策参数格式无效" },
+        preAcquired.detach();
+        const handedOffRelease = releasePreSlot;
+        releasePreSlot = null;
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "transcribe_audio",
+          lane: "fast",
+          preAcquiredRelease: handedOffRelease,
+          inputHash: null,
+          taskFn: ({ signal }) =>
+            transcribeAudioWithAI({
+              audioBuffer,
+              audioMime,
+              durationSec,
+              apiKey: config.aiKey,
+              model: config.aiModel,
+              baseURL: config.aiBaseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        return {
+          transcript: outcome.result.transcript,
+          durationSec: outcome.result.durationSec,
+          quota: outcome.quota,
+        };
+      } finally {
+        preAcquired.detach();
+        releasePreSlot?.();
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/assistant/chat",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      if (!config.aiKey) {
+        return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
+      }
+      const parsedBody = parseWithSchema(
+        AssistantChatRequestSchema,
+        request.body && typeof request.body === "object" ? request.body : {},
+        { reply, fallbackMessage: "请输入 1-2000 字的问题" },
       );
-      if (!validated.ok) return;
-      const mode = validated.data.mode;
-      const aiEndpoint = resolveAiEndpoint(config, { hasImage: Boolean(imageBuffer) });
-      if (aiEndpoint.visionUnsupported) {
-        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-      }
-      const prompt = String(validated.data.prompt ?? validated.data.text ?? "").trim();
-      const requestedDate = validated.data.date;
-      const [today, memory] = await Promise.all([
-        buildTodayResponse(request.identity.userID, requestedDate),
-        repository.getMemory(request.identity.userID),
-      ]);
+      if (!parsedBody.ok) return;
+      const body = parsedBody.data;
+      const message = body.message;
 
-      preAcquired?.detach();
-      const handedOffRelease = releasePreSlot;
-      releasePreSlot = null;
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "decide",
-        lane: "fast",
-        preAcquiredRelease: handedOffRelease,
-        inputHash: null,
-        apiKeyOverride: aiEndpoint.apiKey,
-        taskFn: ({ signal }) =>
-          decideMealWithAI({
-            mode,
-            prompt,
-            imageBuffer,
-            imageMime,
-            remainingBudget: today.remaining,
+      const userID = request.identity.userID;
+      const requestedDate = body.date;
+      const mealId = body.mealId && UUID_PATTERN.test(body.mealId) ? body.mealId : null;
+      const wantsStream =
+        body.stream !== false &&
+        (body.stream === true ||
+          String(request.headers.accept || "").includes("text/event-stream") ||
+          body.stream === undefined);
+
+      const [profile, todayContext, trendContext, memory, targetMeal, recentHistory] =
+        await Promise.all([
+          repository.getProfile(userID),
+          buildTodayResponse(userID, requestedDate),
+          buildTrendResponse(userID, 20),
+          repository.getMemory(userID),
+          mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
+          repository.listRecentConversations(userID, 8),
+        ]);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+
+      const controller = new AbortController();
+      const onClose = () => {
+        if (!reply.raw.writableFinished) controller.abort();
+      };
+      reply.raw.on("close", onClose);
+      request.raw.on("aborted", onClose);
+
+      if (!wantsStream) {
+        let releaseSlot = null;
+        const releaseLaneSlot = () => {
+          const fn = releaseSlot;
+          releaseSlot = null;
+          fn?.();
+        };
+        try {
+          releaseSlot = await longAiQueue.acquire(controller.signal);
+          const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+          if (!quota.allowed) {
+            return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+          }
+          await repository.saveConversationTurn(userID, {
+            role: "user",
+            mode: "chat",
+            content: message,
+          });
+          const result = await runAssistantChat({
+            message,
+            todayContext,
+            trendContext,
             userMemory: memory.summaryText,
-            apiKey: aiEndpoint.apiKey,
-            model: aiEndpoint.model,
-            baseURL: aiEndpoint.baseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      return { ...outcome.result, quota: outcome.quota };
-    } catch (error) {
-      if (error?.name === "AbortError" || preAcquired?.controller.signal.aborted) {
-        if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
-        return;
-      }
-      throw error;
-    } finally {
-      preAcquired?.detach();
-      releasePreSlot?.();
-      releaseImageBudget();
-    }
-  });
-
-  app.post("/api/v1/assistant/parse-audio", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
-    if (!preAcquired.ok) return;
-    let releasePreSlot = preAcquired.releaseSlot;
-    try {
-      const { fields, audioBuffer, audioMime, parsedDurationSec } = await readAudioMultipart(request);
-      if (!audioBuffer || audioBuffer.length === 0) {
-        return reply.code(400).send({ error: "请上传有效音频文件" });
-      }
-      if (!Number.isFinite(parsedDurationSec) || parsedDurationSec <= 0 || parsedDurationSec > MAX_AUDIO_DURATION_SEC) {
-        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
-      }
-      let durationSec = round1(parsedDurationSec);
-      if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
-        const parsedDuration = Number(fields.durationSec);
-        if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
-          return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
-        }
-        durationSec = round1(parsedDuration);
-      }
-
-      if (!config.aiKey) {
-        return reply.code(422).send({
-          error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
-          fallback: "dictation",
-        });
-      }
-
-      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
-      const memory = await repository.getMemory(request.identity.userID);
-
-      preAcquired.detach();
-      const handedOffRelease = releasePreSlot;
-      releasePreSlot = null;
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "parse_audio",
-        lane: "fast",
-        preAcquiredRelease: handedOffRelease,
-        inputHash: null,
-        taskFn: ({ signal }) =>
-          parseAudioWithAI({
-            audioBuffer,
-            audioMime,
-            durationSec,
-            mealSlot,
-            oilTier: oil.oilTier,
-            rinsed: oil.rinsed,
-            userMemory: memory.summaryText,
-            userID: request.identity.userID,
-            repository,
+            targetMeal,
+            recentHistory,
             apiKey: config.aiKey,
             model: config.aiModel,
             baseURL: config.aiBaseURL,
             timeoutMs: aiTimeoutMs,
             fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      return {
-        intent: outcome.result.intent || "meal",
-        transcript: outcome.result.transcript,
-        durationSec: outcome.result.durationSec,
-        preview: outcome.result.preview,
-        quota: outcome.quota,
-      };
-    } finally {
-      preAcquired.detach();
-      releasePreSlot?.();
-    }
-  });
-
-  app.post("/api/v1/assistant/transcribe-audio", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
-    if (!preAcquired.ok) return;
-    let releasePreSlot = preAcquired.releaseSlot;
-    try {
-      const { fields, audioBuffer, audioMime, parsedDurationSec } = await readAudioMultipart(request);
-      if (!audioBuffer || audioBuffer.length === 0) {
-        return reply.code(400).send({ error: "请上传有效音频文件" });
-      }
-      if (!Number.isFinite(parsedDurationSec) || parsedDurationSec <= 0 || parsedDurationSec > MAX_AUDIO_DURATION_SEC) {
-        return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
-      }
-      let durationSec = round1(parsedDurationSec);
-      if (fields.durationSec !== undefined && String(fields.durationSec).trim() !== "") {
-        const parsedDuration = Number(fields.durationSec);
-        if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > MAX_AUDIO_DURATION_SEC) {
-          return reply.code(400).send({ error: `单次语音时长需在 1-${MAX_AUDIO_DURATION_SEC} 秒之间` });
+            signal: controller.signal,
+          });
+          releaseLaneSlot();
+          const saved = await repository.saveConversationTurn(userID, {
+            role: "assistant",
+            mode: "chat",
+            content: result.reply,
+            cardPayload: result.card,
+          });
+          return {
+            messageId: saved.id,
+            reply: result.reply,
+            card: result.card,
+            quota: {
+              dailyLimit: quota.dailyLimit,
+              usedToday: quota.usedToday,
+              remaining: quota.remaining,
+            },
+          };
+        } catch (error) {
+          if (error?.code === "QUEUE_FULL")
+            return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+          request.log.error(error);
+          return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
+        } finally {
+          releaseLaneSlot();
+          reply.raw.off("close", onClose);
+          request.raw.off("aborted", onClose);
         }
-        durationSec = round1(parsedDuration);
       }
 
-      if (!config.aiKey) {
-        return reply.code(422).send({
-          error: "当前服务尚未配置语音识别模型，已为你切换文字输入，可直接用键盘语音听写",
-          fallback: "dictation",
-        });
-      }
-
-      preAcquired.detach();
-      const handedOffRelease = releasePreSlot;
-      releasePreSlot = null;
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "transcribe_audio",
-        lane: "fast",
-        preAcquiredRelease: handedOffRelease,
-        inputHash: null,
-        taskFn: ({ signal }) =>
-          transcribeAudioWithAI({
-            audioBuffer,
-            audioMime,
-            durationSec,
-            apiKey: config.aiKey,
-            model: config.aiModel,
-            baseURL: config.aiBaseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      return {
-        transcript: outcome.result.transcript,
-        durationSec: outcome.result.durationSec,
-        quota: outcome.quota,
-      };
-    } finally {
-      preAcquired.detach();
-      releasePreSlot?.();
-    }
-  });
-
-  app.post("/api/v1/assistant/chat", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    if (!config.aiKey) {
-      return reply.code(503).send({ error: "服务器尚未配置 AI_API_KEY" });
-    }
-    const parsedBody = parseWithSchema(
-      AssistantChatRequestSchema,
-      request.body && typeof request.body === "object" ? request.body : {},
-      { reply, fallbackMessage: "请输入 1-2000 字的问题" },
-    );
-    if (!parsedBody.ok) return;
-    const body = parsedBody.data;
-    const message = body.message;
-
-    const userID = request.identity.userID;
-    const requestedDate = body.date;
-    const mealId = body.mealId && UUID_PATTERN.test(body.mealId) ? body.mealId : null;
-    const wantsStream =
-      body.stream !== false &&
-      (body.stream === true || String(request.headers.accept || "").includes("text/event-stream") || body.stream === undefined);
-
-    const [profile, todayContext, trendContext, memory, targetMeal, recentHistory] = await Promise.all([
-      repository.getProfile(userID),
-      buildTodayResponse(userID, requestedDate),
-      buildTrendResponse(userID, 20),
-      repository.getMemory(userID),
-      mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
-      repository.listRecentConversations(userID, 8),
-    ]);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-
-    const controller = new AbortController();
-    const onClose = () => {
-      if (!reply.raw.writableFinished) controller.abort();
-    };
-    reply.raw.on("close", onClose);
-    request.raw.on("aborted", onClose);
-
-    if (!wantsStream) {
+      // SSE Streaming Response (`text/event-stream`)
       let releaseSlot = null;
       const releaseLaneSlot = () => {
         const fn = releaseSlot;
         releaseSlot = null;
         fn?.();
       };
+      let quota = null;
       try {
         releaseSlot = await longAiQueue.acquire(controller.signal);
-        const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+        quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
         if (!quota.allowed) {
+          releaseLaneSlot();
           return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
         }
-        await repository.saveConversationTurn(userID, { role: "user", mode: "chat", content: message });
+      } catch (error) {
+        releaseLaneSlot();
+        reply.raw.off("close", onClose);
+        request.raw.off("aborted", onClose);
+        if (error?.code === "QUEUE_FULL")
+          return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+        return reply.code(499).send({ error: "请求已取消" });
+      }
+
+      reply.hijack();
+      const headers = {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      };
+      if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
+      reply.raw.writeHead(200, headers);
+
+      try {
+        await repository.saveConversationTurn(userID, {
+          role: "user",
+          mode: "chat",
+          content: message,
+        });
         const result = await runAssistantChat({
           message,
           todayContext,
@@ -2502,108 +2840,40 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
           timeoutMs: aiTimeoutMs,
           fetchImpl,
           signal: controller.signal,
+          onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
         });
         releaseLaneSlot();
+
+        if (result.card) {
+          writeSseEvent(reply.raw, "card", result.card);
+        }
         const saved = await repository.saveConversationTurn(userID, {
           role: "assistant",
           mode: "chat",
           content: result.reply,
           cardPayload: result.card,
         });
-        return {
+        writeSseEvent(reply.raw, "done", {
           messageId: saved.id,
-          reply: result.reply,
-          card: result.card,
-          quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
-        };
+          quota: {
+            dailyLimit: quota.dailyLimit,
+            usedToday: quota.usedToday,
+            remaining: quota.remaining,
+          },
+        });
       } catch (error) {
-        if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
-        request.log.error(error);
-        return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
+        if (!controller.signal.aborted) {
+          request.log.error(error);
+          writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
+        }
       } finally {
         releaseLaneSlot();
         reply.raw.off("close", onClose);
         request.raw.off("aborted", onClose);
+        if (!reply.raw.writableEnded) reply.raw.end();
       }
-    }
-
-    // SSE Streaming Response (`text/event-stream`)
-    let releaseSlot = null;
-    const releaseLaneSlot = () => {
-      const fn = releaseSlot;
-      releaseSlot = null;
-      fn?.();
-    };
-    let quota = null;
-    try {
-      releaseSlot = await longAiQueue.acquire(controller.signal);
-      quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-      if (!quota.allowed) {
-        releaseLaneSlot();
-        return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
-      }
-    } catch (error) {
-      releaseLaneSlot();
-      reply.raw.off("close", onClose);
-      request.raw.off("aborted", onClose);
-      if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
-      return reply.code(499).send({ error: "请求已取消" });
-    }
-
-    reply.hijack();
-    const headers = {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    };
-    if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
-    reply.raw.writeHead(200, headers);
-
-    try {
-      await repository.saveConversationTurn(userID, { role: "user", mode: "chat", content: message });
-      const result = await runAssistantChat({
-        message,
-        todayContext,
-        trendContext,
-        userMemory: memory.summaryText,
-        targetMeal,
-        recentHistory,
-        apiKey: config.aiKey,
-        model: config.aiModel,
-        baseURL: config.aiBaseURL,
-        timeoutMs: aiTimeoutMs,
-        fetchImpl,
-        signal: controller.signal,
-        onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
-      });
-      releaseLaneSlot();
-
-      if (result.card) {
-        writeSseEvent(reply.raw, "card", result.card);
-      }
-      const saved = await repository.saveConversationTurn(userID, {
-        role: "assistant",
-        mode: "chat",
-        content: result.reply,
-        cardPayload: result.card,
-      });
-      writeSseEvent(reply.raw, "done", {
-        messageId: saved.id,
-        quota: { dailyLimit: quota.dailyLimit, usedToday: quota.usedToday, remaining: quota.remaining },
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        request.log.error(error);
-        writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
-      }
-    } finally {
-      releaseLaneSlot();
-      reply.raw.off("close", onClose);
-      request.raw.off("aborted", onClose);
-      if (!reply.raw.writableEnded) reply.raw.end();
-    }
-  });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Smart Low-Noise Reminders & Web Push
@@ -2611,7 +2881,8 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.post("/api/v1/push/subscribe", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    const sub = body.subscription && typeof body.subscription === "object" ? body.subscription : body;
+    const sub =
+      body.subscription && typeof body.subscription === "object" ? body.subscription : body;
     const endpoint = String(sub.endpoint || "").trim();
     const p256dh = String(sub.keys?.p256dh || "").trim();
     const auth = String(sub.keys?.auth || "").trim();
@@ -2731,9 +3002,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       repository.getActiveRemediationPlan(userID, planDate),
     ]);
 
-    const nextDayType = rawInput.dayType ?? existingSchedule?.dayType ?? existingDayStatus.dayType ?? "rest";
+    const nextDayType =
+      rawInput.dayType ?? existingSchedule?.dayType ?? existingDayStatus.dayType ?? "rest";
     const nextEventType = rawInput.eventType ?? existingSchedule?.eventType ?? "normal";
-    const nextNote = rawInput.note !== undefined ? String(rawInput.note ?? "").trim().slice(0, 200) : (existingSchedule?.note ?? "");
+    const nextNote =
+      rawInput.note !== undefined
+        ? String(rawInput.note ?? "")
+            .trim()
+            .slice(0, 200)
+        : (existingSchedule?.note ?? "");
 
     const dayTargets = calculateDailyTargets(profile, {
       dayType: nextDayType,
@@ -2743,7 +3020,10 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     let requestedBufferKcal = 0;
     let storedBufferKcal = 0;
     if (nextEventType === "feast") {
-      requestedBufferKcal = Math.max(0, Math.round(Number(rawInput.bufferKcal ?? existingSchedule?.bufferKcal ?? 0)));
+      requestedBufferKcal = Math.max(
+        0,
+        Math.round(Number(rawInput.bufferKcal ?? existingSchedule?.bufferKcal ?? 0)),
+      );
       if (requestedBufferKcal > 0) {
         const bufferCheck = computePreFeastBuffer({
           profile,
@@ -2769,7 +3049,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       profile,
       planDate,
       scheduleRow: saved,
-      dayStatusRow: { date: planDate, dayType: nextDayType, dayStatus: existingDayStatus.dayStatus },
+      dayStatusRow: {
+        date: planDate,
+        dayType: nextDayType,
+        dayStatus: existingDayStatus.dayStatus,
+      },
       remediationDeltaKcal: activeRemediation?.dailyDeltaKcal || 0,
       requestedBufferOverride: requestedBufferKcal,
     });
@@ -2791,7 +3075,11 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     );
     if (!parsedBody.ok) return;
     const profile = await repository.getProfile(request.identity.userID);
-    const day = await applySingleScheduleDayUpdate(request.identity.userID, profile, parsedBody.data);
+    const day = await applySingleScheduleDayUpdate(
+      request.identity.userID,
+      profile,
+      parsedBody.data,
+    );
     const refTargets = calculateDailyTargets(profile, { dayType: day.dayType });
     const safetyFloors = calculateSafetyFloors(profile, refTargets.baseKcal);
     const today = await buildTodayResponse(request.identity.userID, day.planDate);
@@ -2831,55 +3119,70 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return { updatedDays, week };
   });
 
-  app.post("/api/v1/plan/generate-recipes", {
-    config: { rateLimit: { max: 12, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const rawStart = body.startDate ? String(body.startDate) : undefined;
-    if (rawStart && !isValidIsoDate(rawStart)) {
-      return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
-    }
-    if (body.cookingMode !== undefined && !COOKING_MODES.includes(body.cookingMode)) {
-      return reply.code(400).send({ error: "cookingMode 仅支持 self_cook、mixed 或 takeout_friendly" });
-    }
-    const [week, memory, profile] = await Promise.all([
-      buildWeeklyPlanResponse(request.identity.userID, rawStart),
-      repository.getMemory(request.identity.userID),
-      repository.getProfile(request.identity.userID),
-    ]);
+  app.post(
+    "/api/v1/plan/generate-recipes",
+    {
+      config: { rateLimit: { max: 12, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const body = request.body && typeof request.body === "object" ? request.body : {};
+      const rawStart = body.startDate ? String(body.startDate) : undefined;
+      if (rawStart && !isValidIsoDate(rawStart)) {
+        return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
+      }
+      if (body.cookingMode !== undefined && !COOKING_MODES.includes(body.cookingMode)) {
+        return reply
+          .code(400)
+          .send({ error: "cookingMode 仅支持 self_cook、mixed 或 takeout_friendly" });
+      }
+      const [week, memory, profile] = await Promise.all([
+        buildWeeklyPlanResponse(request.identity.userID, rawStart),
+        repository.getMemory(request.identity.userID),
+        repository.getProfile(request.identity.userID),
+      ]);
 
-    const preferences = {
-      daysCount: body.daysCount !== undefined ? clamp(Math.round(Number(body.daysCount) || 7), 1, 7) : 7,
-      budgetCny: body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Math.round(Number(body.budgetCny)) : null,
-      cookingMode: COOKING_MODES.includes(body.cookingMode) ? body.cookingMode : "mixed",
-      dislikes: Array.isArray(body.dislikes) ? body.dislikes.map((d) => String(d).trim()).filter(Boolean).slice(0, 12) : [],
-      includeStaples: body.includeStaples !== false,
-    };
+      const preferences = {
+        daysCount:
+          body.daysCount !== undefined ? clamp(Math.round(Number(body.daysCount) || 7), 1, 7) : 7,
+        budgetCny:
+          body.budgetCny !== undefined && Number(body.budgetCny) > 0
+            ? Math.round(Number(body.budgetCny))
+            : null,
+        cookingMode: COOKING_MODES.includes(body.cookingMode) ? body.cookingMode : "mixed",
+        dislikes: Array.isArray(body.dislikes)
+          ? body.dislikes
+              .map((d) => String(d).trim())
+              .filter(Boolean)
+              .slice(0, 12)
+          : [],
+        includeStaples: body.includeStaples !== false,
+      };
 
-    const outcome = await runQueuedAiTask({
-      request,
-      reply,
-      kind: "generate_recipes",
-      lane: "long",
-      inputHash: null,
-      taskFn: ({ signal }) =>
-        generateWeeklyRecipesWithAI({
-          weekStartDate: week.weekStartDate,
-          scheduleDays: week.days,
-          preferences,
-          profile,
-          userMemory: memory.summaryText,
-          apiKey: config.aiKey,
-          model: config.aiModel,
-          baseURL: config.aiBaseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal,
-        }),
-    });
-    if (!outcome.ok) return;
-    return { preview: outcome.result, quota: outcome.quota };
-  });
+      const outcome = await runQueuedAiTask({
+        request,
+        reply,
+        kind: "generate_recipes",
+        lane: "long",
+        inputHash: null,
+        taskFn: ({ signal }) =>
+          generateWeeklyRecipesWithAI({
+            weekStartDate: week.weekStartDate,
+            scheduleDays: week.days,
+            preferences,
+            profile,
+            userMemory: memory.summaryText,
+            apiKey: config.aiKey,
+            model: config.aiModel,
+            baseURL: config.aiBaseURL,
+            timeoutMs: aiTimeoutMs,
+            fetchImpl,
+            signal,
+          }),
+      });
+      if (!outcome.ok) return;
+      return { preview: outcome.result, quota: outcome.quota };
+    },
+  );
 
   app.post("/api/v1/plan/recipes/save", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
@@ -2887,7 +3190,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     if (!isValidIsoDate(weekStartDate)) {
       return reply.code(400).send({ error: "weekStartDate 格式需为 YYYY-MM-DD" });
     }
-    const title = String(body.title || "").trim().slice(0, 80);
+    const title = String(body.title || "")
+      .trim()
+      .slice(0, 80);
     if (!title) {
       return reply.code(400).send({ error: "请填写食谱方案标题" });
     }
@@ -2900,18 +3205,23 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       const planDate = isValidIsoDate(rawDate) ? rawDate : addDays(weekStartDate, idx);
       const meals = (Array.isArray(day?.meals) ? day.meals : []).map((m) => ({
         mealSlot: MEAL_SLOTS.includes(m?.mealSlot) ? m.mealSlot : "lunch",
-        title: String(m?.title || "均衡餐").trim().slice(0, 80),
+        title: String(m?.title || "均衡餐")
+          .trim()
+          .slice(0, 80),
         kcal: round1(Math.max(0, Number(m?.kcal) || 0)),
         proteinG: round1(Math.max(0, Number(m?.proteinG) || 0)),
         carbsG: round1(Math.max(0, Number(m?.carbsG) || 0)),
         fatG: round1(Math.max(0, Number(m?.fatG) || 0)),
-        prepMinutes: Number.isFinite(Number(m?.prepMinutes)) && Number(m.prepMinutes) >= 0
-          ? Math.round(Number(m.prepMinutes))
-          : null,
+        prepMinutes:
+          Number.isFinite(Number(m?.prepMinutes)) && Number(m.prepMinutes) >= 0
+            ? Math.round(Number(m.prepMinutes))
+            : null,
         cookingNote: m?.cookingNote ? String(m.cookingNote).trim().slice(0, 120) : null,
         ingredients: (Array.isArray(m?.ingredients) ? m.ingredients : [])
           .map((ing) => {
-            const name = String(ing?.name || "").trim().slice(0, 60);
+            const name = String(ing?.name || "")
+              .trim()
+              .slice(0, 60);
             const edibleGrams = round1(Math.max(0, Number(ing?.edibleGrams ?? ing?.grams) || 0));
             if (!name || edibleGrams <= 0) return null;
             return {
@@ -2943,30 +3253,45 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         if (item?.id && item?.checked) existingChecked.set(String(item.id), true);
       }
     }
-    const groceryList = Array.isArray(body.groceryList) && body.groceryList.length > 0
-      ? body.groceryList.map((g, idx) => {
-          const cat = inferGroceryCategory(g.name, g.category);
-          return {
-            id: String(g.id || `groc_${idx + 1}`),
-            name: String(g.name || "食材").trim().slice(0, 60),
-            category: cat,
-            categoryLabel: String(g.categoryLabel || GROCERY_CATEGORY_LABELS[cat] || ""),
-            edibleGrams: round1(Math.max(0, Number(g.edibleGrams) || 0)),
-            ediblePct: inferEdiblePct(g.name, g.ediblePct),
-            purchaseGrams: Math.max(1, Math.ceil(Number(g.purchaseGrams) || Number(g.edibleGrams) || 1)),
-            checked: Boolean(g.checked),
-            usedInDays: Array.isArray(g.usedInDays) ? g.usedInDays.map(String) : [],
-          };
-        })
-      : aggregateGroceryList(normalizedDays, existingChecked);
+    const groceryList =
+      Array.isArray(body.groceryList) && body.groceryList.length > 0
+        ? body.groceryList.map((g, idx) => {
+            const cat = inferGroceryCategory(g.name, g.category);
+            return {
+              id: String(g.id || `groc_${idx + 1}`),
+              name: String(g.name || "食材")
+                .trim()
+                .slice(0, 60),
+              category: cat,
+              categoryLabel: String(g.categoryLabel || GROCERY_CATEGORY_LABELS[cat] || ""),
+              edibleGrams: round1(Math.max(0, Number(g.edibleGrams) || 0)),
+              ediblePct: inferEdiblePct(g.name, g.ediblePct),
+              purchaseGrams: Math.max(
+                1,
+                Math.ceil(Number(g.purchaseGrams) || Number(g.edibleGrams) || 1),
+              ),
+              checked: Boolean(g.checked),
+              usedInDays: Array.isArray(g.usedInDays) ? g.usedInDays.map(String) : [],
+            };
+          })
+        : aggregateGroceryList(normalizedDays, existingChecked);
 
     const preferences = {
-      daysCount: clamp(Math.round(Number(body.preferences?.daysCount) || normalizedDays.length), 1, 7),
-      budgetCny: body.preferences?.budgetCny != null && Number(body.preferences.budgetCny) > 0
-        ? Math.round(Number(body.preferences.budgetCny))
-        : null,
-      cookingMode: COOKING_MODES.includes(body.preferences?.cookingMode) ? body.preferences.cookingMode : "mixed",
-      dislikes: Array.isArray(body.preferences?.dislikes) ? body.preferences.dislikes.map(String).slice(0, 12) : [],
+      daysCount: clamp(
+        Math.round(Number(body.preferences?.daysCount) || normalizedDays.length),
+        1,
+        7,
+      ),
+      budgetCny:
+        body.preferences?.budgetCny != null && Number(body.preferences.budgetCny) > 0
+          ? Math.round(Number(body.preferences.budgetCny))
+          : null,
+      cookingMode: COOKING_MODES.includes(body.preferences?.cookingMode)
+        ? body.preferences.cookingMode
+        : "mixed",
+      dislikes: Array.isArray(body.preferences?.dislikes)
+        ? body.preferences.dislikes.map(String).slice(0, 12)
+        : [],
       includeStaples: body.preferences?.includeStaples !== false,
     };
 
@@ -2982,7 +3307,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.get("/api/v1/plan/recipes", async (request, reply) => {
-    const weekStartDate = request.query?.weekStartDate ? String(request.query.weekStartDate) : undefined;
+    const weekStartDate = request.query?.weekStartDate
+      ? String(request.query.weekStartDate)
+      : undefined;
     if (weekStartDate && !isValidIsoDate(weekStartDate)) {
       return reply.code(400).send({ error: "weekStartDate 格式需为 YYYY-MM-DD" });
     }
@@ -3020,343 +3347,395 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       return reply.code(404).send({ error: "未找到指定的采买项" });
     }
 
-    const updated = await repository.updateMealPlanGrocery(request.identity.userID, planID, nextGrocery);
+    const updated = await repository.updateMealPlanGrocery(
+      request.identity.userID,
+      planID,
+      nextGrocery,
+    );
     return { mealPlan: updated };
   });
 
-  app.post("/api/v1/assistant/plan-command", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const command = String(body.command || "").trim();
-    if (!command || command.length > 500) {
-      return reply.code(400).send({ error: "请输入 1-500 字的排班调整指令" });
-    }
-    const rawStart = body.startDate ? String(body.startDate) : undefined;
-    if (rawStart && !isValidIsoDate(rawStart)) {
-      return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
-    }
-
-    const userID = request.identity.userID;
-    const profile = await repository.getProfile(userID);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const todayDate = formatDateInTimeZone(new Date(), tz);
-    const thisMonday = getMondayOfWeek(todayDate);
-    const resolvedStart =
-      (!rawStart || rawStart === thisMonday) && /下周/.test(command)
-        ? addDays(thisMonday, 7)
-        : rawStart;
-    const week = await buildWeeklyPlanResponse(userID, resolvedStart);
-
-    let parsedResult;
-    let quota;
-    if (config.aiKey) {
-      const outcome = await runQueuedAiTask({
-        request,
-        reply,
-        kind: "plan_command",
-        lane: "fast",
-        inputHash: null,
-        taskFn: ({ signal }) =>
-          parsePlanCommandWithAI({
-            command,
-            weekStartDate: week.weekStartDate,
-            existingDays: week.days,
-            profile,
-            apiKey: config.aiKey,
-            model: config.aiModel,
-            baseURL: config.aiBaseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal,
-          }),
-      });
-      if (!outcome.ok) return;
-      parsedResult = outcome.result;
-      quota = outcome.quota;
-    } else {
-      parsedResult = await parsePlanCommandWithAI({
-        command,
-        weekStartDate: week.weekStartDate,
-        existingDays: week.days,
-        apiKey: "",
-      });
-      quota = await repository.peekAIQuota(userID, config.aiDailyLimit, tz);
-    }
-
-    const existingByDate = new Map(week.days.map((d) => [d.planDate, d]));
-    const warnings = [];
-    const changes = [];
-
-    for (const proposed of parsedResult.proposedDays) {
-      const beforeDay = existingByDate.get(proposed.planDate);
-      if (!beforeDay) continue;
-      const nextDayType = DAY_TYPES.includes(proposed.dayType) ? proposed.dayType : beforeDay.dayType;
-      const nextEventType = EVENT_TYPES.includes(proposed.eventType) ? proposed.eventType : beforeDay.eventType;
-      const dayTargets = calculateDailyTargets(profile, { dayType: nextDayType });
-
-      let preFeastBuffer = null;
-      let safeBufferKcal = 0;
-      let safetyNotice = null;
-      if (nextEventType === "feast" && Number(proposed.bufferKcal) > 0) {
-        preFeastBuffer = computePreFeastBuffer({
-          profile,
-          baseTargetKcal: dayTargets.kcal,
-          requestedBufferKcal: Number(proposed.bufferKcal),
-          dayType: nextDayType,
-        });
-        safeBufferKcal = preFeastBuffer.cappedBufferKcal;
-        if (preFeastBuffer.wasCapped) {
-          safetyNotice = preFeastBuffer.notice;
-          warnings.push(`${proposed.planDate}：${preFeastBuffer.notice}`);
-        }
+  app.post(
+    "/api/v1/assistant/plan-command",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      const body = request.body && typeof request.body === "object" ? request.body : {};
+      const command = String(body.command || "").trim();
+      if (!command || command.length > 500) {
+        return reply.code(400).send({ error: "请输入 1-500 字的排班调整指令" });
+      }
+      const rawStart = body.startDate ? String(body.startDate) : undefined;
+      if (rawStart && !isValidIsoDate(rawStart)) {
+        return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
       }
 
-      const before = {
-        dayType: beforeDay.dayType,
-        eventType: beforeDay.eventType,
-        bufferKcal: beforeDay.bufferKcal,
-        note: beforeDay.note,
+      const userID = request.identity.userID;
+      const profile = await repository.getProfile(userID);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+      const todayDate = formatDateInTimeZone(new Date(), tz);
+      const thisMonday = getMondayOfWeek(todayDate);
+      const resolvedStart =
+        (!rawStart || rawStart === thisMonday) && /下周/.test(command)
+          ? addDays(thisMonday, 7)
+          : rawStart;
+      const week = await buildWeeklyPlanResponse(userID, resolvedStart);
+
+      let parsedResult;
+      let quota;
+      if (config.aiKey) {
+        const outcome = await runQueuedAiTask({
+          request,
+          reply,
+          kind: "plan_command",
+          lane: "fast",
+          inputHash: null,
+          taskFn: ({ signal }) =>
+            parsePlanCommandWithAI({
+              command,
+              weekStartDate: week.weekStartDate,
+              existingDays: week.days,
+              profile,
+              apiKey: config.aiKey,
+              model: config.aiModel,
+              baseURL: config.aiBaseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal,
+            }),
+        });
+        if (!outcome.ok) return;
+        parsedResult = outcome.result;
+        quota = outcome.quota;
+      } else {
+        parsedResult = await parsePlanCommandWithAI({
+          command,
+          weekStartDate: week.weekStartDate,
+          existingDays: week.days,
+          apiKey: "",
+        });
+        quota = await repository.peekAIQuota(userID, config.aiDailyLimit, tz);
+      }
+
+      const existingByDate = new Map(week.days.map((d) => [d.planDate, d]));
+      const warnings = [];
+      const changes = [];
+
+      for (const proposed of parsedResult.proposedDays) {
+        const beforeDay = existingByDate.get(proposed.planDate);
+        if (!beforeDay) continue;
+        const nextDayType = DAY_TYPES.includes(proposed.dayType)
+          ? proposed.dayType
+          : beforeDay.dayType;
+        const nextEventType = EVENT_TYPES.includes(proposed.eventType)
+          ? proposed.eventType
+          : beforeDay.eventType;
+        const dayTargets = calculateDailyTargets(profile, { dayType: nextDayType });
+
+        let preFeastBuffer = null;
+        let safeBufferKcal = 0;
+        let safetyNotice = null;
+        if (nextEventType === "feast" && Number(proposed.bufferKcal) > 0) {
+          preFeastBuffer = computePreFeastBuffer({
+            profile,
+            baseTargetKcal: dayTargets.kcal,
+            requestedBufferKcal: Number(proposed.bufferKcal),
+            dayType: nextDayType,
+          });
+          safeBufferKcal = preFeastBuffer.cappedBufferKcal;
+          if (preFeastBuffer.wasCapped) {
+            safetyNotice = preFeastBuffer.notice;
+            warnings.push(`${proposed.planDate}：${preFeastBuffer.notice}`);
+          }
+        }
+
+        const before = {
+          dayType: beforeDay.dayType,
+          eventType: beforeDay.eventType,
+          bufferKcal: beforeDay.bufferKcal,
+          note: beforeDay.note,
+        };
+        const after = {
+          dayType: nextDayType,
+          eventType: nextEventType,
+          bufferKcal: safeBufferKcal,
+          note: String(proposed.note ?? beforeDay.note ?? "")
+            .trim()
+            .slice(0, 200),
+        };
+
+        const changed =
+          before.dayType !== after.dayType ||
+          before.eventType !== after.eventType ||
+          before.bufferKcal !== after.bufferKcal ||
+          before.note !== after.note;
+        if (!changed) continue;
+
+        changes.push({
+          planDate: proposed.planDate,
+          weekday: getIsoWeekday(proposed.planDate),
+          before,
+          after,
+          preFeastBuffer,
+          safetyNotice,
+        });
+      }
+
+      return {
+        preview: {
+          weekStartDate: week.weekStartDate,
+          summary: parsedResult.summary,
+          changes,
+          warnings,
+        },
+        quota,
       };
-      const after = {
-        dayType: nextDayType,
-        eventType: nextEventType,
-        bufferKcal: safeBufferKcal,
-        note: String(proposed.note ?? beforeDay.note ?? "").trim().slice(0, 200),
-      };
-
-      const changed =
-        before.dayType !== after.dayType ||
-        before.eventType !== after.eventType ||
-        before.bufferKcal !== after.bufferKcal ||
-        before.note !== after.note;
-      if (!changed) continue;
-
-      changes.push({
-        planDate: proposed.planDate,
-        weekday: getIsoWeekday(proposed.planDate),
-        before,
-        after,
-        preFeastBuffer,
-        safetyNotice,
-      });
-    }
-
-    return {
-      preview: {
-        weekStartDate: week.weekStartDate,
-        summary: parsedResult.summary,
-        changes,
-        warnings,
-      },
-      quota,
-    };
-  });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Phase 2: AMap poi_id Nearby Dining Flywheel & Saved Places
   // -------------------------------------------------------------------------
 
-  app.post("/api/v1/places/nearby", {
-    config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "places-nearby" } },
-  }, async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const lat = Number(body.lat);
-    const lng = Number(body.lng);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-      return reply.code(400).send({ error: "请提供有效的经纬度坐标 lat / lng" });
-    }
-    const radiusM = body.radiusM !== undefined ? clamp(Math.round(Number(body.radiusM) || 1500), 300, 3000) : 1500;
-    const types = String(body.types || "050000").trim().slice(0, 40) || "050000";
-    const budgetCny = body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Number(body.budgetCny) : null;
-    const requestedDate = body.date && isValidIsoDate(String(body.date)) ? String(body.date) : undefined;
-
-    const userID = request.identity.userID;
-    const [profile, today, memory, savedRecords] = await Promise.all([
-      repository.getProfile(userID),
-      buildTodayResponse(userID, requestedDate),
-      repository.getMemory(userID),
-      repository.listSavedPlaces(userID),
-    ]);
-    const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-
-    const controller = new AbortController();
-    const onDisconnect = () => {
-      if (!reply.raw.writableFinished && !reply.sent) controller.abort();
-    };
-    reply.raw.on("close", onDisconnect);
-    request.raw.on("aborted", onDisconnect);
-
-    try {
-      let amapResult = {
-        amapConfigured: amap.configured,
-        cacheHit: false,
-        coordSystem: "wgs84",
-        searchLat: lat,
-        searchLng: lng,
-        pois: [],
-      };
-      let notice = null;
-
-      if (!amap.configured) {
-        notice = "服务端尚未配置高德检索 Key，已为你展示附近已沉淀的好店白名单。";
-      } else {
-        try {
-          amapResult = await amap.searchNearby({
-            lat,
-            lng,
-            radiusM,
-            types,
-            signal: controller.signal,
-          });
-        } catch (error) {
-          if (!controller.signal.aborted) {
-            request.log.error(error);
-          }
-          notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
-        }
+  app.post(
+    "/api/v1/places/nearby",
+    {
+      config: { rateLimit: { max: 30, timeWindow: "1 minute", groupId: "places-nearby" } },
+    },
+    async (request, reply) => {
+      const body = request.body && typeof request.body === "object" ? request.body : {};
+      const lat = Number(body.lat);
+      const lng = Number(body.lng);
+      if (
+        !Number.isFinite(lat) ||
+        lat < -90 ||
+        lat > 90 ||
+        !Number.isFinite(lng) ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        return reply.code(400).send({ error: "请提供有效的经纬度坐标 lat / lng" });
       }
+      const radiusM =
+        body.radiusM !== undefined
+          ? clamp(Math.round(Number(body.radiusM) || 1500), 300, 3000)
+          : 1500;
+      const types =
+        String(body.types || "050000")
+          .trim()
+          .slice(0, 40) || "050000";
+      const budgetCny =
+        body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Number(body.budgetCny) : null;
+      const requestedDate =
+        body.date && isValidIsoDate(String(body.date)) ? String(body.date) : undefined;
 
-      const amapPoiById = new Map(amapResult.pois.map((p) => [p.poiId, p]));
-      const savedByPoiId = new Map(savedRecords.map((p) => [p.poiId, p]));
-      const maxSavedRadiusM = Math.max(radiusM, 3000);
+      const userID = request.identity.userID;
+      const [profile, today, memory, savedRecords] = await Promise.all([
+        repository.getProfile(userID),
+        buildTodayResponse(userID, requestedDate),
+        repository.getMemory(userID),
+        repository.listSavedPlaces(userID),
+      ]);
+      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
 
-      const savedPlaces = savedRecords
-        .map((saved) => {
-          const livePoi = amapPoiById.get(saved.poiId);
-          const distanceM = livePoi
-            ? livePoi.distanceM
-            : haversineDistanceM(amapResult.searchLat, amapResult.searchLng, saved.lat, saved.lng);
-          const chainMatches = matchChainItems(saved.name, saved.category);
-          const dishFitScores = saved.dishes.map((d) =>
-            computeMacroFitScore({
-              kcal: d.kcal,
-              proteinG: d.proteinG,
-              fatG: d.fatG,
-              remainingBudget: today.remaining,
-            }),
-          );
-          const bestFit = dishFitScores.length > 0
-            ? Math.max(...dishFitScores)
-            : chainMatches.length > 0
-              ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
-              : saved.fitnessScore;
+      const controller = new AbortController();
+      const onDisconnect = () => {
+        if (!reply.raw.writableFinished && !reply.sent) controller.abort();
+      };
+      reply.raw.on("close", onDisconnect);
+      request.raw.on("aborted", onDisconnect);
 
-          return {
-            poiId: saved.poiId,
-            placeId: saved.id,
-            name: saved.name,
-            category: saved.category,
-            address: saved.address,
-            lat: saved.lat,
-            lng: saved.lng,
-            distanceM,
-            avgCostCny: saved.avgCostCny ?? null,
-            businessHours: saved.businessHours || null,
-            visited: true,
-            visitCount: saved.visitCount,
-            lastVisitedAt: saved.lastVisitedAt ?? null,
-            fitnessScore: saved.fitnessScore,
-            fitScore: clamp(Math.round(bestFit), 15, 100),
-            oilRating: saved.oilRating,
-            note: saved.note || null,
-            dishes: saved.dishes,
-            chainMatches,
-            aiSuggestion: null,
-          };
-        })
-        .filter((place) => place.distanceM <= maxSavedRadiusM)
-        .sort((a, b) => a.distanceM - b.distanceM || b.fitScore - a.fitScore);
+      try {
+        let amapResult = {
+          amapConfigured: amap.configured,
+          cacheHit: false,
+          coordSystem: "wgs84",
+          searchLat: lat,
+          searchLng: lng,
+          pois: [],
+        };
+        let notice = null;
 
-      const rawDiscovered = amapResult.pois
-        .filter((poi) => !savedByPoiId.has(poi.poiId))
-        .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25);
-
-      let aiAdviceMap = new Map();
-      if (config.aiKey && rawDiscovered.length > 0 && !controller.signal.aborted) {
-        const nonChainPois = rawDiscovered.filter((p) => matchChainItems(p.name, p.category).length === 0);
-        if (nonChainPois.length > 0) {
-          let releaseSlot = null;
+        if (!amap.configured) {
+          notice = "服务端尚未配置高德检索 Key，已为你展示附近已沉淀的好店白名单。";
+        } else {
           try {
-            releaseSlot = await fastAiQueue.acquire(controller.signal);
-            const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-            if (quota.allowed) {
-              aiAdviceMap = await enrichNearbyPlacesWithAI({
-                pois: nonChainPois,
-                remainingBudget: today.remaining,
-                userMemory: memory.summaryText,
-                apiKey: config.aiKey,
-                model: config.aiModel,
-                baseURL: config.aiBaseURL,
-                timeoutMs: Math.min(aiTimeoutMs, 20_000),
-                fetchImpl,
-                signal: controller.signal,
-              });
+            amapResult = await amap.searchNearby({
+              lat,
+              lng,
+              radiusM,
+              types,
+              signal: controller.signal,
+            });
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              request.log.error(error);
             }
-          } catch {
-            // Queue full, client abort, or AI error -> silently fall back to rule-based advice
-          } finally {
-            releaseSlot?.();
+            notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
           }
         }
+
+        const amapPoiById = new Map(amapResult.pois.map((p) => [p.poiId, p]));
+        const savedByPoiId = new Map(savedRecords.map((p) => [p.poiId, p]));
+        const maxSavedRadiusM = Math.max(radiusM, 3000);
+
+        const savedPlaces = savedRecords
+          .map((saved) => {
+            const livePoi = amapPoiById.get(saved.poiId);
+            const distanceM = livePoi
+              ? livePoi.distanceM
+              : haversineDistanceM(
+                  amapResult.searchLat,
+                  amapResult.searchLng,
+                  saved.lat,
+                  saved.lng,
+                );
+            const chainMatches = matchChainItems(saved.name, saved.category);
+            const dishFitScores = saved.dishes.map((d) =>
+              computeMacroFitScore({
+                kcal: d.kcal,
+                proteinG: d.proteinG,
+                fatG: d.fatG,
+                remainingBudget: today.remaining,
+              }),
+            );
+            const bestFit =
+              dishFitScores.length > 0
+                ? Math.max(...dishFitScores)
+                : chainMatches.length > 0
+                  ? Math.max(
+                      ...chainMatches.map((c) =>
+                        computeMacroFitScore({ ...c, remainingBudget: today.remaining }),
+                      ),
+                    )
+                  : saved.fitnessScore;
+
+            return {
+              poiId: saved.poiId,
+              placeId: saved.id,
+              name: saved.name,
+              category: saved.category,
+              address: saved.address,
+              lat: saved.lat,
+              lng: saved.lng,
+              distanceM,
+              avgCostCny: saved.avgCostCny ?? null,
+              businessHours: saved.businessHours || null,
+              visited: true,
+              visitCount: saved.visitCount,
+              lastVisitedAt: saved.lastVisitedAt ?? null,
+              fitnessScore: saved.fitnessScore,
+              fitScore: clamp(Math.round(bestFit), 15, 100),
+              oilRating: saved.oilRating,
+              note: saved.note || null,
+              dishes: saved.dishes,
+              chainMatches,
+              aiSuggestion: null,
+            };
+          })
+          .filter((place) => place.distanceM <= maxSavedRadiusM)
+          .sort((a, b) => a.distanceM - b.distanceM || b.fitScore - a.fitScore);
+
+        const rawDiscovered = amapResult.pois
+          .filter((poi) => !savedByPoiId.has(poi.poiId))
+          .filter(
+            (poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25,
+          );
+
+        let aiAdviceMap = new Map();
+        if (config.aiKey && rawDiscovered.length > 0 && !controller.signal.aborted) {
+          const nonChainPois = rawDiscovered.filter(
+            (p) => matchChainItems(p.name, p.category).length === 0,
+          );
+          if (nonChainPois.length > 0) {
+            let releaseSlot = null;
+            try {
+              releaseSlot = await fastAiQueue.acquire(controller.signal);
+              const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+              if (quota.allowed) {
+                aiAdviceMap = await enrichNearbyPlacesWithAI({
+                  pois: nonChainPois,
+                  remainingBudget: today.remaining,
+                  userMemory: memory.summaryText,
+                  apiKey: config.aiKey,
+                  model: config.aiModel,
+                  baseURL: config.aiBaseURL,
+                  timeoutMs: Math.min(aiTimeoutMs, 20_000),
+                  fetchImpl,
+                  signal: controller.signal,
+                });
+              }
+            } catch {
+              // Queue full, client abort, or AI error -> silently fall back to rule-based advice
+            } finally {
+              releaseSlot?.();
+            }
+          }
+        }
+
+        const discoveredPlaces = rawDiscovered
+          .map((poi) => {
+            const chainMatches = matchChainItems(poi.name, poi.category);
+            const aiAdvice = aiAdviceMap.get(poi.poiId) || null;
+            const fallbackAdvice = buildRuleFallbackPlaceAdvice({
+              poiName: poi.name,
+              category: poi.category,
+              avgCostCny: poi.avgCostCny,
+              chainMatches,
+              remainingBudget: today.remaining,
+            });
+            const chosen = aiAdvice || fallbackAdvice;
+            const fitScore =
+              chainMatches.length > 0
+                ? Math.max(
+                    ...chainMatches.map((c) =>
+                      computeMacroFitScore({ ...c, remainingBudget: today.remaining }),
+                    ),
+                  )
+                : chosen.fitnessScore;
+
+            return {
+              poiId: poi.poiId,
+              placeId: null,
+              name: poi.name,
+              category: poi.category,
+              address: poi.address,
+              lat: poi.lat,
+              lng: poi.lng,
+              distanceM: poi.distanceM,
+              avgCostCny: poi.avgCostCny ?? null,
+              businessHours: poi.businessHours || null,
+              visited: false,
+              visitCount: 0,
+              lastVisitedAt: null,
+              fitnessScore: chosen.fitnessScore,
+              fitScore: clamp(Math.round(fitScore), 15, 100),
+              oilRating: null,
+              note: null,
+              dishes: [],
+              chainMatches,
+              aiSuggestion: chosen.aiSuggestion || null,
+            };
+          })
+          .sort((a, b) => b.fitScore - a.fitScore || a.distanceM - b.distanceM);
+
+        return {
+          amapConfigured: amapResult.amapConfigured,
+          cacheHit: amapResult.cacheHit,
+          coordSystem: amapResult.coordSystem,
+          remainingBudget: today.remaining,
+          savedPlaces,
+          discoveredPlaces,
+          places: [...savedPlaces, ...discoveredPlaces],
+          notice,
+        };
+      } finally {
+        reply.raw.off("close", onDisconnect);
+        request.raw.off("aborted", onDisconnect);
       }
-
-      const discoveredPlaces = rawDiscovered
-        .map((poi) => {
-          const chainMatches = matchChainItems(poi.name, poi.category);
-          const aiAdvice = aiAdviceMap.get(poi.poiId) || null;
-          const fallbackAdvice = buildRuleFallbackPlaceAdvice({
-            poiName: poi.name,
-            category: poi.category,
-            avgCostCny: poi.avgCostCny,
-            chainMatches,
-            remainingBudget: today.remaining,
-          });
-          const chosen = aiAdvice || fallbackAdvice;
-          const fitScore = chainMatches.length > 0
-            ? Math.max(...chainMatches.map((c) => computeMacroFitScore({ ...c, remainingBudget: today.remaining })))
-            : chosen.fitnessScore;
-
-          return {
-            poiId: poi.poiId,
-            placeId: null,
-            name: poi.name,
-            category: poi.category,
-            address: poi.address,
-            lat: poi.lat,
-            lng: poi.lng,
-            distanceM: poi.distanceM,
-            avgCostCny: poi.avgCostCny ?? null,
-            businessHours: poi.businessHours || null,
-            visited: false,
-            visitCount: 0,
-            lastVisitedAt: null,
-            fitnessScore: chosen.fitnessScore,
-            fitScore: clamp(Math.round(fitScore), 15, 100),
-            oilRating: null,
-            note: null,
-            dishes: [],
-            chainMatches,
-            aiSuggestion: chosen.aiSuggestion || null,
-          };
-        })
-        .sort((a, b) => b.fitScore - a.fitScore || a.distanceM - b.distanceM);
-
-      return {
-        amapConfigured: amapResult.amapConfigured,
-        cacheHit: amapResult.cacheHit,
-        coordSystem: amapResult.coordSystem,
-        remainingBudget: today.remaining,
-        savedPlaces,
-        discoveredPlaces,
-        places: [...savedPlaces, ...discoveredPlaces],
-        notice,
-      };
-    } finally {
-      reply.raw.off("close", onDisconnect);
-      request.raw.off("aborted", onDisconnect);
-    }
-  });
+    },
+  );
 
   app.get("/api/v1/places/saved", async (request) => {
     const places = await repository.listSavedPlaces(request.identity.userID);
@@ -3365,28 +3744,53 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
   app.post("/api/v1/places/saved", async (request, reply) => {
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    const poiId = String(body.poiId || "").trim().slice(0, 100);
-    const name = String(body.name || "").trim().slice(0, 120);
+    const poiId = String(body.poiId || "")
+      .trim()
+      .slice(0, 100);
+    const name = String(body.name || "")
+      .trim()
+      .slice(0, 120);
     const lat = Number(body.lat);
     const lng = Number(body.lng);
     if (!poiId || !name) return reply.code(400).send({ error: "请提供 poiId 与门店名称 name" });
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    if (
+      !Number.isFinite(lat) ||
+      lat < -90 ||
+      lat > 90 ||
+      !Number.isFinite(lng) ||
+      lng < -180 ||
+      lng > 180
+    ) {
       return reply.code(400).send({ error: "门店坐标 lat / lng 无效" });
     }
-    if (body.oilRating !== undefined && body.oilRating !== null && !OIL_TIERS.includes(body.oilRating)) {
+    if (
+      body.oilRating !== undefined &&
+      body.oilRating !== null &&
+      !OIL_TIERS.includes(body.oilRating)
+    ) {
       return reply.code(400).send({ error: "oilRating 仅支持 light、normal 或 heavy" });
     }
 
     const place = await repository.upsertSavedPlace(request.identity.userID, {
       poiId,
       name,
-      category: String(body.category || "").trim().slice(0, 100),
-      address: String(body.address || "").trim().slice(0, 200),
+      category: String(body.category || "")
+        .trim()
+        .slice(0, 100),
+      address: String(body.address || "")
+        .trim()
+        .slice(0, 200),
       lat,
       lng,
-      avgCostCny: body.avgCostCny != null && Number.isFinite(Number(body.avgCostCny)) ? Number(body.avgCostCny) : null,
+      avgCostCny:
+        body.avgCostCny != null && Number.isFinite(Number(body.avgCostCny))
+          ? Number(body.avgCostCny)
+          : null,
       businessHours: body.businessHours ? String(body.businessHours).trim().slice(0, 120) : "",
-      fitnessScore: body.fitnessScore !== undefined ? clamp(Math.round(Number(body.fitnessScore) || 75), 0, 100) : 75,
+      fitnessScore:
+        body.fitnessScore !== undefined
+          ? clamp(Math.round(Number(body.fitnessScore) || 75), 0, 100)
+          : 75,
       oilRating: OIL_TIERS.includes(body.oilRating) ? body.oilRating : "normal",
       note: body.note ? String(body.note).trim().slice(0, 240) : "",
     });
@@ -3402,10 +3806,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
   });
 
   app.post("/api/v1/places/:poiId/dishes", async (request, reply) => {
-    const poiId = String(request.params.poiId || "").trim().slice(0, 100);
+    const poiId = String(request.params.poiId || "")
+      .trim()
+      .slice(0, 100);
     if (!poiId) return reply.code(400).send({ error: "poiId 无效" });
     const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "").trim().slice(0, 100);
+    const name = String(body.name || "")
+      .trim()
+      .slice(0, 100);
     const grams = body.grams !== undefined ? Number(body.grams) : 100;
     const kcal = Number(body.kcal);
     const proteinG = Number(body.proteinG ?? body.protein ?? 0);
@@ -3423,8 +3831,14 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     let place = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
     if (!place) {
       if (body.place && typeof body.place === "object" && String(body.place.name || "").trim()) {
-        const rawLat = body.place.lat !== undefined && body.place.lat !== null && body.place.lat !== "" ? Number(body.place.lat) : NaN;
-        const rawLng = body.place.lng !== undefined && body.place.lng !== null && body.place.lng !== "" ? Number(body.place.lng) : NaN;
+        const rawLat =
+          body.place.lat !== undefined && body.place.lat !== null && body.place.lat !== ""
+            ? Number(body.place.lat)
+            : NaN;
+        const rawLng =
+          body.place.lng !== undefined && body.place.lng !== null && body.place.lng !== ""
+            ? Number(body.place.lng)
+            : NaN;
         const isManualPlace = poiId.startsWith("manual_");
         if ((!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) && !isManualPlace) {
           return reply.code(400).send({ error: "自动收藏门店需提供有效的 place.lat / place.lng" });
@@ -3434,22 +3848,38 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
         place = await repository.upsertSavedPlace(request.identity.userID, {
           poiId,
           name: String(body.place.name).trim().slice(0, 120),
-          category: String(body.place.category || "").trim().slice(0, 100),
-          address: String(body.place.address || "").trim().slice(0, 200),
+          category: String(body.place.category || "")
+            .trim()
+            .slice(0, 100),
+          address: String(body.place.address || "")
+            .trim()
+            .slice(0, 200),
           lat: pLat,
           lng: pLng,
           avgCostCny: body.place.avgCostCny != null ? Number(body.place.avgCostCny) : null,
-          businessHours: body.place.businessHours ? String(body.place.businessHours).trim().slice(0, 120) : "",
-          fitnessScore: body.place.fitnessScore !== undefined ? clamp(Math.round(Number(body.place.fitnessScore) || 75), 0, 100) : 75,
+          businessHours: body.place.businessHours
+            ? String(body.place.businessHours).trim().slice(0, 120)
+            : "",
+          fitnessScore:
+            body.place.fitnessScore !== undefined
+              ? clamp(Math.round(Number(body.place.fitnessScore) || 75), 0, 100)
+              : 75,
           oilRating: OIL_TIERS.includes(body.place.oilRating) ? body.place.oilRating : "normal",
           note: body.place.note ? String(body.place.note).trim().slice(0, 240) : "",
         });
       } else {
-        return reply.code(404).send({ error: "门店尚未收藏，请先收藏门店或在请求中附带 place 信息" });
+        return reply
+          .code(404)
+          .send({ error: "门店尚未收藏，请先收藏门店或在请求中附带 place 信息" });
       }
     }
 
-    const allowedDishSources = new Set(["user_logged", "evergreen_chain", "ai_estimated", "manual"]);
+    const allowedDishSources = new Set([
+      "user_logged",
+      "evergreen_chain",
+      "ai_estimated",
+      "manual",
+    ]);
     const rawSource = String(body.source || "user_logged").trim();
     const dishSource = allowedDishSources.has(rawSource) ? rawSource : "user_logged";
     const dish = await repository.addPlaceDish(request.identity.userID, poiId, {
@@ -3459,7 +3889,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       proteinG: round1(proteinG),
       carbsG: round1(carbsG),
       fatG: round1(fatG),
-      oilNote: String(body.oilNote || "").trim().slice(0, 120),
+      oilNote: String(body.oilNote || "")
+        .trim()
+        .slice(0, 120),
       source: dishSource,
     });
     const updatedPlace = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
@@ -3494,11 +3926,15 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const rawDate = body.logDate ?? body.date;
     const logDate = rawDate ? String(rawDate) : formatDateInTimeZone(new Date(), tz);
-    if (!isValidIsoDate(logDate)) return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
+    if (!isValidIsoDate(logDate))
+      return reply.code(400).send({ error: "logDate 格式需为 YYYY-MM-DD" });
 
     const scale = Number.isFinite(Number(body.scale)) ? clamp(Number(body.scale), 0.25, 5) : 1;
     const mealSlot = MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : "lunch";
-    const oil = normalizeOilSelection(body.oilTier ?? place.oilRating ?? "normal", body.rinsed ?? false);
+    const oil = normalizeOilSelection(
+      body.oilTier ?? place.oilRating ?? "normal",
+      body.rinsed ?? false,
+    );
 
     const scaledItem = {
       id: randomUUID(),
@@ -3521,7 +3957,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       fatG: round1(dish.fatG * scale),
       source: "saved_place",
       needsConfirmation: false,
-      verificationNotes: dish.oilNote ? [`门店实测：${dish.oilNote}`] : [`来自好店「${place.name}」`],
+      verificationNotes: dish.oilNote
+        ? [`门店实测：${dish.oilNote}`]
+        : [`来自好店「${place.name}」`],
     };
 
     const meal = await repository.createMeal(request.identity.userID, {
@@ -3538,7 +3976,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
       proteinG: scaledItem.proteinG,
       carbsG: scaledItem.carbsG,
       fatG: scaledItem.fatG,
-      note: String(body.note || dish.oilNote || `好店复点：${place.name}`).trim().slice(0, 300),
+      note: String(body.note || dish.oilNote || `好店复点：${place.name}`)
+        .trim()
+        .slice(0, 300),
       photoUrl: null,
       items: [scaledItem],
     });
@@ -3570,7 +4010,9 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
 
     const dayStatusesByDate = new Map(statusRows.map((s) => [s.date, s]));
     const schedulesByDate = new Map(scheduleRows.map((s) => [s.planDate, s]));
-    const mealsInWeek = mealsLast28d.filter((m) => m.logDate >= weekStartDate && m.logDate <= weekEndDate);
+    const mealsInWeek = mealsLast28d.filter(
+      (m) => m.logDate >= weekStartDate && m.logDate <= weekEndDate,
+    );
 
     const adherence = computeWeeklyAdherence({
       weekStartDate,
@@ -3619,323 +4061,456 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
     return labels.slice(-6);
   }
 
-  app.post("/api/v1/assistant/agent", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
-  }, async (request, reply) => {
-    if (!config.aiKey && !config.aiVisionKey) {
-      return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
-    }
-
-    const controller = new AbortController();
-    const socket = request.raw.socket ?? reply.raw.socket ?? null;
-    const onClose = () => {
-      if (!reply.raw.writableFinished) controller.abort();
-    };
-    reply.raw.on("close", onClose);
-    request.raw.on("aborted", onClose);
-    socket?.on("close", onClose);
-
-    let releaseSlot = null;
-    const releaseLaneSlot = () => {
-      const fn = releaseSlot;
-      releaseSlot = null;
-      fn?.();
-    };
-    let releaseImageBudget = () => {};
-    let hijacked = false;
-
-    try {
-      try {
-        releaseSlot = await longAiQueue.acquire(controller.signal);
-      } catch (error) {
-        if (error?.code === "QUEUE_FULL") return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
-        return reply.code(499).send({ error: "请求已取消" });
-      }
-
-      const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
-      const parsed = await readMultipartOrJson(request, {
-        imageBudget: isMultipart ? imageBudget : null,
-        signal: controller.signal,
-      });
-      releaseImageBudget = parsed.releaseImageBudget;
-      const fields = parsed.fields;
-      const images = parsed.images;
-      let imageBuffer = parsed.imageBuffer;
-      const imageMime = parsed.imageMime;
-      const releaseBufferedImages = () => {
-        images.length = 0;
-        imageBuffer = null;
-        releaseImageBudget();
-      };
-
-      const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
-      if (!message && images.length === 0) {
-        return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
-      }
-      if (message.length > 2000) {
-        return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
-      }
-
-      const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
-      if (aiEndpoint.visionUnsupported) {
-        return reply.code(422).send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
-      }
-      if (!aiEndpoint.apiKey) {
+  app.post(
+    "/api/v1/assistant/agent",
+    {
+      config: { rateLimit: { max: 20, timeWindow: "1 minute", groupId: "ai-assistant" } },
+    },
+    async (request, reply) => {
+      if (!config.aiKey && !config.aiVisionKey) {
         return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
       }
 
-      const userID = request.identity.userID;
-      const requestedDate = fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
-      const viewingDate = fields.viewingDate && isValidIsoDate(String(fields.viewingDate)) ? String(fields.viewingDate) : null;
-      const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
-      const oil = normalizeOilSelection(fields.oilTier, fields.rinsed === true || fields.rinsed === "true");
-      const mealId = fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
-      const draftSummary = String(fields.draftSummary || "").trim().slice(0, 400);
-      const deepThink =
-        fields.deepThink === true || fields.deepThink === "true"
-          ? true
-          : fields.deepThink === false || fields.deepThink === "false"
-            ? false
-            : undefined;
-      const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
-      const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
-      const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
-      const userCoords =
-        Number.isFinite(rawLat) && Math.abs(rawLat) <= 90 && Number.isFinite(rawLng) && Math.abs(rawLng) <= 180
-          ? { lat: rawLat, lng: rawLng }
-          : null;
-      const wantsStream =
-        fields.stream !== false &&
-        fields.stream !== "false" &&
-        (fields.stream === true ||
-          fields.stream === "true" ||
-          String(request.headers.accept || "").includes("text/event-stream") ||
-          fields.stream === undefined);
+      const controller = new AbortController();
+      const socket = request.raw.socket ?? reply.raw.socket ?? null;
+      const onClose = () => {
+        if (!reply.raw.writableFinished) controller.abort();
+      };
+      reply.raw.on("close", onClose);
+      request.raw.on("aborted", onClose);
+      socket?.on("close", onClose);
 
-      const turnStartedAt = Date.now();
-      const profile = await repository.getProfile(userID);
-      const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-      const realTodayDate = formatDateInTimeZone(new Date(), tz);
-      const isProd = config.nodeEnv === "production";
-      // In production, never let a stale/cached client's browsed date hijack "今天".
-      const targetDate = isProd ? realTodayDate : (requestedDate || realTodayDate);
-      const effectiveViewingDate =
-        viewingDate || (requestedDate && requestedDate !== targetDate ? requestedDate : null);
-      const yesterdayDate = addDays(targetDate, -1);
-      const thisMonday = getMondayOfWeek(targetDate);
-      const nextMonday = addDays(thisMonday, 7);
-      const nextWeekEnd = addDays(nextMonday, 6);
-      const trendLookbackStart = addDays(realTodayDate, -45);
-      const todayWeekStart = addDays(targetDate, -6);
+      let releaseSlot = null;
+      const releaseLaneSlot = () => {
+        const fn = releaseSlot;
+        releaseSlot = null;
+        fn?.();
+      };
+      let releaseImageBudget = () => {};
+      let hijacked = false;
 
-      const mealStart = todayWeekStart < trendLookbackStart ? todayWeekStart : trendLookbackStart;
-      const mealEnd = targetDate > realTodayDate ? targetDate : realTodayDate;
-      const statusStart = [trendLookbackStart, yesterdayDate, thisMonday].sort()[0];
-      const statusEnd = [realTodayDate, targetDate, nextWeekEnd].sort().at(-1);
-      const scheduleStart = yesterdayDate < thisMonday ? yesterdayDate : thisMonday;
-      const scheduleEnd = nextWeekEnd;
+      try {
+        try {
+          releaseSlot = await longAiQueue.acquire(controller.signal);
+        } catch (error) {
+          if (error?.code === "QUEUE_FULL")
+            return reply.code(503).send({ error: "AI 助手繁忙，请稍后重试" });
+          return reply.code(499).send({ error: "请求已取消" });
+        }
 
-      const [
-        allMeals,
-        allDayStatuses,
-        allSchedules,
-        allMealPlans,
-        activeRemediation,
-        weightLogs,
-        memory,
-        targetMeal,
-        recentHistory,
-        teamFoods,
-        templates,
-        savedPlaces,
-      ] = await Promise.all([
-        repository.listMealsInRange(userID, mealStart, mealEnd),
-        repository.getDayStatusesInRange(userID, statusStart, statusEnd),
-        repository.listWeeklySchedules(userID, scheduleStart, scheduleEnd),
-        repository.listMealPlans(userID, { weekStartDates: [thisMonday, nextMonday] }),
-        repository.getActiveRemediationPlan(userID, targetDate),
-        repository.listWeightLogs(userID),
-        repository.getMemory(userID),
-        mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
-        repository.listRecentConversations(userID, 12),
-        repository.listTeamFoods(userID),
-        repository.listTemplates(userID),
-        repository.listSavedPlaces(userID),
-      ]);
-      const yesterdayMeals = allMeals.filter((m) => m.logDate === yesterdayDate);
-      const [todayContext, trendContext, weekContext, nextWeekContext] = await Promise.all([
-        buildTodayResponse(userID, targetDate, {
-          profile,
-          weekMeals: allMeals,
-          dayStatuses: allDayStatuses,
-          weekSchedules: allSchedules,
+        const isMultipart = typeof request.isMultipart === "function" && request.isMultipart();
+        const parsed = await readMultipartOrJson(request, {
+          imageBudget: isMultipart ? imageBudget : null,
+          signal: controller.signal,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const fields = parsed.fields;
+        const images = parsed.images;
+        let imageBuffer = parsed.imageBuffer;
+        const imageMime = parsed.imageMime;
+        const releaseBufferedImages = () => {
+          images.length = 0;
+          imageBuffer = null;
+          releaseImageBudget();
+        };
+
+        const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
+        if (!message && images.length === 0) {
+          return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
+        }
+        if (message.length > 2000) {
+          return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
+        }
+
+        const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
+        if (aiEndpoint.visionUnsupported) {
+          return reply
+            .code(422)
+            .send({ error: aiEndpoint.errorMessage, code: "VISION_MODEL_REQUIRED" });
+        }
+        if (!aiEndpoint.apiKey) {
+          return reply.code(503).send({ error: "AI 助手尚未配置 API Key" });
+        }
+
+        const userID = request.identity.userID;
+        const requestedDate =
+          fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
+        const viewingDate =
+          fields.viewingDate && isValidIsoDate(String(fields.viewingDate))
+            ? String(fields.viewingDate)
+            : null;
+        const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+        const oil = normalizeOilSelection(
+          fields.oilTier,
+          fields.rinsed === true || fields.rinsed === "true",
+        );
+        const mealId =
+          fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
+        const draftSummary = String(fields.draftSummary || "")
+          .trim()
+          .slice(0, 400);
+        const deepThink =
+          fields.deepThink === true || fields.deepThink === "true"
+            ? true
+            : fields.deepThink === false || fields.deepThink === "false"
+              ? false
+              : undefined;
+        const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
+        const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
+        const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
+        const userCoords =
+          Number.isFinite(rawLat) &&
+          Math.abs(rawLat) <= 90 &&
+          Number.isFinite(rawLng) &&
+          Math.abs(rawLng) <= 180
+            ? { lat: rawLat, lng: rawLng }
+            : null;
+        const wantsStream =
+          fields.stream !== false &&
+          fields.stream !== "false" &&
+          (fields.stream === true ||
+            fields.stream === "true" ||
+            String(request.headers.accept || "").includes("text/event-stream") ||
+            fields.stream === undefined);
+
+        const turnStartedAt = Date.now();
+        const profile = await repository.getProfile(userID);
+        const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
+        const realTodayDate = formatDateInTimeZone(new Date(), tz);
+        const isProd = config.nodeEnv === "production";
+        // In production, never let a stale/cached client's browsed date hijack "今天".
+        const targetDate = isProd ? realTodayDate : requestedDate || realTodayDate;
+        const effectiveViewingDate =
+          viewingDate || (requestedDate && requestedDate !== targetDate ? requestedDate : null);
+        const yesterdayDate = addDays(targetDate, -1);
+        const thisMonday = getMondayOfWeek(targetDate);
+        const nextMonday = addDays(thisMonday, 7);
+        const nextWeekEnd = addDays(nextMonday, 6);
+        const trendLookbackStart = addDays(realTodayDate, -45);
+        const todayWeekStart = addDays(targetDate, -6);
+
+        const mealStart = todayWeekStart < trendLookbackStart ? todayWeekStart : trendLookbackStart;
+        const mealEnd = targetDate > realTodayDate ? targetDate : realTodayDate;
+        const statusStart = [trendLookbackStart, yesterdayDate, thisMonday].sort()[0];
+        const statusEnd = [realTodayDate, targetDate, nextWeekEnd].sort().at(-1);
+        const scheduleStart = yesterdayDate < thisMonday ? yesterdayDate : thisMonday;
+        const scheduleEnd = nextWeekEnd;
+
+        const [
+          allMeals,
+          allDayStatuses,
+          allSchedules,
+          allMealPlans,
           activeRemediation,
-        }),
-        buildTrendResponse(userID, 20, {
-          profile,
           weightLogs,
-          meals: allMeals,
-          dayStatuses: allDayStatuses,
-        }),
-        buildWeeklyPlanResponse(userID, thisMonday, {
-          profile,
-          schedules: allSchedules,
-          dayStatuses: allDayStatuses,
-          mealPlans: allMealPlans,
-          activeRemediation,
-        }),
-        buildWeeklyPlanResponse(userID, nextMonday, {
-          profile,
-          schedules: allSchedules,
-          dayStatuses: allDayStatuses,
-          mealPlans: allMealPlans,
-          activeRemediation,
-        }),
-      ]);
-      const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
-
-      let latestQuota = null;
-
-      const contextLoaders = {
-        listSavedPlaces: () => repository.listSavedPlaces(userID),
-        listRecentMeals: () => repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
-        listTemplates: () => repository.listTemplates(userID),
-        listTeamFoods: () => repository.listTeamFoods(userID),
-        searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
-        getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
-        generateWeeklyRecipes: async ({ week, daysCount, budgetCny, cookingMode, dislikes }) => {
-          const nestedQuota = await repository.consumeAIQuota(userID, config.aiDailyLimit);
-          if (!nestedQuota.allowed) {
-            latestQuota = {
-              dailyLimit: nestedQuota.dailyLimit,
-              usedToday: nestedQuota.usedToday,
-              remaining: nestedQuota.remaining,
-            };
-            return {
-              quotaExhausted: true,
-              status: "quota_exhausted",
-              reason: "今日 AI 助手额度已用完，暂时无法生成周食谱预览",
-            };
-          }
-          latestQuota = nestedQuota;
-          return generateWeeklyRecipesWithAI({
-            weekStartDate: week.weekStartDate,
-            scheduleDays: week.days,
-            preferences: {
-              daysCount: clamp(Math.round(Number(daysCount) || 5), 1, 7),
-              budgetCny: budgetCny ? Math.round(Number(budgetCny)) : null,
-              cookingMode: COOKING_MODES.includes(cookingMode) ? cookingMode : "mixed",
-              dislikes: Array.isArray(dislikes) ? dislikes.slice(0, 10) : [],
-              includeStaples: true,
-            },
+          memory,
+          targetMeal,
+          recentHistory,
+          teamFoods,
+          templates,
+          savedPlaces,
+        ] = await Promise.all([
+          repository.listMealsInRange(userID, mealStart, mealEnd),
+          repository.getDayStatusesInRange(userID, statusStart, statusEnd),
+          repository.listWeeklySchedules(userID, scheduleStart, scheduleEnd),
+          repository.listMealPlans(userID, { weekStartDates: [thisMonday, nextMonday] }),
+          repository.getActiveRemediationPlan(userID, targetDate),
+          repository.listWeightLogs(userID),
+          repository.getMemory(userID),
+          mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
+          repository.listRecentConversations(userID, 12),
+          repository.listTeamFoods(userID),
+          repository.listTemplates(userID),
+          repository.listSavedPlaces(userID),
+        ]);
+        const yesterdayMeals = allMeals.filter((m) => m.logDate === yesterdayDate);
+        const [todayContext, trendContext, weekContext, nextWeekContext] = await Promise.all([
+          buildTodayResponse(userID, targetDate, {
             profile,
-            userMemory: memory.summaryText,
-            apiKey: config.aiKey,
-            model: config.aiModel,
-            baseURL: config.aiBaseURL,
-            timeoutMs: aiTimeoutMs,
-            fetchImpl,
-            signal: controller.signal,
-          });
-        },
-        searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
-          const savedRecords = await repository.listSavedPlaces(userID);
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            weekMeals: allMeals,
+            dayStatuses: allDayStatuses,
+            weekSchedules: allSchedules,
+            activeRemediation,
+          }),
+          buildTrendResponse(userID, 20, {
+            profile,
+            weightLogs,
+            meals: allMeals,
+            dayStatuses: allDayStatuses,
+          }),
+          buildWeeklyPlanResponse(userID, thisMonday, {
+            profile,
+            schedules: allSchedules,
+            dayStatuses: allDayStatuses,
+            mealPlans: allMealPlans,
+            activeRemediation,
+          }),
+          buildWeeklyPlanResponse(userID, nextMonday, {
+            profile,
+            schedules: allSchedules,
+            dayStatuses: allDayStatuses,
+            mealPlans: allMealPlans,
+            activeRemediation,
+          }),
+        ]);
+        const scannedLabels = extractScannedLabelsFromHistory(recentHistory);
+
+        let latestQuota = null;
+
+        const contextLoaders = {
+          listSavedPlaces: () => repository.listSavedPlaces(userID),
+          listRecentMeals: () =>
+            repository.listMealsInRange(userID, addDays(todayContext.date, -6), todayContext.date),
+          listTemplates: () => repository.listTemplates(userID),
+          listTeamFoods: () => repository.listTeamFoods(userID),
+          searchFoods: ({ q, state, limit }) => repository.searchFoods(userID, { q, state, limit }),
+          getWeeklyInsights: () => buildWeeklyInsightsResponse(userID, todayContext.date),
+          generateWeeklyRecipes: async ({ week, daysCount, budgetCny, cookingMode, dislikes }) => {
+            const nestedQuota = await repository.consumeAIQuota(userID, config.aiDailyLimit);
+            if (!nestedQuota.allowed) {
+              latestQuota = {
+                dailyLimit: nestedQuota.dailyLimit,
+                usedToday: nestedQuota.usedToday,
+                remaining: nestedQuota.remaining,
+              };
+              return {
+                quotaExhausted: true,
+                status: "quota_exhausted",
+                reason: "今日 AI 助手额度已用完，暂时无法生成周食谱预览",
+              };
+            }
+            latestQuota = nestedQuota;
+            return generateWeeklyRecipesWithAI({
+              weekStartDate: week.weekStartDate,
+              scheduleDays: week.days,
+              preferences: {
+                daysCount: clamp(Math.round(Number(daysCount) || 5), 1, 7),
+                budgetCny: budgetCny ? Math.round(Number(budgetCny)) : null,
+                cookingMode: COOKING_MODES.includes(cookingMode) ? cookingMode : "mixed",
+                dislikes: Array.isArray(dislikes) ? dislikes.slice(0, 10) : [],
+                includeStaples: true,
+              },
+              profile,
+              userMemory: memory.summaryText,
+              apiKey: config.aiKey,
+              model: config.aiModel,
+              baseURL: config.aiBaseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal: controller.signal,
+            });
+          },
+          searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
+            const savedRecords = await repository.listSavedPlaces(userID);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+              return {
+                amapConfigured: amap.configured,
+                hasCoords: false,
+                remainingBudget: todayContext.remaining,
+                savedPlaces: savedRecords.map((saved) => ({
+                  poiId: saved.poiId,
+                  placeId: saved.id,
+                  name: saved.name,
+                  category: saved.category,
+                  address: saved.address,
+                  avgCostCny: saved.avgCostCny ?? null,
+                  visitCount: saved.visitCount,
+                  dishes: saved.dishes,
+                  chainMatches: matchChainItems(saved.name, saved.category),
+                })),
+                discoveredPlaces: [],
+                notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
+              };
+            }
+            let amapResult = { amapConfigured: amap.configured, pois: [] };
+            let notice = null;
+            if (amap.configured) {
+              try {
+                amapResult = await amap.searchNearby({
+                  lat,
+                  lng,
+                  radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
+                  signal: controller.signal,
+                });
+              } catch {
+                notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
+              }
+            } else {
+              notice = "服务端未配置高德检索 Key，已展示好店白名单。";
+            }
+            const savedIds = new Set(savedRecords.map((s) => s.poiId));
+            const discoveredPlaces = (amapResult.pois || [])
+              .filter((poi) => !savedIds.has(poi.poiId))
+              .filter(
+                (poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25,
+              )
+              .slice(0, 6)
+              .map((poi) => {
+                const chainMatches = matchChainItems(poi.name, poi.category);
+                const advice = buildRuleFallbackPlaceAdvice({
+                  poiName: poi.name,
+                  category: poi.category,
+                  avgCostCny: poi.avgCostCny,
+                  chainMatches,
+                  remainingBudget: todayContext.remaining,
+                });
+                return {
+                  poiId: poi.poiId,
+                  name: poi.name,
+                  category: poi.category,
+                  address: poi.address,
+                  distanceM: poi.distanceM,
+                  avgCostCny: poi.avgCostCny ?? null,
+                  fitnessScore: advice.fitnessScore,
+                  chainMatches,
+                  aiSuggestion: advice.aiSuggestion || null,
+                };
+              });
             return {
-              amapConfigured: amap.configured,
-              hasCoords: false,
+              amapConfigured: amapResult.amapConfigured,
+              hasCoords: true,
               remainingBudget: todayContext.remaining,
               savedPlaces: savedRecords.map((saved) => ({
                 poiId: saved.poiId,
                 placeId: saved.id,
                 name: saved.name,
                 category: saved.category,
-                address: saved.address,
                 avgCostCny: saved.avgCostCny ?? null,
                 visitCount: saved.visitCount,
                 dishes: saved.dishes,
-                chainMatches: matchChainItems(saved.name, saved.category),
               })),
-              discoveredPlaces: [],
-              notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
+              discoveredPlaces,
+              notice,
             };
-          }
-          let amapResult = { amapConfigured: amap.configured, pois: [] };
-          let notice = null;
-          if (amap.configured) {
-            try {
-              amapResult = await amap.searchNearby({
-                lat,
-                lng,
-                radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
-                signal: controller.signal,
-              });
-            } catch {
-              notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
-            }
-          } else {
-            notice = "服务端未配置高德检索 Key，已展示好店白名单。";
-          }
-          const savedIds = new Set(savedRecords.map((s) => s.poiId));
-          const discoveredPlaces = (amapResult.pois || [])
-            .filter((poi) => !savedIds.has(poi.poiId))
-            .filter((poi) => !budgetCny || poi.avgCostCny == null || poi.avgCostCny <= budgetCny * 1.25)
-            .slice(0, 6)
-            .map((poi) => {
-              const chainMatches = matchChainItems(poi.name, poi.category);
-              const advice = buildRuleFallbackPlaceAdvice({
-                poiName: poi.name,
-                category: poi.category,
-                avgCostCny: poi.avgCostCny,
-                chainMatches,
-                remainingBudget: todayContext.remaining,
-              });
-              return {
-                poiId: poi.poiId,
-                name: poi.name,
-                category: poi.category,
-                address: poi.address,
-                distanceM: poi.distanceM,
-                avgCostCny: poi.avgCostCny ?? null,
-                fitnessScore: advice.fitnessScore,
-                chainMatches,
-                aiSuggestion: advice.aiSuggestion || null,
-              };
+          },
+        };
+
+        const userTurnContent =
+          message || (images.length > 1 ? `（上传 ${images.length} 张图片）` : "（上传图片）");
+        const packCardPayload = (cardsList) => {
+          if (!Array.isArray(cardsList) || cardsList.length === 0) return null;
+          if (cardsList.length === 1) return cardsList[0];
+          return { type: "card_bundle", cards: cardsList };
+        };
+
+        const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
+        if (!quota.allowed) {
+          return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
+        }
+        latestQuota = quota;
+
+        if (!wantsStream) {
+          try {
+            const result = await runMealMeterAgent({
+              message,
+              images,
+              imageBuffer,
+              imageMime,
+              mealSlot,
+              oilTier: oil.oilTier,
+              rinsed: oil.rinsed,
+              draftSummary,
+              viewingDate: effectiveViewingDate,
+              profile,
+              todayContext,
+              trendContext,
+              weekContext,
+              nextWeekContext,
+              scannedLabels,
+              teamFoods,
+              templates,
+              savedPlaces,
+              yesterdayMeals,
+              userCoords,
+              userMemory: memory.summaryText,
+              targetMeal,
+              recentHistory,
+              userID,
+              repository,
+              contextLoaders,
+              apiKey: aiEndpoint.apiKey,
+              model: aiEndpoint.model,
+              baseURL: aiEndpoint.baseURL,
+              timeoutMs: aiTimeoutMs,
+              fetchImpl,
+              signal: controller.signal,
+              stream: false,
+              deepThink,
+              maxOutputTokens: config.aiAgentMaxOutputTokens,
+              deepThinkMaxOutputTokens: config.aiAgentDeepThinkMaxOutputTokens,
+              retryMaxOutputTokens: config.aiAgentRetryMaxOutputTokens,
+              onImagesReleased: releaseBufferedImages,
             });
-          return {
-            amapConfigured: amapResult.amapConfigured,
-            hasCoords: true,
-            remainingBudget: todayContext.remaining,
-            savedPlaces: savedRecords.map((saved) => ({
-              poiId: saved.poiId,
-              placeId: saved.id,
-              name: saved.name,
-              category: saved.category,
-              avgCostCny: saved.avgCostCny ?? null,
-              visitCount: saved.visitCount,
-              dishes: saved.dishes,
-            })),
-            discoveredPlaces,
-            notice,
-          };
-        },
-      };
+            releaseLaneSlot();
+            releaseBufferedImages();
+            const allCards =
+              Array.isArray(result.cards) && result.cards.length > 0
+                ? result.cards
+                : result.card
+                  ? [result.card]
+                  : [];
+            request.log.info({
+              event: "agent_turn_summary",
+              stream: false,
+              deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
+              toolCalls: result.toolCalls,
+              cardTypes: allCards.map((c) => c.type),
+              retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
+              usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
+              teamFoodsCount: teamFoods.length,
+              templatesCount: templates.length,
+              todayMealsCount: todayContext.meals?.length ?? 0,
+              historyTurns: recentHistory.length,
+              durationMs: Date.now() - turnStartedAt,
+            });
+            await repository.saveConversationTurn(userID, {
+              role: "user",
+              mode: "agent",
+              content: userTurnContent,
+            });
+            const saved = await repository.saveConversationTurn(userID, {
+              role: "assistant",
+              mode: "agent",
+              content: result.reply,
+              cardPayload: packCardPayload(allCards),
+            });
+            return {
+              messageId: saved.id,
+              reply: result.reply,
+              card: result.card,
+              cards: allCards,
+              toolCalls: result.toolCalls,
+              deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
+              quota: {
+                dailyLimit: latestQuota.dailyLimit,
+                usedToday: latestQuota.usedToday,
+                remaining: latestQuota.remaining,
+              },
+            };
+          } catch (error) {
+            if (error?.name === "AbortError" || controller.signal.aborted) {
+              return reply.code(499).send({ error: "请求已取消" });
+            }
+            request.log.error(error);
+            return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
+          }
+        }
 
-      const userTurnContent = message || (images.length > 1 ? `（上传 ${images.length} 张图片）` : "（上传图片）");
-      const packCardPayload = (cardsList) => {
-        if (!Array.isArray(cardsList) || cardsList.length === 0) return null;
-        if (cardsList.length === 1) return cardsList[0];
-        return { type: "card_bundle", cards: cardsList };
-      };
+        hijacked = true;
+        reply.hijack();
+        const headers = {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        };
+        if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
+        reply.raw.writeHead(200, headers);
 
-      const quota = await repository.consumeAIQuota(userID, config.aiDailyLimit, tz);
-      if (!quota.allowed) {
-        return reply.code(429).send({ error: "今日 AI 助手额度已用完" });
-      }
-      latestQuota = quota;
-
-      if (!wantsStream) {
         try {
+          if (predictedDeepThink) {
+            writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
+          }
           const result = await runMealMeterAgent({
             message,
             images,
@@ -3969,23 +4544,26 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             timeoutMs: aiTimeoutMs,
             fetchImpl,
             signal: controller.signal,
-            stream: false,
+            stream: true,
             deepThink,
             maxOutputTokens: config.aiAgentMaxOutputTokens,
             deepThinkMaxOutputTokens: config.aiAgentDeepThinkMaxOutputTokens,
             retryMaxOutputTokens: config.aiAgentRetryMaxOutputTokens,
+            onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
+            onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
             onImagesReleased: releaseBufferedImages,
           });
           releaseLaneSlot();
           releaseBufferedImages();
-          const allCards = Array.isArray(result.cards) && result.cards.length > 0
-            ? result.cards
-            : result.card
-              ? [result.card]
-              : [];
+          const allCards =
+            Array.isArray(result.cards) && result.cards.length > 0
+              ? result.cards
+              : result.card
+                ? [result.card]
+                : [];
           request.log.info({
             event: "agent_turn_summary",
-            stream: false,
+            stream: true,
             deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
             toolCalls: result.toolCalls,
             cardTypes: allCards.map((c) => c.type),
@@ -3997,18 +4575,22 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
             historyTurns: recentHistory.length,
             durationMs: Date.now() - turnStartedAt,
           });
-          await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
+          for (const card of allCards) {
+            writeSseEvent(reply.raw, "card", card);
+          }
+          await repository.saveConversationTurn(userID, {
+            role: "user",
+            mode: "agent",
+            content: userTurnContent,
+          });
           const saved = await repository.saveConversationTurn(userID, {
             role: "assistant",
             mode: "agent",
             content: result.reply,
             cardPayload: packCardPayload(allCards),
           });
-          return {
+          writeSseEvent(reply.raw, "done", {
             messageId: saved.id,
-            reply: result.reply,
-            card: result.card,
-            cards: allCards,
             toolCalls: result.toolCalls,
             deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
             quota: {
@@ -4016,135 +4598,29 @@ export async function buildApp({ config, repository, fetchImpl = fetch, amapClie
               usedToday: latestQuota.usedToday,
               remaining: latestQuota.remaining,
             },
-          };
+          });
         } catch (error) {
-          if (error?.name === "AbortError" || controller.signal.aborted) {
-            return reply.code(499).send({ error: "请求已取消" });
+          if (!controller.signal.aborted) {
+            request.log.error(error);
+            writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
           }
-          request.log.error(error);
-          return reply.code(502).send({ error: "AI 助手暂时不可用，请稍后重试" });
         }
-      }
-
-      hijacked = true;
-      reply.hijack();
-      const headers = {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      };
-      if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
-      reply.raw.writeHead(200, headers);
-
-      try {
-        if (predictedDeepThink) {
-          writeSseEvent(reply.raw, "status", { text: "正在深度思考…" });
-        }
-        const result = await runMealMeterAgent({
-          message,
-          images,
-          imageBuffer,
-          imageMime,
-          mealSlot,
-          oilTier: oil.oilTier,
-          rinsed: oil.rinsed,
-          draftSummary,
-          viewingDate: effectiveViewingDate,
-          profile,
-          todayContext,
-          trendContext,
-          weekContext,
-          nextWeekContext,
-          scannedLabels,
-          teamFoods,
-          templates,
-          savedPlaces,
-          yesterdayMeals,
-          userCoords,
-          userMemory: memory.summaryText,
-          targetMeal,
-          recentHistory,
-          userID,
-          repository,
-          contextLoaders,
-          apiKey: aiEndpoint.apiKey,
-          model: aiEndpoint.model,
-          baseURL: aiEndpoint.baseURL,
-          timeoutMs: aiTimeoutMs,
-          fetchImpl,
-          signal: controller.signal,
-          stream: true,
-          deepThink,
-          maxOutputTokens: config.aiAgentMaxOutputTokens,
-          deepThinkMaxOutputTokens: config.aiAgentDeepThinkMaxOutputTokens,
-          retryMaxOutputTokens: config.aiAgentRetryMaxOutputTokens,
-          onStatus: (text) => writeSseEvent(reply.raw, "status", { text }),
-          onDelta: (text) => writeSseEvent(reply.raw, "delta", { text }),
-          onImagesReleased: releaseBufferedImages,
-        });
-        releaseLaneSlot();
-        releaseBufferedImages();
-        const allCards = Array.isArray(result.cards) && result.cards.length > 0
-          ? result.cards
-          : result.card
-            ? [result.card]
-            : [];
-        request.log.info({
-          event: "agent_turn_summary",
-          stream: true,
-          deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-          toolCalls: result.toolCalls,
-          cardTypes: allCards.map((c) => c.type),
-          retriedWithRequired: Boolean(result.meta?.retriedWithRequired),
-          usedRemediationFallback: Boolean(result.meta?.usedRemediationFallback),
-          teamFoodsCount: teamFoods.length,
-          templatesCount: templates.length,
-          todayMealsCount: todayContext.meals?.length ?? 0,
-          historyTurns: recentHistory.length,
-          durationMs: Date.now() - turnStartedAt,
-        });
-        for (const card of allCards) {
-          writeSseEvent(reply.raw, "card", card);
-        }
-        await repository.saveConversationTurn(userID, { role: "user", mode: "agent", content: userTurnContent });
-        const saved = await repository.saveConversationTurn(userID, {
-          role: "assistant",
-          mode: "agent",
-          content: result.reply,
-          cardPayload: packCardPayload(allCards),
-        });
-        writeSseEvent(reply.raw, "done", {
-          messageId: saved.id,
-          toolCalls: result.toolCalls,
-          deepThinkUsed: Boolean(result.meta?.deepThinkUsed),
-          quota: {
-            dailyLimit: latestQuota.dailyLimit,
-            usedToday: latestQuota.usedToday,
-            remaining: latestQuota.remaining,
-          },
-        });
       } catch (error) {
-        if (!controller.signal.aborted) {
-          request.log.error(error);
-          writeSseEvent(reply.raw, "error", { error: "AI 助手暂时不可用，请稍后重试" });
+        if (error?.name === "AbortError" || controller.signal.aborted) {
+          if (!hijacked && !reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
         }
+        throw error;
+      } finally {
+        releaseLaneSlot();
+        releaseImageBudget();
+        reply.raw.off("close", onClose);
+        request.raw.off("aborted", onClose);
+        socket?.off("close", onClose);
+        if (hijacked && !reply.raw.writableEnded) reply.raw.end();
       }
-    } catch (error) {
-      if (error?.name === "AbortError" || controller.signal.aborted) {
-        if (!hijacked && !reply.sent) return reply.code(499).send({ error: "请求已取消" });
-        return;
-      }
-      throw error;
-    } finally {
-      releaseLaneSlot();
-      releaseImageBudget();
-      reply.raw.off("close", onClose);
-      request.raw.off("aborted", onClose);
-      socket?.off("close", onClose);
-      if (hijacked && !reply.raw.writableEnded) reply.raw.end();
-    }
-  });
+    },
+  );
 
   app.get("/api/v1/assistant/history", async (request) => {
     const rawLimit = Number(request.query?.limit);

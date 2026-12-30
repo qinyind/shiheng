@@ -18,9 +18,7 @@ export function OnboardingSheet() {
   });
 
   const shouldShow =
-    mode === "live" &&
-    !dismissed &&
-    profileData?.profile?.onboardingCompleted === false;
+    mode === "live" && !dismissed && profileData?.profile?.onboardingCompleted === false;
 
   const [sex, setSex] = useState<"male" | "female">("male");
   const [age, setAge] = useState("28");
@@ -177,7 +175,7 @@ export function OnboardingSheet() {
                 value={activityLevel}
                 onChange={(e) =>
                   setActivityLevel(
-                    e.target.value as "sedentary" | "light" | "moderate" | "active" | "very_active"
+                    e.target.value as "sedentary" | "light" | "moderate" | "active" | "very_active",
                   )
                 }
                 className="rounded-2xl bg-[#F3F4F6] px-4 py-3 text-[13px] font-semibold text-[#111214] outline-none"

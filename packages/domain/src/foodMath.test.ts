@@ -15,7 +15,11 @@ describe("foodMath (strict state machine, yield+oil calc, 3 physical gates)", ()
     assert.equal(rawLookup.reason, "STATE_MISMATCH");
 
     // Requesting cooked_fried when only cooked_steamed exists MUST fail with STATE_MISMATCH
-    const friedLookup = matchFoodStrictly({ query: "白米饭", state: "cooked_fried", catalog: onlyCookedRice });
+    const friedLookup = matchFoodStrictly({
+      query: "白米饭",
+      state: "cooked_fried",
+      catalog: onlyCookedRice,
+    });
     assert.equal(friedLookup.matched, false);
     assert.equal(friedLookup.reason, "STATE_MISMATCH");
   });

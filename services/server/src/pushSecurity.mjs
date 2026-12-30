@@ -33,7 +33,9 @@ export class PushEndpointValidationError extends Error {
 }
 
 function normalizeHostname(rawHostname) {
-  const lower = String(rawHostname || "").trim().toLowerCase();
+  const lower = String(rawHostname || "")
+    .trim()
+    .toLowerCase();
   if (!lower) return "";
   // Reject bracketed IPv6 literals or strings containing colons/whitespace.
   if (lower.includes("[") || lower.includes("]") || lower.includes(":") || /\s/.test(lower)) {
@@ -76,7 +78,9 @@ export function parsePushAllowedHosts(value) {
   const normalized = [];
   const seen = new Set();
   for (const raw of rawItems) {
-    const cleaned = String(raw || "").trim().replace(/^\.+/, "");
+    const cleaned = String(raw || "")
+      .trim()
+      .replace(/^\.+/, "");
     const host = normalizeHostname(cleaned);
     if (!host) {
       throw new Error(`PUSH_ALLOWED_HOSTS 包含无效域名: ${raw}`);
@@ -151,7 +155,9 @@ function isPublicIpv4Bytes(bytes) {
 }
 
 function parseIpv6Groups(rawIp) {
-  const ip = String(rawIp || "").trim().toLowerCase();
+  const ip = String(rawIp || "")
+    .trim()
+    .toLowerCase();
   // Scoped / zone-indexed IPv6 addresses (e.g. fe80::1%eth0) are non-public.
   if (!ip || ip.includes("%")) return null;
   if (net.isIPv6(ip) === false) return null;
@@ -278,11 +284,7 @@ async function resolveWithTimeout(lookupFn, hostname, timeoutMs) {
  */
 export async function validatePushEndpoint(
   endpoint,
-  {
-    allowedHosts = [],
-    lookup = dnsLookup,
-    dnsTimeoutMs = DEFAULT_PUSH_DNS_TIMEOUT_MS,
-  } = {},
+  { allowedHosts = [], lookup = dnsLookup, dnsTimeoutMs = DEFAULT_PUSH_DNS_TIMEOUT_MS } = {},
 ) {
   if (typeof endpoint !== "string") {
     throw new PushEndpointValidationError("Push endpoint must be a string", {
@@ -365,10 +367,13 @@ export async function validatePushEndpoint(
   for (const entry of records) {
     const addr = typeof entry === "string" ? entry : entry?.address;
     if (typeof addr !== "string" || !isPublicIpAddress(addr)) {
-      throw new PushEndpointValidationError("Push endpoint resolved to a non-public or invalid IP address", {
-        code: "INVALID_PUSH_ENDPOINT",
-        shouldPrune: true,
-      });
+      throw new PushEndpointValidationError(
+        "Push endpoint resolved to a non-public or invalid IP address",
+        {
+          code: "INVALID_PUSH_ENDPOINT",
+          shouldPrune: true,
+        },
+      );
     }
     addresses.push(addr);
   }

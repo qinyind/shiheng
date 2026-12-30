@@ -58,7 +58,10 @@ const FEMALE_TIGHT_CUT_PROFILE: UserProfile = {
 describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)", () => {
   it("enforces IOC safety floors and single-day conservation invariants in computePreFeastBuffer", () => {
     const baseTargetKcal = 2050;
-    const floors = computeSafetyFloors({ profile: MALE_CUT_PROFILE, dailyTargetKcal: baseTargetKcal });
+    const floors = computeSafetyFloors({
+      profile: MALE_CUT_PROFILE,
+      dailyTargetKcal: baseTargetKcal,
+    });
 
     // Male cutting at 2050 kcal (Mifflin BMR = 1728 -> headroom = 322 < 350 and < 18%*2050 = 369)
     const buf = computePreFeastBuffer({
@@ -72,7 +75,10 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
     assert.equal(buf.wasCapped, true);
     assert.equal(buf.cappedBufferKcal, baseTargetKcal - floors.minKcal);
     assert.equal(buf.cappedBufferKcal, 322);
-    assert.equal(buf.cappedBufferKcal <= Math.floor(baseTargetKcal * MAX_PRE_FEAST_DAILY_BUFFER_PCT), true);
+    assert.equal(
+      buf.cappedBufferKcal <= Math.floor(baseTargetKcal * MAX_PRE_FEAST_DAILY_BUFFER_PCT),
+      true,
+    );
     assert.equal(buf.cappedBufferKcal <= MAX_PRE_FEAST_DAILY_BUFFER_KCAL, true);
     assert.equal(baseTargetKcal - buf.cappedBufferKcal >= floors.minKcal, true);
     assert.equal(buf.proteinFloorG, floors.minProteinG);
@@ -92,7 +98,10 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
     });
     assert.equal(maintainBuf.cappedBufferKcal, MAX_PRE_FEAST_DAILY_BUFFER_KCAL);
     assert.equal(maintainBuf.wasCapped, true);
-    assert.equal(maintainBuf.breakfastTargetKcal + maintainBuf.lunchTargetKcal, maintainBuf.adjustedDaytimeKcal);
+    assert.equal(
+      maintainBuf.breakfastTargetKcal + maintainBuf.lunchTargetKcal,
+      maintainBuf.adjustedDaytimeKcal,
+    );
     assert.equal(maintainBuf.adjustedDaytimeKcal + maintainBuf.dinnerBudgetKcal, 2600);
 
     // Gentle request below cap passes uncapped
@@ -107,7 +116,10 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
   });
 
   it("blocks extreme daytime fasting when female cut target is already at IOC REDs floor", () => {
-    const floors = computeSafetyFloors({ profile: FEMALE_TIGHT_CUT_PROFILE, dailyTargetKcal: 1260 });
+    const floors = computeSafetyFloors({
+      profile: FEMALE_TIGHT_CUT_PROFILE,
+      dailyTargetKcal: 1260,
+    });
     const buf = computePreFeastBuffer({
       profile: FEMALE_TIGHT_CUT_PROFILE,
       baseTargetKcal: floors.minKcal,
@@ -189,7 +201,13 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
       profile: MALE_CUT_PROFILE,
       overrides: [
         { planDate: "2026-04-08", dayType: "rest", eventType: "travel", note: "周三出差" },
-        { planDate: "2026-04-10", dayType: "training", eventType: "feast", bufferKcal: 600, note: "周五聚餐" },
+        {
+          planDate: "2026-04-10",
+          dayType: "training",
+          eventType: "feast",
+          bufferKcal: 600,
+          note: "周五聚餐",
+        },
       ],
     });
 
@@ -215,13 +233,18 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
     assert.equal(fri.requestedBufferKcal, 600);
     assert.ok(fri.preFeastBuffer !== null);
     assert.equal(fri.cappedBufferKcal, fri.preFeastBuffer.cappedBufferKcal);
-    assert.equal(fri.preFeastBuffer.adjustedDaytimeKcal + fri.preFeastBuffer.dinnerBudgetKcal, fri.effectiveTargetKcal);
+    assert.equal(
+      fri.preFeastBuffer.adjustedDaytimeKcal + fri.preFeastBuffer.dinnerBudgetKcal,
+      fri.effectiveTargetKcal,
+    );
 
     // With allowPriorDaySpread enabled, Thursday effectiveTargetKcal drops by priorDayBufferKcal
     const spreadWeek = buildWeeklySchedule({
       weekStartDate: "2026-04-06",
       profile: MALE_CUT_PROFILE,
-      overrides: [{ planDate: "2026-04-10", dayType: "training", eventType: "feast", bufferKcal: 600 }],
+      overrides: [
+        { planDate: "2026-04-10", dayType: "training", eventType: "feast", bufferKcal: 600 },
+      ],
       allowPriorDaySpread: true,
     });
     const thuSpread = spreadWeek.days[3];
@@ -243,7 +266,13 @@ describe("weeklyPlan (schedule, IOC-safe pre-feast buffer, grocery aggregation)"
               mealSlot: "lunch",
               ingredients: [
                 // 熟重鸡胸 150g (poultry_breast_skinless boiled YF=0.75) -> 生重 200g, ediblePct=100 -> purchase 200g
-                { name: "鸡胸肉（熟）", category: "protein", edibleGrams: 150, state: "cooked_boiled", yieldCategory: "poultry_breast_skinless" },
+                {
+                  name: "鸡胸肉（熟）",
+                  category: "protein",
+                  edibleGrams: 150,
+                  state: "cooked_boiled",
+                  yieldCategory: "poultry_breast_skinless",
+                },
                 // 鲜虾带壳生重可食 110g, CFCT ediblePct=55% -> 毛重购买 ceil(110/0.55) = 200g
                 { name: "鲜虾", category: "protein", edibleGrams: 110 },
                 // 西兰花可食 170g, CFCT ediblePct=85% -> 毛重购买 ceil(170/0.85) = 200g

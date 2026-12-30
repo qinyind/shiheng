@@ -8,12 +8,12 @@
 - 开始日（第一次真实记餐）：`2026-08-25`
 - 结束日：`2026-09-21`（开始日 + 27 天，含起止，共 28 天 / 4 个自然周）
 
-| 周 | 日期 | 周检写在 |
-|----|------|----------|
-| W1 | 2026-08-25 … 2026-08-31 | `data/dogfood/week-1.md` |
-| W2 | 2026-09-01 … 2026-09-07 | `data/dogfood/week-2.md` |
-| W3 | 2026-09-08 … 2026-09-14 | `data/dogfood/week-3.md` |
-| W4 | 2026-09-15 … 2026-09-21 | `data/dogfood/week-4.md` |
+| 周  | 日期                    | 周检写在                 |
+| --- | ----------------------- | ------------------------ |
+| W1  | 2026-08-25 … 2026-08-31 | `data/dogfood/week-1.md` |
+| W2  | 2026-09-01 … 2026-09-07 | `data/dogfood/week-2.md` |
+| W3  | 2026-09-08 … 2026-09-14 | `data/dogfood/week-3.md` |
+| W4  | 2026-09-15 … 2026-09-21 | `data/dogfood/week-4.md` |
 
 四周结束前不宣称通过。窗口已开，判定仍未通过。
 
@@ -78,7 +78,7 @@
 复制到 `data/dogfood/week-N.md`。
 
 ```markdown
-# W?  YYYY-MM-DD … YYYY-MM-DD
+# W? YYYY-MM-DD … YYYY-MM-DD
 
 平台（主）：Web / iOS Expo Go / Android Expo Go
 

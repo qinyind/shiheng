@@ -1,6 +1,15 @@
 import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Moon, Sparkles, Utensils, X } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Dumbbell,
+  Moon,
+  Sparkles,
+  Utensils,
+  X,
+} from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
@@ -10,7 +19,7 @@ import { formatLocalIsoDate, parseIsoDateLocal } from "../lib/weekUtils";
 import type { MealRecord, TodayHandoffAction } from "../api/types";
 
 const MealDetailSheet = lazy(() =>
-  import("../components/MealDetailSheet").then((m) => ({ default: m.MealDetailSheet }))
+  import("../components/MealDetailSheet").then((m) => ({ default: m.MealDetailSheet })),
 );
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
@@ -60,7 +69,7 @@ export function TodayPage() {
       showToast(
         updated.dayType === "training"
           ? "已切换为力训日，已提高碳水配额"
-          : "已切换为休息日，已调整当日预算"
+          : "已切换为休息日，已调整当日预算",
       );
     },
   });
@@ -235,10 +244,7 @@ export function TodayPage() {
             )}
           </div>
 
-          <HeroCalorieRing
-            percent={today?.progress.kcalPct ?? 0}
-            overBudget={overBudget}
-          />
+          <HeroCalorieRing percent={today?.progress.kcalPct ?? 0} overBudget={overBudget} />
         </div>
 
         {/* Pre-Feast Daytime Quota Strip (when today has feast buffer) */}
@@ -550,16 +556,16 @@ export function TodayPage() {
 
                   <div className="flex items-center gap-2.5 text-[11px] font-medium text-[#5C6470] tabular-nums">
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                      蛋 {Math.round(meal.proteinG)}g
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />蛋{" "}
+                      {Math.round(meal.proteinG)}g
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-                      碳 {Math.round(meal.carbsG)}g
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />碳{" "}
+                      {Math.round(meal.carbsG)}g
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
-                      脂 {Math.round(meal.fatG)}g
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />脂{" "}
+                      {Math.round(meal.fatG)}g
                     </span>
                   </div>
                 </div>

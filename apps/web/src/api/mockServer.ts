@@ -1,7 +1,13 @@
 import { matchEvergreenChainItems } from "@diet/domain/places";
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
 import { getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
-import { formatLocalIsoDate, getWeekDates, getWeekStartIsoDate, parseIsoDateLocal, previewSafePreFeastBuffer } from "../lib/weekUtils";
+import {
+  formatLocalIsoDate,
+  getWeekDates,
+  getWeekStartIsoDate,
+  parseIsoDateLocal,
+  previewSafePreFeastBuffer,
+} from "../lib/weekUtils";
 import type {
   ActiveRemediation,
   AiStatusResponse,
@@ -792,9 +798,42 @@ class DemoBackendStore {
       carbsG: 46,
       fatG: 13,
       items: [
-        { id: "ti-1", name: "全蛋（水煮）", grams: 100, state: "cooked_boiled", weightBasis: "edible", ediblePct: 100, kcal: 143, proteinG: 12.6, carbsG: 0.7, fatG: 9.5 },
-        { id: "ti-2", name: "即食燕麦片", grams: 50, state: "dried", weightBasis: "edible", ediblePct: 100, kcal: 189, proteinG: 6.9, carbsG: 33.1, fatG: 3.4 },
-        { id: "ti-3", name: "脱脂牛奶", grams: 250, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 88, proteinG: 8.5, carbsG: 12.2, fatG: 0.1 },
+        {
+          id: "ti-1",
+          name: "全蛋（水煮）",
+          grams: 100,
+          state: "cooked_boiled",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 143,
+          proteinG: 12.6,
+          carbsG: 0.7,
+          fatG: 9.5,
+        },
+        {
+          id: "ti-2",
+          name: "即食燕麦片",
+          grams: 50,
+          state: "dried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 189,
+          proteinG: 6.9,
+          carbsG: 33.1,
+          fatG: 3.4,
+        },
+        {
+          id: "ti-3",
+          name: "脱脂牛奶",
+          grams: 250,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 88,
+          proteinG: 8.5,
+          carbsG: 12.2,
+          fatG: 0.1,
+        },
       ],
     },
     {
@@ -808,8 +847,30 @@ class DemoBackendStore {
       carbsG: 55,
       fatG: 13,
       items: [
-        { id: "ti-4", name: "山姆去皮烤鸡腿肉", grams: 180, state: "cooked_baked", weightBasis: "edible", ediblePct: 100, kcal: 292, proteinG: 45.7, carbsG: 3.2, fatG: 10.4 },
-        { id: "ti-5", name: "熟米饭", grams: 200, state: "cooked_steamed", weightBasis: "edible", ediblePct: 100, kcal: 232, proteinG: 5.2, carbsG: 51.8, fatG: 0.6 },
+        {
+          id: "ti-4",
+          name: "山姆去皮烤鸡腿肉",
+          grams: 180,
+          state: "cooked_baked",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 292,
+          proteinG: 45.7,
+          carbsG: 3.2,
+          fatG: 10.4,
+        },
+        {
+          id: "ti-5",
+          name: "熟米饭",
+          grams: 200,
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 232,
+          proteinG: 5.2,
+          carbsG: 51.8,
+          fatG: 0.6,
+        },
       ],
     },
     {
@@ -823,9 +884,42 @@ class DemoBackendStore {
       carbsG: 59,
       fatG: 11,
       items: [
-        { id: "ti-6", name: "去皮鸡腿肉", grams: 190, state: "cooked_boiled", weightBasis: "edible", ediblePct: 100, kcal: 230, proteinG: 37.4, carbsG: 0, fatG: 7.8 },
-        { id: "ti-7", name: "嫩豆腐", grams: 150, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 86, proteinG: 7.5, carbsG: 3.8, fatG: 4.5 },
-        { id: "ti-8", name: "干挂面", grams: 75, state: "dried", weightBasis: "edible", ediblePct: 100, kcal: 240, proteinG: 6.1, carbsG: 55.2, fatG: 0.6 },
+        {
+          id: "ti-6",
+          name: "去皮鸡腿肉",
+          grams: 190,
+          state: "cooked_boiled",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 230,
+          proteinG: 37.4,
+          carbsG: 0,
+          fatG: 7.8,
+        },
+        {
+          id: "ti-7",
+          name: "嫩豆腐",
+          grams: 150,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 86,
+          proteinG: 7.5,
+          carbsG: 3.8,
+          fatG: 4.5,
+        },
+        {
+          id: "ti-8",
+          name: "干挂面",
+          grams: 75,
+          state: "dried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 240,
+          proteinG: 6.1,
+          carbsG: 55.2,
+          fatG: 0.6,
+        },
       ],
     },
     {
@@ -839,8 +933,30 @@ class DemoBackendStore {
       carbsG: 31,
       fatG: 2,
       items: [
-        { id: "ti-9", name: "分离乳清蛋白粉", grams: 48, state: "dried", weightBasis: "edible", ediblePct: 100, kcal: 182, proteinG: 40.6, carbsG: 2.1, fatG: 1.4 },
-        { id: "ti-10", name: "香蕉", grams: 130, state: "raw", weightBasis: "edible", ediblePct: 100, kcal: 116, proteinG: 1.4, carbsG: 28.9, fatG: 0.4 },
+        {
+          id: "ti-9",
+          name: "分离乳清蛋白粉",
+          grams: 48,
+          state: "dried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 182,
+          proteinG: 40.6,
+          carbsG: 2.1,
+          fatG: 1.4,
+        },
+        {
+          id: "ti-10",
+          name: "香蕉",
+          grams: 130,
+          state: "raw",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 116,
+          proteinG: 1.4,
+          carbsG: 28.9,
+          fatG: 0.4,
+        },
       ],
     },
     {
@@ -854,8 +970,30 @@ class DemoBackendStore {
       carbsG: 64,
       fatG: 10,
       items: [
-        { id: "ti-11", name: "熟米饭", grams: 140, state: "cooked_steamed", weightBasis: "edible", ediblePct: 100, kcal: 162, proteinG: 3.6, carbsG: 36.3, fatG: 0.4 },
-        { id: "ti-12", name: "瘦肉炒青椒（过水）", grams: 155, state: "cooked_stirfried", weightBasis: "edible", ediblePct: 100, kcal: 342, proteinG: 32.4, carbsG: 27.7, fatG: 9.6 },
+        {
+          id: "ti-11",
+          name: "熟米饭",
+          grams: 140,
+          state: "cooked_steamed",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 162,
+          proteinG: 3.6,
+          carbsG: 36.3,
+          fatG: 0.4,
+        },
+        {
+          id: "ti-12",
+          name: "瘦肉炒青椒（过水）",
+          grams: 155,
+          state: "cooked_stirfried",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 342,
+          proteinG: 32.4,
+          carbsG: 27.7,
+          fatG: 9.6,
+        },
       ],
     },
     {
@@ -869,8 +1007,30 @@ class DemoBackendStore {
       carbsG: 21,
       fatG: 7,
       items: [
-        { id: "ti-13", name: "简爱 0 蔗糖酸奶", grams: 200, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 138, proteinG: 8, carbsG: 9.6, fatG: 7.4 },
-        { id: "ti-14", name: "蓝莓", grams: 80, state: "raw", weightBasis: "edible", ediblePct: 100, kcal: 46, proteinG: 0.6, carbsG: 11.4, fatG: 0.2 },
+        {
+          id: "ti-13",
+          name: "简爱 0 蔗糖酸奶",
+          grams: 200,
+          state: "ready_to_eat",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 138,
+          proteinG: 8,
+          carbsG: 9.6,
+          fatG: 7.4,
+        },
+        {
+          id: "ti-14",
+          name: "蓝莓",
+          grams: 80,
+          state: "raw",
+          weightBasis: "edible",
+          ediblePct: 100,
+          kcal: 46,
+          proteinG: 0.6,
+          carbsG: 11.4,
+          fatG: 0.2,
+        },
       ],
     },
   ];
@@ -905,7 +1065,10 @@ class DemoBackendStore {
       { dayType: DayType; eventType: ScheduleEventType; bufferKcal: number; note: string | null }
     >();
     dates.forEach((d, idx) => {
-      map.set(d, defaults[idx] ?? { dayType: "rest", eventType: "normal", bufferKcal: 0, note: null });
+      map.set(
+        d,
+        defaults[idx] ?? { dayType: "rest", eventType: "normal", bufferKcal: 0, note: null },
+      );
     });
     return map;
   })();
@@ -1103,9 +1266,20 @@ class DemoBackendStore {
 
   private computeSafetyFloors() {
     const bw = this.profile.weightKg;
-    const bmrKcal = Math.round(10 * bw + 6.25 * this.profile.heightCm - 5 * this.profile.age + (this.profile.sex === "male" ? 5 : -161));
-    const ffmKg = this.profile.bodyFatPct ? Number((bw * (1 - this.profile.bodyFatPct / 100)).toFixed(1)) : Number((bw * 0.83).toFixed(1));
-    const minKcal = Math.max(bmrKcal, Math.round(ffmKg * (this.profile.sex === "male" ? 25 : 30)), this.profile.sex === "male" ? 1500 : 1200);
+    const bmrKcal = Math.round(
+      10 * bw +
+        6.25 * this.profile.heightCm -
+        5 * this.profile.age +
+        (this.profile.sex === "male" ? 5 : -161),
+    );
+    const ffmKg = this.profile.bodyFatPct
+      ? Number((bw * (1 - this.profile.bodyFatPct / 100)).toFixed(1))
+      : Number((bw * 0.83).toFixed(1));
+    const minKcal = Math.max(
+      bmrKcal,
+      Math.round(ffmKg * (this.profile.sex === "male" ? 25 : 30)),
+      this.profile.sex === "male" ? 1500 : 1200,
+    );
     const minProteinG = Math.round(bw * Math.max(1.8, this.profile.proteinGPerKg));
     const minFatRegularG = Math.max(Math.round(bw * this.profile.fatGPerKg), 45);
     const minFatEmergencyG = Math.round(bw * 0.5);
@@ -1126,22 +1300,35 @@ class DemoBackendStore {
           this.computeSafetyFloors().minKcal,
           Math.round(
             this.profile.currentTdeeKcal *
-              (1 + (this.profile.goal === "cut" ? Math.min(-5, Math.max(-25, this.profile.goalRatePct)) : this.profile.goal === "gain" ? Math.max(5, Math.min(15, this.profile.goalRatePct)) : 0) / 100)
-          )
+              (1 +
+                (this.profile.goal === "cut"
+                  ? Math.min(-5, Math.max(-25, this.profile.goalRatePct))
+                  : this.profile.goal === "gain"
+                    ? Math.max(5, Math.min(15, this.profile.goalRatePct))
+                    : 0) /
+                  100),
+          ),
         )
       : this.dayType === "training"
         ? 2240
         : 2040;
-    const baseKcal = this.profile.currentTdeeKcal && this.profile.trainingDayCarbSplit
-      ? this.dayType === "training"
-        ? Math.round(baseAvg * 1.06)
-        : Math.round(baseAvg * 0.96)
-      : baseAvg;
+    const baseKcal =
+      this.profile.currentTdeeKcal && this.profile.trainingDayCarbSplit
+        ? this.dayType === "training"
+          ? Math.round(baseAvg * 1.06)
+          : Math.round(baseAvg * 0.96)
+        : baseAvg;
     const remediationDeltaKcal = this.activeRemediation?.dailyDeltaKcal ?? 0;
     const floors = this.computeSafetyFloors();
     const kcal = Math.max(floors.minKcal, baseKcal + remediationDeltaKcal);
-    const proteinG = Math.max(floors.minProteinG, Math.round(this.profile.weightKg * (this.profile.proteinGPerKg || 2)));
-    const fatG = Math.max(floors.minFatRegularG, Math.round(this.profile.weightKg * (this.profile.fatGPerKg || 0.75)));
+    const proteinG = Math.max(
+      floors.minProteinG,
+      Math.round(this.profile.weightKg * (this.profile.proteinGPerKg || 2)),
+    );
+    const fatG = Math.max(
+      floors.minFatRegularG,
+      Math.round(this.profile.weightKg * (this.profile.fatGPerKg || 0.75)),
+    );
     const carbsG = Math.max(0, Math.round((kcal - proteinG * 4 - fatG * 9) / 4));
     return {
       kcal,
@@ -1177,7 +1364,7 @@ class DemoBackendStore {
         carbsG: acc.carbsG + m.carbsG,
         fatG: acc.fatG + m.fatG,
       }),
-      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }
+      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
     );
     const remaining = {
       kcal: Math.round(targets.kcal - consumed.kcal),
@@ -1185,7 +1372,8 @@ class DemoBackendStore {
       carbsG: Math.round(targets.carbsG - consumed.carbsG),
       fatG: Math.round(targets.fatG - consumed.fatG),
     };
-    const pct = (c: number, t: number) => Math.max(0, Math.min(100, Math.round((c / Math.max(1, t)) * 100)));
+    const pct = (c: number, t: number) =>
+      Math.max(0, Math.min(100, Math.round((c / Math.max(1, t)) * 100)));
     const excessKcal = Math.max(0, -remaining.kcal);
     const weeklyTargetKcal = targets.kcal * 7;
 
@@ -1289,7 +1477,13 @@ class DemoBackendStore {
 
   resolveTodayHandoff(payload: {
     date?: string;
-    action: "dismiss" | "mark_rough" | "flip_page" | "gentle_spread" | "confirm_trained" | "defer_training_to_today";
+    action:
+      | "dismiss"
+      | "mark_rough"
+      | "flip_page"
+      | "gentle_spread"
+      | "confirm_trained"
+      | "defer_training_to_today";
   }): TodayResponse {
     this.handoffDismissed = true;
     if (payload.action === "gentle_spread") {
@@ -1323,7 +1517,7 @@ class DemoBackendStore {
         fatG: acc.fatG + Math.round(i.fatG),
         totalGrams: acc.totalGrams + Math.round(i.grams),
       }),
-      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, totalGrams: 0 }
+      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, totalGrams: 0 },
     );
     const now = new Date();
     const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -1349,7 +1543,13 @@ class DemoBackendStore {
 
   updateMeal(
     id: string,
-    patch: { title?: string; mealSlot?: MealSlot; oilTier?: "light" | "normal" | "heavy"; rinsed?: boolean; items?: MealItemRecord[] }
+    patch: {
+      title?: string;
+      mealSlot?: MealSlot;
+      oilTier?: "light" | "normal" | "heavy";
+      rinsed?: boolean;
+      items?: MealItemRecord[];
+    },
   ): MealRecord {
     const target = this.meals.find((m) => m.id === id);
     if (!target) throw new Error("未找到该餐次记录");
@@ -1362,7 +1562,7 @@ class DemoBackendStore {
         fatG: acc.fatG + Math.round(i.fatG),
         totalGrams: acc.totalGrams + Math.round(i.grams),
       }),
-      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, totalGrams: 0 }
+      { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, totalGrams: 0 },
     );
     const updated: MealRecord = {
       ...target,
@@ -1418,7 +1618,7 @@ class DemoBackendStore {
         rinsed: source.rinsed,
         photoUrl: source.photoUrl ?? null,
         items: source.items.map((item, idx) => ({ ...item, id: `rep-${Date.now()}-${idx}` })),
-      })
+      }),
     );
     return copied[0];
   }
@@ -1498,7 +1698,9 @@ class DemoBackendStore {
       series,
       latestWeightKg: latest?.rawWeightKg ?? this.profile.weightKg,
       latestEmaKg: latest?.emaWeightKg ?? this.profile.weightKg,
-      weeklyDeltaKg: Number(((latest?.emaWeightKg ?? 72.4) - (weekAgo?.emaWeightKg ?? 72.8)).toFixed(1)),
+      weeklyDeltaKg: Number(
+        ((latest?.emaWeightKg ?? 72.4) - (weekAgo?.emaWeightKg ?? 72.8)).toFixed(1),
+      ),
       syncedToday: true,
       fluctuation: spikePoint
         ? {
@@ -1533,14 +1735,19 @@ class DemoBackendStore {
   }
 
   applyTrendCalibration(tdeeKcal?: number) {
-    const nextTdee = typeof tdeeKcal === "number" && Number.isFinite(tdeeKcal)
-      ? Math.round(tdeeKcal)
-      : 2360;
+    const nextTdee =
+      typeof tdeeKcal === "number" && Number.isFinite(tdeeKcal) ? Math.round(tdeeKcal) : 2360;
     this.profile = { ...this.profile, currentTdeeKcal: nextTdee };
     const t = this.computeTargets();
     return {
       profile: { ...this.profile },
-      targets: { kcal: t.kcal, proteinG: t.proteinG, carbsG: t.carbsG, fatG: t.fatG, tdeeKcal: nextTdee },
+      targets: {
+        kcal: t.kcal,
+        proteinG: t.proteinG,
+        carbsG: t.carbsG,
+        fatG: t.fatG,
+        tdeeKcal: nextTdee,
+      },
       calibration: this.getTrend(20).calibration,
     };
   }
@@ -1659,7 +1866,10 @@ class DemoBackendStore {
     const weeklyTarget = this.computeTargets().kcal * 7;
     const weeklyImpactPct = Number(((safeExcess / weeklyTarget) * 100).toFixed(1));
     const maxDaily = floors.maxDailyDeductionKcal ?? 300;
-    const dailySpread = Math.min(maxDaily, Math.round(safeExcess / Math.max(2, Math.min(4, spreadDays))));
+    const dailySpread = Math.min(
+      maxDaily,
+      Math.round(safeExcess / Math.max(2, Math.min(4, spreadDays))),
+    );
     const comboFoodDelta = Math.min(maxDaily, Math.round(dailySpread * 0.65));
 
     return {
@@ -1709,7 +1919,11 @@ class DemoBackendStore {
     };
   }
 
-  applyRemediation(optionCode: RemediationOptionCode, excessKcal = 560, spreadDays = 3): {
+  applyRemediation(
+    optionCode: RemediationOptionCode,
+    excessKcal = 560,
+    spreadDays = 3,
+  ): {
     ok: true;
     plan: ActiveRemediation | null;
   } {
@@ -1734,7 +1948,11 @@ class DemoBackendStore {
     return { ok: true, plan: this.activeRemediation };
   }
 
-  parseMeal(description: string, oilTier: "light" | "normal" | "heavy" = "heavy", rinsed = false): ParseMealResponse {
+  parseMeal(
+    description: string,
+    oilTier: "light" | "normal" | "heavy" = "heavy",
+    rinsed = false,
+  ): ParseMealResponse {
     this.aiUsedToday = Math.min(this.aiDailyLimit, this.aiUsedToday + 1);
     const isChicken = description.includes("鸡胸") || description.includes("鸡腿");
     const items = isChicken
@@ -2073,7 +2291,7 @@ class DemoBackendStore {
       const maxSafe = Math.min(
         Math.round(baseTargetKcal * 0.18),
         350,
-        Math.max(0, baseTargetKcal - floors.minKcal)
+        Math.max(0, baseTargetKcal - floors.minKcal),
       );
       preFeastBuffer = {
         requestedBufferKcal: requested,
@@ -2132,7 +2350,11 @@ class DemoBackendStore {
     eventType?: ScheduleEventType;
     bufferKcal?: number;
     note?: string | null;
-  }): { day: WeeklyScheduleDay; safetyFloors: ReturnType<DemoBackendStore["computeSafetyFloors"]>; today: TodayResponse } {
+  }): {
+    day: WeeklyScheduleDay;
+    safetyFloors: ReturnType<DemoBackendStore["computeSafetyFloors"]>;
+    today: TodayResponse;
+  } {
     const existing = this.weeklyScheduleMap.get(payload.planDate) ?? {
       dayType: "training" as DayType,
       eventType: "normal" as ScheduleEventType,
@@ -2197,7 +2419,12 @@ class DemoBackendStore {
       changes.push({
         planDate: wed.planDate,
         weekday: 3,
-        before: { dayType: wed.dayType, eventType: wed.eventType, bufferKcal: wed.bufferKcal, note: wed.note },
+        before: {
+          dayType: wed.dayType,
+          eventType: wed.eventType,
+          bufferKcal: wed.bufferKcal,
+          note: wed.note,
+        },
         after: { dayType: "training", eventType: "normal", bufferKcal: 0, note: "恢复常规力训日" },
         preFeastBuffer: null,
         safetyNotice: null,
@@ -2205,7 +2432,12 @@ class DemoBackendStore {
       changes.push({
         planDate: thu.planDate,
         weekday: 4,
-        before: { dayType: thu.dayType, eventType: thu.eventType, bufferKcal: thu.bufferKcal, note: thu.note },
+        before: {
+          dayType: thu.dayType,
+          eventType: thu.eventType,
+          bufferKcal: thu.bufferKcal,
+          note: thu.note,
+        },
         after: { dayType: "rest", eventType: "travel", bufferKcal: 0, note: "出差外勤" },
         preFeastBuffer: null,
         safetyNotice: null,
@@ -2215,7 +2447,8 @@ class DemoBackendStore {
     const kcalMatch = command.match(/(\d{3,4})\s*(?:大卡|kcal|千卡)?/i);
     const requestedKcal = kcalMatch ? Number(kcalMatch[1]) : 600;
     if (command.includes("聚餐") || changes.length === 0) {
-      const targetDay = command.includes("周六") && sat ? sat : fri ?? week.days[4] ?? week.days[0];
+      const targetDay =
+        command.includes("周六") && sat ? sat : (fri ?? week.days[4] ?? week.days[0]);
       const floors = this.computeSafetyFloors();
       const calc = previewSafePreFeastBuffer({
         targetKcal: targetDay.baseTargetKcal,
@@ -2225,7 +2458,7 @@ class DemoBackendStore {
       const maxSafe = Math.min(
         Math.round(targetDay.baseTargetKcal * 0.18),
         350,
-        Math.max(0, targetDay.baseTargetKcal - floors.minKcal)
+        Math.max(0, targetDay.baseTargetKcal - floors.minKcal),
       );
       if (calc.wasCapped && calc.notice) {
         warnings.push(calc.notice);
@@ -2324,7 +2557,12 @@ class DemoBackendStore {
           prepMinutes: 15,
           cookingNote: "少油嫩煎，蛋白拉满",
           ingredients: [
-            { name: idx % 2 === 0 ? "去皮鸡腿肉" : "牛里脊", edibleGrams: 180, ediblePct: 100, category: "protein" },
+            {
+              name: idx % 2 === 0 ? "去皮鸡腿肉" : "牛里脊",
+              edibleGrams: 180,
+              ediblePct: 100,
+              category: "protein",
+            },
             { name: "大米（生米）", edibleGrams: 85, ediblePct: 100, category: "staple" },
             { name: "西兰花", edibleGrams: 180, ediblePct: 83, category: "vegetable" },
           ],
@@ -2342,7 +2580,9 @@ class DemoBackendStore {
           carbsG: 54,
           fatG: 14,
           prepMinutes: 12,
-          cookingNote: avoidCoriander ? "已避开香菜，改用葱花蒜末提鲜" : "清汤快煮 10 分钟出锅，控油省心",
+          cookingNote: avoidCoriander
+            ? "已避开香菜，改用葱花蒜末提鲜"
+            : "清汤快煮 10 分钟出锅，控油省心",
           ingredients: [
             { name: "龙利鱼柳", edibleGrams: 170, ediblePct: 100, category: "protein" },
             { name: "嫩豆腐", edibleGrams: 150, ediblePct: 100, category: "dairy_soy" },
@@ -2509,13 +2749,17 @@ class DemoBackendStore {
     return this.savedMealPlans.filter((p) => p.weekStartDate === weekStartDate);
   }
 
-  toggleGroceryItem(planId: string, itemId: string, checked: boolean): { mealPlan: MealPlanRecord } {
+  toggleGroceryItem(
+    planId: string,
+    itemId: string,
+    checked: boolean,
+  ): { mealPlan: MealPlanRecord } {
     const target = this.savedMealPlans.find((p) => p.id === planId);
     if (!target) throw new Error("未找到对应周食谱");
     const updated: MealPlanRecord = {
       ...target,
       groceryList: target.groceryList.map((item) =>
-        item.id === itemId ? { ...item, checked } : item
+        item.id === itemId ? { ...item, checked } : item,
       ),
       updatedAt: new Date().toISOString(),
     };
@@ -2534,10 +2778,10 @@ class DemoBackendStore {
     const savedPoiIds = new Set(this.savedPlacesList.map((p) => p.poiId));
 
     const savedPlaces = this.savedPlacesList.filter((p) =>
-      maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true
+      maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true,
     );
     const discoveredPlaces = this.discoveredPlacesSeed.filter(
-      (p) => !savedPoiIds.has(p.poiId) && (maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true)
+      (p) => !savedPoiIds.has(p.poiId) && (maxBudget ? (p.avgCostCny ?? 0) <= maxBudget : true),
     );
 
     return {
@@ -2616,7 +2860,7 @@ class DemoBackendStore {
       oilNote?: string;
       source?: string;
       place?: Partial<NearbyPlaceRecord>;
-    }
+    },
   ): { place: NearbyPlaceRecord; dish: PlaceDishRecord } {
     let place = this.savedPlacesList.find((p) => p.poiId === poiId);
     if (!place) {
@@ -2667,7 +2911,7 @@ class DemoBackendStore {
 
   deletePlaceDish(poiId: string, dishId: string): { ok: true; id: string } {
     this.savedPlacesList = this.savedPlacesList.map((p) =>
-      p.poiId === poiId ? { ...p, dishes: p.dishes.filter((d) => d.id !== dishId) } : p
+      p.poiId === poiId ? { ...p, dishes: p.dishes.filter((d) => d.id !== dishId) } : p,
     );
     return { ok: true, id: dishId };
   }
@@ -2680,7 +2924,7 @@ class DemoBackendStore {
       mealSlot?: MealSlot;
       oilTier?: "light" | "normal" | "heavy";
       rinsed?: boolean;
-    }
+    },
   ): { meal: MealRecord; place?: NearbyPlaceRecord } {
     const place = this.savedPlacesList.find((p) => p.poiId === poiId);
     const dish = place?.dishes.find((d) => d.id === dishId);
@@ -2762,7 +3006,8 @@ class DemoBackendStore {
             code: "weekend_spillover",
             severity: "warning",
             title: "周末两天多吃抵消了工作日缺口",
-            detail: "近两周周一至周四日均保持约 320 kcal 稳定缺口，但周五晚与周六累计多出约 760 kcal。",
+            detail:
+              "近两周周一至周四日均保持约 320 kcal 稳定缺口，但周五晚与周六累计多出约 760 kcal。",
             suggestion: "下周聚餐前在「周计划」提前留出 300–350 kcal 缓冲，就能保住整周节奏。",
           },
           {
@@ -2774,9 +3019,7 @@ class DemoBackendStore {
           },
         ],
       },
-      summaryLines: [
-        "本周节奏很稳，已达成 5/7 天弹性目标，周五聚餐自动柔和过渡不扣分。",
-      ],
+      summaryLines: ["本周节奏很稳，已达成 5/7 天弹性目标，周五聚餐自动柔和过渡不扣分。"],
     };
   }
 
@@ -2821,10 +3064,12 @@ class DemoBackendStore {
       onDelta: (text: string) => void;
       onCard?: (card: AssistantChatCardEvent) => void;
       onDone?: () => void;
-    }
+    },
   ): Promise<void> {
-    const isMemoryHint = message.includes("记住") || message.includes("碗") || message.includes("不吃");
-    const isRiceChange = message.includes("米饭") || message.includes("克") || message.includes("少吃");
+    const isMemoryHint =
+      message.includes("记住") || message.includes("碗") || message.includes("不吃");
+    const isRiceChange =
+      message.includes("米饭") || message.includes("克") || message.includes("少吃");
 
     const reply = isRiceChange
       ? "已按你的口语说明把熟米饭调整为 100g，下方确认卡已同步重算。"
@@ -2865,7 +3110,7 @@ class DemoBackendStore {
   private pushAssistantTurn(
     role: "user" | "assistant",
     content: string,
-    cardPayload: AssistantChatCardEvent | null = null
+    cardPayload: AssistantChatCardEvent | null = null,
   ) {
     this.assistantHistory.push({
       id: `demo-turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2893,7 +3138,7 @@ class DemoBackendStore {
       onDelta: (text: string) => void;
       onCard?: (card: AssistantChatCardEvent) => void;
       onDone?: (meta?: { deepThinkUsed?: boolean }) => void;
-    }
+    },
   ): Promise<void> {
     const text = String(input.message || "").trim();
     const hasImg = Boolean(input.image || (Array.isArray(input.images) && input.images.length > 0));
@@ -2930,7 +3175,11 @@ class DemoBackendStore {
       return;
     }
 
-    if (/(定(?:个|一套)?(?:目标|阶段)?计划|减脂还是增肌|往减脂还是|体态.*规划|阶段目标计划)/.test(text)) {
+    if (
+      /(定(?:个|一套)?(?:目标|阶段)?计划|减脂还是增肌|往减脂还是|体态.*规划|阶段目标计划)/.test(
+        text,
+      )
+    ) {
       handlers.onStatus?.("正在深度思考…");
       await new Promise((r) => setTimeout(r, 30));
       const beforeTargets = this.computeTargets();
@@ -2938,7 +3187,8 @@ class DemoBackendStore {
         type: "energy_calibration_preview",
         payload: {
           methodLabel: "阶段一：干净减脂",
-          rationale: "体脂约 21% 且腰腹偏软，先以温和缺口干净减脂 8 周，保住肌肉的同时让体脂降回 16–17%。",
+          rationale:
+            "体脂约 21% 且腰腹偏软，先以温和缺口干净减脂 8 周，保住肌肉的同时让体脂降回 16–17%。",
           phasePlan: {
             stageName: "阶段一：干净减脂",
             durationWeeks: 8,
@@ -2970,7 +3220,14 @@ class DemoBackendStore {
             fatGPerKg: 0.75,
           },
           beforeTargets: { ...beforeTargets, tdeeKcal: this.profile.currentTdeeKcal ?? 2420 },
-          afterTargets: { kcal: 1848, proteinG: 145, carbsG: 196, fatG: 54, tdeeKcal: 2200, goalRatePct: -16 },
+          afterTargets: {
+            kcal: 1848,
+            proteinG: 145,
+            carbsG: 196,
+            fatG: 54,
+            tdeeKcal: 2200,
+            goalRatePct: -16,
+          },
           afterTrainingTargets: { kcal: 1996, proteinG: 145, carbsG: 233, fatG: 54 },
           afterRestTargets: { kcal: 1737, proteinG: 145, carbsG: 168, fatG: 54 },
           breakdown: {
@@ -3022,7 +3279,14 @@ class DemoBackendStore {
             goalRatePct: -10,
           },
           beforeTargets: { ...beforeTargets, tdeeKcal: this.profile.currentTdeeKcal ?? 2420 },
-          afterTargets: { kcal: 2052, proteinG: 145, carbsG: 245, fatG: 54, tdeeKcal: nextTdee, goalRatePct: -10 },
+          afterTargets: {
+            kcal: 2052,
+            proteinG: 145,
+            carbsG: 245,
+            fatG: 54,
+            tdeeKcal: nextTdee,
+            goalRatePct: -10,
+          },
           afterTrainingTargets: { kcal: 2170, proteinG: 145, carbsG: 274, fatG: 54 },
           afterRestTargets: { kcal: 1963, proteinG: 145, carbsG: 222, fatG: 54 },
           breakdown: {
@@ -3044,7 +3308,8 @@ class DemoBackendStore {
           },
         },
       };
-      const reply = "已按坐班活动量与周训练次数为你重算热量基准（2,280 kcal/日），可在卡片上 ±50 微调后确认生效。";
+      const reply =
+        "已按坐班活动量与周训练次数为你重算热量基准（2,280 kcal/日），可在卡片上 ±50 微调后确认生效。";
       this.pushAssistantTurn("assistant", reply, card);
       handlers.onCard?.(card);
       handlers.onDelta(reply);
@@ -3110,7 +3375,8 @@ class DemoBackendStore {
               label: "方案 B",
               title: "蛋白 + 碳水均衡",
               recommended: true,
-              rationale: "先垫碳水增加饱腹感，再用高蛋白补至 39.3g（贴合单餐 40g 上限），全程低脂不爆预算。",
+              rationale:
+                "先垫碳水增加饱腹感，再用高蛋白补至 39.3g（贴合单餐 40g 上限），全程低脂不爆预算。",
               totals: { kcal: 372.5, proteinG: 39.3, carbsG: 40.4, fatG: 2.9 },
               displayItems: [
                 {
@@ -3181,7 +3447,8 @@ class DemoBackendStore {
           note: null,
         },
       };
-      const reply = "已按今日剩余 480 kcal 与扫码食物库生成 2 套低脂补餐方案，点击「选这顿记入」即可入账。";
+      const reply =
+        "已按今日剩余 480 kcal 与扫码食物库生成 2 套低脂补餐方案，点击「选这顿记入」即可入账。";
       this.pushAssistantTurn("assistant", reply, card);
       handlers.onCard?.(card);
       handlers.onDelta(reply);
@@ -3191,14 +3458,13 @@ class DemoBackendStore {
 
     const looksLikePlan =
       /(周计划|本周计划|这周计划|下周计划|排班|练铁|力训|出差|聚餐报备|聚餐留|挪到周|制定.{0,6}计划)/.test(
-        text
+        text,
       );
     const looksLikeEdit =
       /(改|少吃|一半|过水|少油|重油|克)/.test(text) && !/(吃了|喝了)/.test(text) && !hasImg;
     const looksLikeMemory = /(记住|常用碗|习惯)/.test(text);
     const looksLikeMeal =
-      hasImg ||
-      /(吃了|喝了|午饭|早饭|晚饭|鸡胸|牛肉|米饭|燕麦|鸡蛋|西兰花|盖饭)/.test(text);
+      hasImg || /(吃了|喝了|午饭|早饭|晚饭|鸡胸|牛肉|米饭|燕麦|鸡蛋|西兰花|盖饭)/.test(text);
 
     if (looksLikePlan) {
       handlers.onStatus?.("正在按安全底线排定排班计划…");
@@ -3225,7 +3491,11 @@ class DemoBackendStore {
     if (looksLikeMeal) {
       handlers.onStatus?.("正在核验食材与烹调油…");
       await new Promise((r) => setTimeout(r, 20));
-      const res = this.parseMeal(text || "识别照片餐食", input.oilTier ?? "normal", input.rinsed ?? false);
+      const res = this.parseMeal(
+        text || "识别照片餐食",
+        input.oilTier ?? "normal",
+        input.rinsed ?? false,
+      );
       const card: AssistantChatCardEvent = { type: "meal_log_preview", payload: res.preview };
       this.pushAssistantTurn("assistant", res.preview.summary, card);
       handlers.onCard?.(card);

@@ -42,18 +42,49 @@ test("security scrypt 加盐哈希与恒定时间比对", async () => {
 
 test("科学引擎：生熟得率折算、二维吸油矩阵与过水乘数、GB 28050 kJ 转换与串列阻断", () => {
   // Yield conversion: 150g cooked chicken breast (YF 0.75) -> 200g raw equivalent
-  const yieldConv = calculateYieldConversion({ grams: 150, weightBasis: "edible", ediblePct: 100, yieldFactor: 0.75 });
+  const yieldConv = calculateYieldConversion({
+    grams: 150,
+    weightBasis: "edible",
+    ediblePct: 100,
+    yieldFactor: 0.75,
+  });
   assert.equal(yieldConv.rawEquivGrams, 200);
 
   // As-purchased weight basis: 200g banana with 64% ediblePct -> 128g edible
-  const apConv = calculateYieldConversion({ grams: 200, weightBasis: "as_purchased", ediblePct: 64, yieldFactor: 1 });
+  const apConv = calculateYieldConversion({
+    grams: 200,
+    weightBasis: "as_purchased",
+    ediblePct: 64,
+    yieldFactor: 1,
+  });
   assert.equal(apConv.edibleGrams, 128);
 
   // 2D Oil matrix: calibrated Bognar (2002) sponge stir-fried (14%) normal vs rinsed (0.65x) vs steamed (0%) + 20% saturation cap
-  const spongeNormal = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_stirfried", oilTier: "normal", rinsed: false });
-  const spongeRinsed = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_stirfried", oilTier: "rinsed" });
-  const spongeSteamed = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_steamed", oilTier: "heavy" });
-  const friedSpongeHeavy = calculateAbsorbedOil({ rawEquivGrams: 100, porosityClass: "sponge", state: "cooked_fried", oilTier: "heavy" });
+  const spongeNormal = calculateAbsorbedOil({
+    rawEquivGrams: 100,
+    porosityClass: "sponge",
+    state: "cooked_stirfried",
+    oilTier: "normal",
+    rinsed: false,
+  });
+  const spongeRinsed = calculateAbsorbedOil({
+    rawEquivGrams: 100,
+    porosityClass: "sponge",
+    state: "cooked_stirfried",
+    oilTier: "rinsed",
+  });
+  const spongeSteamed = calculateAbsorbedOil({
+    rawEquivGrams: 100,
+    porosityClass: "sponge",
+    state: "cooked_steamed",
+    oilTier: "heavy",
+  });
+  const friedSpongeHeavy = calculateAbsorbedOil({
+    rawEquivGrams: 100,
+    porosityClass: "sponge",
+    state: "cooked_fried",
+    oilTier: "heavy",
+  });
   assert.equal(spongeNormal.absorbedOilG, 14);
   assert.equal(spongeRinsed.absorbedOilG, 9.1);
   assert.equal(spongeSteamed.absorbedOilG, 0);
@@ -120,7 +151,16 @@ test("科学引擎：生熟得率折算、二维吸油矩阵与过水乘数、GB
 });
 
 test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护栏（含聚餐剔除与阻尼减半）", () => {
-  const baseProfile = { sex: "male", age: 30, heightCm: 178, weightKg: 75, bodyFatPct: 15, activityLevel: "moderate", goal: "cut", goalRatePct: -18 };
+  const baseProfile = {
+    sex: "male",
+    age: 30,
+    heightCm: 178,
+    weightKg: 75,
+    bodyFatPct: 15,
+    activityLevel: "moderate",
+    goal: "cut",
+    goalRatePct: -18,
+  };
   const mifflin = estimateBmrKcal({ ...baseProfile, bmrFormula: "mifflin_st_jeor" });
   const tinsley = estimateBmrKcal({ ...baseProfile, bmrFormula: "tinsley_bw" });
   const katch = estimateBmrKcal({ ...baseProfile, bmrFormula: "katch_mcardle" });
@@ -128,13 +168,25 @@ test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护�
   assert.equal(tinsley, 1870);
   assert.equal(katch, Math.round(370 + 21.6 * (75 * 0.85)));
 
-  const femaleFloors = calculateSafetyFloors({ sex: "female", age: 26, heightCm: 162, weightKg: 52, bodyFatPct: 24, goal: "cut" });
+  const femaleFloors = calculateSafetyFloors({
+    sex: "female",
+    age: 26,
+    heightCm: 162,
+    weightKg: 52,
+    bodyFatPct: 24,
+    goal: "cut",
+  });
   assert.ok(femaleFloors.minKcal >= 1200);
   assert.equal(femaleFloors.minProteinG, Math.round(52 * 1.8));
   assert.equal(femaleFloors.minFatEmergencyG, Math.round(52 * 0.5));
 
   // Protein rescue only triggers when deficit > 15g
-  const noRescue = calculateRemediationPreview({ profile: baseProfile, triggerDate: "2026-12-26", excessKcal: 400, proteinDeficitG: 12 });
+  const noRescue = calculateRemediationPreview({
+    profile: baseProfile,
+    triggerDate: "2026-12-26",
+    excessKcal: 400,
+    proteinDeficitG: 12,
+  });
   assert.equal(noRescue.proteinRescue, null);
 
   // 20-day EMA with >2kg outlier Winsorized & dynamic TDEE calibrated after 16 days
@@ -150,7 +202,11 @@ test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护�
     weightLogs.push({ logDate: date, weightKg: weight, source: "manual" });
     dailyCaloriesByDate.set(date, 2100);
     dailyLowConfCaloriesByDate.set(date, 1000); // >40% low confidence -> damping lambda halved to 0.10
-    dayStatusesByDate.set(date, { date, dayStatus: i === 12 ? "feast" : "complete", dayType: "rest" });
+    dayStatusesByDate.set(date, {
+      date,
+      dayStatus: i === 12 ? "feast" : "complete",
+      dayType: "rest",
+    });
   }
   const trend = calculateTrendAndCalibration({
     profile: { ...baseProfile, currentTdeeKcal: 2600 },
@@ -171,7 +227,11 @@ test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护�
 
 test("ReminderScheduler：最多 2 次/天、已记当餐自动跳过、410 Gone 自动清理失效订阅", async () => {
   const repository = new MemoryRepository();
-  const user = await createUserAccount({ repository, username: "alice", password: "strong-password-1" });
+  const user = await createUserAccount({
+    repository,
+    username: "alice",
+    password: "strong-password-1",
+  });
   await repository.updateReminderRule(user.id, {
     enabled: true,
     maxPerDay: 2,
@@ -253,7 +313,11 @@ test("代码规范与运维配置硬检：零“副驾驶”、零 invite_codes�
     for (const file of entries) {
       const content = await readFile(join(dir, file), "utf8");
       assert.equal(content.includes("副驾驶"), false, `发现禁用词“副驾驶”于 ${file}`);
-      assert.equal(/CREATE TABLE.*invite_codes/i.test(content), false, `发现禁止表 invite_codes 于 ${file}`);
+      assert.equal(
+        /CREATE TABLE.*invite_codes/i.test(content),
+        false,
+        `发现禁止表 invite_codes 于 ${file}`,
+      );
     }
   }
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");

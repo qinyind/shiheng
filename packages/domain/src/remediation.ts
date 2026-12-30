@@ -80,7 +80,10 @@ export const LIGHT_ACTIVITIES: Readonly<Record<string, LightActivitySpec>> = {
  * 硬编码 4 条不可突破生理安全底线
  */
 export function computeSafetyFloors(input: {
-  profile: Pick<UserProfile, "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal">;
+  profile: Pick<
+    UserProfile,
+    "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal"
+  >;
   dailyTargetKcal: number;
 }): RemediationSafetyFloors {
   const { profile, dailyTargetKcal } = input;
@@ -93,7 +96,10 @@ export function computeSafetyFloors(input: {
   const minFatRegularG = Math.ceil(Math.max(profile.weightKg * 0.6, (dailyTargetKcal * 0.2) / 9));
   const minFatEmergencyG = Math.ceil(profile.weightKg * 0.5);
 
-  const maxDailyDeductionKcal = Math.min(Math.floor(dailyTargetKcal * MAX_DAILY_CUT_PCT), MAX_DAILY_CUT_KCAL);
+  const maxDailyDeductionKcal = Math.min(
+    Math.floor(dailyTargetKcal * MAX_DAILY_CUT_PCT),
+    MAX_DAILY_CUT_KCAL,
+  );
   const headroomAboveFloor = Math.max(0, Math.floor(dailyTargetKcal - minKcal));
   const safeDailyDeductionKcal = Math.min(maxDailyDeductionKcal, headroomAboveFloor);
 
@@ -124,7 +130,10 @@ export function calculateEffectiveExerciseOffset(params: {
   const grossKcal = round(spec.met * params.weightKg * durationHours, 0);
   const netMet = Math.max(0, spec.met - 1.0);
   const netKcal = round(netMet * params.weightKg * durationHours, 0);
-  const effectiveKcal = Math.min(MAX_EXERCISE_OFFSET_KCAL, round(netKcal * PONTZER_NET_EFFECTIVENESS, 0));
+  const effectiveKcal = Math.min(
+    MAX_EXERCISE_OFFSET_KCAL,
+    round(netKcal * PONTZER_NET_EFFECTIVENESS, 0),
+  );
 
   return {
     activityKey: spec.key,
@@ -169,7 +178,9 @@ export function evaluateProteinRescue(input: {
   }
 
   const maxProteinBudgetG =
-    input.remainingKcal >= 120 ? Math.min(deficit, Math.floor((input.remainingKcal * 0.9) / 4.5)) : Math.min(deficit, 25);
+    input.remainingKcal >= 120
+      ? Math.min(deficit, Math.floor((input.remainingKcal * 0.9) / 4.5))
+      : Math.min(deficit, 25);
   const targetProteinG = Math.max(15, Math.min(deficit, Math.max(15, maxProteinBudgetG)));
 
   const wheyGrams = round((targetProteinG / 82) * 100, 0);
@@ -219,11 +230,17 @@ function buildDailyAdjustments(params: {
   const list: RemediationDailyAdjustment[] = [];
   for (let i = 1; i <= params.days; i++) {
     const date = shiftDate(params.triggerDate, i);
-    const targetKcal = Math.max(params.safetyFloors.minKcal, round(params.baseTargetKcal - params.dailyCutKcal, 0));
+    const targetKcal = Math.max(
+      params.safetyFloors.minKcal,
+      round(params.baseTargetKcal - params.dailyCutKcal, 0),
+    );
     const actualDelta = targetKcal - round(params.baseTargetKcal, 0);
     const targetProteinG = params.safetyFloors.minProteinG;
     const targetFatG = params.safetyFloors.minFatRegularG;
-    const targetCarbsG = Math.max(0, round((targetKcal - targetProteinG * 4 - targetFatG * 9) / 4, 0));
+    const targetCarbsG = Math.max(
+      0,
+      round((targetKcal - targetProteinG * 4 - targetFatG * 9) / 4, 0),
+    );
 
     list.push({
       date,
@@ -244,7 +261,10 @@ function buildDailyAdjustments(params: {
  */
 export function buildRemediationPreview(input: {
   triggerDate: DateKey;
-  profile: Pick<UserProfile, "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal">;
+  profile: Pick<
+    UserProfile,
+    "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal"
+  >;
   dailyTargetKcal: number;
   excessKcal: number;
   proteinDeficitG?: number;
@@ -291,7 +311,11 @@ export function buildRemediationPreview(input: {
   // 选择 2-4 天分摊天数
   const requestedDays = input.preferredSpreadDays;
   let spreadDays: number;
-  if (requestedDays !== undefined && requestedDays >= MIN_SPREAD_DAYS && requestedDays <= MAX_SPREAD_DAYS) {
+  if (
+    requestedDays !== undefined &&
+    requestedDays >= MIN_SPREAD_DAYS &&
+    requestedDays <= MAX_SPREAD_DAYS
+  ) {
     spreadDays = Math.round(requestedDays);
   } else if (excessKcal <= 350) {
     spreadDays = 2;
@@ -350,10 +374,14 @@ export function buildRemediationPreview(input: {
   const idealDailyCutC = spreadDaysC > 0 ? Math.ceil(remainingAfterExercise / spreadDaysC) : 0;
   const dailyCutC = Math.min(idealDailyCutC, safetyFloors.safeDailyDeductionKcal);
   const actualSpreadDaysC = dailyCutC > 0 ? spreadDaysC : 1;
-  const foodDeductedC = Math.min(remainingAfterExercise, dailyCutC * (dailyCutC > 0 ? spreadDaysC : 0));
+  const foodDeductedC = Math.min(
+    remainingAfterExercise,
+    dailyCutC * (dailyCutC > 0 ? spreadDaysC : 0),
+  );
   const totalDeductedC = Math.min(excessKcal, exerciseOffset.effectiveKcal + foodDeductedC);
   const writtenOffC = Math.max(0, excessKcal - totalDeductedC);
-  const floorHitC = idealDailyCutC > safetyFloors.safeDailyDeductionKcal && remainingAfterExercise > 0;
+  const floorHitC =
+    idealDailyCutC > safetyFloors.safeDailyDeductionKcal && remainingAfterExercise > 0;
 
   const optionC: RemediationOption = {
     code: "C",

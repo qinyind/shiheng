@@ -104,11 +104,13 @@ function makeJsonTextResponse(text) {
       id: "chatcmpl-qc-1",
       object: "chat.completion",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        message: { role: "assistant", content: text },
-        finish_reason: "stop",
-      }],
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: text },
+          finish_reason: "stop",
+        },
+      ],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -126,8 +128,12 @@ test("config & PostgresRepository: DB_POOL_MAX 可配置、校验非法值并安
   assert.throws(() => readConfig({ DB_POOL_MAX: "not-a-number" }), /DB_POOL_MAX/);
 
   const repoDefault = new PostgresRepository("postgres://user:pass@127.0.0.1:5432/db");
-  const repoCustom = new PostgresRepository("postgres://user:pass@127.0.0.1:5432/db", { poolMax: 28 });
-  const repoFallback = new PostgresRepository("postgres://user:pass@127.0.0.1:5432/db", { poolMax: -1 });
+  const repoCustom = new PostgresRepository("postgres://user:pass@127.0.0.1:5432/db", {
+    poolMax: 28,
+  });
+  const repoFallback = new PostgresRepository("postgres://user:pass@127.0.0.1:5432/db", {
+    poolMax: -1,
+  });
   try {
     assert.equal(repoDefault.pool.options.max, DEFAULT_DB_POOL_MAX);
     assert.equal(repoCustom.pool.options.max, 28);
@@ -194,11 +200,36 @@ test("GET /api/v1/today 合并查询后 <= 6 条 SQL（含周一跨周边界与�
   const alice = await createAuthedUser(app, repository);
 
   // 2026-12-28 is a Monday; yesterday (2026-12-27) is Sunday of the previous week.
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-27", dayType: "training", eventType: "normal", bufferKcal: 0 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-28", dayType: "rest", eventType: "feast", bufferKcal: 200 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-29", dayType: "training", eventType: "normal", bufferKcal: 0 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-30", dayType: "rest", eventType: "normal", bufferKcal: 0 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-31", dayType: "training", eventType: "normal", bufferKcal: 0 });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-27",
+    dayType: "training",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-28",
+    dayType: "rest",
+    eventType: "feast",
+    bufferKcal: 200,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-29",
+    dayType: "training",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-30",
+    dayType: "rest",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-31",
+    dayType: "training",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
 
   await repository.createMeal(alice.user.id, {
     logDate: "2026-12-25",
@@ -213,7 +244,18 @@ test("GET /api/v1/today 合并查询后 <= 6 条 SQL（含周一跨周边界与�
     proteinG: 42,
     carbsG: 75,
     fatG: 18,
-    items: [{ name: "牛肉饭", state: "cooked_stirfried", weightBasis: "edible", grams: 400, kcal: 650, proteinG: 42, carbsG: 75, fatG: 18 }],
+    items: [
+      {
+        name: "牛肉饭",
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        grams: 400,
+        kcal: 650,
+        proteinG: 42,
+        carbsG: 75,
+        fatG: 18,
+      },
+    ],
   });
   await repository.createMeal(alice.user.id, {
     logDate: "2026-12-27",
@@ -228,7 +270,18 @@ test("GET /api/v1/today 合并查询后 <= 6 条 SQL（含周一跨周边界与�
     proteinG: 145,
     carbsG: 205,
     fatG: 48,
-    items: [{ name: "鸡胸沙拉", state: "ready_to_eat", weightBasis: "edible", grams: 550, kcal: 1850, proteinG: 145, carbsG: 205, fatG: 48 }],
+    items: [
+      {
+        name: "鸡胸沙拉",
+        state: "ready_to_eat",
+        weightBasis: "edible",
+        grams: 550,
+        kcal: 1850,
+        proteinG: 145,
+        carbsG: 205,
+        fatG: 48,
+      },
+    ],
   });
   await repository.createMeal(alice.user.id, {
     logDate: "2026-12-28",
@@ -243,7 +296,18 @@ test("GET /api/v1/today 合并查询后 <= 6 条 SQL（含周一跨周边界与�
     proteinG: 24,
     carbsG: 45,
     fatG: 10,
-    items: [{ name: "燕麦蛋", state: "cooked_boiled", weightBasis: "edible", grams: 260, kcal: 380, proteinG: 24, carbsG: 45, fatG: 10 }],
+    items: [
+      {
+        name: "燕麦蛋",
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        grams: 260,
+        kcal: 380,
+        proteinG: 24,
+        carbsG: 45,
+        fatG: 10,
+      },
+    ],
   });
 
   tracker.reset();
@@ -264,9 +328,16 @@ test("GET /api/v1/today 合并查询后 <= 6 条 SQL（含周一跨周边界与�
   assert.equal(body.yesterdayMeals.length, 1);
   assert.equal(body.yesterdayMeals[0].title, "周日鸡胸沙拉");
   assert.equal(body.weekBudget.consumedKcal, 2880);
-  assert.equal(body.yesterdayHandoff?.kind, "training_check", "周一应正确读取上周日排班并触发训练确认衔接");
+  assert.equal(
+    body.yesterdayHandoff?.kind,
+    "training_check",
+    "周一应正确读取上周日排班并触发训练确认衔接",
+  );
 
-  assert.ok(tracker.sqlQueries <= 6, `GET /api/v1/today 应 <= 6 条 SQL，实际 ${tracker.sqlQueries}`);
+  assert.ok(
+    tracker.sqlQueries <= 6,
+    `GET /api/v1/today 应 <= 6 条 SQL，实际 ${tracker.sqlQueries}`,
+  );
   assert.equal(tracker.calls.getProfile, 1);
   assert.equal(tracker.calls.listMealsByDate || 0, 0);
   assert.equal(tracker.calls.listMealsInRange, 1);
@@ -284,8 +355,18 @@ test("POST /api/v1/today/handoff：flip_page 与 gentle_spread 均 <= 12 条 SQL
   const alice = await createAuthedUser(app, repository);
 
   // Seed excess meal on Sunday 2026-12-27 -> handoff on Monday 2026-12-28 (cross-week boundary)
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-27", dayType: "rest", eventType: "normal", bufferKcal: 0 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-28", dayType: "training", eventType: "normal", bufferKcal: 0 });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-27",
+    dayType: "rest",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-28",
+    dayType: "training",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
   await repository.createMeal(alice.user.id, {
     logDate: "2026-12-27",
     mealSlot: "dinner",
@@ -299,7 +380,18 @@ test("POST /api/v1/today/handoff：flip_page 与 gentle_spread 均 <= 12 条 SQL
     proteinG: 120,
     carbsG: 180,
     fatG: 165,
-    items: [{ name: "火锅", state: "cooked_boiled", weightBasis: "edible", grams: 900, kcal: 2800, proteinG: 120, carbsG: 180, fatG: 165 }],
+    items: [
+      {
+        name: "火锅",
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        grams: 900,
+        kcal: 2800,
+        proteinG: 120,
+        carbsG: 180,
+        fatG: 165,
+      },
+    ],
   });
 
   // 1. flip_page on 2026-12-28
@@ -335,7 +427,18 @@ test("POST /api/v1/today/handoff：flip_page 与 gentle_spread 均 <= 12 条 SQL
     proteinG: 125,
     carbsG: 170,
     fatG: 155,
-    items: [{ name: "烧烤", state: "cooked_baked", weightBasis: "edible", grams: 850, kcal: 2700, proteinG: 125, carbsG: 170, fatG: 155 }],
+    items: [
+      {
+        name: "烧烤",
+        state: "cooked_baked",
+        weightBasis: "edible",
+        grams: 850,
+        kcal: 2700,
+        proteinG: 125,
+        carbsG: 170,
+        fatG: 155,
+      },
+    ],
   });
 
   tracker.reset();
@@ -401,7 +504,18 @@ test("POST /api/v1/assistant/agent 模型调用前 <= 15 条 SQL 且仅 1 次 ge
     proteinG: 40,
     carbsG: 60,
     fatG: 14,
-    items: [{ name: "鸡胸饭", state: "cooked_boiled", weightBasis: "edible", grams: 350, kcal: 550, proteinG: 40, carbsG: 60, fatG: 14 }],
+    items: [
+      {
+        name: "鸡胸饭",
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        grams: 350,
+        kcal: 550,
+        proteinG: 40,
+        carbsG: 60,
+        fatG: 14,
+      },
+    ],
   });
   await repository.createMeal(bob.user.id, {
     logDate: "2026-12-27",
@@ -416,7 +530,18 @@ test("POST /api/v1/assistant/agent 模型调用前 <= 15 条 SQL 且仅 1 次 ge
     proteinG: 50,
     carbsG: 100,
     fatG: 60,
-    items: [{ name: "烤肉", state: "cooked_baked", weightBasis: "edible", grams: 600, kcal: 1200, proteinG: 50, carbsG: 100, fatG: 60 }],
+    items: [
+      {
+        name: "烤肉",
+        state: "cooked_baked",
+        weightBasis: "edible",
+        grams: 600,
+        kcal: 1200,
+        proteinG: 50,
+        carbsG: 100,
+        fatG: 60,
+      },
+    ],
   });
   await repository.createMealPlan(alice.user.id, {
     weekStartDate: "2026-12-28",
@@ -432,7 +557,9 @@ test("POST /api/v1/assistant/agent 模型调用前 <= 15 条 SQL 且仅 1 次 ge
   });
 
   // Verify listMealPlans with weekStartDates enforces strict user_id isolation
-  const alicePlans = await repository.listMealPlans(alice.user.id, { weekStartDates: ["2026-12-28", "2027-01-04"] });
+  const alicePlans = await repository.listMealPlans(alice.user.id, {
+    weekStartDates: ["2026-12-28", "2027-01-04"],
+  });
   assert.equal(alicePlans.length, 1);
   assert.equal(alicePlans[0].title, "Alice 本周食谱");
   assert.deepEqual(await repository.listMealPlans(alice.user.id, { weekStartDates: [] }), []);
@@ -460,15 +587,27 @@ test("POST /api/v1/assistant/agent 模型调用前 <= 15 条 SQL 且仅 1 次 ge
   assert.equal(preLlmSnapshot.calls.getProfile, 1, "每轮对话应仅调用 1 次 getProfile");
   assert.equal(preLlmSnapshot.calls.listMealsInRange, 1, "应合并为 1 次 listMealsInRange");
   assert.equal(preLlmSnapshot.calls.listMealsByDate || 0, 0, "不应再单独调用 listMealsByDate");
-  assert.equal(preLlmSnapshot.calls.getDayStatusesInRange, 1, "应合并为 1 次 getDayStatusesInRange");
+  assert.equal(
+    preLlmSnapshot.calls.getDayStatusesInRange,
+    1,
+    "应合并为 1 次 getDayStatusesInRange",
+  );
   assert.equal(preLlmSnapshot.calls.listWeeklySchedules, 1, "应合并为 1 次 listWeeklySchedules");
   assert.equal(preLlmSnapshot.calls.listMealPlans, 1, "应合并为 1 次 listMealPlans");
-  assert.equal(preLlmSnapshot.calls.getActiveRemediationPlan, 1, "应合并为 1 次 getActiveRemediationPlan");
+  assert.equal(
+    preLlmSnapshot.calls.getActiveRemediationPlan,
+    1,
+    "应合并为 1 次 getActiveRemediationPlan",
+  );
 
   // Verify standalone trends and weekly-plan endpoints still work without preloaded bag
   const [trendRes, weekRes] = await Promise.all([
     app.inject({ method: "GET", url: "/api/v1/trend?days=20", headers: alice.headers }),
-    app.inject({ method: "GET", url: "/api/v1/plan/week?startDate=2026-12-28", headers: alice.headers }),
+    app.inject({
+      method: "GET",
+      url: "/api/v1/plan/week?startDate=2026-12-28",
+      headers: alice.headers,
+    }),
   ]);
   assert.equal(trendRes.statusCode, 200);
   assert.equal(weekRes.statusCode, 200);

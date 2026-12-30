@@ -19,7 +19,8 @@ export function detectImageMime(buffer) {
   if (
     buffer[0] === 0xff &&
     buffer[1] === 0xd8 &&
-    (buffer[2] === 0xff || (buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9))
+    (buffer[2] === 0xff ||
+      (buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9))
   ) {
     return "image/jpeg";
   }
@@ -114,7 +115,11 @@ export function stripJpegMetadata(buffer) {
  * Strips EXIF and text metadata chunks (eXIf, tEXt, iTXt, zTXt, tIME) from a PNG buffer.
  */
 export function stripPngMetadata(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 20 || !buffer.subarray(0, 8).equals(PNG_FULL_SIGNATURE)) {
+  if (
+    !Buffer.isBuffer(buffer) ||
+    buffer.length < 20 ||
+    !buffer.subarray(0, 8).equals(PNG_FULL_SIGNATURE)
+  ) {
     return buffer;
   }
 
@@ -223,7 +228,10 @@ export function validateAndSanitizeImageBuffer(buffer, declaredMime = "") {
     err.statusCode = 400;
     throw err;
   }
-  const normalizedDeclared = String(declaredMime || "").split(";")[0].trim().toLowerCase();
+  const normalizedDeclared = String(declaredMime || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
   if (normalizedDeclared && normalizedDeclared !== detectedMime) {
     const err = new Error("图片文件内容与声明格式不一致，请上传真实 JPEG、PNG 或 WebP 图片");
     err.code = "IMAGE_MIME_MISMATCH";

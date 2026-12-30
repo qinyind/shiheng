@@ -16,7 +16,11 @@ import { isoWeekDates, isoWeekday } from "./dates.ts";
 import { round } from "./numbers.ts";
 import { computeSafetyFloors } from "./remediation.ts";
 import { calculateDailyTargets } from "./targets.ts";
-import { CFCT_EDIBLE_PCT_REFERENCE, lookupYieldFactor, toRawEquivalentGrams } from "./yieldFactors.ts";
+import {
+  CFCT_EDIBLE_PCT_REFERENCE,
+  lookupYieldFactor,
+  toRawEquivalentGrams,
+} from "./yieldFactors.ts";
 
 /**
  * 周训练排班、聚餐提前安全蓄水与采买清单聚合引擎
@@ -91,16 +95,48 @@ export const FOOD_CATEGORY_TO_GROCERY: Readonly<Record<FoodCategory, GroceryCate
  */
 const DEFAULT_EDIBLE_PCT_KEYWORDS: readonly { keywords: readonly string[]; ediblePct: number }[] = [
   // 去壳/无骨/净肉类先匹配，避免误触发带骨/带壳规则
-  { keywords: ["鸡胸", "虾仁", "牛肉", "牛腱", "牛里脊", "猪里脊", "瘦肉", "豆腐", "豆浆", "牛奶", "酸奶", "大米", "糙米", "燕麦", "藜麦", "意面", "面条", "去骨", "净肉"], ediblePct: 100 },
+  {
+    keywords: [
+      "鸡胸",
+      "虾仁",
+      "牛肉",
+      "牛腱",
+      "牛里脊",
+      "猪里脊",
+      "瘦肉",
+      "豆腐",
+      "豆浆",
+      "牛奶",
+      "酸奶",
+      "大米",
+      "糙米",
+      "燕麦",
+      "藜麦",
+      "意面",
+      "面条",
+      "去骨",
+      "净肉",
+    ],
+    ediblePct: 100,
+  },
   { keywords: ["小龙虾"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.crawfish_whole }, // 25%
   { keywords: ["玉米棒", "鲜玉米", "甜玉米棒"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.corn_on_cob }, // 46%
   { keywords: ["毛豆"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.edamame_in_pod }, // 53%
-  { keywords: ["鲜虾", "基围虾", "大虾", "白虾", "对虾", "明虾", "带壳虾"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.shrimp_whole_shell }, // 55%
+  {
+    keywords: ["鲜虾", "基围虾", "大虾", "白虾", "对虾", "明虾", "带壳虾"],
+    ediblePct: CFCT_EDIBLE_PCT_REFERENCE.shrimp_whole_shell,
+  }, // 55%
   { keywords: ["香蕉"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.banana_with_peel }, // 59%
-  { keywords: ["整鱼", "鲈鱼", "鲫鱼", "草鱼", "带鱼", "黄花鱼", "多宝鱼"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.fish_whole_fresh }, // 65%
+  {
+    keywords: ["整鱼", "鲈鱼", "鲫鱼", "草鱼", "带鱼", "黄花鱼", "多宝鱼"],
+    ediblePct: CFCT_EDIBLE_PCT_REFERENCE.fish_whole_fresh,
+  }, // 65%
   { keywords: ["鸡翅", "翅中", "翅根"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.chicken_wing_bonein }, // 68%
   { keywords: ["排骨", "肋排"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.pork_ribs_bonein }, // 68%
-  { keywords: ["带骨鸡腿", "琵琶腿", "鸡腿"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.chicken_thigh_bonein }, // 69%
+  {
+    keywords: ["带骨鸡腿", "琵琶腿", "鸡腿"],
+    ediblePct: CFCT_EDIBLE_PCT_REFERENCE.chicken_thigh_bonein,
+  }, // 69%
   { keywords: ["橙子", "柑橘", "橘子"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.orange_with_peel }, // 74%
   { keywords: ["牛油果"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.avocado_whole }, // 74%
   { keywords: ["花菜", "菜花"], ediblePct: 80 }, // CFCT 6th 菜花 ~80%
@@ -108,13 +144,19 @@ const DEFAULT_EDIBLE_PCT_KEYWORDS: readonly { keywords: readonly string[]; edibl
   { keywords: ["苹果"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.apple_whole }, // 85%
   { keywords: ["油麦菜", "生菜", "菠菜", "小白菜", "上海青", "油菜", "空心菜"], ediblePct: 88 }, // CFCT 6th 绿叶菜常见 86-90%
   { keywords: ["鸡蛋", "土鸡蛋", "鸭蛋"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.egg_in_shell }, // 88%
-  { keywords: ["红薯", "紫薯", "地瓜", "土豆", "马铃薯", "山药", "芋头"], ediblePct: CFCT_EDIBLE_PCT_REFERENCE.sweet_potato_unpeeled }, // 90%
+  {
+    keywords: ["红薯", "紫薯", "地瓜", "土豆", "马铃薯", "山药", "芋头"],
+    ediblePct: CFCT_EDIBLE_PCT_REFERENCE.sweet_potato_unpeeled,
+  }, // 90%
   { keywords: ["黄瓜", "西葫芦", "胡萝卜", "白萝卜"], ediblePct: 92 }, // CFCT 6th 瓜茄根茎类常见 90-94%
   { keywords: ["番茄", "西红柿", "圣女果"], ediblePct: 97 }, // CFCT 6th 番茄 ~97%
 ];
 
 /** 常见熟食 -> 生重折算兜底得率（严格对应 yieldFactors.ts 中的权威 yieldCategory） */
-const FALLBACK_COOKED_YIELD_BY_KEYWORD: readonly { keywords: readonly string[]; yieldCategory: string }[] = [
+const FALLBACK_COOKED_YIELD_BY_KEYWORD: readonly {
+  keywords: readonly string[];
+  yieldCategory: string;
+}[] = [
   { keywords: ["糙米饭", "杂粮饭"], yieldCategory: "rice_brown" },
   { keywords: ["米饭", "白饭"], yieldCategory: "rice_white" },
   { keywords: ["燕麦粥"], yieldCategory: "oats_rolled" },
@@ -130,7 +172,10 @@ const FALLBACK_COOKED_YIELD_BY_KEYWORD: readonly { keywords: readonly string[]; 
   { keywords: ["豆腐"], yieldCategory: "tofu_firm" },
   { keywords: ["蘑菇", "香菇", "金针菇", "平菇", "口蘑"], yieldCategory: "mushroom" },
   { keywords: ["红薯", "紫薯", "土豆", "山药"], yieldCategory: "tuber" },
-  { keywords: ["菠菜", "青菜", "生菜", "油麦菜", "小白菜", "上海青"], yieldCategory: "vegetable_leafy" },
+  {
+    keywords: ["菠菜", "青菜", "生菜", "油麦菜", "小白菜", "上海青"],
+    yieldCategory: "vegetable_leafy",
+  },
   { keywords: ["西兰花", "菜花", "蔬菜", "芦笋", "四季豆"], yieldCategory: "vegetable_general" },
 ];
 
@@ -142,7 +187,10 @@ export interface PreFeastPriorDayInput {
 }
 
 export interface PreFeastBufferInput {
-  profile: Pick<UserProfile, "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal">;
+  profile: Pick<
+    UserProfile,
+    "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "goal"
+  >;
   baseTargetKcal: number;
   requestedBufferKcal: number;
   remediationDeltaKcal?: number;
@@ -187,7 +235,10 @@ export function computePreFeastBuffer(input: PreFeastBufferInput): PreFeastBuffe
       ? input.remediationDeltaKcal
       : -Math.abs(input.remediationDeltaKcal)
     : 0;
-  const effectiveTargetKcal = Math.max(baseFloors.minKcal, round(input.baseTargetKcal + remDelta, 0));
+  const effectiveTargetKcal = Math.max(
+    baseFloors.minKcal,
+    round(input.baseTargetKcal + remDelta, 0),
+  );
 
   // 严格基于有效当日目标调用 computeSafetyFloors()
   const safetyFloors = computeSafetyFloors({
@@ -198,12 +249,18 @@ export function computePreFeastBuffer(input: PreFeastBufferInput): PreFeastBuffe
   // 当天单日安全上限：min(target*18%, 350, IOC 热量与宏量安全裕量, 白天防空腹底线裕量)
   const sameDayPctCap = Math.floor(effectiveTargetKcal * MAX_PRE_FEAST_DAILY_BUFFER_PCT);
   const macroEmergencyKcal = safetyFloors.minProteinG * 4 + safetyFloors.minFatEmergencyG * 9;
-  const sameDayIocHeadroom = Math.max(0, Math.floor(effectiveTargetKcal - Math.max(safetyFloors.minKcal, macroEmergencyKcal)));
+  const sameDayIocHeadroom = Math.max(
+    0,
+    Math.floor(effectiveTargetKcal - Math.max(safetyFloors.minKcal, macroEmergencyKcal)),
+  );
 
   const normalDaytimeKcal = round(effectiveTargetKcal * DEFAULT_DAYTIME_KCAL_SHARE, 0);
   const minDaytimeKcal = Math.min(
     normalDaytimeKcal,
-    Math.max(MIN_DAYTIME_FLOOR_KCAL, Math.ceil(safetyFloors.minKcal * MIN_DAYTIME_FLOOR_SHARE_OF_IOC)),
+    Math.max(
+      MIN_DAYTIME_FLOOR_KCAL,
+      Math.ceil(safetyFloors.minKcal * MIN_DAYTIME_FLOOR_SHARE_OF_IOC),
+    ),
   );
   const daytimeHeadroom = Math.max(0, normalDaytimeKcal - minDaytimeKcal);
 
@@ -226,15 +283,24 @@ export function computePreFeastBuffer(input: PreFeastBufferInput): PreFeastBuffe
         ? input.priorDay.remediationDeltaKcal
         : -Math.abs(input.priorDay.remediationDeltaKcal)
       : 0;
-    const priorEffectiveTarget = Math.max(priorBaseFloors.minKcal, round(input.priorDay.baseTargetKcal + priorRemDelta, 0));
+    const priorEffectiveTarget = Math.max(
+      priorBaseFloors.minKcal,
+      round(input.priorDay.baseTargetKcal + priorRemDelta, 0),
+    );
     const priorFloors = computeSafetyFloors({
       profile: input.profile,
       dailyTargetKcal: priorEffectiveTarget,
     });
     const priorPctCap = Math.floor(priorEffectiveTarget * MAX_PRE_FEAST_DAILY_BUFFER_PCT);
     const priorMacroRegularKcal = priorFloors.minProteinG * 4 + priorFloors.minFatRegularG * 9;
-    const priorIocHeadroom = Math.max(0, Math.floor(priorEffectiveTarget - Math.max(priorFloors.minKcal, priorMacroRegularKcal)));
-    maxPriorDaySafeKcal = Math.max(0, Math.min(priorPctCap, MAX_PRE_FEAST_DAILY_BUFFER_KCAL, priorIocHeadroom));
+    const priorIocHeadroom = Math.max(
+      0,
+      Math.floor(priorEffectiveTarget - Math.max(priorFloors.minKcal, priorMacroRegularKcal)),
+    );
+    maxPriorDaySafeKcal = Math.max(
+      0,
+      Math.min(priorPctCap, MAX_PRE_FEAST_DAILY_BUFFER_KCAL, priorIocHeadroom),
+    );
   }
 
   const maxSafeBufferKcal = maxSameDaySafeKcal + maxPriorDaySafeKcal;
@@ -284,7 +350,9 @@ export function computePreFeastBuffer(input: PreFeastBufferInput): PreFeastBuffe
     proteinFloorG,
     fatFloorG,
     notice,
-    ...(priorDayPlanDate !== null ? { priorDayPlanDate, priorDayBufferKcal, sameDayBufferKcal } : {}),
+    ...(priorDayPlanDate !== null
+      ? { priorDayPlanDate, priorDayBufferKcal, sameDayBufferKcal }
+      : {}),
     fatRegularFloorG,
   };
 }
@@ -328,15 +396,19 @@ export function buildWeeklySchedule(input: BuildWeeklyScheduleInput): BuildWeekl
 
   const trainingDaysPerWeek = Math.min(7, Math.max(0, input.profile.trainingDaysPerWeek ?? 4));
   // 默认均匀排布训练日（周一、周二、周四、周五...）
-  const defaultTrainingWeekdays = new Set<number>([1, 2, 4, 5, 6, 3, 7].slice(0, trainingDaysPerWeek));
+  const defaultTrainingWeekdays = new Set<number>(
+    [1, 2, 4, 5, 6, 3, 7].slice(0, trainingDaysPerWeek),
+  );
 
   // 第一遍：计算每日基础目标
   const rawDays = weekDates.map((planDate) => {
     const weekday = isoWeekday(planDate);
     const ov = overrideMap.get(planDate);
-    const dayType: DayType = ov?.dayType ?? (defaultTrainingWeekdays.has(weekday) ? "training" : "rest");
+    const dayType: DayType =
+      ov?.dayType ?? (defaultTrainingWeekdays.has(weekday) ? "training" : "rest");
     const eventType: ScheduleEventType = ov?.eventType ?? "normal";
-    const requestedBufferKcal = eventType === "feast" ? Math.max(0, round(ov?.bufferKcal ?? 0, 0)) : 0;
+    const requestedBufferKcal =
+      eventType === "feast" ? Math.max(0, round(ov?.bufferKcal ?? 0, 0)) : 0;
     const remediationDeltaKcal = input.remediationDeltaByDate?.[planDate] ?? 0;
 
     const targetResult = calculateDailyTargets({
@@ -383,7 +455,10 @@ export function buildWeeklySchedule(input: BuildWeeklyScheduleInput): BuildWeekl
       });
       buffersByDate.set(cur.planDate, buf);
       if (buf.priorDayPlanDate && (buf.priorDayBufferKcal ?? 0) > 0) {
-        priorDayDeductions.set(buf.priorDayPlanDate, (priorDayDeductions.get(buf.priorDayPlanDate) ?? 0) + (buf.priorDayBufferKcal ?? 0));
+        priorDayDeductions.set(
+          buf.priorDayPlanDate,
+          (priorDayDeductions.get(buf.priorDayPlanDate) ?? 0) + (buf.priorDayBufferKcal ?? 0),
+        );
       }
     } else {
       buffersByDate.set(cur.planDate, null);
@@ -396,7 +471,10 @@ export function buildWeeklySchedule(input: BuildWeeklyScheduleInput): BuildWeekl
     const effectiveTargetKcal = Math.max(cur.target.minKcal, round(cur.target.kcal - priorCut, 0));
     const targetProteinG = cur.target.proteinG;
     const targetFatG = cur.target.fatG;
-    const targetCarbsG = Math.max(0, round((effectiveTargetKcal - targetProteinG * 4 - targetFatG * 9) / 4, 0));
+    const targetCarbsG = Math.max(
+      0,
+      round((effectiveTargetKcal - targetProteinG * 4 - targetFatG * 9) / 4, 0),
+    );
 
     return {
       planDate: cur.planDate,
@@ -435,7 +513,12 @@ export function buildWeeklySchedule(input: BuildWeeklyScheduleInput): BuildWeekl
  * 根据食材名与食谱字段推断 CFCT 第6版默认可食部比例（%）
  */
 export function resolveDefaultEdiblePct(name: string, explicitEdiblePct?: number): number {
-  if (explicitEdiblePct !== undefined && Number.isFinite(explicitEdiblePct) && explicitEdiblePct >= 1 && explicitEdiblePct <= 100) {
+  if (
+    explicitEdiblePct !== undefined &&
+    Number.isFinite(explicitEdiblePct) &&
+    explicitEdiblePct >= 1 &&
+    explicitEdiblePct <= 100
+  ) {
     return round(explicitEdiblePct, 1);
   }
   const normalized = name.trim().toLowerCase();
@@ -450,7 +533,9 @@ export function resolveDefaultEdiblePct(name: string, explicitEdiblePct?: number
 /**
  * 将食谱品类或 Phase 1 食物大类归一化为 5 大采买分组
  */
-export function normalizeGroceryCategory(category: GroceryCategory | FoodCategory | string): GroceryCategory {
+export function normalizeGroceryCategory(
+  category: GroceryCategory | FoodCategory | string,
+): GroceryCategory {
   if (
     category === "protein" ||
     category === "vegetable" ||
@@ -528,7 +613,8 @@ export function aggregateGroceryList(
         if (!Number.isFinite(ing.edibleGrams) || ing.edibleGrams <= 0) continue;
 
         const category = normalizeGroceryCategory(ing.category);
-        const normalizedName = normalizeIngredientMergeName(ing.name) || ing.name.trim().toLowerCase();
+        const normalizedName =
+          normalizeIngredientMergeName(ing.name) || ing.name.trim().toLowerCase();
         const key = `${category}::${normalizedName}`;
 
         // 若食材标记为熟食态，按得率反推生重可食克数
@@ -573,19 +659,23 @@ export function aggregateGroceryList(
     }
   }
 
-  const categoryRank = new Map<GroceryCategory, number>(GROCERY_CATEGORY_ORDER.map((c, idx) => [c, idx]));
+  const categoryRank = new Map<GroceryCategory, number>(
+    GROCERY_CATEGORY_ORDER.map((c, idx) => [c, idx]),
+  );
 
   const items: GroceryItem[] = [...map.values()].map((acc) => {
     const edibleGrams = Math.ceil(round(acc.rawEdibleGrams, 2));
     const weightedEdiblePct =
-      acc.rawEdibleGrams > 0 ? round(Math.min(100, Math.max(1, acc.ediblePctWeightedSum / acc.rawEdibleGrams)), 1) : 100;
+      acc.rawEdibleGrams > 0
+        ? round(Math.min(100, Math.max(1, acc.ediblePctWeightedSum / acc.rawEdibleGrams)), 1)
+        : 100;
     const purchaseGrams = Math.ceil(edibleGrams / (weightedEdiblePct / 100));
     const id = buildStableGroceryId(acc.category, acc.normalizedName);
     const checked = Boolean(
       options?.existingCheckedById?.[id] ??
-        options?.existingCheckedByName?.[acc.normalizedName] ??
-        options?.existingCheckedByName?.[acc.displayName] ??
-        false,
+      options?.existingCheckedByName?.[acc.normalizedName] ??
+      options?.existingCheckedByName?.[acc.displayName] ??
+      false,
     );
 
     return {
@@ -619,5 +709,7 @@ export function applyGroceryChecklistUpdates(
   updates: readonly { id: string; checked: boolean }[],
 ): GroceryItem[] {
   const byId = new Map(updates.map((u) => [u.id, u.checked]));
-  return list.map((item) => (byId.has(item.id) ? { ...item, checked: Boolean(byId.get(item.id)) } : item));
+  return list.map((item) =>
+    byId.has(item.id) ? { ...item, checked: Boolean(byId.get(item.id)) } : item,
+  );
 }

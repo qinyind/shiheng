@@ -26,7 +26,9 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
           className={itemClass(activeTab === "today")}
         >
           <Clock className="w-[18px] h-[18px]" strokeWidth={activeTab === "today" ? 2.2 : 1.8} />
-          <span className={`text-[11px] leading-none ${activeTab === "today" ? "font-bold" : "font-medium"}`}>
+          <span
+            className={`text-[11px] leading-none ${activeTab === "today" ? "font-bold" : "font-medium"}`}
+          >
             今日
           </span>
         </button>
@@ -37,8 +39,13 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
           aria-current={activeTab === "assistant" ? "page" : undefined}
           className={itemClass(activeTab === "assistant")}
         >
-          <Sparkles className="w-[18px] h-[18px]" strokeWidth={activeTab === "assistant" ? 2.2 : 1.8} />
-          <span className={`text-[11px] leading-none ${activeTab === "assistant" ? "font-bold" : "font-medium"}`}>
+          <Sparkles
+            className="w-[18px] h-[18px]"
+            strokeWidth={activeTab === "assistant" ? 2.2 : 1.8}
+          />
+          <span
+            className={`text-[11px] leading-none ${activeTab === "assistant" ? "font-bold" : "font-medium"}`}
+          >
             助手
           </span>
         </button>
@@ -49,8 +56,13 @@ export function FloatingNav({ activeTab }: FloatingNavProps) {
           aria-current={activeTab === "trend" ? "page" : undefined}
           className={itemClass(activeTab === "trend")}
         >
-          <TrendingUp className="w-[18px] h-[18px]" strokeWidth={activeTab === "trend" ? 2.2 : 1.8} />
-          <span className={`text-[11px] leading-none ${activeTab === "trend" ? "font-bold" : "font-medium"}`}>
+          <TrendingUp
+            className="w-[18px] h-[18px]"
+            strokeWidth={activeTab === "trend" ? 2.2 : 1.8}
+          />
+          <span
+            className={`text-[11px] leading-none ${activeTab === "trend" ? "font-bold" : "font-medium"}`}
+          >
             趋势
           </span>
         </button>

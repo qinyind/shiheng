@@ -111,7 +111,9 @@ export function computePreFeastBuffer({
 }) {
   const req = Math.max(0, Math.round(Number(requestedBufferKcal) || 0));
   const dayTargets = calculateDailyTargets(profile, { dayType });
-  const effectiveTargetKcal = Math.round(Number(baseTargetKcal) > 0 ? Number(baseTargetKcal) : dayTargets.kcal);
+  const effectiveTargetKcal = Math.round(
+    Number(baseTargetKcal) > 0 ? Number(baseTargetKcal) : dayTargets.kcal,
+  );
   const floors = calculateSafetyFloors(profile, effectiveTargetKcal);
 
   const macroFloorKcal = Math.round(
@@ -124,11 +126,18 @@ export function computePreFeastBuffer({
   const baseLunch = Math.round(effectiveTargetKcal * 0.35);
   const minBreakfast = Math.min(baseBreakfast, 240);
   const minLunch = Math.min(baseLunch, 340);
-  const maxDaytimeCut = Math.max(0, (baseBreakfast - minBreakfast) + (baseLunch - minLunch));
+  const maxDaytimeCut = Math.max(0, baseBreakfast - minBreakfast + (baseLunch - minLunch));
 
   const maxSafeBufferKcal = Math.max(
     0,
-    Math.round(Math.min(effectiveTargetKcal * PRE_FEAST_MAX_RATIO, PRE_FEAST_MAX_KCAL, availableHeadroom, maxDaytimeCut)),
+    Math.round(
+      Math.min(
+        effectiveTargetKcal * PRE_FEAST_MAX_RATIO,
+        PRE_FEAST_MAX_KCAL,
+        availableHeadroom,
+        maxDaytimeCut,
+      ),
+    ),
   );
 
   const cappedBufferKcal = Math.min(req, maxSafeBufferKcal);
@@ -201,8 +210,9 @@ export function inferEdiblePct(name, explicitPct) {
   const parsed = Number(explicitPct);
   if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 100) return round1(parsed);
   const clean = String(name || "").trim();
-  const seedMatch = SEED_CANONICAL_FOODS.find((f) =>
-    f.name === clean || f.name.replace(/\(.*?\)/g, "") === clean || f.aliases.includes(clean),
+  const seedMatch = SEED_CANONICAL_FOODS.find(
+    (f) =>
+      f.name === clean || f.name.replace(/\(.*?\)/g, "") === clean || f.aliases.includes(clean),
   );
   if (seedMatch && seedMatch.ediblePct) return seedMatch.ediblePct;
   for (const row of COMMON_EDIBLE_PCT_TABLE) {
@@ -215,10 +225,15 @@ export function inferGroceryCategory(name, explicitCategory) {
   if (GROCERY_CATEGORIES.includes(explicitCategory)) return explicitCategory;
   const text = String(name || "");
   if (/(鸡|牛|猪|羊|鱼|虾|蛋|蟹|贝|三文鱼|金枪鱼|鸭|瘦肉|里脊|蛋白粉)/.test(text)) return "protein";
-  if (/(菜|西兰花|番茄|西红柿|黄瓜|茄子|菇|蘑菇|金针菇|菌|菠菜|生菜|芦笋|秋葵|冬瓜|胡萝卜|洋葱|芹菜|木耳|果|香蕉|苹果|蓝莓|草莓)/.test(text)) {
+  if (
+    /(菜|西兰花|番茄|西红柿|黄瓜|茄子|菇|蘑菇|金针菇|菌|菠菜|生菜|芦笋|秋葵|冬瓜|胡萝卜|洋葱|芹菜|木耳|果|香蕉|苹果|蓝莓|草莓)/.test(
+      text,
+    )
+  ) {
     return "vegetable";
   }
-  if (/(米|面|燕麦|红薯|土豆|玉米|吐司|面包|馒头|藜麦|意面|荞麦|紫薯|山药|芋头|杂粮)/.test(text)) return "staple";
+  if (/(米|面|燕麦|红薯|土豆|玉米|吐司|面包|馒头|藜麦|意面|荞麦|紫薯|山药|芋头|杂粮)/.test(text))
+    return "staple";
   if (/(奶|酸奶|豆腐|豆浆|豆干|毛豆|腐竹|千张|芝士|乳酪)/.test(text)) return "dairy_soy";
   return "seasoning_nut";
 }
@@ -321,7 +336,11 @@ function parseWeekdayToken(ch) {
  * Deterministic Chinese schedule parser for common weekly schedule commands
  * (e.g. "周三出差挪到周四，周五晚聚餐留 600 大卡", "周二周四力训").
  */
-export function parsePlanCommandDeterministically({ command, weekStartDate, existingDaysMap = new Map() }) {
+export function parsePlanCommandDeterministically({
+  command,
+  weekStartDate,
+  existingDaysMap = new Map(),
+}) {
   const text = String(command || "").trim();
   const monday = getMondayOfWeek(weekStartDate);
   const byDate = new Map();
@@ -342,7 +361,8 @@ export function parsePlanCommandDeterministically({ command, weekStartDate, exis
   };
 
   // Pattern 1: "周X(出差|聚餐|力训|训练)挪到/改到周Y"
-  const moveRegex = /(?:周|星期)([一二三四五六日天])[^，。,.;；\n]{0,8}?(出差|聚餐|力训|训练)[^，。,.;；\n]{0,6}?(?:挪到|改到|调到|换到)(?:周|星期)([一二三四五六日天])/g;
+  const moveRegex =
+    /(?:周|星期)([一二三四五六日天])[^，。,.;；\n]{0,8}?(出差|聚餐|力训|训练)[^，。,.;；\n]{0,6}?(?:挪到|改到|调到|换到)(?:周|星期)([一二三四五六日天])/g;
   for (const m of text.matchAll(moveRegex)) {
     const fromWd = parseWeekdayToken(m[1]);
     const kind = m[2];
@@ -368,7 +388,10 @@ export function parsePlanCommandDeterministically({ command, weekStartDate, exis
   }
 
   // Split remaining clauses by Chinese/English punctuation
-  const clauses = text.split(/[，。,.;；\n]+/).map((c) => c.trim()).filter(Boolean);
+  const clauses = text
+    .split(/[，。,.;；\n]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
   for (const clause of clauses) {
     if (/(?:挪到|改到|调到|换到)/.test(clause)) continue;
     const weekdays = [...clause.matchAll(/(?:周|星期)([一二三四五六日天])/g)]
@@ -455,19 +478,28 @@ export function computeMacroFitScore({ kcal, proteinG, fatG, remainingBudget }) 
 /**
  * Rule-based fitness score & dining recommendation fallback (used when AI_API_KEY is absent or AI fails).
  */
-export function buildRuleFallbackPlaceAdvice({ poiName, category, avgCostCny, chainMatches, remainingBudget }) {
+export function buildRuleFallbackPlaceAdvice({
+  poiName,
+  category,
+  avgCostCny,
+  chainMatches,
+  remainingBudget,
+}) {
   const hay = `${poiName} ${category}`.toLowerCase();
   if (chainMatches.length > 0) {
     const best = [...chainMatches].sort(
       (a, b) =>
-        computeMacroFitScore({ ...b, remainingBudget }) - computeMacroFitScore({ ...a, remainingBudget }),
+        computeMacroFitScore({ ...b, remainingBudget }) -
+        computeMacroFitScore({ ...a, remainingBudget }),
     )[0];
     const score = computeMacroFitScore({ ...best, remainingBudget });
     return {
       fitnessScore: clamp(Math.max(score, 72), 40, 96),
       aiSuggestion: {
         summary: `命中连锁基准库：优先点「${best.name}」（约 ${best.kcal} kcal / 蛋白 ${best.proteinG}g）。`,
-        recommendedDishes: chainMatches.slice(0, 3).map((c) => `${c.name}（${c.kcal} kcal / 蛋白 ${c.proteinG}g）`),
+        recommendedDishes: chainMatches
+          .slice(0, 3)
+          .map((c) => `${c.name}（${c.kcal} kcal / 蛋白 ${c.proteinG}g）`),
         avoidTips: [best.tip],
         source: "chain_db",
       },
@@ -496,7 +528,10 @@ export function buildRuleFallbackPlaceAdvice({ poiName, category, avgCostCny, ch
     avoidTips = ["避开天妇罗、炸猪排和蛋黄酱炙烤寿司"];
   } else if (/川菜|湘菜|烧烤|烤鱼|炸鸡|麻辣香锅|水煮鱼|干锅/.test(hay)) {
     fitnessScore = 52;
-    recommendedDishes = ["清炒瘦肉/蒜蓉虾/白灼青菜（入口前涮水去浮油）", "烤瘦牛肉串/鸡胸串（少刷油）"];
+    recommendedDishes = [
+      "清炒瘦肉/蒜蓉虾/白灼青菜（入口前涮水去浮油）",
+      "烤瘦牛肉串/鸡胸串（少刷油）",
+    ];
     avoidTips = ["这类餐厅隐形烹调油高，避开干锅、水煮红油、烤茄子与油豆泡"];
   } else if (/奶茶|甜品|蛋糕|面包|炸物/.test(hay)) {
     fitnessScore = 40;
@@ -556,7 +591,7 @@ export function computeWeeklyAdherence({
     const scheduleRec = schedulesByDate.get(date);
     const dayType = DAY_TYPES.includes(scheduleRec?.dayType)
       ? scheduleRec.dayType
-      : (dayStatusRec?.dayType || "rest");
+      : dayStatusRec?.dayType || "rest";
     const targets = calculateDailyTargets(profile, { dayType });
     const dayMeals = mealsByDate.get(date) || [];
 
@@ -575,9 +610,13 @@ export function computeWeeklyAdherence({
       status = "unlogged";
     } else {
       loggedDays += 1;
-      const kcalDiffRatio = targets.kcal > 0 ? Math.abs(consumedKcal - targets.kcal) / targets.kcal : 1;
+      const kcalDiffRatio =
+        targets.kcal > 0 ? Math.abs(consumedKcal - targets.kcal) / targets.kcal : 1;
       const proteinRatio = targets.proteinG > 0 ? proteinG / targets.proteinG : 1;
-      if (kcalDiffRatio <= WEEKLY_ADHERENCE_KCAL_TOLERANCE && proteinRatio >= WEEKLY_ADHERENCE_PROTEIN_MIN_RATIO) {
+      if (
+        kcalDiffRatio <= WEEKLY_ADHERENCE_KCAL_TOLERANCE &&
+        proteinRatio >= WEEKLY_ADHERENCE_PROTEIN_MIN_RATIO
+      ) {
         status = "green";
         greenDays += 1;
       } else {
@@ -633,9 +672,15 @@ export function detectHiddenPatterns({
     if (!isValidIsoDate(meal.logDate) || meal.logDate > todayDate) continue;
     if (!mealsByDate.has(meal.logDate)) mealsByDate.set(meal.logDate, []);
     mealsByDate.get(meal.logDate).push(meal);
-    dailyCaloriesByDate.set(meal.logDate, (dailyCaloriesByDate.get(meal.logDate) || 0) + (Number(meal.kcal) || 0));
+    dailyCaloriesByDate.set(
+      meal.logDate,
+      (dailyCaloriesByDate.get(meal.logDate) || 0) + (Number(meal.kcal) || 0),
+    );
     if (meal.confidence === "low") {
-      dailyLowConfByDate.set(meal.logDate, (dailyLowConfByDate.get(meal.logDate) || 0) + (Number(meal.kcal) || 0));
+      dailyLowConfByDate.set(
+        meal.logDate,
+        (dailyLowConfByDate.get(meal.logDate) || 0) + (Number(meal.kcal) || 0),
+      );
     }
   }
 
@@ -647,7 +692,10 @@ export function detectHiddenPatterns({
     ...eligibleWeightLogs.map((w) => w.logDate),
   ]);
   const sortedDates = [...allTrackedDates].sort();
-  const spanDays = sortedDates.length > 0 ? Math.max(sortedDates.length, diffDays(sortedDates[0], todayDate) + 1) : 0;
+  const spanDays =
+    sortedDates.length > 0
+      ? Math.max(sortedDates.length, diffDays(sortedDates[0], todayDate) + 1)
+      : 0;
   const daysTracked = Math.min(spanDays, allTrackedDates.size);
 
   if (daysTracked < PATTERN_MIN_TRACKED_DAYS) {
@@ -665,7 +713,8 @@ export function detectHiddenPatterns({
   const last21Dates = Array.from({ length: 21 }, (_, idx) => addDays(todayDate, -idx));
 
   const targetForDate = (date) => {
-    const dayType = schedulesByDate.get(date)?.dayType || dayStatusesByDate.get(date)?.dayType || "rest";
+    const dayType =
+      schedulesByDate.get(date)?.dayType || dayStatusesByDate.get(date)?.dayType || "rest";
     return calculateDailyTargets(profile, { dayType });
   };
 
@@ -799,7 +848,11 @@ export function detectHiddenPatterns({
     const ema14dAgo = emaByDate.get(addDays(todayDate, -13));
     const refWeight = latestEma || Number(profile.weightKg) || 70;
 
-    if (profile.goal === "cut" && trend.weeklyDeltaKg != null && trend.weeklyDeltaKg < -(refWeight * MAX_SAFE_WEEKLY_LOSS_PCT_BW)) {
+    if (
+      profile.goal === "cut" &&
+      trend.weeklyDeltaKg != null &&
+      trend.weeklyDeltaKg < -(refWeight * MAX_SAFE_WEEKLY_LOSS_PCT_BW)
+    ) {
       const lossPct = round2((Math.abs(trend.weeklyDeltaKg) / refWeight) * 100);
       patterns.push({
         code: "fast_loss_rate",
@@ -823,7 +876,8 @@ export function detectHiddenPatterns({
         severity: "info",
         title: "近两周趋势体重基本持平",
         detail: `近 14 天 20 日平滑体重变化仅 ${round2(latestEma - ema14dAgo)} kg，进入常见平台期。`,
-        suggestion: "先核查炒菜用油、饮品和零食是否漏记；若记录已很稳，等待动态 TDEE 温和微调即可。",
+        suggestion:
+          "先核查炒菜用油、饮品和零食是否漏记；若记录已很稳，等待动态 TDEE 温和微调即可。",
         metrics: {
           emaDelta14dKg: round2(latestEma - ema14dAgo),
           latestEmaKg: latestEma,
@@ -848,15 +902,21 @@ export function buildWeeklySummaryLines({ adherence, patternAnalysis }) {
   } else if (adherence.loggedDays === 0) {
     lines.push("本周刚开始记录，记满 5 个稳妥日就算本周全绿，无需追求每天满分。");
   } else {
-    lines.push(`本周已完成 ${adherence.greenDays}/${adherence.targetDays} 个达标日${adherence.feastDays > 0 ? `（含 ${adherence.feastDays} 天聚餐翻篇，不扣分）` : ""}，保持从容节奏就好。`);
+    lines.push(
+      `本周已完成 ${adherence.greenDays}/${adherence.targetDays} 个达标日${adherence.feastDays > 0 ? `（含 ${adherence.feastDays} 天聚餐翻篇，不扣分）` : ""}，保持从容节奏就好。`,
+    );
   }
 
   if (patternAnalysis.status === "insufficient_data") {
-    lines.push(`跨周隐形漏洞分析已累计 ${patternAnalysis.daysTracked}/${patternAnalysis.minRequiredDays} 天，满两周自动解锁。`);
+    lines.push(
+      `跨周隐形漏洞分析已累计 ${patternAnalysis.daysTracked}/${patternAnalysis.minRequiredDays} 天，满两周自动解锁。`,
+    );
   } else if (patternAnalysis.patterns.length === 0) {
     lines.push("近两周饮食分布与体重趋势都很平稳，暂未发现明显隐形热量漏洞。");
   } else {
-    lines.push(`本周重点发现：${patternAnalysis.patterns[0].title}。${patternAnalysis.patterns[0].suggestion}`);
+    lines.push(
+      `本周重点发现：${patternAnalysis.patterns[0].title}。${patternAnalysis.patterns[0].suggestion}`,
+    );
   }
 
   return lines.slice(0, 3);

@@ -26,7 +26,9 @@ test("pushSecurity: protocol, port 443, credentials, length, and bare IP literal
     (err) => err instanceof PushEndpointValidationError && err.shouldPrune === true,
   );
   await assert.rejects(
-    validatePushEndpoint("https://user:secret@fcm.googleapis.com/fcm/send/1", { lookup: publicLookup }),
+    validatePushEndpoint("https://user:secret@fcm.googleapis.com/fcm/send/1", {
+      lookup: publicLookup,
+    }),
     (err) => err instanceof PushEndpointValidationError && err.shouldPrune === true,
   );
   await assert.rejects(
@@ -34,7 +36,9 @@ test("pushSecurity: protocol, port 443, credentials, length, and bare IP literal
     (err) => err instanceof PushEndpointValidationError && err.shouldPrune === true,
   );
   await assert.rejects(
-    validatePushEndpoint(`https://fcm.googleapis.com/${"x".repeat(2040)}`, { lookup: publicLookup }),
+    validatePushEndpoint(`https://fcm.googleapis.com/${"x".repeat(2040)}`, {
+      lookup: publicLookup,
+    }),
     (err) => err instanceof PushEndpointValidationError && err.shouldPrune === true,
   );
   await assert.rejects(
@@ -47,7 +51,9 @@ test("pushSecurity: protocol, port 443, credentials, length, and bare IP literal
   );
 
   // Explicit :443 on an allowlisted host is accepted
-  const ok = await validatePushEndpoint("https://fcm.googleapis.com:443/fcm/send/1", { lookup: publicLookup });
+  const ok = await validatePushEndpoint("https://fcm.googleapis.com:443/fcm/send/1", {
+    lookup: publicLookup,
+  });
   assert.equal(ok.hostname, "fcm.googleapis.com");
 });
 
@@ -159,7 +165,10 @@ test("pushSecurity: fails closed on DNS failure, timeout, empty result, mixed pu
         throw new Error("ENOTFOUND");
       },
     }),
-    (err) => err instanceof PushEndpointValidationError && err.code === "PUSH_DNS_LOOKUP_FAILED" && err.shouldPrune === false,
+    (err) =>
+      err instanceof PushEndpointValidationError &&
+      err.code === "PUSH_DNS_LOOKUP_FAILED" &&
+      err.shouldPrune === false,
   );
 
   await assert.rejects(
@@ -167,7 +176,10 @@ test("pushSecurity: fails closed on DNS failure, timeout, empty result, mixed pu
       lookup: () => new Promise(() => {}),
       dnsTimeoutMs: 25,
     }),
-    (err) => err instanceof PushEndpointValidationError && err.code === "PUSH_DNS_LOOKUP_FAILED" && err.shouldPrune === false,
+    (err) =>
+      err instanceof PushEndpointValidationError &&
+      err.code === "PUSH_DNS_LOOKUP_FAILED" &&
+      err.shouldPrune === false,
   );
 
   await assert.rejects(
@@ -199,7 +211,11 @@ test("pushSecurity: fails closed on DNS failure, timeout, empty result, mixed pu
 
 test("createWebPushSender & ReminderScheduler: re-validates at delivery time, passes bounded timeout, and prunes invalid legacy subscriptions", async () => {
   const repository = new MemoryRepository();
-  const user = await createUserAccount({ repository, username: "bob", password: "strong-password-1" });
+  const user = await createUserAccount({
+    repository,
+    username: "bob",
+    password: "strong-password-1",
+  });
   await repository.updateReminderRule(user.id, {
     enabled: true,
     maxPerDay: 2,
@@ -269,8 +285,16 @@ test("createWebPushSender & ReminderScheduler: re-validates at delivery time, pa
 test("MemoryRepository and PostgresRepository enforce per-user cap of 5 push subscriptions", async () => {
   // 1) MemoryRepository
   const memRepo = new MemoryRepository();
-  const user1 = await createUserAccount({ repository: memRepo, username: "cap-user-1", password: "strong-password-1" });
-  const user2 = await createUserAccount({ repository: memRepo, username: "cap-user-2", password: "strong-password-2" });
+  const user1 = await createUserAccount({
+    repository: memRepo,
+    username: "cap-user-1",
+    password: "strong-password-1",
+  });
+  const user2 = await createUserAccount({
+    repository: memRepo,
+    username: "cap-user-2",
+    password: "strong-password-2",
+  });
 
   for (let i = 1; i <= 6; i += 1) {
     await memRepo.upsertPushSubscription(user1.id, {
@@ -287,8 +311,16 @@ test("MemoryRepository and PostgresRepository enforce per-user cap of 5 push sub
 
   const u1Subs = await memRepo.listPushSubscriptions(user1.id);
   assert.equal(u1Subs.length, MAX_PUSH_SUBSCRIPTIONS_PER_USER);
-  assert.equal(u1Subs.some((s) => s.endpoint.endsWith("/u1-1")), false, "Oldest subscription evicted");
-  assert.equal(u1Subs.some((s) => s.endpoint.endsWith("/u1-6")), true, "Newest subscription kept");
+  assert.equal(
+    u1Subs.some((s) => s.endpoint.endsWith("/u1-1")),
+    false,
+    "Oldest subscription evicted",
+  );
+  assert.equal(
+    u1Subs.some((s) => s.endpoint.endsWith("/u1-6")),
+    true,
+    "Newest subscription kept",
+  );
   // Updating an existing endpoint does not evict another subscription
   await memRepo.upsertPushSubscription(user1.id, {
     endpoint: "https://fcm.googleapis.com/fcm/send/u1-2",
@@ -356,8 +388,12 @@ test("MemoryRepository and PostgresRepository enforce per-user cap of 5 push sub
           return {
             async where() {
               // Remove oldest excess rows from pgRows (mirrors inArray(id, idsToDelete))
-              const sortedDesc = [...pgRows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-              const removeIds = new Set(sortedDesc.slice(MAX_PUSH_SUBSCRIPTIONS_PER_USER).map((r) => r.id));
+              const sortedDesc = [...pgRows].sort(
+                (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+              );
+              const removeIds = new Set(
+                sortedDesc.slice(MAX_PUSH_SUBSCRIPTIONS_PER_USER).map((r) => r.id),
+              );
               deletedCount += removeIds.size;
               for (let i = pgRows.length - 1; i >= 0; i -= 1) {
                 if (removeIds.has(pgRows[i].id)) pgRows.splice(i, 1);
@@ -379,6 +415,12 @@ test("MemoryRepository and PostgresRepository enforce per-user cap of 5 push sub
   }
   assert.equal(pgRows.length, 5);
   assert.equal(deletedCount, 1);
-  assert.equal(pgRows.some((r) => r.endpoint.endsWith("/pg-1")), false);
-  assert.equal(pgRows.some((r) => r.endpoint.endsWith("/pg-6")), true);
+  assert.equal(
+    pgRows.some((r) => r.endpoint.endsWith("/pg-1")),
+    false,
+  );
+  assert.equal(
+    pgRows.some((r) => r.endpoint.endsWith("/pg-6")),
+    true,
+  );
 });

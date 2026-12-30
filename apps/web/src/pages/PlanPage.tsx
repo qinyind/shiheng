@@ -95,7 +95,11 @@ const CATEGORY_LABELS: Record<GroceryCategory, string> = {
   seasoning_nut: "调味坚果",
 };
 
-function formatEventTag(dayType: DayType, eventType: ScheduleEventType, bufferKcal: number): string {
+function formatEventTag(
+  dayType: DayType,
+  eventType: ScheduleEventType,
+  bufferKcal: number,
+): string {
   if (eventType === "feast") {
     return bufferKcal > 0 ? `聚餐留 ${bufferKcal} kcal` : "聚餐日";
   }
@@ -104,8 +108,16 @@ function formatEventTag(dayType: DayType, eventType: ScheduleEventType, bufferKc
 }
 
 export function PlanPage() {
-  const { api, mode, todayDate, selectedDate, planWeekStart, setPlanWeekStart, navigate, showToast } =
-    useApp();
+  const {
+    api,
+    mode,
+    todayDate,
+    selectedDate,
+    planWeekStart,
+    setPlanWeekStart,
+    navigate,
+    showToast,
+  } = useApp();
   const queryClient = useQueryClient();
 
   const currentMonday = useMemo(() => getWeekStartIsoDate(todayDate), [todayDate]);
@@ -164,11 +176,8 @@ export function PlanPage() {
   });
 
   const activeDay = useMemo(
-    () =>
-      weekPlan?.days.find((d) => d.planDate === selectedPlanDate) ??
-      weekPlan?.days[0] ??
-      null,
-    [weekPlan, selectedPlanDate]
+    () => weekPlan?.days.find((d) => d.planDate === selectedPlanDate) ?? weekPlan?.days[0] ?? null,
+    [weekPlan, selectedPlanDate],
   );
 
   // Sync editor fields when selected day changes
@@ -179,7 +188,7 @@ export function PlanPage() {
     setEditBufferKcal(
       activeDay.eventType === "feast"
         ? activeDay.requestedBufferKcal || activeDay.bufferKcal || 350
-        : 350
+        : 350,
     );
     setEditNote(activeDay.note ?? "");
   }, [activeDay]);
@@ -217,10 +226,7 @@ export function PlanPage() {
       void queryClient.invalidateQueries({ queryKey: ["weekly-plan", weekStartDate] });
       void queryClient.invalidateQueries({ queryKey: ["today", selectedDate] });
       if (res.day.preFeastBuffer?.wasCapped) {
-        showToast(
-          `已按安全底线封顶预留 ${res.day.preFeastBuffer.cappedBufferKcal} kcal`,
-          "amber"
-        );
+        showToast(`已按安全底线封顶预留 ${res.day.preFeastBuffer.cappedBufferKcal} kcal`, "amber");
       } else {
         showToast("已保存当日排班", "success");
       }
@@ -231,8 +237,7 @@ export function PlanPage() {
   });
 
   const commandMutation = useMutation({
-    mutationFn: (command: string) =>
-      api.parsePlanCommand({ command, startDate: weekStartDate }),
+    mutationFn: (command: string) => api.parsePlanCommand({ command, startDate: weekStartDate }),
     onSuccess: (res) => {
       setCommandPreview(res.preview);
       setCommandInput("");
@@ -281,7 +286,10 @@ export function PlanPage() {
     async (cancel = false) => {
       const elapsed = Math.max(
         1,
-        Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+        Math.min(
+          MAX_AUDIO_DURATION_SEC,
+          Math.round((Date.now() - recordingStartMsRef.current) / 1000),
+        ),
       );
       setRecording(false);
       setRecordingSec(0);
@@ -305,7 +313,7 @@ export function PlanPage() {
         });
       }
     },
-    [transcribePlanMutate]
+    [transcribePlanMutate],
   );
 
   useEffect(() => {
@@ -403,7 +411,7 @@ export function PlanPage() {
             grams:
               meal.ingredients.reduce(
                 (sum, ing) => sum + (Number(ing.edibleGrams ?? ing.rawGrams) || 0),
-                0
+                0,
               ) || 350,
             state: "cooked_boiled",
             weightBasis: "edible",
@@ -529,8 +537,15 @@ export function PlanPage() {
   });
 
   const toggleGroceryMutation = useMutation({
-    mutationFn: ({ planId, itemId, checked }: { planId: string; itemId: string; checked: boolean }) =>
-      api.toggleGroceryItem(planId, { itemId, checked }),
+    mutationFn: ({
+      planId,
+      itemId,
+      checked,
+    }: {
+      planId: string;
+      itemId: string;
+      checked: boolean;
+    }) => api.toggleGroceryItem(planId, { itemId, checked }),
     onSuccess: (res) => {
       setDraftMealPlan(res.mealPlan);
       void queryClient.invalidateQueries({ queryKey: ["weekly-plan", weekStartDate] });
@@ -547,7 +562,7 @@ export function PlanPage() {
       setDraftMealPlan({
         ...currentMealPlan,
         groceryList: currentMealPlan.groceryList.map((g) =>
-          g.id === item.id ? { ...g, checked: nextChecked } : g
+          g.id === item.id ? { ...g, checked: nextChecked } : g,
         ),
       });
       toggleGroceryMutation.mutate({
@@ -559,7 +574,7 @@ export function PlanPage() {
       setDraftMealPlan({
         ...draftMealPlan,
         groceryList: draftMealPlan.groceryList.map((g) =>
-          g.id === item.id ? { ...g, checked: nextChecked } : g
+          g.id === item.id ? { ...g, checked: nextChecked } : g,
         ),
       });
     }
@@ -822,9 +837,7 @@ export function PlanPage() {
               {editEventType === "feast" && liveBufferPreview && (
                 <div className="rounded-[22px] bg-[#FEF7EC] p-4 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-bold text-[#111214]">
-                      聚餐提前蓄水缓冲
-                    </span>
+                    <span className="text-[13px] font-bold text-[#111214]">聚餐提前蓄水缓冲</span>
                     <span className="rounded-full bg-[#FDE8C8] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E] tabular-nums">
                       实际预留 {liveBufferPreview.cappedBufferKcal} kcal
                     </span>
@@ -896,7 +909,9 @@ export function PlanPage() {
                       onClick={() => setShowSafetyDetail((v) => !v)}
                       className="touch-target-h inline-flex items-center gap-1 text-[11px] font-semibold text-[#92400E]"
                     >
-                      <span>{showSafetyDetail ? "收起安全底线守护说明" : "查看安全底线守护说明"}</span>
+                      <span>
+                        {showSafetyDetail ? "收起安全底线守护说明" : "查看安全底线守护说明"}
+                      </span>
                       {showSafetyDetail ? (
                         <ChevronUp className="w-3.5 h-3.5" />
                       ) : (
@@ -1018,7 +1033,11 @@ export function PlanPage() {
                 <TouchIconButton
                   type="submit"
                   variant="solid"
-                  disabled={commandMutation.isPending || transcribePlanMutation.isPending || !commandInput.trim()}
+                  disabled={
+                    commandMutation.isPending ||
+                    transcribePlanMutation.isPending ||
+                    !commandInput.trim()
+                  }
                   aria-label="解析排班指令"
                 >
                   <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
@@ -1061,7 +1080,7 @@ export function PlanPage() {
                           {formatEventTag(
                             change.before.dayType,
                             change.before.eventType,
-                            change.before.bufferKcal
+                            change.before.bufferKcal,
                           )}
                         </span>
                         <ChevronRight className="w-3.5 h-3.5 text-[#8E96A3] shrink-0" />
@@ -1075,7 +1094,7 @@ export function PlanPage() {
                           {formatEventTag(
                             change.after.dayType,
                             change.after.eventType,
-                            change.after.bufferKcal
+                            change.after.bufferKcal,
                           )}
                         </span>
                       </div>
@@ -1180,7 +1199,9 @@ export function PlanPage() {
               className="w-full h-[48px] rounded-2xl bg-[#111214] hover:bg-[#27292E] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" />
-              <span>{generateRecipesMutation.isPending ? "正在编排本周食谱…" : "生成本周食谱"}</span>
+              <span>
+                {generateRecipesMutation.isPending ? "正在编排本周食谱…" : "生成本周食谱"}
+              </span>
             </button>
           </section>
 

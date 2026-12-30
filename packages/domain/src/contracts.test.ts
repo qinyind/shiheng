@@ -55,7 +55,10 @@ describe("contracts (#12 aligned Zod schemas)", () => {
 
   it("normalizes oilTier 'rinsed' into { oilTier: 'normal', rinsed: true }", () => {
     assert.deepEqual(normalizeOilInput({ oilTier: "rinsed" }), { oilTier: "normal", rinsed: true });
-    assert.deepEqual(normalizeOilInput({ oilTier: "heavy", rinsed: true }), { oilTier: "heavy", rinsed: true });
+    assert.deepEqual(normalizeOilInput({ oilTier: "heavy", rinsed: true }), {
+      oilTier: "heavy",
+      rinsed: true,
+    });
     assert.deepEqual(normalizeOilInput(undefined), { oilTier: "normal", rinsed: false });
   });
 
@@ -261,7 +264,8 @@ describe("contracts (#12 aligned Zod schemas)", () => {
 
   it("validates SSE chat events", () => {
     assert.equal(
-      AssistantChatSseEventSchema.safeParse({ event: "delta", data: { text: "已为你计算" } }).success,
+      AssistantChatSseEventSchema.safeParse({ event: "delta", data: { text: "已为你计算" } })
+        .success,
       true,
     );
     assert.equal(
@@ -278,7 +282,10 @@ describe("contracts (#12 aligned Zod schemas)", () => {
       }).success,
       true,
     );
-    assert.equal(UpdateMemoryRequestSchema.safeParse({ summaryText: "午饭常吃食堂轻食" }).success, true);
+    assert.equal(
+      UpdateMemoryRequestSchema.safeParse({ summaryText: "午饭常吃食堂轻食" }).success,
+      true,
+    );
     assert.equal(UpdateMemoryRequestSchema.safeParse({ content: "不吃香菜" }).success, true);
     assert.equal(UpdateMemoryRequestSchema.safeParse({}).success, false);
     assert.equal(typeof domain.calculateMealItem, "function");
@@ -333,7 +340,9 @@ describe("contracts (#12 aligned Zod schemas)", () => {
               fatG: 16,
               prepMinutes: 20,
               cookingNote: "少油煎熟",
-              ingredients: [{ name: "鸡胸肉", category: "protein", edibleGrams: 180, ediblePct: 100 }],
+              ingredients: [
+                { name: "鸡胸肉", category: "protein", edibleGrams: 180, ediblePct: 100 },
+              ],
             },
           ],
         },
@@ -557,9 +566,15 @@ describe("contracts (#12 aligned Zod schemas)", () => {
 
     // Reject invalid request refinements
     assert.equal(UpdateScheduleDayRequestSchema.safeParse({ dayType: "rest" }).success, false);
-    assert.equal(UpdateScheduleDayRequestSchema.safeParse({ planDate: "2026-04-10", dayType: "rest" }).success, true);
+    assert.equal(
+      UpdateScheduleDayRequestSchema.safeParse({ planDate: "2026-04-10", dayType: "rest" }).success,
+      true,
+    );
     assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({}).success, false);
-    assert.equal(UpdateGroceryChecklistRequestSchema.safeParse({ itemId: "g1", checked: true }).success, true);
+    assert.equal(
+      UpdateGroceryChecklistRequestSchema.safeParse({ itemId: "g1", checked: true }).success,
+      true,
+    );
 
     // Verify TodayResponseSchema preserves optional Phase 2 PreFeastBuffer fields (no silent stripping)
     const todayWithSchedule = TodayResponseSchema.parse({
@@ -655,8 +670,16 @@ describe("contracts (#12 aligned Zod schemas)", () => {
       "data:image/svg+xml;base64,PHN2Zy8+",
       "https://user:pass@example.com/a.jpg",
     ]) {
-      assert.equal(PhotoUrlSchema.safeParse(bad).success, false, `Expected PhotoUrlSchema to reject ${bad}`);
-      assert.equal(MealPhotoUrlInputSchema.safeParse(bad).success, false, `Expected MealPhotoUrlInputSchema to reject ${bad}`);
+      assert.equal(
+        PhotoUrlSchema.safeParse(bad).success,
+        false,
+        `Expected PhotoUrlSchema to reject ${bad}`,
+      );
+      assert.equal(
+        MealPhotoUrlInputSchema.safeParse(bad).success,
+        false,
+        `Expected MealPhotoUrlInputSchema to reject ${bad}`,
+      );
     }
     assert.equal(MealPhotoUrlInputSchema.parse("blob:https://meal.test/abc"), null);
     assert.equal(MealPhotoUrlInputSchema.parse(""), null);
@@ -675,11 +698,17 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(OcrLabelRequestSchema.safeParse({ rawText: "x".repeat(4001) }).success, false);
 
     // Reminder bounds
-    assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: 2, timezone: "Asia/Shanghai" }).success, true);
+    assert.equal(
+      UpdateRemindersRequestSchema.safeParse({ maxPerDay: 2, timezone: "Asia/Shanghai" }).success,
+      true,
+    );
     assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: 3 }).success, false);
     assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: -1 }).success, false);
     assert.equal(UpdateRemindersRequestSchema.safeParse({ maxPerDay: "abc" }).success, false);
-    assert.equal(UpdateRemindersRequestSchema.safeParse({ timezone: "Invalid/Zone" }).success, false);
+    assert.equal(
+      UpdateRemindersRequestSchema.safeParse({ timezone: "Invalid/Zone" }).success,
+      false,
+    );
 
     // AssistantChatCardSchema discriminated union
     assert.equal(
@@ -692,7 +721,12 @@ describe("contracts (#12 aligned Zod schemas)", () => {
     assert.equal(
       AssistantChatCardSchema.safeParse({
         type: "weight_insight",
-        payload: { latestWeightKg: 70.2, deltaKg: 0.4, likelyWaterRetention: true, takeaway: "盐分波动导致水分滞留" },
+        payload: {
+          latestWeightKg: 70.2,
+          deltaKg: 0.4,
+          likelyWaterRetention: true,
+          takeaway: "盐分波动导致水分滞留",
+        },
       }).success,
       true,
     );
@@ -703,10 +737,19 @@ describe("contracts (#12 aligned Zod schemas)", () => {
       }).success,
       true,
     );
-    assert.equal(AssistantChatCardSchema.safeParse({ type: "meal_edit_preview", payload: {} }).success, false);
-    assert.equal(AssistantChatCardSchema.safeParse({ type: "weight_insight", payload: {} }).success, false);
     assert.equal(
-      AssistantChatCardSchema.safeParse({ type: "memory_suggestion", payload: { proposedSummaryText: "" } }).success,
+      AssistantChatCardSchema.safeParse({ type: "meal_edit_preview", payload: {} }).success,
+      false,
+    );
+    assert.equal(
+      AssistantChatCardSchema.safeParse({ type: "weight_insight", payload: {} }).success,
+      false,
+    );
+    assert.equal(
+      AssistantChatCardSchema.safeParse({
+        type: "memory_suggestion",
+        payload: { proposedSummaryText: "" },
+      }).success,
       false,
     );
     assert.equal(AssistantChatCardSchema.safeParse({ type: "other", payload: {} }).success, false);

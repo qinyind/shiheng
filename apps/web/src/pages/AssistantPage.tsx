@@ -54,7 +54,13 @@ import {
   type OilUiChoice,
 } from "../lib/nutritionCalc";
 import { compressImageFile } from "../lib/imageCompress";
-import { formatChineseMonthDay, formatMealSlotLabel, formatNumber, getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
+import {
+  formatChineseMonthDay,
+  formatMealSlotLabel,
+  formatNumber,
+  getTodayIsoDate,
+  inferCurrentMealSlot,
+} from "../lib/format";
 import type {
   AssistantChatCardEvent,
   DayType,
@@ -86,7 +92,8 @@ const MAX_PENDING_IMAGES = 4;
 const QUICK_CAPABILITY_CHIPS: Array<{ label: string; prompt: string; deepThink?: boolean }> = [
   {
     label: "帮我定目标计划",
-    prompt: "结合我的体格、体脂和近期数据，帮我判断现阶段该减脂、身体重组还是增肌，并给出一套可执行的目标计划",
+    prompt:
+      "结合我的体格、体脂和近期数据，帮我判断现阶段该减脂、身体重组还是增肌，并给出一套可执行的目标计划",
     deepThink: true,
   },
   { label: "记今早体重", prompt: "今早空腹称了 71.5 公斤" },
@@ -118,7 +125,7 @@ function matchesDraftIngredient(itemName: string, targetName: string): boolean {
   if (!a || !b) return false;
   if (a.includes(b) || b.includes(a)) return true;
   return DRAFT_SYNONYM_GROUPS.some(
-    (g) => g.some((kw) => a.includes(kw)) && g.some((kw) => b.includes(kw))
+    (g) => g.some((kw) => a.includes(kw)) && g.some((kw) => b.includes(kw)),
   );
 }
 
@@ -270,20 +277,20 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             content: "已按你的常用碗量估算好午饭，确认烹调油后即可入账。",
           },
         ]
-      : []
+      : [],
   );
   const [streamingReply, setStreamingReply] = useState("");
   const [userPhoto, setUserPhoto] = useState<string | null>(
-    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
+    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null,
   );
   const [userPhotoThumb, setUserPhotoThumb] = useState<string | null>(
-    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null
+    isDemo ? "/demo/cafeteria_stirfry_rice.jpg" : null,
   );
   const [draftTitle, setDraftTitle] = useState(isDemo ? "青椒肉丝饭" : "");
   const [draftLogDate, setDraftLogDate] = useState<string>(selectedDate);
   const [mealSlot, setMealSlot] = useState<MealSlot>(isDemo ? "lunch" : inferCurrentMealSlot());
   const [draftItems, setDraftItems] = useState<EditableDraftItem[]>(
-    isDemo ? INITIAL_DRAFT_ITEMS : []
+    isDemo ? INITIAL_DRAFT_ITEMS : [],
   );
   const [oilChoice, setOilChoice] = useState<OilUiChoice>(isDemo ? "heavy" : "normal");
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -291,7 +298,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [provenanceNote, setProvenanceNote] = useState(
     isDemo
       ? "米饭按熟重 140g（生米约 60g，蒸煮得率 2.35）折算；瘦肉丝按炒制后净重 95g（生肉约 136g，得率 0.70）计入；烹调油按食堂重油档位与食材吸油率动态估算。"
-      : ""
+      : "",
   );
   const [actionCards, setActionCards] = useState<ActionCardEntry[]>([]);
   const [planCommandPreview, setPlanCommandPreview] = useState<
@@ -313,7 +320,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const [recordingSec, setRecordingSec] = useState(0);
   const [audioTranscript, setAudioTranscript] = useState<string | null>(null);
   const [dictationNoticeText, setDictationNoticeText] = useState(
-    "轻点下方输入框，直接用手机输入法语音听写即可拆解"
+    "轻点下方输入框，直接用手机输入法语音听写即可拆解",
   );
   const audioCaptureRef = useRef<AudioCaptureHandle | null>(null);
   const recordingStartMsRef = useRef<number>(0);
@@ -323,10 +330,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
   // Decide flow state
   const [decidePromptBubble, setDecidePromptBubble] = useState(
-    isDemo ? "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶" : ""
+    isDemo ? "家里有去骨鸡腿、豆腐、鸡蛋、生菜、挂面，懒得开大灶" : "",
   );
   const [decidePhoto, setDecidePhoto] = useState<string | null>(
-    isDemo ? "/demo/fridge_ingredients.jpg" : null
+    isDemo ? "/demo/fridge_ingredients.jpg" : null,
   );
   const [decideResult, setDecideResult] = useState<DecideResponse | null>(null);
   const [activeRecIndex, setActiveRecIndex] = useState(0);
@@ -353,7 +360,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   const pushActionCard = useCallback(
     (
       card: AssistantChatCardEvent,
-      options?: { historyId?: string | null; keySuffix?: string }
+      options?: { historyId?: string | null; keySuffix?: string },
     ): string => {
       const id = options?.historyId
         ? `${options.historyId}-${card.type}${options.keySuffix ?? ""}`
@@ -364,7 +371,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       });
       return id;
     },
-    []
+    [],
   );
 
   const applyParsedPreview = useCallback(
@@ -397,12 +404,14 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           verificationNotes?: string[];
         }>;
       },
-      options?: { updateReply?: boolean }
+      options?: { updateReply?: boolean },
     ) => {
       setPlanCommandPreview(null);
       setDraftTitle(preview.title);
       setDraftLogDate(
-        preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate
+        preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate)
+          ? preview.logDate
+          : selectedDate,
       );
       setMealSlot(preview.mealSlot);
       const nextOilChoice = mapDomainOilToChoice(preview.oilTier, preview.rinsed);
@@ -423,9 +432,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   (it) =>
                     `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
                       it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
-                    }）`
+                    }）`,
                 )
-                .join("；")
+                .join("；"),
         );
       }
       setDraftItems(
@@ -470,16 +479,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
             },
             sourceLabel: item.source,
           };
-        })
+        }),
       );
     },
-    [appendMessage, selectedDate]
+    [appendMessage, selectedDate],
   );
 
   const applyCardPayload = useCallback(
     (
       card: AssistantChatCardEvent,
-      options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string }
+      options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string },
     ): string[] => {
       if (card.type === "card_bundle" && Array.isArray(card.cards)) {
         const collected: string[] = [];
@@ -489,7 +498,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               updateReply: options?.updateReply,
               historyId: options?.historyId,
               keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
-            })
+            }),
           );
         });
         return collected;
@@ -543,8 +552,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
                 ? p.oilTier
                 : current.oilTier;
-            const nextRinsed =
-              typeof p.rinsed === "boolean" ? p.rinsed : current.rinsed;
+            const nextRinsed = typeof p.rinsed === "boolean" ? p.rinsed : current.rinsed;
             return mapDomainOilToChoice(nextTier, nextRinsed);
           });
         }
@@ -574,7 +582,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 basePer100g: base,
                 sourceLabel: typeof it.source === "string" ? it.source : undefined,
               };
-            })
+            }),
           );
         } else {
           const targetName = String(p.patchItemName || "");
@@ -582,8 +590,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           if (targetName && nextGrams > 0) {
             setDraftItems((prev) =>
               prev.map((it) =>
-                matchesDraftIngredient(it.name, targetName) ? { ...it, grams: nextGrams } : it
-              )
+                matchesDraftIngredient(it.name, targetName) ? { ...it, grams: nextGrams } : it,
+              ),
             );
           }
         }
@@ -592,7 +600,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           card.payload.proposedSummaryText ||
             card.payload.summaryText ||
             card.payload.preferences ||
-            ""
+            "",
         );
         if (pref) {
           setActiveCardHistoryId(options?.historyId ?? null);
@@ -618,7 +626,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       }
       return [];
     },
-    [applyParsedPreview, pushActionCard]
+    [applyParsedPreview, pushActionCard],
   );
 
   // Hydrate multi-turn conversation history once in live mode
@@ -633,14 +641,19 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         role: h.role,
         content: h.content,
         createdAt: h.createdAt,
-      }))
+      })),
     );
 
     const dismissedIds = readDismissedCardIds();
     const recentTurns = historyData.slice(-6);
     const lastTurn = historyData[historyData.length - 1];
 
-    if (draftItems.length === 0 && !planCommandPreview && actionCards.length === 0 && !memorySuggestion) {
+    if (
+      draftItems.length === 0 &&
+      !planCommandPreview &&
+      actionCards.length === 0 &&
+      !memorySuggestion
+    ) {
       // Preserve recent non-dismissed scanned nutrition labels (up to 4) for continuity
       const restoredLabels = new Set<string>();
       for (const turn of recentTurns) {
@@ -713,7 +726,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   useEffect(() => {
     if (!isActive || flow !== "log") return;
     bottomAnchorRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [messages.length, streamingReply, actionCards.length, draftItems.length, planCommandPreview, isActive, flow]);
+  }, [
+    messages.length,
+    streamingReply,
+    actionCards.length,
+    draftItems.length,
+    planCommandPreview,
+    isActive,
+    flow,
+  ]);
 
   // Fetch initial Decide recommendation when entering decide flow or switching mode
   const decideMutation = useMutation({
@@ -757,7 +778,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
   const computed = useMemo(
     () => calculateDraftNutrition(draftItems, oilChoice),
-    [draftItems, oilChoice]
+    [draftItems, oilChoice],
   );
 
   const triggerDictationFallback = (msg = "已切换文字输入，可直接用键盘语音听写") => {
@@ -786,8 +807,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
   });
 
   const planCommandMutation = useMutation({
-    mutationFn: (command: string) =>
-      api.parsePlanCommand({ command, startDate: weekStartDate }),
+    mutationFn: (command: string) => api.parsePlanCommand({ command, startDate: weekStartDate }),
     onSuccess: (res) => {
       setDraftItems([]);
       setPlanCommandPreview(res.preview);
@@ -819,7 +839,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       });
     },
     onSuccess: (res) => {
-      const targetWeekStart = planCommandPreview?.weekStartDate || res.week.weekStartDate || weekStartDate;
+      const targetWeekStart =
+        planCommandPreview?.weekStartDate || res.week.weekStartDate || weekStartDate;
       persistDismissedCardId(activeCardHistoryId);
       setActiveCardHistoryId(null);
       queryClient.setQueryData(["weekly-plan", targetWeekStart], res.week);
@@ -925,7 +946,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 (sub) =>
                   sub.type === "meal_log_preview" ||
                   sub.type === "weekly_plan_preview" ||
-                  sub.type === "memory_suggestion"
+                  sub.type === "memory_suggestion",
               )
             ) {
               turnHasInlineCard = true;
@@ -938,7 +959,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               if (turnCardIds.length > 0) {
                 const idSet = new Set(turnCardIds);
                 setActionCards((prev) =>
-                  prev.map((e) => (idSet.has(e.id) ? { ...e, historyId: meta.messageId! } : e))
+                  prev.map((e) => (idSet.has(e.id) ? { ...e, historyId: meta.messageId! } : e)),
                 );
               }
               if (turnHasInlineCard) {
@@ -953,7 +974,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               void queryClient.invalidateQueries({ queryKey: ["assistant-history"] });
             }
           },
-        }
+        },
       );
     } catch (err) {
       setAgentStatus(null);
@@ -1022,7 +1043,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     async (cancel = false) => {
       const elapsed = Math.max(
         1,
-        Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+        Math.min(
+          MAX_AUDIO_DURATION_SEC,
+          Math.round((Date.now() - recordingStartMsRef.current) / 1000),
+        ),
       );
       setRecording(false);
       setRecordingSec(0);
@@ -1046,7 +1070,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         });
       }
     },
-    [parseAudioMutate]
+    [parseAudioMutate],
   );
 
   useEffect(() => {
@@ -1103,7 +1127,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
       const p = res.preview;
       pushActionCard(
         { type: "food_label_preview", payload: p },
-        { historyId: res.messageId ?? null }
+        { historyId: res.messageId ?? null },
       );
       const netNote = p.netContentG ? `，净含量约 ${p.netContentG}g/ml` : "";
       const kjNote = p.convertedFromKj ? "，已自动将千焦换算为千卡" : "";
@@ -1137,7 +1161,9 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         rinsed,
         photoUrl: safePhoto,
         items: computed.items
-          .filter((item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1))
+          .filter(
+            (item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1),
+          )
           .map((item) => ({
             id: item.id,
             name: item.name,
@@ -1192,9 +1218,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
   const handleMarkActionCardApplied = (id: string, historyId?: string | null) => {
     persistDismissedCardId(historyId ?? null);
-    setActionCards((prev) =>
-      prev.map((e) => (e.id === id ? { ...e, status: "applied" } : e))
-    );
+    setActionCards((prev) => prev.map((e) => (e.id === id ? { ...e, status: "applied" } : e)));
   };
 
   const handleRequestLocationFromCard = () => {
@@ -1208,7 +1232,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           setFlow("decide");
           setDecideMode("nearby");
         },
-        { enableHighAccuracy: false, timeout: 8000 }
+        { enableHighAccuracy: false, timeout: 8000 },
       );
     } else {
       setFlow("decide");
@@ -1270,7 +1294,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
               ? "已上传菜单照片，帮我挑高蛋白控油菜"
               : decideMode === "compare"
                 ? "已上传货架对比照，哪款更适合今晚"
-                : "已拍冰箱食材，按今晚剩额凑一顿"
+                : "已拍冰箱食材，按今晚剩额凑一顿",
           );
           decideMutate({ mode: decideMode, image: compressed.file });
         } else if (upload.mode === "label_ocr" && fileList.length === 1) {
@@ -1303,7 +1327,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           }
           const picked = fileList.slice(0, remainingSlots);
           if (fileList.length > remainingSlots) {
-            showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张，已为你保留前 ${remainingSlots} 张`, "amber");
+            showToast(
+              `单次最多附带 ${MAX_PENDING_IMAGES} 张，已为你保留前 ${remainingSlots} 张`,
+              "amber",
+            );
           }
           const nextItems: PendingImageItem[] = [];
           for (const raw of picked) {
@@ -1325,7 +1352,15 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         setCompressing(false);
       }
     },
-    [appendMessage, decideMode, decideMutate, ocrMutate, parseMealMutate, pendingImages.length, showToast]
+    [
+      appendMessage,
+      decideMode,
+      decideMutate,
+      ocrMutate,
+      parseMealMutate,
+      pendingImages.length,
+      showToast,
+    ],
   );
 
   useEffect(() => {
@@ -1396,7 +1431,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           };
         }
         return { ...item, grams: Math.max(5, Math.min(2000, Math.round(nextGrams))) };
-      })
+      }),
     );
   };
 
@@ -1609,7 +1644,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   <div key={turn.id} className="px-1">
                     <FormattedAssistantText text={turn.content} />
                   </div>
-                )
+                ),
               )}
             </div>
           )}
@@ -1741,7 +1776,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                     >
                       <div className="flex flex-col min-w-0">
                         <span className="text-[13px] font-bold text-[#111214] tabular-nums">
-                          {c.planDate.slice(5).replace("-", "/")} {getChineseWeekdayLabel(c.planDate)}
+                          {c.planDate.slice(5).replace("-", "/")}{" "}
+                          {getChineseWeekdayLabel(c.planDate)}
                         </span>
                         {c.after.note && (
                           <span className="text-[11px] text-[#525B69] truncate">
@@ -1814,12 +1850,17 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 </div>
               </div>
             </section>
-          ) : messages.length === 0 && draftItems.length === 0 && actionCards.length === 0 && !streamingChat && !streamingReply ? (
+          ) : messages.length === 0 &&
+            draftItems.length === 0 &&
+            actionCards.length === 0 &&
+            !streamingChat &&
+            !streamingReply ? (
             <section className="rounded-[26px] bg-white p-6 diffuse-shadow flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-[18px] font-bold text-[#111214]">一句话或几张图搞定全站</h2>
                 <p className="text-[13px] leading-relaxed text-[#525B69]">
-                  一次可发 1–4 张饭菜或营养表照片，也能直接说记体重、改旧餐、排下周计划、吃超补救或附近找店，确认后再落库。
+                  一次可发 1–4
+                  张饭菜或营养表照片，也能直接说记体重、改旧餐、排下周计划、吃超补救或附近找店，确认后再落库。
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1904,9 +1945,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       type="button"
                       onClick={() => setMealSlot(slot)}
                       className={`touch-target rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                        mealSlot === slot
-                          ? "bg-white text-[#111214] shadow-xs"
-                          : "text-[#525B69]"
+                        mealSlot === slot ? "bg-white text-[#111214] shadow-xs" : "text-[#525B69]"
                       }`}
                     >
                       {formatMealSlotLabel(slot)}
@@ -1988,18 +2027,20 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                           )}
                         </div>
                         <div className="text-[11px] font-medium text-[#525B69] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="font-semibold text-[#111214]">{Math.round(item.kcal)} kcal</span>
-                          <span className="inline-flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                            蛋 {item.proteinG}g
+                          <span className="font-semibold text-[#111214]">
+                            {Math.round(item.kcal)} kcal
                           </span>
                           <span className="inline-flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-                            碳 {item.carbsG}g
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />蛋{" "}
+                            {item.proteinG}g
                           </span>
                           <span className="inline-flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
-                            脂 {item.fatG}g
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />碳{" "}
+                            {item.carbsG}g
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />脂 {item.fatG}
+                            g
                           </span>
                           {item.absorbedOilG > 0 && (
                             <span className="text-[#B45309]">含油 {item.absorbedOilG}g</span>
@@ -2097,9 +2138,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   className="touch-target-h w-full text-left text-[12px] font-medium text-[#525B69] flex items-center justify-between"
                 >
                   <span>
-                    {showProvenance
-                      ? "收起生熟折算与成分依据"
-                      : "查看生熟折算与成分依据"}
+                    {showProvenance ? "收起生熟折算与成分依据" : "查看生熟折算与成分依据"}
                   </span>
                   {showProvenance ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -2114,7 +2153,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                       {computed.items.map((item) => (
                         <div key={item.id}>
                           {item.name}：{formatFoodStateLabel(item.state)} {item.grams}g（生重折算{" "}
-                          {item.rawEquivG}g · 吸油 {item.absorbedOilG}g）· {item.sourceLabel || "权威库"}
+                          {item.rawEquivG}g · 吸油 {item.absorbedOilG}g）·{" "}
+                          {item.sourceLabel || "权威库"}
                         </div>
                       ))}
                     </div>
@@ -2183,9 +2223,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                 {remainingBudget.fatG}g
               </span>
             ) : (
-              <span className="text-[12px] font-medium text-[#525B69]">
-                正在读取今日剩余额度…
-              </span>
+              <span className="text-[12px] font-medium text-[#525B69]">正在读取今日剩余额度…</span>
             )}
           </div>
 
@@ -2261,7 +2299,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
                   <ul className="flex flex-col gap-2 text-[14px] text-[#111214] tabular-nums">
                     {currentRec.items.map((item, idx) => (
-                      <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-3">
+                      <li
+                        key={`${item.name}-${idx}`}
+                        className="flex items-center justify-between gap-3"
+                      >
                         <span className="font-medium">{item.name}</span>
                         <span
                           className={`font-semibold ${
@@ -2276,7 +2317,10 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
 
                   {/* Soft Subtle Tip Row */}
                   <div className="rounded-2xl bg-[#F3F4F6] px-3.5 py-2.5 flex items-start gap-2">
-                    <Sparkles className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" strokeWidth={2.1} />
+                    <Sparkles
+                      className="w-4 h-4 text-[#047857] shrink-0 mt-0.5"
+                      strokeWidth={2.1}
+                    />
                     <p className="text-[12px] leading-relaxed font-medium text-[#525B69] text-pretty">
                       {currentRec.reason}
                     </p>
@@ -2466,11 +2510,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
                   className="touch-target-h flex-1 bg-transparent border-0 px-1 text-[14px] text-[#111214] placeholder-[#525B69] focus:outline-none min-w-[44px]"
                 />
 
-                <TouchIconButton
-                  type="submit"
-                  variant="solid"
-                  aria-label="发送"
-                >
+                <TouchIconButton type="submit" variant="solid" aria-label="发送">
                   <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.3} />
                 </TouchIconButton>
               </form>

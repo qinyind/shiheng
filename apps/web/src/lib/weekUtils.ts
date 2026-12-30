@@ -89,7 +89,10 @@ export function previewSafePreFeastBuffer(input: {
 
   const breakfastTargetKcal = Math.max(260, breakfastBase - breakfastTrim);
   const lunchTargetKcal = Math.max(360, lunchBase - lunchTrim);
-  const dinnerFeastBudgetKcal = Math.max(0, input.targetKcal - breakfastTargetKcal - lunchTargetKcal);
+  const dinnerFeastBudgetKcal = Math.max(
+    0,
+    input.targetKcal - breakfastTargetKcal - lunchTargetKcal,
+  );
 
   const notice = wasCapped
     ? `为守住安全热量底线（≥ ${input.minKcal} kcal），当日提前预留已温和封顶为 ${cappedBufferKcal} kcal，避免空腹蓄水。`
@@ -114,14 +117,14 @@ export function isWeeklyPlanIntent(rawText: string): boolean {
   if (!text) return false;
   if (
     /(周计划|本周计划|这周计划|下周计划|排班|制定.{0,6}计划|安排.{0,6}(?:计划|排班|训练)|一周[二三四五六七2-7]练|聚餐报备|聚餐蓄水|挪到周|挪到星期|改到周|改到星期|调到周|调到星期)/.test(
-      text
+      text,
     )
   ) {
     return true;
   }
   const hasWeekRef =
     /(周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|一三五|二四六|这周|本周|下周|一周[二三四五六七2-7]练)/.test(
-      text
+      text,
     );
   const hasScheduleKind =
     /(力训|练铁|力量训练|训练日|休息日|出差|外勤|聚餐|蓄水|预留|计划|排班)/.test(text);

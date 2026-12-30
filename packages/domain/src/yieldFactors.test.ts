@@ -12,9 +12,15 @@ import {
 
 describe("yieldFactors (Bognár 2002 / USDA Cooking Yields)", () => {
   it("covers 30-50 common Chinese and fitness food categories with authoritative sources", () => {
-    assert.ok(YIELD_FACTOR_TABLE.length >= 40, `Expected >=40 entries, got ${YIELD_FACTOR_TABLE.length}`);
+    assert.ok(
+      YIELD_FACTOR_TABLE.length >= 40,
+      `Expected >=40 entries, got ${YIELD_FACTOR_TABLE.length}`,
+    );
     const categories = listYieldCategories();
-    assert.ok(categories.length >= 30, `Expected >=30 unique yield categories, got ${categories.length}`);
+    assert.ok(
+      categories.length >= 30,
+      `Expected >=30 unique yield categories, got ${categories.length}`,
+    );
     for (const entry of YIELD_FACTOR_TABLE) {
       assert.ok(entry.yieldFactor > 0);
       assert.ok(entry.yieldFactor >= entry.minYield && entry.yieldFactor <= entry.maxYield);
@@ -44,7 +50,10 @@ describe("yieldFactors (Bognár 2002 / USDA Cooking Yields)", () => {
 
   it("converts edible weight and raw/cooked equivalents accurately", () => {
     // 200g as-purchased bone-in chicken thigh (69% edible) -> 138g edible
-    assert.equal(toEdibleGrams(200, "as_purchased", CFCT_EDIBLE_PCT_REFERENCE.chicken_thigh_bonein), 138);
+    assert.equal(
+      toEdibleGrams(200, "as_purchased", CFCT_EDIBLE_PCT_REFERENCE.chicken_thigh_bonein),
+      138,
+    );
     assert.equal(toEdibleGrams(200, "edible", 69), 200);
 
     // 235g steamed white rice -> 100g raw equivalent

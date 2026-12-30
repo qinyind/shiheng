@@ -71,7 +71,10 @@ describe("places (geo math, 30+ evergreen chain items, visited-first ranking)", 
   });
 
   it("provides >=25 unique, Atwater-consistent evergreen Chinese chain items and matches brands", () => {
-    assert.ok(EVERGREEN_CHAIN_ITEMS.length >= 25, `Expected >=25 items, got ${EVERGREEN_CHAIN_ITEMS.length}`);
+    assert.ok(
+      EVERGREEN_CHAIN_ITEMS.length >= 25,
+      `Expected >=25 items, got ${EVERGREEN_CHAIN_ITEMS.length}`,
+    );
     const ids = new Set<string>();
     for (const entry of EVERGREEN_CHAIN_ITEMS) {
       assert.equal(ids.has(entry.id), false, `Duplicate chain item id: ${entry.id}`);
@@ -91,13 +94,17 @@ describe("places (geo math, 30+ evergreen chain items, visited-first ranking)", 
       }
     }
 
-    assert.ok(matchEvergreenChainItems("麦当劳（科技园餐厅）").some((i) => i.name.includes("板烧鸡腿堡")));
+    assert.ok(
+      matchEvergreenChainItems("麦当劳（科技园餐厅）").some((i) => i.name.includes("板烧鸡腿堡")),
+    );
     assert.ok(matchEvergreenChainItems("Subway赛百味").some((i) => i.name.includes("6寸香烤鸡胸")));
     assert.ok(matchEvergreenChainItems("肯德基KFC").some((i) => i.name.includes("新奥尔良")));
     assert.ok(matchEvergreenChainItems("全家FamilyMart便利店").length >= 4);
     assert.ok(matchEvergreenChainItems("罗森LAWSON").some((i) => i.name.includes("关东煮")));
     assert.ok(matchEvergreenChainItems("瑞幸咖啡").some((i) => i.name.includes("生椰拿铁")));
-    assert.ok(matchEvergreenChainItems("沙县小吃(南山店)").some((i) => i.name.includes("去皮卤鸡腿饭")));
+    assert.ok(
+      matchEvergreenChainItems("沙县小吃(南山店)").some((i) => i.name.includes("去皮卤鸡腿饭")),
+    );
     assert.ok(matchEvergreenChainItems("八合里潮汕牛肉火锅").some((i) => i.name.includes("吊龙")));
     assert.ok(matchEvergreenChainItems("张亮麻辣烫").length >= 1);
     assert.equal(matchEvergreenChainItems("完全无关的五金店", "五金").length, 0);

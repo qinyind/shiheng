@@ -16,7 +16,9 @@ export function loadCanonicalFoodSeed(): readonly CanonicalFood[] {
   if (cachedSeedCatalog) return cachedSeedCatalog;
   const fsMod = (
     globalThis.process as unknown as {
-      getBuiltinModule?: (id: string) => { readFileSync: (url: URL, encoding: "utf8") => string } | undefined;
+      getBuiltinModule?: (
+        id: string,
+      ) => { readFileSync: (url: URL, encoding: "utf8") => string } | undefined;
     }
   )?.getBuiltinModule?.("node:fs");
   if (!fsMod) {
@@ -33,9 +35,9 @@ export function toFoodSearchItem(food: CanonicalFood): FoodSearchItem {
   const defaultYf =
     food.yieldCategory && (food.state === "raw" || food.state === "dried")
       ? (lookupYieldFactor(food.yieldCategory, "cooked_boiled", food.state)?.yieldFactor ??
-          lookupYieldFactor(food.yieldCategory, "cooked_steamed", food.state)?.yieldFactor ??
-          lookupYieldFactor(food.yieldCategory, "cooked_stirfried", food.state)?.yieldFactor ??
-          null)
+        lookupYieldFactor(food.yieldCategory, "cooked_steamed", food.state)?.yieldFactor ??
+        lookupYieldFactor(food.yieldCategory, "cooked_stirfried", food.state)?.yieldFactor ??
+        null)
       : null;
 
   return {

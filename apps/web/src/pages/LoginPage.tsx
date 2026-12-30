@@ -62,9 +62,7 @@ export function LoginPage() {
             <h1 className="text-[28px] font-extrabold tracking-tight text-[#111214] leading-none">
               食衡
             </h1>
-            <p className="text-[13px] font-medium text-[#525B69]">
-              精准算餐与无负担每日节奏
-            </p>
+            <p className="text-[13px] font-medium text-[#525B69]">精准算餐与无负担每日节奏</p>
           </div>
         </div>
 

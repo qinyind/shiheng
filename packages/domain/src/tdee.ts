@@ -86,7 +86,8 @@ export function computeWeightTrendSeries(
 
   const firstDate = sortedDates[0];
   const lastObservedDate = sortedDates[sortedDates.length - 1];
-  const endDate = options?.asOfDate && options.asOfDate > lastObservedDate ? options.asOfDate : lastObservedDate;
+  const endDate =
+    options?.asOfDate && options.asOfDate > lastObservedDate ? options.asOfDate : lastObservedDate;
 
   const totalSpan = Math.max(0, daysBetween(firstDate, endDate));
   const calendarDates: DateKey[] = [];
@@ -163,14 +164,17 @@ export function computeWeightTrendSeries(
 /**
  * 为趋势页生成昨日/最新体重水分波动解释气泡（对齐 #12 WeightFluctuationSchema）
  */
-export function summarizeLatestWeightFluctuation(series: readonly TrendPoint[]): WeightFluctuation | null {
+export function summarizeLatestWeightFluctuation(
+  series: readonly TrendPoint[],
+): WeightFluctuation | null {
   const observed = series.filter((p) => p.rawWeightKg !== null);
   if (observed.length === 0) return null;
   const latest = observed[observed.length - 1];
   const prev = observed.length >= 2 ? observed[observed.length - 2] : null;
   const deltaKg = prev ? round(latest.rawWeightKg! - prev.rawWeightKg!, 2) : 0;
   const emaDeltaKg = round(latest.rawWeightKg! - latest.emaWeightKg, 2);
-  const likelyWaterRetention = latest.winsorized || Math.abs(deltaKg) >= 0.8 || Math.abs(emaDeltaKg) >= 1.0;
+  const likelyWaterRetention =
+    latest.winsorized || Math.abs(deltaKg) >= 0.8 || Math.abs(emaDeltaKg) >= 1.0;
 
   let status: "steady" | "water_spike" | "water_drop" = "steady";
   let label = "趋势平稳";
@@ -222,12 +226,16 @@ export function calibrateAdaptiveTdee(input: AdaptiveTdeeInput): TdeeCalibration
   const recent7Start = shiftDate(input.asOfDate, -6);
   const recent7WeightDates = new Set(
     input.weights
-      .filter((w) => w.date >= recent7Start && w.date <= input.asOfDate && Number.isFinite(w.weightKg))
+      .filter(
+        (w) => w.date >= recent7Start && w.date <= input.asOfDate && Number.isFinite(w.weightKg),
+      )
       .map((w) => w.date),
   );
   const weighInsLast7d = recent7WeightDates.size;
 
-  const recent7Intakes = input.dailyIntakes.filter((d) => d.date >= recent7Start && d.date <= input.asOfDate);
+  const recent7Intakes = input.dailyIntakes.filter(
+    (d) => d.date >= recent7Start && d.date <= input.asOfDate,
+  );
   const recent7Complete = recent7Intakes.filter((d) => d.dayStatus === "complete");
   const completeMealDaysLast7d = recent7Complete.length;
 
@@ -242,8 +250,12 @@ export function calibrateAdaptiveTdee(input: AdaptiveTdeeInput): TdeeCalibration
 
   // 近 7 天完整记餐中低置信度 AI 估算热量占比
   const totalRecentKcal = recent7Complete.reduce((sum, d) => sum + Math.max(0, d.totalKcal), 0);
-  const totalRecentLowConfKcal = recent7Complete.reduce((sum, d) => sum + Math.max(0, d.lowConfidenceKcal ?? 0), 0);
-  const lowConfidenceKcalShare = totalRecentKcal > 0 ? round(totalRecentLowConfKcal / totalRecentKcal, 4) : 0;
+  const totalRecentLowConfKcal = recent7Complete.reduce(
+    (sum, d) => sum + Math.max(0, d.lowConfidenceKcal ?? 0),
+    0,
+  );
+  const lowConfidenceKcalShare =
+    totalRecentKcal > 0 ? round(totalRecentLowConfKcal / totalRecentKcal, 4) : 0;
 
   // 阻尼系数判定（默认 0.20；目标切换/聚餐重置 14 天内或低置信度占比 > 40% 时减半至 0.10）
   const dampingReasons: string[] = [];
@@ -254,7 +266,9 @@ export function calibrateAdaptiveTdee(input: AdaptiveTdeeInput): TdeeCalibration
     }
   }
   if (lowConfidenceKcalShare > LOW_CONFIDENCE_SHARE_DAMPING_THRESHOLD) {
-    dampingReasons.push(`本周低置信度 AI 估算热量占比 ${round(lowConfidenceKcalShare * 100, 1)}%（>40%），阻尼减半`);
+    dampingReasons.push(
+      `本周低置信度 AI 估算热量占比 ${round(lowConfidenceKcalShare * 100, 1)}%（>40%），阻尼减半`,
+    );
   }
   const dampingHalved = dampingReasons.length > 0;
   const dampingLambda = dampingHalved ? HALVED_DAMPING_LAMBDA : BASE_DAMPING_LAMBDA;

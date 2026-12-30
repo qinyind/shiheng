@@ -1,7 +1,17 @@
 import { useState } from "react";
 import { Drawer } from "vaul";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Camera, ChevronRight, Mic, Scale, ScanBarcode, ScanText, Search, Utensils } from "lucide-react";
+import {
+  Bookmark,
+  Camera,
+  ChevronRight,
+  Mic,
+  Scale,
+  ScanBarcode,
+  ScanText,
+  Search,
+  Utensils,
+} from "lucide-react";
 import type { MealSlot, YesterdayMealPreview } from "../api/types";
 import { useApp } from "../state/AppContext";
 import { formatMealSlotLabel, formatNumber, inferCurrentMealSlot } from "../lib/format";
@@ -72,7 +82,7 @@ export function QuickLogSheet() {
       : [];
 
   const availableSlots = SLOT_ORDER.filter((slot) =>
-    yesterdayMeals.some((meal) => meal.mealSlot === slot)
+    yesterdayMeals.some((meal) => meal.mealSlot === slot),
   );
   const currentSlot = inferCurrentMealSlot();
   const defaultSlot: MealSlot | null =
@@ -83,14 +93,11 @@ export function QuickLogSheet() {
         : yesterdayMeals[yesterdayMeals.length - 1].mealSlot;
 
   const manualSlot =
-    selectedSlotState && selectedSlotState.date === selectedDate
-      ? selectedSlotState.slot
-      : null;
-  const activeSlot =
-    manualSlot && availableSlots.includes(manualSlot) ? manualSlot : defaultSlot;
+    selectedSlotState && selectedSlotState.date === selectedDate ? selectedSlotState.slot : null;
+  const activeSlot = manualSlot && availableSlots.includes(manualSlot) ? manualSlot : defaultSlot;
   const activeYesterdayMeal = activeSlot
-    ? [...yesterdayMeals].reverse().find((meal) => meal.mealSlot === activeSlot) ??
-      yesterdayMeals[yesterdayMeals.length - 1]
+    ? ([...yesterdayMeals].reverse().find((meal) => meal.mealSlot === activeSlot) ??
+      yesterdayMeals[yesterdayMeals.length - 1])
     : null;
 
   const handleOpenChange = (open: boolean) => {
@@ -147,7 +154,9 @@ export function QuickLogSheet() {
                 <Mic className="w-5 h-5" strokeWidth={2} />
               </span>
               <div className="flex flex-col gap-1 pt-3">
-                <span className="text-[16px] font-bold text-[#111214] leading-tight">说一句记账</span>
+                <span className="text-[16px] font-bold text-[#111214] leading-tight">
+                  说一句记账
+                </span>
                 <span className="text-[12px] font-medium text-[#525B69]">听写或文字拆解</span>
               </div>
             </button>
@@ -163,9 +172,7 @@ export function QuickLogSheet() {
                     <img
                       src={activeYesterdayMeal.photoUrl}
                       alt={activeYesterdayMeal.title}
-                      onError={() =>
-                        setBrokenPhotoUrl(activeYesterdayMeal.photoUrl ?? null)
-                      }
+                      onError={() => setBrokenPhotoUrl(activeYesterdayMeal.photoUrl ?? null)}
                       className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#E5E7EB]"
                     />
                   ) : (
@@ -207,13 +214,9 @@ export function QuickLogSheet() {
                         variant={isActive ? "solid" : "muted"}
                         compactVisual
                         aria-pressed={isActive}
-                        onClick={() =>
-                          setSelectedSlotState({ date: selectedDate, slot })
-                        }
+                        onClick={() => setSelectedSlotState({ date: selectedDate, slot })}
                         pillClassName={`px-2.5 py-1 text-[11px] ${
-                          isActive
-                            ? "bg-[#111214] text-white"
-                            : "bg-[#ECEEF2] text-[#525B69]"
+                          isActive ? "bg-[#111214] text-white" : "bg-[#ECEEF2] text-[#525B69]"
                         }`}
                       >
                         {formatMealSlotLabel(slot)}

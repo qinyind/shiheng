@@ -61,7 +61,9 @@ export function AssistantActionCards({
   const { api, selectedDate, setPlanWeekStart, navigate, showToast } = useApp();
   const queryClient = useQueryClient();
   const [selectedRemMap, setSelectedRemMap] = useState<Record<string, RemediationOptionCode>>({});
-  const [labelSpecMap, setLabelSpecMap] = useState<Record<string, { unit: string; sizeG: string }>>({});
+  const [labelSpecMap, setLabelSpecMap] = useState<Record<string, { unit: string; sizeG: string }>>(
+    {},
+  );
   const [tdeeDrafts, setTdeeDrafts] = useState<Record<string, string>>({});
   const [showBreakdownMap, setShowBreakdownMap] = useState<Record<string, boolean>>({});
 
@@ -108,7 +110,8 @@ export function AssistantActionCards({
           yieldFactor: 1,
           porosityClass: "none",
           servingUnit: servingUnit || payload.servingUnit || "份",
-          servingSizeG: servingSizeG && servingSizeG > 0 ? servingSizeG : payload.servingUnitG || 100,
+          servingSizeG:
+            servingSizeG && servingSizeG > 0 ? servingSizeG : payload.servingUnitG || 100,
           packageNetG: payload.netContentG ?? null,
           servingNote: payload.netContentNote ?? null,
           kcalPer100g: payload.per100g.kcal,
@@ -135,7 +138,10 @@ export function AssistantActionCards({
     }: {
       entry: ActionCardEntry;
       foodId: string;
-      patch: Extract<AssistantChatCardEvent, { type: "team_food_update_preview" }>["payload"]["patch"];
+      patch: Extract<
+        AssistantChatCardEvent,
+        { type: "team_food_update_preview" }
+      >["payload"]["patch"];
     }) => api.updateTeamFood(foodId, patch).then((food) => ({ entry, food })),
     onSuccess: ({ entry, food }) => {
       void queryClient.invalidateQueries({ queryKey: ["team-foods-list"] });
@@ -278,7 +284,10 @@ export function AssistantActionCards({
       patch,
     }: {
       entry: ActionCardEntry;
-      patch: Extract<AssistantChatCardEvent, { type: "profile_update_preview" }>["payload"]["patch"];
+      patch: Extract<
+        AssistantChatCardEvent,
+        { type: "profile_update_preview" }
+      >["payload"]["patch"];
     }) => api.updateProfile(patch).then(() => entry),
     onSuccess: (entry) => {
       void queryClient.invalidateQueries({ queryKey: ["profile"] });
@@ -549,9 +558,7 @@ export function AssistantActionCards({
                 </div>
                 <div>
                   <div className="text-[11px] text-[#525B69]">脂肪</div>
-                  <div className="text-[16px] font-extrabold text-[#6366F1]">
-                    {p.per100g.fatG}g
-                  </div>
+                  <div className="text-[16px] font-extrabold text-[#6366F1]">{p.per100g.fatG}g</div>
                 </div>
               </div>
 
@@ -561,80 +568,82 @@ export function AssistantActionCards({
                 </div>
               ) : applied ? (
                 <DoneBadge label="已收录至扫码食物库" />
-              ) : (() => {
-                const spec = getLabelSpec(entry.id, p);
-                const parsedG = Number(spec.sizeG);
-                const validG = Number.isFinite(parsedG) && parsedG > 0 && parsedG <= 5000;
-                const unitKcal = validG ? Math.round((p.per100g.kcal * parsedG) / 100) : null;
-                return (
-                  <>
-                    <div
-                      data-testid="label-serving-spec"
-                      className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px]"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[#525B69] shrink-0">每 1</span>
-                        <select
-                          aria-label="单份单位"
-                          value={spec.unit}
-                          onChange={(e) =>
-                            setLabelSpecMap((prev) => ({
-                              ...prev,
-                              [entry.id]: { ...spec, unit: e.target.value },
-                            }))
-                          }
-                          className="rounded-lg bg-white px-2 py-1 font-semibold text-[#111214] outline-none"
-                        >
-                          {LABEL_SERVING_UNITS.map((u) => (
-                            <option key={u} value={u}>
-                              {u}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="text-[#525B69]">=</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={5000}
-                          step="0.5"
-                          placeholder="如 45"
-                          aria-label="单份克重"
-                          value={spec.sizeG}
-                          onChange={(e) =>
-                            setLabelSpecMap((prev) => ({
-                              ...prev,
-                              [entry.id]: { ...spec, sizeG: e.target.value },
-                            }))
-                          }
-                          className="w-16 rounded-lg bg-white px-2 py-1 text-center font-bold text-[#111214] outline-none tabular-nums"
-                        />
-                        <span className="text-[#525B69]">g/ml</span>
+              ) : (
+                (() => {
+                  const spec = getLabelSpec(entry.id, p);
+                  const parsedG = Number(spec.sizeG);
+                  const validG = Number.isFinite(parsedG) && parsedG > 0 && parsedG <= 5000;
+                  const unitKcal = validG ? Math.round((p.per100g.kcal * parsedG) / 100) : null;
+                  return (
+                    <>
+                      <div
+                        data-testid="label-serving-spec"
+                        className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px]"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[#525B69] shrink-0">每 1</span>
+                          <select
+                            aria-label="单份单位"
+                            value={spec.unit}
+                            onChange={(e) =>
+                              setLabelSpecMap((prev) => ({
+                                ...prev,
+                                [entry.id]: { ...spec, unit: e.target.value },
+                              }))
+                            }
+                            className="rounded-lg bg-white px-2 py-1 font-semibold text-[#111214] outline-none"
+                          >
+                            {LABEL_SERVING_UNITS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="text-[#525B69]">=</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={5000}
+                            step="0.5"
+                            placeholder="如 45"
+                            aria-label="单份克重"
+                            value={spec.sizeG}
+                            onChange={(e) =>
+                              setLabelSpecMap((prev) => ({
+                                ...prev,
+                                [entry.id]: { ...spec, sizeG: e.target.value },
+                              }))
+                            }
+                            className="w-16 rounded-lg bg-white px-2 py-1 text-center font-bold text-[#111214] outline-none tabular-nums"
+                          />
+                          <span className="text-[#525B69]">g/ml</span>
+                        </div>
+                        {unitKcal !== null && (
+                          <span className="text-[11px] font-semibold text-[#047857] tabular-nums shrink-0">
+                            ≈ {unitKcal} kcal
+                          </span>
+                        )}
                       </div>
-                      {unitKcal !== null && (
-                        <span className="text-[11px] font-semibold text-[#047857] tabular-nums shrink-0">
-                          ≈ {unitKcal} kcal
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={saveLabelMutation.isPending}
-                      onClick={() =>
-                        saveLabelMutation.mutate({
-                          entry,
-                          payload: p,
-                          servingUnit: spec.unit,
-                          servingSizeG: validG ? parsedG : undefined,
-                        })
-                      }
-                      className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>收录至扫码食物库</span>
-                    </button>
-                  </>
-                );
-              })()}
+                      <button
+                        type="button"
+                        disabled={saveLabelMutation.isPending}
+                        onClick={() =>
+                          saveLabelMutation.mutate({
+                            entry,
+                            payload: p,
+                            servingUnit: spec.unit,
+                            servingSizeG: validG ? parsedG : undefined,
+                          })
+                        }
+                        className="w-full h-[46px] rounded-2xl bg-[#111214] text-white text-[14px] font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>收录至扫码食物库</span>
+                      </button>
+                    </>
+                  );
+                })()
+              )}
             </section>
           );
         }
@@ -677,7 +686,8 @@ export function AssistantActionCards({
                 <div className="text-right text-[12px] text-[#525B69]">
                   {typeof p.deltaFromLastKg === "number" && (
                     <div>
-                      较上次 {p.deltaFromLastKg > 0 ? `+${p.deltaFromLastKg}` : p.deltaFromLastKg} kg
+                      较上次 {p.deltaFromLastKg > 0 ? `+${p.deltaFromLastKg}` : p.deltaFromLastKg}{" "}
+                      kg
                     </div>
                   )}
                   {typeof p.latestEmaKg === "number" && <div>EMA 趋势 {p.latestEmaKg} kg</div>}
@@ -922,15 +932,25 @@ export function AssistantActionCards({
               <div className="rounded-2xl bg-[#F3F4F6] p-3.5 flex flex-col gap-1.5 text-[12px] tabular-nums">
                 {p.afterProfile.goal && (
                   <div className="text-[#525B69]">
-                    目标：<strong className="text-[#111214]">{goalLabel(p.afterProfile.goal)}</strong>
-                    {typeof p.patch.goalRatePct === "number" ? `（${p.patch.goalRatePct > 0 ? `+${p.patch.goalRatePct}` : p.patch.goalRatePct}%）` : ""}
-                    {typeof p.afterProfile.weightKg === "number" ? ` · ${p.afterProfile.weightKg} kg` : ""}
-                    {typeof p.afterProfile.bodyFatPct === "number" ? ` · 体脂 ${p.afterProfile.bodyFatPct}%` : ""}
+                    目标：
+                    <strong className="text-[#111214]">{goalLabel(p.afterProfile.goal)}</strong>
+                    {typeof p.patch.goalRatePct === "number"
+                      ? `（${p.patch.goalRatePct > 0 ? `+${p.patch.goalRatePct}` : p.patch.goalRatePct}%）`
+                      : ""}
+                    {typeof p.afterProfile.weightKg === "number"
+                      ? ` · ${p.afterProfile.weightKg} kg`
+                      : ""}
+                    {typeof p.afterProfile.bodyFatPct === "number"
+                      ? ` · 体脂 ${p.afterProfile.bodyFatPct}%`
+                      : ""}
                   </div>
                 )}
                 {typeof p.patch.currentTdeeKcal === "number" && (
                   <div className="text-[#525B69]">
-                    每日消耗基准：<strong className="text-[#111214]">{formatNumber(p.patch.currentTdeeKcal)} kcal</strong>
+                    每日消耗基准：
+                    <strong className="text-[#111214]">
+                      {formatNumber(p.patch.currentTdeeKcal)} kcal
+                    </strong>
                   </div>
                 )}
                 <div className="flex items-center gap-2 text-[13px] font-bold text-[#111214]">
@@ -939,7 +959,8 @@ export function AssistantActionCards({
                   </span>
                   <span className="text-[#8E96A3]">→</span>
                   <span>
-                    {formatNumber(p.afterTargets.kcal)} kcal（蛋白 {Math.round(p.afterTargets.proteinG)}g）
+                    {formatNumber(p.afterTargets.kcal)} kcal（蛋白{" "}
+                    {Math.round(p.afterTargets.proteinG)}g）
                   </span>
                 </div>
               </div>
@@ -964,7 +985,7 @@ export function AssistantActionCards({
           const draftStr = tdeeDrafts[entry.id] ?? String(p.breakdown.nextTdeeKcal);
           const safeTdee = Math.max(
             1100,
-            Math.min(5000, Math.round(Number(draftStr) || p.breakdown.nextTdeeKcal))
+            Math.min(5000, Math.round(Number(draftStr) || p.breakdown.nextTdeeKcal)),
           );
           const liveTargets = estimatePreviewTargets({
             sex: (p.afterProfile.sex as "male" | "female") || "male",
@@ -1037,7 +1058,10 @@ export function AssistantActionCards({
                   </div>
                   {p.phasePlan.milestoneTarget && (
                     <div className="text-[#525B69] leading-snug">
-                      阶段目标：<span className="text-[#111214] font-medium">{p.phasePlan.milestoneTarget}</span>
+                      阶段目标：
+                      <span className="text-[#111214] font-medium">
+                        {p.phasePlan.milestoneTarget}
+                      </span>
                     </div>
                   )}
                   {p.phasePlan.checkinRule && (
@@ -1139,7 +1163,11 @@ export function AssistantActionCards({
                 className="flex items-center justify-between text-[12px] font-medium text-[#525B69] px-0.5"
               >
                 <span>查看拆解依据</span>
-                {showBreakdown ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                {showBreakdown ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
               </button>
 
               {showBreakdown && (
@@ -1149,8 +1177,9 @@ export function AssistantActionCards({
                     {p.breakdown.bodyFatPct != null ? `，体脂 ${p.breakdown.bodyFatPct}%` : ""}）
                   </div>
                   <div>
-                    日常活动 NEAT：系数 ×{p.breakdown.neatPal} · 周训练 {p.breakdown.trainingSessionsPerWeek} 次（均摊 +
-                    {p.breakdown.exerciseDailyKcal} kcal/日）
+                    日常活动 NEAT：系数 ×{p.breakdown.neatPal} · 周训练{" "}
+                    {p.breakdown.trainingSessionsPerWeek} 次（均摊 +{p.breakdown.exerciseDailyKcal}{" "}
+                    kcal/日）
                   </div>
                   <div>
                     公式估算消耗：{formatNumber(p.breakdown.formulaTdeeKcal)} kcal/日
@@ -1259,7 +1288,10 @@ export function AssistantActionCards({
 
         if (card.type === "nearby_places_card") {
           const p = card.payload;
-          const allShown = [...(p.savedPlaces || []).slice(0, 2), ...(p.discoveredPlaces || []).slice(0, 3)];
+          const allShown = [
+            ...(p.savedPlaces || []).slice(0, 2),
+            ...(p.discoveredPlaces || []).slice(0, 3),
+          ];
           return (
             <section
               key={entry.id}
@@ -1291,9 +1323,14 @@ export function AssistantActionCards({
                     const topDish = place.dishes?.[0];
                     const topChain = place.chainMatches?.[0];
                     return (
-                      <div key={place.poiId} className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div
+                        key={place.poiId}
+                        className="rounded-2xl bg-[#F7F8FA] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                      >
                         <div className="min-w-0">
-                          <div className="text-[13px] font-bold text-[#111214] truncate">{place.name}</div>
+                          <div className="text-[13px] font-bold text-[#111214] truncate">
+                            {place.name}
+                          </div>
                           <div className="text-[11px] text-[#525B69] truncate">
                             {topDish
                               ? `实测：${topDish.name}（${Math.round(topDish.kcal)} kcal）`
@@ -1307,7 +1344,10 @@ export function AssistantActionCards({
                             type="button"
                             disabled={quickLogPlaceDishMutation.isPending}
                             onClick={() =>
-                              quickLogPlaceDishMutation.mutate({ poiId: place.poiId, dishId: topDish.id })
+                              quickLogPlaceDishMutation.mutate({
+                                poiId: place.poiId,
+                                dishId: topDish.id,
+                              })
                             }
                             className="rounded-full bg-[#111214] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
                           >
@@ -1396,7 +1436,8 @@ export function AssistantActionCards({
                     确认更新规格 · {p.after.name}
                   </h2>
                   <p className="text-[11px] text-[#525B69]">
-                    {p.after.brand ? `${p.after.brand} · ` : ""}下次直接说「1 {p.after.servingUnit}」即可自动换算
+                    {p.after.brand ? `${p.after.brand} · ` : ""}下次直接说「1 {p.after.servingUnit}
+                    」即可自动换算
                   </p>
                 </div>
                 <button
@@ -1413,7 +1454,8 @@ export function AssistantActionCards({
                 </span>
                 <span className="text-[#8E96A3]">→</span>
                 <span className="font-bold text-[#111214]">
-                  1 {p.after.servingUnit} = {p.after.servingSizeG}g（约 {Math.round(p.after.perUnitKcal)} kcal）
+                  1 {p.after.servingUnit} = {p.after.servingSizeG}g（约{" "}
+                  {Math.round(p.after.perUnitKcal)} kcal）
                 </span>
               </div>
               {applied ? (
@@ -1457,7 +1499,8 @@ export function AssistantActionCards({
                   {p.name}
                 </div>
                 <div className="text-[12px] text-[#525B69] mt-0.5">
-                  每 100g {Math.round(p.kcalPer100g)} kcal · 单份 1 {p.servingUnit} = {p.servingSizeG}g
+                  每 100g {Math.round(p.kcalPer100g)} kcal · 单份 1 {p.servingUnit} ={" "}
+                  {p.servingSizeG}g
                 </div>
               </div>
               {applied ? (
@@ -1515,8 +1558,8 @@ export function AssistantActionCards({
                   {p.dish.grams ? ` · ${p.dish.grams}g` : ""}
                 </div>
                 <div className="text-[12px] text-[#525B69] mt-0.5">
-                  {Math.round(p.dish.kcal)} kcal · 蛋白 {p.dish.proteinG}g · 碳水 {p.dish.carbsG}g · 脂肪{" "}
-                  {p.dish.fatG}g
+                  {Math.round(p.dish.kcal)} kcal · 蛋白 {p.dish.proteinG}g · 碳水 {p.dish.carbsG}g ·
+                  脂肪 {p.dish.fatG}g
                 </div>
               </div>
               {applied ? (
