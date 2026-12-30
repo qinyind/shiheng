@@ -10,6 +10,8 @@
 
 ## 部署步骤
 
-1. 将 `.env.example` 复制为 `.env`，填入已解析到本机的固定域名 `APP_DOMAIN` 以及前端构建目录 `WEB_DIST_DIR`（默认指向 `../../apps/web/dist`）。
+1. 将 `.env.example` 复制为 `.env`，填入已解析到本机的固定域名 `APP_DOMAIN` 以及前端构建目录 `WEB_DIST_DIR`：
+   - **本地手动构建**：默认指向 `../../apps/web/dist`。
+   - **自动化 CD 部署**：指向 `scripts/deploy-release.sh` 维护的原子切换软链（例如 `/opt/shiheng/web/current`）。部署脚本在原子切换软链后会检测运行中的 `gateway` 容器并自动刷新挂载（可通过 `RECREATE_GATEWAY=false` 关闭），确保 Caddy 立即提供新版静态产物且不改变 `Caddyfile` 的 `70s > 65s > 55s` 超时梯度与缓存头策略。
 2. 执行 `docker compose up -d`。
 3. 访问 `https://<APP_DOMAIN>/health` 确认 API 与自动 TLS 正常，访问 `https://<APP_DOMAIN>/` 打开 PWA。

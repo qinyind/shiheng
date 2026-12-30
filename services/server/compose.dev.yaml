@@ -1,0 +1,6 @@
+services:
+  api:
+    image: ${API_IMAGE:-meal-meter-api}:${IMAGE_TAG:-dev}
+    build:
+      context: ../..
+      dockerfile: services/server/Dockerfile
