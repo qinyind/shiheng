@@ -2,9 +2,11 @@ import {
   ACTIVITY_PAL_MULTIPLIERS,
   calculateBmr,
   computeBaseCalorieFloor,
-  type ActivityLevel,
-  type BmrFormula,
-  type Goal as GoalType,
+} from "@diet/domain/targets";
+import type {
+  ActivityLevel,
+  BmrFormula,
+  Goal as GoalType,
 } from "@diet/domain";
 
 export type { ActivityLevel };

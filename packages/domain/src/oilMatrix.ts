@@ -1,6 +1,13 @@
-import { normalizeOilInput } from "./contracts.ts";
-import type { FoodState, OilTier, PorosityClass } from "./contracts.ts";
+import type { FoodState, OilInput, OilTier, PorosityClass } from "./contracts.ts";
 import { round } from "./numbers.ts";
+
+export function normalizeOilInput(input?: Partial<OilInput>): { oilTier: OilTier; rinsed: boolean } {
+  const rawTier = input?.oilTier ?? "normal";
+  if (rawTier === "rinsed") {
+    return { oilTier: "normal", rinsed: true };
+  }
+  return { oilTier: rawTier, rinsed: Boolean(input?.rinsed) };
+}
 
 /**
  * 二维吸油矩阵（2D Oil Absorption Matrix）

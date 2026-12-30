@@ -1,5 +1,4 @@
-import { API_REQUEST_TIMEOUT_MS, buildMultipartFormData } from "../lib/imageCompress";
-import { buildAudioFormData } from "../lib/audioRecorder";
+import { API_REQUEST_TIMEOUT_MS } from "../lib/apiTimeout";
 import type { OilTier } from "../lib/nutritionCalc";
 import type { SerializedPushSubscription } from "../lib/nativeBridge";
 import { loadDemoStore } from "./demoStoreLoader";
@@ -588,6 +587,7 @@ export function createApiClient(
         return (await loadDemoStore()).parseMeal(input.description ?? "", input.oilTier, input.rinsed);
       }
       if (input.image) {
+        const { buildMultipartFormData } = await import("../lib/imageCompress");
         const formData = buildMultipartFormData({
           image: input.image,
           description: input.description,
@@ -622,6 +622,7 @@ export function createApiClient(
     }): Promise<OcrLabelResponse> {
       if (isDemo()) return (await loadDemoStore()).ocrLabel(input.productName, input.barcode);
       if (input.image) {
+        const { buildMultipartFormData } = await import("../lib/imageCompress");
         const formData = buildMultipartFormData({
           image: input.image,
           barcode: input.barcode,
@@ -649,24 +650,28 @@ export function createApiClient(
       image?: File | null;
     }): Promise<DecideResponse> {
       if (isDemo()) return (await loadDemoStore()).decide(input.mode, input.prompt);
-      const raw = input.image
-        ? await req<DecideResponse>("/assistant/decide", {
-            method: "POST",
-            formData: buildMultipartFormData({
-              image: input.image,
-              mode: input.mode,
-              prompt: input.prompt,
-              date: input.date,
-            }),
-            token: token(),
-            timeoutMs: API_REQUEST_TIMEOUT_MS,
-          })
-        : await req<DecideResponse>("/assistant/decide", {
-            method: "POST",
-            body: { mode: input.mode, prompt: input.prompt, date: input.date },
-            token: token(),
-            timeoutMs: API_REQUEST_TIMEOUT_MS,
-          });
+      let raw: DecideResponse;
+      if (input.image) {
+        const { buildMultipartFormData } = await import("../lib/imageCompress");
+        raw = await req<DecideResponse>("/assistant/decide", {
+          method: "POST",
+          formData: buildMultipartFormData({
+            image: input.image,
+            mode: input.mode,
+            prompt: input.prompt,
+            date: input.date,
+          }),
+          token: token(),
+          timeoutMs: API_REQUEST_TIMEOUT_MS,
+        });
+      } else {
+        raw = await req<DecideResponse>("/assistant/decide", {
+          method: "POST",
+          body: { mode: input.mode, prompt: input.prompt, date: input.date },
+          token: token(),
+          timeoutMs: API_REQUEST_TIMEOUT_MS,
+        });
+      }
       return {
         ...raw,
         recommendations: normalizeDecideRecommendations(raw.recommendations ?? []),
@@ -943,6 +948,7 @@ export function createApiClient(
       rinsed?: boolean;
     }): Promise<ParseAudioResponse> {
       if (isDemo()) return (await loadDemoStore()).parseAudio(input.durationSec, input.mealSlot);
+      const { buildAudioFormData } = await import("../lib/audioRecorder");
       const formData = buildAudioFormData({
         blob: input.blob,
         mimeType: input.mimeType,
@@ -965,6 +971,7 @@ export function createApiClient(
       durationSec: number;
     }): Promise<TranscribeAudioResponse> {
       if (isDemo()) return (await loadDemoStore()).transcribeAudio(input.durationSec);
+      const { buildAudioFormData } = await import("../lib/audioRecorder");
       const formData = buildAudioFormData({
         blob: input.blob,
         mimeType: input.mimeType,

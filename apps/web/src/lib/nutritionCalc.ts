@@ -9,8 +9,8 @@
  *   2. 兜底路径（手动查库/旧记录无显式油条目）：按 Bognár (2002) 校准二维吸油矩阵与 20% 饱和上限计算。
  */
 
+import { ATWATER_KCAL_FACTORS } from "@diet/domain/gb28050";
 import {
-  ATWATER_KCAL_FACTORS,
   BAKED_BASE_OIL_RATES,
   DEEPFRY_BASE_OIL_RATES,
   MAX_OIL_ABSORPTION_RATE,
@@ -21,12 +21,13 @@ import {
   calculateAbsorbedOil,
   getBaseOilAbsorptionRate,
   normalizeOilInput,
-  toEdibleGrams,
-  toRawEquivalentGrams,
-  type FoodState,
-  type OilQuickOption,
-  type OilTier,
-  type PorosityClass,
+} from "@diet/domain/oilMatrix";
+import { toEdibleGrams, toRawEquivalentGrams } from "@diet/domain/yieldFactors";
+import type {
+  FoodState,
+  OilQuickOption,
+  OilTier,
+  PorosityClass,
 } from "@diet/domain";
 
 export type { FoodState, PorosityClass, OilTier };

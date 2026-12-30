@@ -1,4 +1,4 @@
-import { matchEvergreenChainItems } from "@diet/domain";
+import { matchEvergreenChainItems } from "@diet/domain/places";
 import { calculateDraftNutrition, mapDomainOilToChoice } from "../lib/nutritionCalc";
 import { getTodayIsoDate, inferCurrentMealSlot } from "../lib/format";
 import { formatLocalIsoDate, getWeekDates, getWeekStartIsoDate, parseIsoDateLocal, previewSafePreFeastBuffer } from "../lib/weekUtils";

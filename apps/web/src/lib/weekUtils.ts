@@ -3,14 +3,16 @@
  */
 
 import {
-  MAX_PRE_FEAST_DAILY_BUFFER_KCAL,
-  MAX_PRE_FEAST_DAILY_BUFFER_PCT,
   isoWeekDates,
   isoWeekStart,
   isoWeekday,
   isoWeekdayLabel,
   keyForDate,
-} from "@diet/domain";
+} from "@diet/domain/dates";
+import {
+  MAX_PRE_FEAST_DAILY_BUFFER_KCAL,
+  MAX_PRE_FEAST_DAILY_BUFFER_PCT,
+} from "@diet/domain/weeklyPlan";
 
 export function parseIsoDateLocal(isoDate: string): Date {
   const [y, m, d] = isoDate.split("-").map(Number);
