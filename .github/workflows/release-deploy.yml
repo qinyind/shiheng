@@ -1,0 +1,461 @@
+name: release-deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target deployment environment
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      release_tag:
+        description: Optional release tag override (defaults to git tag or sha-<short>)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+      image_name: ${{ steps.meta.outputs.image_name }}
+      image_digest: ${{ steps.docker-build.outputs.digest }}
+      archive_name: ${{ steps.meta.outputs.archive_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install workspace and server dependencies
+        run: |
+          npm ci --no-fund
+          npm --prefix services/server ci --no-fund
+
+      - name: Run verification checks and build PWA
+        run: |
+          npm run test:domain
+          npm run test:server
+          npm run test:web
+          npm run test:parity
+          npm run lint
+          npm run build
+
+      - name: Compute release metadata
+        id: meta
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          short_sha="${GITHUB_SHA:0:7}"
+          is_version_tag="false"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            release_tag="${GITHUB_REF_NAME}"
+            is_version_tag="true"
+          elif [[ -n "${INPUT_RELEASE_TAG}" ]]; then
+            release_tag="${INPUT_RELEASE_TAG}"
+          else
+            release_tag="sha-${short_sha}"
+          fi
+
+          if [[ ! "${release_tag}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "Invalid release_tag: ${release_tag}" >&2
+            exit 1
+          fi
+
+          owner_lower="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          image_name="ghcr.io/${owner_lower}/shiheng-api"
+          archive_name="shiheng-web-${release_tag}.tar.gz"
+
+          {
+            echo "short_sha=${short_sha}"
+            echo "full_sha=${GITHUB_SHA}"
+            echo "release_tag=${release_tag}"
+            echo "is_version_tag=${is_version_tag}"
+            echo "image_name=${image_name}"
+            echo "archive_name=${archive_name}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Package PWA dist archive with SHA256SUMS
+        env:
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+        run: |
+          mkdir -p dist-release
+          tar -czf "dist-release/${ARCHIVE_NAME}" -C apps/web/dist .
+          (cd dist-release && sha256sum "${ARCHIVE_NAME}" > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Upload PWA release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pwa-release-bundle
+          path: dist-release/
+          retention-days: 14
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata and OCI labels
+        id: docker-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.meta.outputs.image_name }}
+          tags: |
+            type=raw,value=sha-${{ steps.meta.outputs.short_sha }}
+            type=raw,value=${{ steps.meta.outputs.release_tag }}
+            type=raw,value=latest,enable=${{ steps.meta.outputs.is_version_tag == 'true' }}
+          labels: |
+            org.opencontainers.image.title=shiheng-api
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.release_tag }}
+
+      - name: Build and push API image to GHCR
+        id: docker-build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/server/Dockerfile
+          push: true
+          tags: ${{ steps.docker-meta.outputs.tags }}
+          labels: ${{ steps.docker-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.docker-build.outputs.digest }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" \
+              "dist-release/${ARCHIVE_NAME}" \
+              "dist-release/SHA256SUMS" \
+              --clobber
+          else
+            gh release create "${RELEASE_TAG}" \
+              "dist-release/${ARCHIVE_NAME}" \
+              "dist-release/SHA256SUMS" \
+              --title "${RELEASE_TAG}" \
+              --generate-notes \
+              --notes "API Container Image: \`${IMAGE_NAME}:${RELEASE_TAG}\` (\`${IMAGE_DIGEST}\`)"
+          fi
+
+      - name: Write build summary
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.docker-build.outputs.digest }}
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
+        run: |
+          {
+            echo "### Build & Publish Summary"
+            echo ""
+            echo "- **Release Tag**: \`${RELEASE_TAG}\`"
+            echo "- **Git SHA**: \`${FULL_SHA}\`"
+            echo "- **API Image**: \`${IMAGE_NAME}:${RELEASE_TAG}\`"
+            echo "- **Image Digest**: \`${IMAGE_DIGEST}\`"
+            echo "- **PWA Bundle**: \`${ARCHIVE_NAME}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  deploy-staging:
+    needs: [build-and-publish]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Check staging SSH configuration
+        id: check-secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_USER}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+            if [[ "${EVENT_NAME}" == "push" ]]; then
+              echo "configured=false" >> "${GITHUB_OUTPUT}"
+              {
+                echo "### Staging Deployment Skipped"
+                echo ""
+                echo "SSH secrets (\`DEPLOY_HOST\`, \`DEPLOY_USER\`, \`DEPLOY_SSH_KEY\`) are not configured for the \`staging\` GitHub Environment yet."
+              } >> "${GITHUB_STEP_SUMMARY}"
+              echo "::notice::Staging SSH secrets are not configured; skipping staging deploy on main push."
+              exit 0
+            fi
+            echo "::error::Missing required staging secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY"
+            exit 1
+          fi
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository scripts
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download PWA release bundle
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: pwa-release-bundle
+          path: dist-release
+
+      - name: Deploy release to staging over SSH
+        if: steps.check-secrets.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          RELEASE_TAG: ${{ needs.build-and-publish.outputs.release_tag }}
+          FULL_SHA: ${{ needs.build-and-publish.outputs.full_sha }}
+          IMAGE_NAME: ${{ needs.build-and-publish.outputs.image_name }}
+          ARCHIVE_NAME: ${{ needs.build-and-publish.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf "${ssh_dir}"' EXIT
+
+          key_file="${ssh_dir}/id_deploy"
+          known_hosts_file="${ssh_dir}/known_hosts"
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${key_file}"
+          chmod 600 "${key_file}"
+
+          port="${DEPLOY_PORT:-22}"
+          deploy_root="${DEPLOY_PATH:-/opt/shiheng}"
+          ssh_opts=(-i "${key_file}" -p "${port}" -o BatchMode=yes -o ConnectTimeout=15)
+          scp_opts=(-i "${key_file}" -P "${port}" -o BatchMode=yes -o ConnectTimeout=15)
+
+          if [[ -n "${DEPLOY_KNOWN_HOSTS}" ]]; then
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "${known_hosts_file}"
+            chmod 600 "${known_hosts_file}"
+            ssh_opts+=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${known_hosts_file}")
+            scp_opts+=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${known_hosts_file}")
+          else
+            ssh_opts+=(-o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=${known_hosts_file}")
+            scp_opts+=(-o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=${known_hosts_file}")
+          fi
+
+          remote="${DEPLOY_USER}@${DEPLOY_HOST}"
+          remote_stage="$(ssh "${ssh_opts[@]}" "${remote}" "mktemp -d /tmp/shiheng-stage.XXXXXX")"
+          cleanup_remote() {
+            ssh "${ssh_opts[@]}" "${remote}" "rm -rf '${remote_stage}'" >/dev/null 2>&1 || true
+          }
+          trap 'cleanup_remote; rm -rf "${ssh_dir}"' EXIT
+
+          scp "${scp_opts[@]}" \
+            "dist-release/${ARCHIVE_NAME}" \
+            "dist-release/SHA256SUMS" \
+            "scripts/deploy-release.sh" \
+            "services/server/compose.yaml" \
+            "${remote}:${remote_stage}/"
+
+          ssh "${ssh_opts[@]}" "${remote}" \
+            "mkdir -p '${deploy_root}/services/server' '${deploy_root}/scripts' && \
+             install -m 0644 '${remote_stage}/compose.yaml' '${deploy_root}/services/server/compose.yaml' && \
+             install -m 0755 '${remote_stage}/deploy-release.sh' '${deploy_root}/scripts/deploy-release.sh'"
+
+          deploy_cmd="GHCR_USERNAME='${GHCR_USERNAME:-${GITHUB_ACTOR}}' '${deploy_root}/scripts/deploy-release.sh' \
+            --tag '${RELEASE_TAG}' \
+            --sha '${FULL_SHA}' \
+            --image '${IMAGE_NAME}' \
+            --deploy-root '${deploy_root}' \
+            --archive '${remote_stage}/${ARCHIVE_NAME}' \
+            --checksums '${remote_stage}/SHA256SUMS'"
+
+          if [[ -n "${GHCR_READ_TOKEN}" ]]; then
+            printf '%s\n' "${GHCR_READ_TOKEN}" | ssh "${ssh_opts[@]}" "${remote}" "${deploy_cmd} --ghcr-token-stdin"
+          else
+            ssh "${ssh_opts[@]}" "${remote}" "${deploy_cmd}"
+          fi
+
+      - name: Record staging deployment summary
+        if: steps.check-secrets.outputs.configured == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.build-and-publish.outputs.release_tag }}
+          FULL_SHA: ${{ needs.build-and-publish.outputs.full_sha }}
+          IMAGE_NAME: ${{ needs.build-and-publish.outputs.image_name }}
+          IMAGE_DIGEST: ${{ needs.build-and-publish.outputs.image_digest }}
+        run: |
+          {
+            echo "### Staging Deployment Succeeded"
+            echo ""
+            echo "- **Environment**: \`staging\`"
+            echo "- **Release Tag**: \`${RELEASE_TAG}\`"
+            echo "- **Git SHA**: \`${FULL_SHA}\`"
+            echo "- **API Image**: \`${IMAGE_NAME}:${RELEASE_TAG}\`"
+            echo "- **Image Digest**: \`${IMAGE_DIGEST}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  deploy-production:
+    needs: [build-and-publish]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Verify production SSH secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [[ -z "${DEPLOY_HOST}" || -z "${DEPLOY_USER}" || -z "${DEPLOY_SSH_KEY}" ]]; then
+            echo "::error::Missing required production secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY"
+            exit 1
+          fi
+
+      - name: Checkout repository scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download PWA release bundle
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: pwa-release-bundle
+          path: dist-release
+
+      - name: Deploy release to production over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          RELEASE_TAG: ${{ needs.build-and-publish.outputs.release_tag }}
+          FULL_SHA: ${{ needs.build-and-publish.outputs.full_sha }}
+          IMAGE_NAME: ${{ needs.build-and-publish.outputs.image_name }}
+          ARCHIVE_NAME: ${{ needs.build-and-publish.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf "${ssh_dir}"' EXIT
+
+          key_file="${ssh_dir}/id_deploy"
+          known_hosts_file="${ssh_dir}/known_hosts"
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > "${key_file}"
+          chmod 600 "${key_file}"
+
+          port="${DEPLOY_PORT:-22}"
+          deploy_root="${DEPLOY_PATH:-/opt/shiheng}"
+          ssh_opts=(-i "${key_file}" -p "${port}" -o BatchMode=yes -o ConnectTimeout=15)
+          scp_opts=(-i "${key_file}" -P "${port}" -o BatchMode=yes -o ConnectTimeout=15)
+
+          if [[ -n "${DEPLOY_KNOWN_HOSTS}" ]]; then
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "${known_hosts_file}"
+            chmod 600 "${known_hosts_file}"
+            ssh_opts+=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${known_hosts_file}")
+            scp_opts+=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${known_hosts_file}")
+          else
+            ssh_opts+=(-o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=${known_hosts_file}")
+            scp_opts+=(-o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=${known_hosts_file}")
+          fi
+
+          remote="${DEPLOY_USER}@${DEPLOY_HOST}"
+          remote_stage="$(ssh "${ssh_opts[@]}" "${remote}" "mktemp -d /tmp/shiheng-stage.XXXXXX")"
+          cleanup_remote() {
+            ssh "${ssh_opts[@]}" "${remote}" "rm -rf '${remote_stage}'" >/dev/null 2>&1 || true
+          }
+          trap 'cleanup_remote; rm -rf "${ssh_dir}"' EXIT
+
+          scp "${scp_opts[@]}" \
+            "dist-release/${ARCHIVE_NAME}" \
+            "dist-release/SHA256SUMS" \
+            "scripts/deploy-release.sh" \
+            "services/server/compose.yaml" \
+            "${remote}:${remote_stage}/"
+
+          ssh "${ssh_opts[@]}" "${remote}" \
+            "mkdir -p '${deploy_root}/services/server' '${deploy_root}/scripts' && \
+             install -m 0644 '${remote_stage}/compose.yaml' '${deploy_root}/services/server/compose.yaml' && \
+             install -m 0755 '${remote_stage}/deploy-release.sh' '${deploy_root}/scripts/deploy-release.sh'"
+
+          deploy_cmd="GHCR_USERNAME='${GHCR_USERNAME:-${GITHUB_ACTOR}}' '${deploy_root}/scripts/deploy-release.sh' \
+            --tag '${RELEASE_TAG}' \
+            --sha '${FULL_SHA}' \
+            --image '${IMAGE_NAME}' \
+            --deploy-root '${deploy_root}' \
+            --archive '${remote_stage}/${ARCHIVE_NAME}' \
+            --checksums '${remote_stage}/SHA256SUMS'"
+
+          if [[ -n "${GHCR_READ_TOKEN}" ]]; then
+            printf '%s\n' "${GHCR_READ_TOKEN}" | ssh "${ssh_opts[@]}" "${remote}" "${deploy_cmd} --ghcr-token-stdin"
+          else
+            ssh "${ssh_opts[@]}" "${remote}" "${deploy_cmd}"
+          fi
+
+      - name: Verify public /health endpoint (optional)
+        env:
+          APP_HEALTH_URL: ${{ secrets.APP_HEALTH_URL }}
+        run: |
+          if [[ -z "${APP_HEALTH_URL}" ]]; then
+            echo "APP_HEALTH_URL not configured; skipping external HTTPS health probe."
+            exit 0
+          fi
+          curl -fsSL --max-time 15 "${APP_HEALTH_URL}" | jq -e '.ok == true' >/dev/null
+          echo "External health check passed: ${APP_HEALTH_URL}"
+
+      - name: Record production deployment summary
+        env:
+          RELEASE_TAG: ${{ needs.build-and-publish.outputs.release_tag }}
+          FULL_SHA: ${{ needs.build-and-publish.outputs.full_sha }}
+          IMAGE_NAME: ${{ needs.build-and-publish.outputs.image_name }}
+          IMAGE_DIGEST: ${{ needs.build-and-publish.outputs.image_digest }}
+        run: |
+          {
+            echo "### Production Deployment Succeeded"
+            echo ""
+            echo "- **Environment**: \`production\`"
+            echo "- **Release Tag**: \`${RELEASE_TAG}\`"
+            echo "- **Git SHA**: \`${FULL_SHA}\`"
+            echo "- **API Image**: \`${IMAGE_NAME}:${RELEASE_TAG}\`"
+            echo "- **Image Digest**: \`${IMAGE_DIGEST}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
