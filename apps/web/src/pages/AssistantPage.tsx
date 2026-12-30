@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -345,165 +345,281 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     staleTime: 60_000,
   });
 
-  const appendMessage = (turn: Omit<ChatTurn, "id">) => {
+  const appendMessage = useCallback((turn: Omit<ChatTurn, "id">) => {
     const id = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setMessages((prev) => [...prev, { ...turn, id }]);
-  };
+  }, []);
 
-  const pushActionCard = (
-    card: AssistantChatCardEvent,
-    options?: { historyId?: string | null; keySuffix?: string }
-  ): string => {
-    const id = options?.historyId
-      ? `${options.historyId}-${card.type}${options.keySuffix ?? ""}`
-      : `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setActionCards((prev) => {
-      if (options?.historyId && prev.some((e) => e.id === id)) return prev;
-      return [...prev, { id, historyId: options?.historyId ?? null, card, status: "pending" }];
-    });
-    return id;
-  };
-
-  const applyCardPayload = (
-    card: AssistantChatCardEvent,
-    options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string }
-  ): string[] => {
-    if (card.type === "card_bundle" && Array.isArray(card.cards)) {
-      const collected: string[] = [];
-      card.cards.forEach((sub, idx) => {
-        collected.push(
-          ...applyCardPayload(sub, {
-            updateReply: options?.updateReply,
-            historyId: options?.historyId,
-            keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
-          })
-        );
+  const pushActionCard = useCallback(
+    (
+      card: AssistantChatCardEvent,
+      options?: { historyId?: string | null; keySuffix?: string }
+    ): string => {
+      const id = options?.historyId
+        ? `${options.historyId}-${card.type}${options.keySuffix ?? ""}`
+        : `card-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setActionCards((prev) => {
+        if (options?.historyId && prev.some((e) => e.id === id)) return prev;
+        return [...prev, { id, historyId: options?.historyId ?? null, card, status: "pending" }];
       });
-      return collected;
-    }
+      return id;
+    },
+    []
+  );
 
-    if (card.type === "meal_log_preview") {
-      setActiveCardHistoryId(options?.historyId ?? null);
-      applyParsedPreview(card.payload, options);
-      return [];
-    } else if (card.type === "weekly_plan_preview") {
-      if (!Array.isArray(card.payload?.changes) || card.payload.changes.length === 0) {
-        return [];
+  const applyParsedPreview = useCallback(
+    (
+      preview: {
+        title: string;
+        logDate?: string;
+        mealSlot: MealSlot;
+        oilTier: "light" | "normal" | "heavy";
+        rinsed: boolean;
+        summary: string;
+        provenanceNote?: string;
+        items: Array<{
+          id: string;
+          name: string;
+          grams: number;
+          state: EditableDraftItem["state"];
+          weightBasis: EditableDraftItem["weightBasis"];
+          ediblePct: number;
+          yieldFactor?: number;
+          porosityClass?: EditableDraftItem["porosityClass"];
+          rawEquivGrams?: number;
+          absorbedOilG?: number;
+          kcal: number;
+          proteinG: number;
+          carbsG: number;
+          fatG: number;
+          basePer100g?: EditableDraftItem["basePer100g"];
+          source?: string;
+          verificationNotes?: string[];
+        }>;
+      },
+      options?: { updateReply?: boolean }
+    ) => {
+      setPlanCommandPreview(null);
+      setDraftTitle(preview.title);
+      setDraftLogDate(
+        preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate
+      );
+      setMealSlot(preview.mealSlot);
+      const nextOilChoice = mapDomainOilToChoice(preview.oilTier, preview.rinsed);
+      setOilChoice(nextOilChoice);
+      const initialOilMult = Math.max(getOilChoiceMultiplier(nextOilChoice), 0.05);
+      if (options?.updateReply !== false && preview.summary) {
+        appendMessage({ role: "assistant", content: preview.summary });
       }
-      setActiveCardHistoryId(options?.historyId ?? null);
-      setDraftItems([]);
-      setPlanCommandPreview(card.payload);
-      return [];
-    } else if (card.type === "meal_edit_preview") {
-      const p = card.payload;
-      if (p.mode === "saved_meal") {
+      if (preview.provenanceNote) {
+        setProvenanceNote(preview.provenanceNote);
+      } else {
+        const notes = preview.items.flatMap((it) => it.verificationNotes ?? []).filter(Boolean);
+        setProvenanceNote(
+          notes.length > 0
+            ? notes.join("；")
+            : preview.items
+                .map(
+                  (it) =>
+                    `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
+                      it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
+                    }）`
+                )
+                .join("；")
+        );
+      }
+      setDraftItems(
+        preview.items.map((item) => {
+          if (isCookingOilItem(item)) {
+            const safeOilG = Math.max(0, Number(item.grams) || 0);
+            return {
+              id: item.id,
+              name: item.name,
+              grams: safeOilG,
+              state: "ready_to_eat" as const,
+              weightBasis: "edible" as const,
+              ediblePct: 100,
+              yieldFactor: 1,
+              porosityClass: "none" as const,
+              basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
+              oilAnchorGrams: safeOilG / initialOilMult,
+              sourceLabel: item.source || "ai_oil_estimate",
+            };
+          }
+          const safeEdible =
+            item.weightBasis === "as_purchased"
+              ? Math.max(1, (item.grams * (item.ediblePct || 100)) / 100)
+              : Math.max(1, item.grams || 1);
+          const existingOilG = Math.max(0, Number(item.absorbedOilG) || 0);
+          const strippedFat = Math.max(0, item.fatG - existingOilG);
+          const strippedKcal = Math.max(0, item.kcal - existingOilG * KCAL_PER_GRAM_FAT);
+          return {
+            id: item.id,
+            name: item.name,
+            grams: item.grams,
+            state: item.state,
+            weightBasis: item.weightBasis,
+            ediblePct: item.ediblePct,
+            yieldFactor: item.yieldFactor ?? 1,
+            porosityClass: item.porosityClass ?? "none",
+            basePer100g: item.basePer100g ?? {
+              kcal: Math.round((strippedKcal / safeEdible) * 100),
+              proteinG: Number(((item.proteinG / safeEdible) * 100).toFixed(1)),
+              carbsG: Number(((item.carbsG / safeEdible) * 100).toFixed(1)),
+              fatG: Number(((strippedFat / safeEdible) * 100).toFixed(1)),
+            },
+            sourceLabel: item.source,
+          };
+        })
+      );
+    },
+    [appendMessage, selectedDate]
+  );
+
+  const applyCardPayload = useCallback(
+    (
+      card: AssistantChatCardEvent,
+      options?: { updateReply?: boolean; historyId?: string | null; keySuffix?: string }
+    ): string[] => {
+      if (card.type === "card_bundle" && Array.isArray(card.cards)) {
+        const collected: string[] = [];
+        card.cards.forEach((sub, idx) => {
+          collected.push(
+            ...applyCardPayload(sub, {
+              updateReply: options?.updateReply,
+              historyId: options?.historyId,
+              keySuffix: `${options?.keySuffix ?? ""}-${idx}`,
+            })
+          );
+        });
+        return collected;
+      }
+
+      if (card.type === "meal_log_preview") {
+        setActiveCardHistoryId(options?.historyId ?? null);
+        applyParsedPreview(card.payload, options);
+        return [];
+      } else if (card.type === "weekly_plan_preview") {
+        if (!Array.isArray(card.payload?.changes) || card.payload.changes.length === 0) {
+          return [];
+        }
+        setActiveCardHistoryId(options?.historyId ?? null);
+        setDraftItems([]);
+        setPlanCommandPreview(card.payload);
+        return [];
+      } else if (card.type === "meal_edit_preview") {
+        const p = card.payload;
+        if (p.mode === "saved_meal") {
+          return [pushActionCard(card, options)];
+        }
+        if (typeof p.logDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.logDate)) {
+          setDraftLogDate(p.logDate);
+        }
+        if (
+          p.mealSlot === "breakfast" ||
+          p.mealSlot === "lunch" ||
+          p.mealSlot === "dinner" ||
+          p.mealSlot === "snack"
+        ) {
+          setMealSlot(p.mealSlot);
+        }
+        if (typeof p.title === "string" && p.title.trim()) {
+          setDraftTitle(p.title.trim());
+        }
+        if (typeof p.removeItemName === "string" && p.removeItemName.trim()) {
+          const rm = p.removeItemName.trim();
+          setDraftItems((prev) => {
+            const filtered = prev.filter((it) => !matchesDraftIngredient(it.name, rm));
+            return filtered.length > 0 ? filtered : prev;
+          });
+          if (!(typeof p.title === "string" && p.title.trim())) {
+            setDraftTitle((prev) => stripItemFromTitle(prev, rm));
+          }
+        }
+        if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
+          setOilChoice((prevOilChoice) => {
+            const current = mapOilChoiceToDomain(prevOilChoice);
+            const nextTier =
+              p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
+                ? p.oilTier
+                : current.oilTier;
+            const nextRinsed =
+              typeof p.rinsed === "boolean" ? p.rinsed : current.rinsed;
+            return mapDomainOilToChoice(nextTier, nextRinsed);
+          });
+        }
+        if (Array.isArray(p.items) && p.items.length > 0) {
+          setDraftItems(
+            (p.items as Array<Record<string, unknown>>).map((it, idx) => {
+              const g = Number(it.grams ?? 100);
+              const kcal = Number(it.kcal ?? 0);
+              const prot = Number(it.proteinG ?? 0);
+              const carbs = Number(it.carbsG ?? 0);
+              const fat = Number(it.fatG ?? 0);
+              const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
+                kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
+                proteinG: g > 0 ? Number(((prot / g) * 100).toFixed(1)) : 0,
+                carbsG: g > 0 ? Number(((carbs / g) * 100).toFixed(1)) : 0,
+                fatG: g > 0 ? Number(((fat / g) * 100).toFixed(1)) : 0,
+              };
+              return {
+                id: String(it.id || `agent-item-${idx}`),
+                name: String(it.name || "食材"),
+                grams: g,
+                state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
+                weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
+                ediblePct: Number(it.ediblePct ?? 100),
+                yieldFactor: Number(it.yieldFactor ?? 1),
+                porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
+                basePer100g: base,
+                sourceLabel: typeof it.source === "string" ? it.source : undefined,
+              };
+            })
+          );
+        } else {
+          const targetName = String(p.patchItemName || "");
+          const nextGrams = Number(p.grams || 0);
+          if (targetName && nextGrams > 0) {
+            setDraftItems((prev) =>
+              prev.map((it) =>
+                matchesDraftIngredient(it.name, targetName) ? { ...it, grams: nextGrams } : it
+              )
+            );
+          }
+        }
+      } else if (card.type === "memory_suggestion") {
+        const pref = String(
+          card.payload.proposedSummaryText ||
+            card.payload.summaryText ||
+            card.payload.preferences ||
+            ""
+        );
+        if (pref) {
+          setActiveCardHistoryId(options?.historyId ?? null);
+          setMemorySuggestion(pref);
+        }
+      } else if (
+        card.type === "food_label_preview" ||
+        card.type === "ocr_label_preview" ||
+        card.type === "budget_recommendation_card" ||
+        card.type === "weight_log_preview" ||
+        card.type === "meal_delete_preview" ||
+        card.type === "remediation_preview" ||
+        card.type === "profile_update_preview" ||
+        card.type === "energy_calibration_preview" ||
+        card.type === "weekly_recipes_preview" ||
+        card.type === "nearby_places_card" ||
+        card.type === "template_save_preview" ||
+        card.type === "team_food_update_preview" ||
+        card.type === "team_food_delete_preview" ||
+        card.type === "place_dish_save_preview"
+      ) {
         return [pushActionCard(card, options)];
       }
-      if (typeof p.logDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.logDate)) {
-        setDraftLogDate(p.logDate);
-      }
-      if (
-        p.mealSlot === "breakfast" ||
-        p.mealSlot === "lunch" ||
-        p.mealSlot === "dinner" ||
-        p.mealSlot === "snack"
-      ) {
-        setMealSlot(p.mealSlot);
-      }
-      if (typeof p.title === "string" && p.title.trim()) {
-        setDraftTitle(p.title.trim());
-      }
-      if (typeof p.removeItemName === "string" && p.removeItemName.trim()) {
-        const rm = p.removeItemName.trim();
-        setDraftItems((prev) => {
-          const filtered = prev.filter((it) => !matchesDraftIngredient(it.name, rm));
-          return filtered.length > 0 ? filtered : prev;
-        });
-        if (!(typeof p.title === "string" && p.title.trim())) {
-          setDraftTitle((prev) => stripItemFromTitle(prev, rm));
-        }
-      }
-      if (typeof p.oilTier === "string" || typeof p.rinsed === "boolean") {
-        const nextTier =
-          p.oilTier === "light" || p.oilTier === "normal" || p.oilTier === "heavy"
-            ? p.oilTier
-            : mapOilChoiceToDomain(oilChoice).oilTier;
-        const nextRinsed =
-          typeof p.rinsed === "boolean"
-            ? p.rinsed
-            : mapOilChoiceToDomain(oilChoice).rinsed;
-        setOilChoice(mapDomainOilToChoice(nextTier, nextRinsed));
-      }
-      if (Array.isArray(p.items) && p.items.length > 0) {
-        setDraftItems(
-          (p.items as Array<Record<string, unknown>>).map((it, idx) => {
-            const g = Number(it.grams ?? 100);
-            const kcal = Number(it.kcal ?? 0);
-            const prot = Number(it.proteinG ?? 0);
-            const carbs = Number(it.carbsG ?? 0);
-            const fat = Number(it.fatG ?? 0);
-            const base = (it.basePer100g as EditableDraftItem["basePer100g"] | undefined) ?? {
-              kcal: g > 0 ? Math.round((kcal / g) * 100) : 0,
-              proteinG: g > 0 ? Number(((prot / g) * 100).toFixed(1)) : 0,
-              carbsG: g > 0 ? Number(((carbs / g) * 100).toFixed(1)) : 0,
-              fatG: g > 0 ? Number(((fat / g) * 100).toFixed(1)) : 0,
-            };
-            return {
-              id: String(it.id || `agent-item-${idx}`),
-              name: String(it.name || "食材"),
-              grams: g,
-              state: (it.state as EditableDraftItem["state"]) || "cooked_stirfried",
-              weightBasis: (it.weightBasis as EditableDraftItem["weightBasis"]) || "edible",
-              ediblePct: Number(it.ediblePct ?? 100),
-              yieldFactor: Number(it.yieldFactor ?? 1),
-              porosityClass: (it.porosityClass as EditableDraftItem["porosityClass"]) || "none",
-              basePer100g: base,
-              sourceLabel: typeof it.source === "string" ? it.source : undefined,
-            };
-          })
-        );
-      } else {
-        const targetName = String(p.patchItemName || "");
-        const nextGrams = Number(p.grams || 0);
-        if (targetName && nextGrams > 0) {
-          setDraftItems((prev) =>
-            prev.map((it) =>
-              matchesDraftIngredient(it.name, targetName) ? { ...it, grams: nextGrams } : it
-            )
-          );
-        }
-      }
-    } else if (card.type === "memory_suggestion") {
-      const pref = String(
-        card.payload.proposedSummaryText ||
-          card.payload.summaryText ||
-          card.payload.preferences ||
-          ""
-      );
-      if (pref) {
-        setActiveCardHistoryId(options?.historyId ?? null);
-        setMemorySuggestion(pref);
-      }
-    } else if (
-      card.type === "food_label_preview" ||
-      card.type === "ocr_label_preview" ||
-      card.type === "budget_recommendation_card" ||
-      card.type === "weight_log_preview" ||
-      card.type === "meal_delete_preview" ||
-      card.type === "remediation_preview" ||
-      card.type === "profile_update_preview" ||
-      card.type === "energy_calibration_preview" ||
-      card.type === "weekly_recipes_preview" ||
-      card.type === "nearby_places_card" ||
-      card.type === "template_save_preview" ||
-      card.type === "team_food_update_preview" ||
-      card.type === "team_food_delete_preview" ||
-      card.type === "place_dish_save_preview"
-    ) {
-      return [pushActionCard(card, options)];
-    }
-    return [];
-  };
+      return [];
+    },
+    [applyParsedPreview, pushActionCard]
+  );
 
   // Hydrate multi-turn conversation history once in live mode
   useEffect(() => {
@@ -557,7 +673,16 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
         applyCardPayload(lastTurn.cardPayload, { updateReply: false, historyId: lastTurn.id });
       }
     }
-  }, [isDemo, historyData]);
+  }, [
+    isDemo,
+    historyData,
+    actionCards.length,
+    applyCardPayload,
+    draftItems.length,
+    memorySuggestion,
+    planCommandPreview,
+    pushActionCard,
+  ]);
 
   // React to launch intents from Today / QuickLogSheet without re-triggering on tab return
   useEffect(() => {
@@ -603,6 +728,8 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
+  const decideMutate = decideMutation.mutate;
+
   useEffect(() => {
     if (flow === "decide") {
       if (decideMode === "nearby") {
@@ -619,120 +746,19 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
           setDecidePromptBubble("帮我对比货架上这两款酸奶的蛋白密度与含糖量");
           setDecidePhoto(null);
         }
-        decideMutation.mutate({ mode: decideMode });
+        decideMutate({ mode: decideMode });
       } else {
         setDecideResult(null);
         setDecidePromptBubble("");
         setDecidePhoto(null);
       }
     }
-  }, [flow, decideMode, isDemo]);
+  }, [flow, decideMode, isDemo, decideMutate]);
 
   const computed = useMemo(
     () => calculateDraftNutrition(draftItems, oilChoice),
     [draftItems, oilChoice]
   );
-
-  const applyParsedPreview = (preview: {
-    title: string;
-    logDate?: string;
-    mealSlot: MealSlot;
-    oilTier: "light" | "normal" | "heavy";
-    rinsed: boolean;
-    summary: string;
-    provenanceNote?: string;
-    items: Array<{
-      id: string;
-      name: string;
-      grams: number;
-      state: EditableDraftItem["state"];
-      weightBasis: EditableDraftItem["weightBasis"];
-      ediblePct: number;
-      yieldFactor?: number;
-      porosityClass?: EditableDraftItem["porosityClass"];
-      rawEquivGrams?: number;
-      absorbedOilG?: number;
-      kcal: number;
-      proteinG: number;
-      carbsG: number;
-      fatG: number;
-      basePer100g?: EditableDraftItem["basePer100g"];
-      source?: string;
-      verificationNotes?: string[];
-    }>;
-  }, options?: { updateReply?: boolean }) => {
-    setPlanCommandPreview(null);
-    setDraftTitle(preview.title);
-    setDraftLogDate(preview.logDate && /^\d{4}-\d{2}-\d{2}$/.test(preview.logDate) ? preview.logDate : selectedDate);
-    setMealSlot(preview.mealSlot);
-    const nextOilChoice = mapDomainOilToChoice(preview.oilTier, preview.rinsed);
-    setOilChoice(nextOilChoice);
-    const initialOilMult = Math.max(getOilChoiceMultiplier(nextOilChoice), 0.05);
-    if (options?.updateReply !== false && preview.summary) {
-      appendMessage({ role: "assistant", content: preview.summary });
-    }
-    if (preview.provenanceNote) {
-      setProvenanceNote(preview.provenanceNote);
-    } else {
-      const notes = preview.items.flatMap((it) => it.verificationNotes ?? []).filter(Boolean);
-      setProvenanceNote(
-        notes.length > 0
-          ? notes.join("；")
-          : preview.items
-              .map(
-                (it) =>
-                  `${it.name} ${it.grams}g（${formatFoodStateLabel(it.state)}${
-                    it.rawEquivGrams ? `，折生重约 ${it.rawEquivGrams}g` : ""
-                  }）`
-              )
-              .join("；")
-      );
-    }
-    setDraftItems(
-      preview.items.map((item) => {
-        if (isCookingOilItem(item)) {
-          const safeOilG = Math.max(0, Number(item.grams) || 0);
-          return {
-            id: item.id,
-            name: item.name,
-            grams: safeOilG,
-            state: "ready_to_eat" as const,
-            weightBasis: "edible" as const,
-            ediblePct: 100,
-            yieldFactor: 1,
-            porosityClass: "none" as const,
-            basePer100g: { kcal: 900, proteinG: 0, carbsG: 0, fatG: 100 },
-            oilAnchorGrams: safeOilG / initialOilMult,
-            sourceLabel: item.source || "ai_oil_estimate",
-          };
-        }
-        const safeEdible =
-          item.weightBasis === "as_purchased"
-            ? Math.max(1, (item.grams * (item.ediblePct || 100)) / 100)
-            : Math.max(1, item.grams || 1);
-        const existingOilG = Math.max(0, Number(item.absorbedOilG) || 0);
-        const strippedFat = Math.max(0, item.fatG - existingOilG);
-        const strippedKcal = Math.max(0, item.kcal - existingOilG * KCAL_PER_GRAM_FAT);
-        return {
-          id: item.id,
-          name: item.name,
-          grams: item.grams,
-          state: item.state,
-          weightBasis: item.weightBasis,
-          ediblePct: item.ediblePct,
-          yieldFactor: item.yieldFactor ?? 1,
-          porosityClass: item.porosityClass ?? "none",
-          basePer100g: item.basePer100g ?? {
-            kcal: Math.round((strippedKcal / safeEdible) * 100),
-            proteinG: Number(((item.proteinG / safeEdible) * 100).toFixed(1)),
-            carbsG: Number(((item.carbsG / safeEdible) * 100).toFixed(1)),
-            fatG: Number(((strippedFat / safeEdible) * 100).toFixed(1)),
-          },
-          sourceLabel: item.source,
-        };
-      })
-    );
-  };
 
   const triggerDictationFallback = (msg = "已切换文字输入，可直接用键盘语音听写") => {
     setDictationNoticeText(msg);
@@ -990,6 +1016,39 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     }
   };
 
+  const parseAudioMutate = parseAudioMutation.mutate;
+
+  const stopRecording = useCallback(
+    async (cancel = false) => {
+      const elapsed = Math.max(
+        1,
+        Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
+      );
+      setRecording(false);
+      setRecordingSec(0);
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      const handle = audioCaptureRef.current;
+      audioCaptureRef.current = null;
+      if (!handle) return;
+      if (cancel) {
+        handle.cancel();
+        return;
+      }
+      const captured = await handle.stop();
+      if (captured.blob.size > 0) {
+        parseAudioMutate({
+          blob: captured.blob,
+          mimeType: captured.mimeType,
+          durationSec: elapsed,
+        });
+      }
+    },
+    [parseAudioMutate]
+  );
+
   useEffect(() => {
     if (!recording) return;
     const handleWindowPointerUp = () => {
@@ -1002,39 +1061,11 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     };
     window.addEventListener("pointerup", handleWindowPointerUp);
     return () => window.removeEventListener("pointerup", handleWindowPointerUp);
-  }, [recording]);
+  }, [recording, stopRecording]);
 
   useEffect(() => {
     return () => cleanupRecordingHandles();
   }, []);
-
-  const stopRecording = async (cancel = false) => {
-    const elapsed = Math.max(
-      1,
-      Math.min(MAX_AUDIO_DURATION_SEC, Math.round((Date.now() - recordingStartMsRef.current) / 1000))
-    );
-    setRecording(false);
-    setRecordingSec(0);
-    if (recordingTimerRef.current) {
-      clearInterval(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    const handle = audioCaptureRef.current;
-    audioCaptureRef.current = null;
-    if (!handle) return;
-    if (cancel) {
-      handle.cancel();
-      return;
-    }
-    const captured = await handle.stop();
-    if (captured.blob.size > 0) {
-      parseAudioMutation.mutate({
-        blob: captured.blob,
-        mimeType: captured.mimeType,
-        durationSec: elapsed,
-      });
-    }
-  };
 
   const startRecording = async () => {
     if (recording || parseAudioMutation.isPending) return;
@@ -1219,77 +1250,83 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     },
   });
 
-  const processPhotoUpload = async (upload: PendingPhotoUpload) => {
-    const fileList = upload.files.length > 0 ? upload.files : [upload.file];
-    if (fileList.length === 0) return;
+  const ocrMutate = ocrMutation.mutate;
+  const parseMealMutate = parseMealMutation.mutate;
 
-    setFlow(upload.targetTab);
-    setPhotoMenuOpen(false);
-    setCompressing(true);
-    try {
-      if (upload.targetTab === "decide") {
-        const compressed = await compressImageFile(fileList[0], "dish");
-        setDecidePhoto(compressed.previewUrl);
-        setDecidePromptBubble(
-          decideMode === "menu"
-            ? "已上传菜单照片，帮我挑高蛋白控油菜"
-            : decideMode === "compare"
-              ? "已上传货架对比照，哪款更适合今晚"
-              : "已拍冰箱食材，按今晚剩额凑一顿"
-        );
-        decideMutation.mutate({ mode: decideMode, image: compressed.file });
-      } else if (upload.mode === "label_ocr" && fileList.length === 1) {
-        const compressed = await compressImageFile(fileList[0], "label_ocr");
-        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
-        setUserPhoto(displayPhoto);
-        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
-        appendMessage({
-          role: "user",
-          content: "识别这张包装营养成分表并换算成每 100g 热量",
-          photoUrl: displayPhoto,
-        });
-        ocrMutation.mutate({ image: compressed.file });
-      } else if (upload.mode === "dish" && fileList.length === 1) {
-        const compressed = await compressImageFile(fileList[0], "dish");
-        const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
-        setUserPhoto(displayPhoto);
-        setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
-        appendMessage({
-          role: "user",
-          content: "识别这张餐食照片的克重与热量",
-          photoUrl: displayPhoto,
-        });
-        parseMealMutation.mutate({ image: compressed.file });
-      } else {
-        const remainingSlots = Math.max(0, MAX_PENDING_IMAGES - pendingImages.length);
-        if (remainingSlots <= 0) {
-          showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张图片`, "amber");
-          return;
-        }
-        const picked = fileList.slice(0, remainingSlots);
-        if (fileList.length > remainingSlots) {
-          showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张，已为你保留前 ${remainingSlots} 张`, "amber");
-        }
-        const nextItems: PendingImageItem[] = [];
-        for (const raw of picked) {
-          // 统一使用 label_ocr 高清档位，保证小字营养成分表与餐食照片都能清晰识别
-          const compressed = await compressImageFile(raw, "label_ocr");
-          nextItems.push({
-            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            file: compressed.file,
-            previewUrl: compressed.previewUrl,
-            thumbnailDataUrl: compressed.thumbnailDataUrl ?? null,
+  const processPhotoUpload = useCallback(
+    async (upload: PendingPhotoUpload) => {
+      const fileList = upload.files.length > 0 ? upload.files : [upload.file];
+      if (fileList.length === 0) return;
+
+      setFlow(upload.targetTab);
+      setPhotoMenuOpen(false);
+      setCompressing(true);
+      try {
+        if (upload.targetTab === "decide") {
+          const compressed = await compressImageFile(fileList[0], "dish");
+          setDecidePhoto(compressed.previewUrl);
+          setDecidePromptBubble(
+            decideMode === "menu"
+              ? "已上传菜单照片，帮我挑高蛋白控油菜"
+              : decideMode === "compare"
+                ? "已上传货架对比照，哪款更适合今晚"
+                : "已拍冰箱食材，按今晚剩额凑一顿"
+          );
+          decideMutate({ mode: decideMode, image: compressed.file });
+        } else if (upload.mode === "label_ocr" && fileList.length === 1) {
+          const compressed = await compressImageFile(fileList[0], "label_ocr");
+          const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+          setUserPhoto(displayPhoto);
+          setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
+          appendMessage({
+            role: "user",
+            content: "识别这张包装营养成分表并换算成每 100g 热量",
+            photoUrl: displayPhoto,
           });
+          ocrMutate({ image: compressed.file });
+        } else if (upload.mode === "dish" && fileList.length === 1) {
+          const compressed = await compressImageFile(fileList[0], "dish");
+          const displayPhoto = compressed.thumbnailDataUrl || compressed.previewUrl;
+          setUserPhoto(displayPhoto);
+          setUserPhotoThumb(compressed.thumbnailDataUrl ?? null);
+          appendMessage({
+            role: "user",
+            content: "识别这张餐食照片的克重与热量",
+            photoUrl: displayPhoto,
+          });
+          parseMealMutate({ image: compressed.file });
+        } else {
+          const remainingSlots = Math.max(0, MAX_PENDING_IMAGES - pendingImages.length);
+          if (remainingSlots <= 0) {
+            showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张图片`, "amber");
+            return;
+          }
+          const picked = fileList.slice(0, remainingSlots);
+          if (fileList.length > remainingSlots) {
+            showToast(`单次最多附带 ${MAX_PENDING_IMAGES} 张，已为你保留前 ${remainingSlots} 张`, "amber");
+          }
+          const nextItems: PendingImageItem[] = [];
+          for (const raw of picked) {
+            // 统一使用 label_ocr 高清档位，保证小字营养成分表与餐食照片都能清晰识别
+            const compressed = await compressImageFile(raw, "label_ocr");
+            nextItems.push({
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              file: compressed.file,
+              previewUrl: compressed.previewUrl,
+              thumbnailDataUrl: compressed.thumbnailDataUrl ?? null,
+            });
+          }
+          setPendingImages((prev) => [...prev, ...nextItems].slice(0, MAX_PENDING_IMAGES));
+          setTimeout(() => inputRef.current?.focus(), 40);
         }
-        setPendingImages((prev) => [...prev, ...nextItems].slice(0, MAX_PENDING_IMAGES));
-        setTimeout(() => inputRef.current?.focus(), 40);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "图片处理失败", "amber");
+      } finally {
+        setCompressing(false);
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "图片处理失败", "amber");
-    } finally {
-      setCompressing(false);
-    }
-  };
+    },
+    [appendMessage, decideMode, decideMutate, ocrMutate, parseMealMutate, pendingImages.length, showToast]
+  );
 
   useEffect(() => {
     if (!isActive || !pendingPhotoUpload) return;
@@ -1298,7 +1335,7 @@ export function AssistantPage({ isActive = true }: AssistantPageProps) {
     const upload = pendingPhotoUpload;
     clearPendingPhotoUpload(upload.nonce);
     void processPhotoUpload(upload);
-  }, [isActive, pendingPhotoUpload]);
+  }, [isActive, pendingPhotoUpload, clearPendingPhotoUpload, processPhotoUpload]);
 
   const handleComposerSend = async (e: React.FormEvent) => {
     e.preventDefault();
