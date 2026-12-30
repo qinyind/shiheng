@@ -81,7 +81,7 @@ export default defineConfig(({ mode }) => {
       output: {
         manualChunks: {
           "vendor-query": ["@tanstack/react-query"],
-          "vendor-ui": ["vaul", "lucide-react"],
+          "vendor-icons": ["lucide-react"],
         },
       },
     },

@@ -223,13 +223,7 @@ export const OilInputSchema = z.object({
 });
 export type OilInput = z.infer<typeof OilInputSchema>;
 
-export function normalizeOilInput(input?: Partial<OilInput>): { oilTier: OilTier; rinsed: boolean } {
-  const rawTier = input?.oilTier ?? "normal";
-  if (rawTier === "rinsed") {
-    return { oilTier: "normal", rinsed: true };
-  }
-  return { oilTier: rawTier, rinsed: Boolean(input?.rinsed) };
-}
+export { normalizeOilInput } from "./oilMatrix.ts";
 
 // ---------------------------------------------------------------------------
 // 2. 核心营养、食物、餐次与物理校验结构

@@ -31,7 +31,7 @@ export const IMAGE_COMPRESSION_SPECS: Record<ImageCompressionMode, CompressionSp
   },
 };
 
-export const API_REQUEST_TIMEOUT_MS = 65_000;
+export { API_REQUEST_TIMEOUT_MS } from "./apiTimeout";
 
 export interface ScaledDimensions {
   width: number;

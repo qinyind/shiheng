@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Moon, Sparkles, Utensils, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { HeroCalorieRing, MiniMacroRing } from "../components/ProgressRing";
-import { MealDetailSheet } from "../components/MealDetailSheet";
 import { TouchIconButton, TouchPillButton } from "../components/TouchPrimitives";
 import { formatChineseMonthDay, formatNumber, formatTimeHm } from "../lib/format";
 import { formatLocalIsoDate, parseIsoDateLocal } from "../lib/weekUtils";
 import type { MealRecord, TodayHandoffAction } from "../api/types";
+
+const MealDetailSheet = lazy(() =>
+  import("../components/MealDetailSheet").then((m) => ({ default: m.MealDetailSheet }))
+);
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
   const dt = parseIsoDateLocal(isoDate);
@@ -567,7 +570,11 @@ export function TodayPage() {
       </section>
 
       <FloatingNav activeTab="today" />
-      <MealDetailSheet meal={selectedMeal} onClose={() => setSelectedMeal(null)} />
+      {selectedMeal && (
+        <Suspense fallback={null}>
+          <MealDetailSheet meal={selectedMeal} onClose={() => setSelectedMeal(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }
