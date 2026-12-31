@@ -66,6 +66,9 @@ import {
   DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
   DEFAULT_AMAP_DAILY_LIMIT,
+  DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+  DEFAULT_TOKEN_IDLE_TTL_DAYS,
+  DEFAULT_TOKEN_TTL_DAYS,
   MAX_AUDIO_DURATION_SEC,
   MAX_IMAGE_UPLOAD_BYTES,
   resolveAiEndpoint,
@@ -552,6 +555,10 @@ export async function buildApp({
     maxBytes: config.aiMaxImageBudgetBytes ?? DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   });
   const aiTimeoutMs = config.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
+  const tokenTtlMs = (config.tokenTtlDays ?? DEFAULT_TOKEN_TTL_DAYS) * 86_400_000;
+  const tokenIdleTtlMs = (config.tokenIdleTtlDays ?? DEFAULT_TOKEN_IDLE_TTL_DAYS) * 86_400_000;
+  const maxActiveDevicesPerUser =
+    config.maxActiveDevicesPerUser ?? DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
   const amapDailyLimit = config.amapDailyLimit ?? DEFAULT_AMAP_DAILY_LIMIT;
@@ -1251,10 +1258,19 @@ export async function buildApp({
       }
 
       const token = createDeviceToken();
-      await repository.createDevice({ id: randomUUID(), userID: user.id, deviceName, token });
+      const createdDevice = await repository.createDevice({
+        id: randomUUID(),
+        userID: user.id,
+        deviceName,
+        token,
+        expiresAt: new Date(Date.now() + tokenTtlMs),
+        maxActiveDevices: maxActiveDevicesPerUser,
+        idleTtlMs: tokenIdleTtlMs,
+      });
       const profile = await repository.getProfile(user.id);
       return reply.code(200).send({
         token,
+        expiresAt: createdDevice.expiresAt,
         user: {
           id: user.id,
           username: user.username,
@@ -1275,7 +1291,9 @@ export async function buildApp({
     if (pathname === "/api/v1/auth/login") return;
 
     const token = bearerToken(request);
-    const identity = token ? await repository.authenticate(token) : null;
+    const identity = token
+      ? await repository.authenticate(token, { idleTtlMs: tokenIdleTtlMs })
+      : null;
     if (!identity) {
       return reply.code(401).send({ error: "未登录或设备令牌已失效" });
     }
@@ -1283,8 +1301,24 @@ export async function buildApp({
   });
 
   app.post("/api/v1/auth/logout", async (request) => {
-    await repository.revokeDevice(request.identity.userID, request.identity.deviceID);
-    return { ok: true, revoked: true };
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+    const [, pushSubscriptionsDeleted] = await Promise.all([
+      repository.revokeDevice(request.identity.userID, request.identity.deviceID),
+      repository.deletePushSubscriptionsForDevice(request.identity.userID, {
+        deviceID: request.identity.deviceID,
+        endpoint: endpoint || null,
+      }),
+    ]);
+    return { ok: true, revoked: true, pushSubscriptionsDeleted };
+  });
+
+  app.post("/api/v1/auth/logout-all", async (request) => {
+    const [revokedDevices, deletedPushSubscriptions] = await Promise.all([
+      repository.revokeAllDevices(request.identity.userID),
+      repository.deleteAllPushSubscriptions(request.identity.userID),
+    ]);
+    return { ok: true, revokedDevices, deletedPushSubscriptions };
   });
 
   app.get("/api/v1/auth/me", async (request, reply) => {
@@ -1311,13 +1345,16 @@ export async function buildApp({
   });
 
   app.get("/api/v1/devices", async (request) => {
-    const devices = await repository.listDevices(request.identity.userID);
+    const devices = await repository.listDevices(request.identity.userID, {
+      idleTtlMs: tokenIdleTtlMs,
+    });
     return {
       devices: devices.map((d) => ({
         id: d.deviceID,
         deviceName: d.deviceName,
         createdAt: d.createdAt,
         lastUsedAt: d.lastUsedAt,
+        expiresAt: d.expiresAt ?? null,
         current: d.deviceID === request.identity.deviceID,
       })),
     };
@@ -1328,6 +1365,7 @@ export async function buildApp({
     if (!UUID_PATTERN.test(deviceID)) return reply.code(400).send({ error: "设备 ID 格式无效" });
     const revoked = await repository.revokeDevice(request.identity.userID, deviceID);
     if (!revoked) return reply.code(404).send({ error: "设备不存在" });
+    await repository.deletePushSubscriptionsForDevice(request.identity.userID, { deviceID });
     return { ok: true, revoked: true };
   });
 
@@ -2944,6 +2982,7 @@ export async function buildApp({
       endpoint,
       p256dh,
       auth,
+      deviceId: request.identity.deviceID,
       userAgent: String(body.userAgent || request.headers["user-agent"] || "").slice(0, 240),
     });
     return reply.code(201).send({

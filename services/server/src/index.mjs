@@ -6,6 +6,9 @@ import { ReminderScheduler, createWebPushSender } from "./reminderScheduler.mjs"
 const config = readConfig();
 const repository = new PostgresRepository(config.databaseURL, {
   poolMax: config.dbPoolMax,
+  tokenTtlMs: config.tokenTtlDays * 86_400_000,
+  tokenIdleTtlMs: config.tokenIdleTtlDays * 86_400_000,
+  maxActiveDevicesPerUser: config.maxActiveDevicesPerUser,
   amapCacheMaxEntries: config.amapCacheMaxEntries,
 });
 await repository.initialize();

@@ -94,6 +94,7 @@ async function requestJson<T>(
     token?: string | null;
     timeoutMs?: number;
     onUnauthorized?: () => void;
+    skipUnauthorizedCallback?: boolean;
   } = {},
 ): Promise<T> {
   const controller = new AbortController();
@@ -119,7 +120,7 @@ async function requestJson<T>(
     });
 
     if (!res.ok) {
-      if (res.status === 401 && options.token) {
+      if (res.status === 401 && options.token && !options.skipUnauthorizedCallback) {
         options.onUnauthorized?.();
       }
       let msg = `请求失败 (${res.status})`;
@@ -211,12 +212,37 @@ export function createApiClient(
       return req<LoginResponse>("/auth/login", { method: "POST", body: payload });
     },
 
-    async logout(): Promise<void> {
+    async logout(endpoint?: string | null): Promise<void> {
       if (isDemo()) return;
+      const currentToken = token();
+      if (!currentToken) return;
       try {
-        await req("/auth/logout", { method: "POST", token: token() });
+        await req("/auth/logout", {
+          method: "POST",
+          token: currentToken,
+          body: endpoint ? { endpoint } : {},
+          timeoutMs: 5_000,
+          skipUnauthorizedCallback: true,
+        });
       } catch {
-        // ignore network error on logout
+        // ignore network error or timeout on logout so local cleanup always completes
+      }
+    },
+
+    async logoutAll(): Promise<void> {
+      if (isDemo()) return;
+      const currentToken = token();
+      if (!currentToken) return;
+      try {
+        await req("/auth/logout-all", {
+          method: "POST",
+          token: currentToken,
+          body: {},
+          timeoutMs: 5_000,
+          skipUnauthorizedCallback: true,
+        });
+      } catch {
+        // ignore network error or timeout on logout-all so local cleanup always completes
       }
     },
 

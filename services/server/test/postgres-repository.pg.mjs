@@ -643,6 +643,105 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(bobExport.savedPlaces.length, 0);
   });
 
+  test("device token expiration, idle timeout, active device cap, push device binding, and bulk revocation", async () => {
+    // Verify 0006 migration columns exist
+    const dtCols = await repository.pool.query(`
+      SELECT column_name, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'device_tokens' AND column_name = 'expires_at'
+    `);
+    assert.equal(dtCols.rows.length, 1);
+    assert.equal(dtCols.rows[0].is_nullable, "NO");
+
+    const psCols = await repository.pool.query(`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'push_subscriptions' AND column_name = 'device_id'
+    `);
+    assert.equal(psCols.rows.length, 1);
+
+    const passwordHash = await hashPassword("pg-token-sec-123");
+    const user = await repository.createUser({
+      username: `tokensec_${runId}`,
+      displayName: "Token Security PG",
+      passwordHash,
+      timezone: "Asia/Shanghai",
+    });
+
+    // 1. Absolute expiration & idle timeout
+    const tok1 = createDeviceToken();
+    const dev1 = await repository.createDevice({
+      userID: user.id,
+      deviceName: "Device 1",
+      token: tok1,
+    });
+    assert.ok(dev1.expiresAt);
+    assert.ok(await repository.authenticate(tok1));
+
+    // Set last_used_at to 15 days ago -> rejected by 14-day idle timeout
+    await repository.pool.query(
+      "UPDATE device_tokens SET last_used_at = now() - interval '15 days' WHERE id = $1",
+      [dev1.id],
+    );
+    assert.equal(await repository.authenticate(tok1), null);
+
+    // Restore last_used_at, expire expires_at -> rejected by absolute expiration
+    await repository.pool.query(
+      "UPDATE device_tokens SET last_used_at = now(), expires_at = now() - interval '1 minute' WHERE id = $1",
+      [dev1.id],
+    );
+    assert.equal(await repository.authenticate(tok1), null);
+
+    // 2. Active device cap enforcement (cap = 2 -> oldest revoked on 3rd login)
+    const capTokens = [];
+    const capDevices = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const t = createDeviceToken();
+      const d = await repository.createDevice({
+        userID: user.id,
+        deviceName: `Cap Device ${i}`,
+        token: t,
+        maxActiveDevices: 2,
+        now: new Date(Date.now() + i * 1_000),
+      });
+      capTokens.push(t);
+      capDevices.push(d);
+    }
+    assert.equal(await repository.authenticate(capTokens[0]), null);
+    assert.ok(await repository.authenticate(capTokens[1]));
+    assert.ok(await repository.authenticate(capTokens[2]));
+
+    // 3. Push subscription device binding + single-device cleanup + bulk logout-all
+    await repository.upsertPushSubscription(user.id, {
+      endpoint: `https://fcm.googleapis.com/fcm/send/pg-${runId}-dev2`,
+      p256dh: "p256dh-2",
+      auth: "auth-2",
+      deviceId: capDevices[1].id,
+    });
+    await repository.upsertPushSubscription(user.id, {
+      endpoint: `https://fcm.googleapis.com/fcm/send/pg-${runId}-dev3`,
+      p256dh: "p256dh-3",
+      auth: "auth-3",
+      deviceId: capDevices[2].id,
+    });
+
+    const deletedSingle = await repository.deletePushSubscriptionsForDevice(user.id, {
+      deviceID: capDevices[1].id,
+    });
+    assert.equal(deletedSingle, 1);
+    const afterSingle = await repository.listPushSubscriptions(user.id);
+    assert.equal(afterSingle.length, 1);
+    assert.equal(afterSingle[0].deviceId, capDevices[2].id);
+
+    const revokedCount = await repository.revokeAllDevices(user.id);
+    assert.ok(revokedCount >= 2);
+    const deletedAll = await repository.deleteAllPushSubscriptions(user.id);
+    assert.equal(deletedAll, 1);
+    assert.equal(await repository.authenticate(capTokens[1]), null);
+    assert.equal(await repository.authenticate(capTokens[2]), null);
+    assert.equal((await repository.listPushSubscriptions(user.id)).length, 0);
+  });
+
   test("searchFoods escapes %, _, \\ wildcards and createMealPlan enforces per-user cap with listMealPlans limit", async () => {
     const passwordHash = await hashPassword("pg-bounds-pass-123");
     const user = await repository.createUser({

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   aiConversations,
   aiUserDailyUsage,
@@ -40,7 +40,13 @@ import {
   normalizeFoodSource,
   resolveCanonicalChainItemId,
 } from "@diet/domain";
-import { DEFAULT_AMAP_CACHE_MAX_ENTRIES, DEFAULT_DB_POOL_MAX } from "./config.mjs";
+import {
+  DEFAULT_AMAP_CACHE_MAX_ENTRIES,
+  DEFAULT_DB_POOL_MAX,
+  DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+  DEFAULT_TOKEN_IDLE_TTL_DAYS,
+  DEFAULT_TOKEN_TTL_DAYS,
+} from "./config.mjs";
 import {
   FOOD_STATES,
   OIL_TIERS,
@@ -78,6 +84,10 @@ const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
 const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql");
 const phase4SqlPath = join(__dirname, "../drizzle/0004_v2_isolate_team_foods.sql");
 const phase5SqlPath = join(__dirname, "../drizzle/0005_v2_amap_daily_usage.sql");
+const phase6SqlPath = join(__dirname, "../drizzle/0006_v2_token_expiration_and_push_device.sql");
+const DAY_MS = 86_400_000;
+const DEFAULT_TOKEN_TTL_MS = DEFAULT_TOKEN_TTL_DAYS * DAY_MS;
+const DEFAULT_TOKEN_IDLE_TTL_MS = DEFAULT_TOKEN_IDLE_TTL_DAYS * DAY_MS;
 
 function parseSafeDate(value, fallback = new Date(), fieldName = "timestamp") {
   if (value === undefined || value === null || value === "") return fallback;
@@ -579,10 +589,26 @@ function mapSavedPlaceRow(row, dishes = []) {
 export class PostgresRepository {
   constructor(
     databaseURL,
-    { poolMax = DEFAULT_DB_POOL_MAX, amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES } = {},
+    {
+      poolMax = DEFAULT_DB_POOL_MAX,
+      tokenTtlMs = DEFAULT_TOKEN_TTL_MS,
+      tokenIdleTtlMs = DEFAULT_TOKEN_IDLE_TTL_MS,
+      maxActiveDevicesPerUser = DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+      amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES,
+    } = {},
   ) {
     const safePoolMax =
       Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 100 ? poolMax : DEFAULT_DB_POOL_MAX;
+    this.tokenTtlMs =
+      Number.isFinite(tokenTtlMs) && tokenTtlMs > 0 ? tokenTtlMs : DEFAULT_TOKEN_TTL_MS;
+    this.tokenIdleTtlMs =
+      Number.isFinite(tokenIdleTtlMs) && tokenIdleTtlMs > 0
+        ? tokenIdleTtlMs
+        : DEFAULT_TOKEN_IDLE_TTL_MS;
+    this.maxActiveDevicesPerUser =
+      Number.isInteger(maxActiveDevicesPerUser) && maxActiveDevicesPerUser >= 1
+        ? maxActiveDevicesPerUser
+        : DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
     this.amapCacheMaxEntries =
       Number.isInteger(amapCacheMaxEntries) && amapCacheMaxEntries >= 1
         ? amapCacheMaxEntries
@@ -605,6 +631,8 @@ export class PostgresRepository {
     await this.pool.query(phase4Ddl);
     const phase5Ddl = await readFile(phase5SqlPath, "utf8");
     await this.pool.query(phase5Ddl);
+    const phase6Ddl = await readFile(phase6SqlPath, "utf8");
+    await this.pool.query(phase6Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -701,53 +729,141 @@ export class PostgresRepository {
     return rows[0] || null;
   }
 
-  async createDevice({ id = randomUUID(), userID, deviceName, token }) {
-    await this.db.insert(deviceTokens).values({
-      id,
-      userId: userID,
-      deviceName,
-      tokenHash: hashToken(token),
+  async createDevice({
+    id = randomUUID(),
+    userID,
+    deviceName,
+    token,
+    expiresAt,
+    maxActiveDevices,
+    idleTtlMs,
+    now,
+  }) {
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const expiresAtDate = expiresAt
+      ? parseSafeDate(expiresAt, new Date(nowDate.getTime() + this.tokenTtlMs), "expiresAt")
+      : new Date(nowDate.getTime() + this.tokenTtlMs);
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
+    const idleCutoff = new Date(nowDate.getTime() - effectiveIdleMs);
+    const cap =
+      Number.isInteger(maxActiveDevices) && maxActiveDevices >= 1
+        ? maxActiveDevices
+        : this.maxActiveDevicesPerUser;
+
+    await this.db.transaction(async (tx) => {
+      await tx.insert(deviceTokens).values({
+        id,
+        userId: userID,
+        deviceName,
+        tokenHash: hashToken(token),
+        createdAt: nowDate,
+        lastUsedAt: nowDate,
+        expiresAt: expiresAtDate,
+      });
+
+      const activeRows = await tx
+        .select({ id: deviceTokens.id, createdAt: deviceTokens.createdAt })
+        .from(deviceTokens)
+        .where(
+          and(
+            eq(deviceTokens.userId, userID),
+            isNull(deviceTokens.revokedAt),
+            gt(deviceTokens.expiresAt, nowDate),
+            gt(deviceTokens.lastUsedAt, idleCutoff),
+          ),
+        )
+        .orderBy(desc(deviceTokens.createdAt), desc(deviceTokens.id));
+
+      if (activeRows.length > cap) {
+        const keepIds = new Set([id]);
+        for (const row of activeRows) {
+          if (keepIds.size >= cap) break;
+          keepIds.add(row.id);
+        }
+        const idsToRevoke = activeRows.filter((row) => !keepIds.has(row.id)).map((row) => row.id);
+        if (idsToRevoke.length > 0) {
+          await tx
+            .update(deviceTokens)
+            .set({ revokedAt: nowDate })
+            .where(
+              and(
+                eq(deviceTokens.userId, userID),
+                inArray(deviceTokens.id, idsToRevoke),
+                isNull(deviceTokens.revokedAt),
+              ),
+            );
+        }
+      }
     });
-    return { id, userID, deviceName };
+
+    return { id, userID, deviceName, expiresAt: expiresAtDate.toISOString() };
   }
 
-  async authenticate(token) {
+  async authenticate(token, { idleTtlMs, now } = {}) {
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
+    const idleCutoff = new Date(nowDate.getTime() - effectiveIdleMs);
     const result = await this.pool.query(
       `WITH auth AS (
-         SELECT id, user_id, device_name, last_used_at
+         SELECT id, user_id, device_name, last_used_at, expires_at
          FROM device_tokens
-         WHERE token_hash = $1 AND revoked_at IS NULL
+         WHERE token_hash = $1
+           AND revoked_at IS NULL
+           AND expires_at > $2
+           AND last_used_at > $3
        ),
        touch AS (
          UPDATE device_tokens
-         SET last_used_at = now()
+         SET last_used_at = $2
          WHERE id IN (
            SELECT id FROM auth
-           WHERE last_used_at IS NULL OR last_used_at < now() - interval '5 minutes'
+           WHERE last_used_at IS NULL OR last_used_at < ($2::timestamptz - interval '5 minutes')
          )
        )
-       SELECT user_id AS "userID", id AS "deviceID", device_name AS "deviceName"
+       SELECT user_id AS "userID", id AS "deviceID", device_name AS "deviceName", expires_at AS "expiresAt"
        FROM auth`,
-      [hashToken(token)],
+      [hashToken(token), nowDate, idleCutoff],
     );
-    return result.rows[0] || null;
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      userID: row.userID,
+      deviceID: row.deviceID,
+      deviceName: row.deviceName,
+      expiresAt: toIsoString(row.expiresAt),
+    };
   }
 
-  async listDevices(userID) {
+  async listDevices(userID, { idleTtlMs, now } = {}) {
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
+    const idleCutoff = new Date(nowDate.getTime() - effectiveIdleMs);
     const rows = await this.db
       .select({
         deviceID: deviceTokens.id,
         deviceName: deviceTokens.deviceName,
         createdAt: deviceTokens.createdAt,
         lastUsedAt: deviceTokens.lastUsedAt,
+        expiresAt: deviceTokens.expiresAt,
       })
       .from(deviceTokens)
-      .where(and(eq(deviceTokens.userId, userID), isNull(deviceTokens.revokedAt)))
+      .where(
+        and(
+          eq(deviceTokens.userId, userID),
+          isNull(deviceTokens.revokedAt),
+          gt(deviceTokens.expiresAt, nowDate),
+          gt(deviceTokens.lastUsedAt, idleCutoff),
+        ),
+      )
       .orderBy(asc(deviceTokens.createdAt));
     return rows.map((row) => ({
       ...row,
       createdAt: toIsoString(row.createdAt),
       lastUsedAt: toIsoString(row.lastUsedAt),
+      expiresAt: toIsoString(row.expiresAt),
     }));
   }
 
@@ -764,6 +880,15 @@ export class PostgresRepository {
       )
       .returning({ id: deviceTokens.id });
     return rows.length > 0;
+  }
+
+  async revokeAllDevices(userID) {
+    const rows = await this.db
+      .update(deviceTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(deviceTokens.userId, userID), isNull(deviceTokens.revokedAt)))
+      .returning({ id: deviceTokens.id });
+    return rows.length;
   }
 
   // --- Profile & Memory ---
@@ -1603,15 +1728,18 @@ export class PostgresRepository {
 
   // --- Push Subscriptions & Reminder Rules ---
 
-  async upsertPushSubscription(userID, { endpoint, p256dh, auth, userAgent = "" }) {
+  async upsertPushSubscription(
+    userID,
+    { endpoint, p256dh, auth, userAgent = "", deviceId = null },
+  ) {
     const id = randomUUID();
     const saved = await this.db.transaction(async (tx) => {
       const rows = await tx
         .insert(pushSubscriptions)
-        .values({ id, userId: userID, endpoint, p256dh, auth, userAgent })
+        .values({ id, userId: userID, deviceId, endpoint, p256dh, auth, userAgent })
         .onConflictDoUpdate({
           target: [pushSubscriptions.userId, pushSubscriptions.endpoint],
-          set: { p256dh, auth, userAgent },
+          set: { p256dh, auth, userAgent, deviceId },
         })
         .returning();
       const current = rows[0];
@@ -1640,6 +1768,7 @@ export class PostgresRepository {
     return {
       id: saved.id,
       userId: saved.userId,
+      deviceId: saved.deviceId ?? null,
       endpoint: saved.endpoint,
       p256dh: saved.p256dh,
       auth: saved.auth,
@@ -1657,6 +1786,7 @@ export class PostgresRepository {
     return rows.map((r) => ({
       id: r.id,
       userId: r.userId,
+      deviceId: r.deviceId ?? null,
       endpoint: r.endpoint,
       p256dh: r.p256dh,
       auth: r.auth,
@@ -1672,6 +1802,28 @@ export class PostgresRepository {
       .where(and(eq(pushSubscriptions.userId, userID), eq(pushSubscriptions.id, subscriptionId)))
       .returning({ id: pushSubscriptions.id });
     return rows.length > 0;
+  }
+
+  async deletePushSubscriptionsForDevice(userID, { deviceID = null, endpoint = null } = {}) {
+    const cleanEndpoint = typeof endpoint === "string" ? endpoint.trim() : "";
+    const conditions = [];
+    if (deviceID) conditions.push(eq(pushSubscriptions.deviceId, deviceID));
+    if (cleanEndpoint) conditions.push(eq(pushSubscriptions.endpoint, cleanEndpoint));
+    if (conditions.length === 0) return 0;
+    const match = conditions.length === 1 ? conditions[0] : or(...conditions);
+    const rows = await this.db
+      .delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.userId, userID), match))
+      .returning({ id: pushSubscriptions.id });
+    return rows.length;
+  }
+
+  async deleteAllPushSubscriptions(userID) {
+    const rows = await this.db
+      .delete(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, userID))
+      .returning({ id: pushSubscriptions.id });
+    return rows.length;
   }
 
   async touchPushSubscriptionSent(userID, subscriptionId) {
@@ -2328,7 +2480,22 @@ export class PostgresRepository {
 // ---------------------------------------------------------------------------
 
 export class MemoryRepository {
-  constructor({ amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES } = {}) {
+  constructor({
+    tokenTtlMs = DEFAULT_TOKEN_TTL_MS,
+    tokenIdleTtlMs = DEFAULT_TOKEN_IDLE_TTL_MS,
+    maxActiveDevicesPerUser = DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+    amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES,
+  } = {}) {
+    this.tokenTtlMs =
+      Number.isFinite(tokenTtlMs) && tokenTtlMs > 0 ? tokenTtlMs : DEFAULT_TOKEN_TTL_MS;
+    this.tokenIdleTtlMs =
+      Number.isFinite(tokenIdleTtlMs) && tokenIdleTtlMs > 0
+        ? tokenIdleTtlMs
+        : DEFAULT_TOKEN_IDLE_TTL_MS;
+    this.maxActiveDevicesPerUser =
+      Number.isInteger(maxActiveDevicesPerUser) && maxActiveDevicesPerUser >= 1
+        ? maxActiveDevicesPerUser
+        : DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
     this.amapCacheMaxEntries =
       Number.isInteger(amapCacheMaxEntries) && amapCacheMaxEntries >= 1
         ? amapCacheMaxEntries
@@ -2411,34 +2578,105 @@ export class MemoryRepository {
     return user ? { ...user } : null;
   }
 
-  async createDevice({ id = randomUUID(), userID, deviceName, token }) {
-    const now = new Date().toISOString();
+  async createDevice({
+    id = randomUUID(),
+    userID,
+    deviceName,
+    token,
+    expiresAt,
+    maxActiveDevices,
+    idleTtlMs,
+    now,
+  }) {
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const nowIso = nowDate.toISOString();
+    const expiresAtDate = expiresAt
+      ? parseSafeDate(expiresAt, new Date(nowDate.getTime() + this.tokenTtlMs), "expiresAt")
+      : new Date(nowDate.getTime() + this.tokenTtlMs);
+    const expiresAtIso = expiresAtDate.toISOString();
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
+    const idleCutoffMs = nowDate.getTime() - effectiveIdleMs;
+    const cap =
+      Number.isInteger(maxActiveDevices) && maxActiveDevices >= 1
+        ? maxActiveDevices
+        : this.maxActiveDevicesPerUser;
+
     this.devices.set(hashToken(token), {
       userID,
       deviceID: id,
       deviceName,
-      createdAt: now,
-      lastUsedAt: now,
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+      expiresAt: expiresAtIso,
       revokedAt: null,
     });
-    return { id, userID, deviceName };
+
+    const activeDevices = [...this.devices.values()]
+      .map((d, idx) => ({ d, idx }))
+      .filter(
+        ({ d }) =>
+          d.userID === userID &&
+          d.revokedAt == null &&
+          new Date(d.expiresAt).getTime() > nowDate.getTime() &&
+          new Date(d.lastUsedAt).getTime() > idleCutoffMs,
+      );
+
+    if (activeDevices.length > cap) {
+      const candidates = activeDevices
+        .filter(({ d }) => d.deviceID !== id)
+        .sort((a, b) => {
+          const cmp = String(a.d.createdAt || "").localeCompare(String(b.d.createdAt || ""));
+          return cmp !== 0 ? cmp : a.idx - b.idx;
+        });
+      const excess = activeDevices.length - cap;
+      for (let i = 0; i < excess && i < candidates.length; i += 1) {
+        candidates[i].d.revokedAt = nowIso;
+      }
+    }
+
+    return { id, userID, deviceName, expiresAt: expiresAtIso };
   }
 
-  async authenticate(token) {
+  async authenticate(token, { idleTtlMs, now } = {}) {
     const device = this.devices.get(hashToken(token));
     if (!device || device.revokedAt != null) return null;
-    device.lastUsedAt = new Date().toISOString();
-    return { userID: device.userID, deviceID: device.deviceID, deviceName: device.deviceName };
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const nowMs = nowDate.getTime();
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
+    if (device.expiresAt && new Date(device.expiresAt).getTime() <= nowMs) return null;
+    if (device.lastUsedAt && new Date(device.lastUsedAt).getTime() <= nowMs - effectiveIdleMs) {
+      return null;
+    }
+    device.lastUsedAt = nowDate.toISOString();
+    return {
+      userID: device.userID,
+      deviceID: device.deviceID,
+      deviceName: device.deviceName,
+      expiresAt: device.expiresAt ?? null,
+    };
   }
 
-  async listDevices(userID) {
+  async listDevices(userID, { idleTtlMs, now } = {}) {
+    const nowDate = now ? parseSafeDate(now, new Date(), "now") : new Date();
+    const nowMs = nowDate.getTime();
+    const effectiveIdleMs =
+      Number.isFinite(idleTtlMs) && idleTtlMs > 0 ? idleTtlMs : this.tokenIdleTtlMs;
     return [...this.devices.values()]
-      .filter((d) => d.userID === userID && d.revokedAt == null)
+      .filter(
+        (d) =>
+          d.userID === userID &&
+          d.revokedAt == null &&
+          (!d.expiresAt || new Date(d.expiresAt).getTime() > nowMs) &&
+          (!d.lastUsedAt || new Date(d.lastUsedAt).getTime() > nowMs - effectiveIdleMs),
+      )
       .map((d) => ({
         deviceID: d.deviceID,
         deviceName: d.deviceName,
         createdAt: d.createdAt,
         lastUsedAt: d.lastUsedAt,
+        expiresAt: d.expiresAt ?? null,
       }));
   }
 
@@ -2449,6 +2687,18 @@ export class MemoryRepository {
     if (!device) return false;
     device.revokedAt = new Date().toISOString();
     return true;
+  }
+
+  async revokeAllDevices(userID) {
+    const nowIso = new Date().toISOString();
+    let count = 0;
+    for (const device of this.devices.values()) {
+      if (device.userID === userID && device.revokedAt == null) {
+        device.revokedAt = nowIso;
+        count += 1;
+      }
+    }
+    return count;
   }
 
   async getProfile(userID) {
@@ -2968,7 +3218,10 @@ export class MemoryRepository {
     return structuredClone(created);
   }
 
-  async upsertPushSubscription(userID, { endpoint, p256dh, auth, userAgent = "" }) {
+  async upsertPushSubscription(
+    userID,
+    { endpoint, p256dh, auth, userAgent = "", deviceId = null },
+  ) {
     const existing = [...this.pushSubscriptions.values()].find(
       (s) => s.userId === userID && s.endpoint === endpoint,
     );
@@ -2977,11 +3230,13 @@ export class MemoryRepository {
       existing.p256dh = p256dh;
       existing.auth = auth;
       existing.userAgent = userAgent;
+      existing.deviceId = deviceId;
       current = existing;
     } else {
       current = {
         id: randomUUID(),
         userId: userID,
+        deviceId,
         endpoint,
         p256dh,
         auth,
@@ -3022,6 +3277,33 @@ export class MemoryRepository {
     if (!existing || existing.userId !== userID) return false;
     this.pushSubscriptions.delete(subscriptionId);
     return true;
+  }
+
+  async deletePushSubscriptionsForDevice(userID, { deviceID = null, endpoint = null } = {}) {
+    const cleanEndpoint = typeof endpoint === "string" ? endpoint.trim() : "";
+    if (!deviceID && !cleanEndpoint) return 0;
+    let deleted = 0;
+    for (const [subId, sub] of this.pushSubscriptions.entries()) {
+      if (sub.userId !== userID) continue;
+      const matchesDevice = Boolean(deviceID && sub.deviceId === deviceID);
+      const matchesEndpoint = Boolean(cleanEndpoint && sub.endpoint === cleanEndpoint);
+      if (matchesDevice || matchesEndpoint) {
+        this.pushSubscriptions.delete(subId);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  }
+
+  async deleteAllPushSubscriptions(userID) {
+    let deleted = 0;
+    for (const [subId, sub] of this.pushSubscriptions.entries()) {
+      if (sub.userId === userID) {
+        this.pushSubscriptions.delete(subId);
+        deleted += 1;
+      }
+    }
+    return deleted;
   }
 
   async touchPushSubscriptionSent(userID, subscriptionId) {
