@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import { buildApp } from "../src/app.mjs";
 import { MemoryRepository, PostgresRepository, getUtcQuotaDate } from "../src/repository.mjs";
 import { hashPassword } from "../src/security.mjs";
@@ -60,10 +61,11 @@ async function createAuthedUser(app, repository, username = "alice") {
   return { user, headers: { authorization: `Bearer ${token}` } };
 }
 
-function buildMultipartPayload({ fields = {}, file = null }) {
+function buildMultipartPayload({ fields = {}, file = null, files = [] }) {
   const boundary = `----MealMeterBudget${Math.random().toString(16).slice(2)}`;
   const chunks = [];
-  for (const [k, v] of Object.entries(fields)) {
+  const fieldEntries = Array.isArray(fields) ? fields : Object.entries(fields);
+  for (const [k, v] of fieldEntries) {
     chunks.push(
       Buffer.from(
         `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
@@ -71,14 +73,15 @@ function buildMultipartPayload({ fields = {}, file = null }) {
       ),
     );
   }
-  if (file) {
+  const allFiles = file ? [file, ...files] : files;
+  for (const item of allFiles) {
     chunks.push(
       Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${file.field || "audio"}"; filename="${file.filename || "voice.wav"}"\r\nContent-Type: ${file.mime || "audio/wav"}\r\n\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="${item.field || "audio"}"; filename="${item.filename || "voice.wav"}"\r\nContent-Type: ${item.mime || "audio/wav"}\r\n\r\n`,
         "utf8",
       ),
     );
-    chunks.push(file.buffer);
+    chunks.push(item.buffer);
     chunks.push(Buffer.from("\r\n", "utf8"));
   }
   chunks.push(Buffer.from(`--${boundary}--\r\n`, "utf8"));
@@ -86,6 +89,16 @@ function buildMultipartPayload({ fields = {}, file = null }) {
     headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
     payload: Buffer.concat(chunks),
   };
+}
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 function makeJsonTextResponse(text) {
@@ -826,6 +839,402 @@ test("parse-audio & transcribe-audio: 服务端阻断 31s 音频（省略或伪�
   });
   assert.equal(okWavRes.statusCode, 200);
   assert.equal(upstreamCalled, 1);
+
+  await app.close();
+});
+
+test("audio uploads: 并发音频内存预算超限时返回 503，并在失败或完成后归零", async () => {
+  const repository = new MemoryRepository();
+  const firstStarted = createDeferred();
+  const holdFirst = createDeferred();
+  let upstreamCalls = 0;
+
+  const fetchImpl = async () => {
+    upstreamCalls += 1;
+    firstStarted.resolve();
+    await holdFirst.promise;
+    return new Response(JSON.stringify({ text: "一碗牛肉面", duration_ms: 5000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const app = await buildApp({
+    config: {
+      ...baseConfig,
+      aiBaseURL: "https://api.deepseek.com/v1",
+      aiKey: "sk-ds-test",
+      aiFastMaxConcurrent: 3,
+      aiFastMaxQueue: 2,
+      aiMaxImageBudgetBytes: 256 * 1024, // 256 KiB shared budget
+    },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository);
+
+  const wavFirst = buildWavBuffer(10, { payloadBytes: 200 * 1024 });
+  const mpFirst = buildMultipartPayload({
+    fields: {},
+    file: { field: "audio", filename: "first.wav", mime: "audio/wav", buffer: wavFirst },
+  });
+  const reqFirst = app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpFirst.headers },
+    payload: mpFirst.payload,
+  });
+  await firstStarted.promise;
+
+  const midStatus = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
+  assert.equal(midStatus.imageBudget.activeBytes, wavFirst.length);
+
+  // 1) Pre-flight content-length rejection (> availableBytes + 64 KiB slack) -> 503
+  const wavTooBigPreFlight = buildWavBuffer(10, { payloadBytes: 180 * 1024 });
+  const mpPreFlight = buildMultipartPayload({
+    fields: {},
+    file: {
+      field: "audio",
+      filename: "preflight.wav",
+      mime: "audio/wav",
+      buffer: wavTooBigPreFlight,
+    },
+  });
+  const resPreFlight = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpPreFlight.headers },
+    payload: mpPreFlight.payload,
+  });
+  assert.equal(resPreFlight.statusCode, 503);
+
+  // 2) Streaming chunk reservation rejection (passes pre-flight slack, exceeds remaining 56 KiB) -> 503
+  const wavChunkOverflow = buildWavBuffer(10, { payloadBytes: 90 * 1024 });
+  const mpChunkOverflow = buildMultipartPayload({
+    fields: {},
+    file: {
+      field: "audio",
+      filename: "chunk-overflow.wav",
+      mime: "audio/wav",
+      buffer: wavChunkOverflow,
+    },
+  });
+  const resChunkOverflow = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-audio",
+    headers: { ...alice.headers, ...mpChunkOverflow.headers },
+    payload: mpChunkOverflow.payload,
+  });
+  assert.equal(resChunkOverflow.statusCode, 503);
+
+  // Active budget stays exactly at first upload's size with zero leaks
+  const afterRejects = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
+  assert.equal(afterRejects.imageBudget.activeBytes, wavFirst.length);
+  assert.equal(upstreamCalls, 1);
+
+  holdFirst.resolve();
+  const resFirst = await reqFirst;
+  assert.equal(resFirst.statusCode, 200);
+
+  const finalStatus = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
+  assert.equal(finalStatus.imageBudget.activeBytes, 0);
+
+  // 3) inspectAudioBuffer error after buffering must also release reserved budget bytes
+  const mpBadMagic = buildMultipartPayload({
+    fields: {},
+    file: {
+      field: "audio",
+      filename: "bad.mp4",
+      mime: "audio/mp4",
+      buffer: buildWavBuffer(5, { payloadBytes: 8192 }),
+    },
+  });
+  const resBadMagic = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpBadMagic.headers },
+    payload: mpBadMagic.payload,
+  });
+  assert.equal(resBadMagic.statusCode, 400);
+  const afterBadMagic = (
+    await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+  ).json();
+  assert.equal(afterBadMagic.imageBudget.activeBytes, 0);
+
+  await app.close();
+});
+
+test("audio uploads: 多音频文件部分返回 400 并释放已占用的内存预算", async () => {
+  const repository = new MemoryRepository();
+  let upstreamCalls = 0;
+  const fetchImpl = async () => {
+    upstreamCalls += 1;
+    return new Response(JSON.stringify({ text: "ok", duration_ms: 5000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const app = await buildApp({
+    config: { ...baseConfig, aiBaseURL: "https://api.deepseek.com/v1", aiKey: "sk-ds-test" },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository);
+
+  const wav = buildWavBuffer(5, { payloadBytes: 4096 });
+  for (const endpoint of ["/api/v1/assistant/parse-audio", "/api/v1/assistant/transcribe-audio"]) {
+    const mpTwoAudio = buildMultipartPayload({
+      fields: {},
+      files: [
+        { field: "audio", filename: "one.wav", mime: "audio/wav", buffer: wav },
+        { field: "file", filename: "two.wav", mime: "audio/wav", buffer: wav },
+      ],
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: endpoint,
+      headers: { ...alice.headers, ...mpTwoAudio.headers },
+      payload: mpTwoAudio.payload,
+    });
+    assert.equal(res.statusCode, 400, `${endpoint} should reject multiple audio parts with 400`);
+
+    const status = (
+      await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers })
+    ).json();
+    assert.equal(status.imageBudget.activeBytes, 0);
+  }
+
+  assert.equal(upstreamCalls, 0);
+  await app.close();
+});
+
+test("audio uploads: 客户端断连中止上传时返回 499 并释放 fast 泳道槽位与内存预算", async () => {
+  const repository = new MemoryRepository();
+  let upstreamCalls = 0;
+  const fetchImpl = async () => {
+    upstreamCalls += 1;
+    return new Response(JSON.stringify({ text: "ok", duration_ms: 5000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const app = await buildApp({
+    config: {
+      ...baseConfig,
+      aiBaseURL: "https://api.deepseek.com/v1",
+      aiKey: "sk-ds-test",
+      aiFastMaxConcurrent: 1,
+      aiFastMaxQueue: 1,
+    },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+
+  const recordedStatuses = [];
+  let statusRecorded = createDeferred();
+  app.addHook("onSend", async (request, reply) => {
+    if (request.url.startsWith("/api/v1/assistant/")) {
+      recordedStatuses.push({ url: request.url, statusCode: reply.statusCode });
+      statusRecorded.resolve(reply.statusCode);
+    }
+  });
+
+  const baseURL = await app.listen({ host: "127.0.0.1", port: 0 });
+  try {
+    const alice = await createAuthedUser(app, repository);
+    const { port } = new URL(baseURL);
+
+    for (const endpoint of [
+      "/api/v1/assistant/parse-audio",
+      "/api/v1/assistant/transcribe-audio",
+    ]) {
+      statusRecorded = createDeferred();
+      const boundary = "----AudioAbortTestBoundary";
+      const partialWav = buildWavBuffer(5, { payloadBytes: 8192 });
+      const headerChunk = Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="partial.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
+        "utf8",
+      );
+
+      await new Promise((resolve) => {
+        const req = http.request({
+          host: "127.0.0.1",
+          port: Number(port),
+          method: "POST",
+          path: endpoint,
+          headers: {
+            ...alice.headers,
+            "content-type": `multipart/form-data; boundary=${boundary}`,
+            "transfer-encoding": "chunked",
+          },
+        });
+        req.on("error", () => resolve());
+        req.write(headerChunk);
+        req.write(partialWav.subarray(0, 2048));
+        setTimeout(() => {
+          req.destroy();
+          resolve();
+        }, 40);
+      });
+
+      const recordedCode = await Promise.race([
+        statusRecorded.promise,
+        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      assert.equal(recordedCode, 499, `${endpoint} should record HTTP 499 on client disconnect`);
+
+      let status = null;
+      for (let i = 0; i < 40; i += 1) {
+        const sRes = await fetch(`${baseURL}/api/v1/ai/status`, { headers: alice.headers });
+        status = await sRes.json();
+        if (
+          status.lanes.fast.activeRequests === 0 &&
+          status.lanes.fast.queuedRequests === 0 &&
+          status.imageBudget.activeBytes === 0
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(status.lanes.fast.activeRequests, 0, `${endpoint} must release fast slot`);
+      assert.equal(status.lanes.fast.queuedRequests, 0, `${endpoint} must clear fast queue`);
+      assert.equal(status.imageBudget.activeBytes, 0, `${endpoint} must release imageBudget`);
+    }
+
+    assert.equal(upstreamCalls, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("multipart parsers: 含 __proto__ 字段名时使用 null-prototype 映射且不污染 Object.prototype", async () => {
+  const repository = new MemoryRepository();
+  const fetchImpl = async (url, opts) => {
+    const isAudioReq =
+      String(url).includes("/audio/") ||
+      (typeof opts?.body === "string" && opts.body.includes("input_audio")) ||
+      opts?.body instanceof FormData;
+    if (isAudioReq) {
+      return new Response(JSON.stringify({ text: "一份鸡胸肉沙拉", duration_ms: 4000 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return makeJsonTextResponse(
+      JSON.stringify({
+        title: "鸡胸肉沙拉",
+        confidence: "high",
+        summary: "高蛋白轻食",
+        ingredients: [
+          {
+            name: "鸡胸肉",
+            state: "cooked_boiled",
+            weightBasis: "edible",
+            grams: 150,
+            porosityClass: "none",
+            kcal: 248,
+            proteinG: 46.5,
+            carbsG: 0,
+            fatG: 5.4,
+          },
+        ],
+      }),
+    );
+  };
+
+  const app = await buildApp({
+    config: { ...baseConfig, aiBaseURL: "https://api.deepseek.com/v1", aiKey: "sk-ds-test" },
+    repository,
+    fetchImpl,
+    logger: false,
+  });
+
+  // Inject synthetic __proto__/constructor/prototype field parts past @fastify/multipart's own check
+  // so we directly exercise readAudioMultipart and readMultipartOrJson's Object.create(null) map.
+  let injectProtoField = false;
+  app.addHook("onRequest", async (request) => {
+    if (!injectProtoField || typeof request.parts !== "function") return;
+    const origParts = request.parts.bind(request);
+    request.parts = (...args) => {
+      const iter = origParts(...args);
+      return (async function* () {
+        yield { type: "field", fieldname: "__proto__", value: '{"polluted":"yes"}' };
+        yield { type: "field", fieldname: "constructor", value: "evil" };
+        yield { type: "field", fieldname: "prototype", value: "evil" };
+        for await (const part of iter) {
+          yield part;
+        }
+      })();
+    };
+  });
+
+  const alice = await createAuthedUser(app, repository);
+
+  // 1) Raw HTTP multipart with __proto__ field is blocked cleanly without polluting Object.prototype
+  const mpRawProto = buildMultipartPayload({
+    fields: [["__proto__", '{"polluted":"yes"}']],
+    file: {
+      field: "audio",
+      filename: "safe.wav",
+      mime: "audio/wav",
+      buffer: buildWavBuffer(4, { payloadBytes: 2048 }),
+    },
+  });
+  const rawProtoRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpRawProto.headers },
+    payload: mpRawProto.payload,
+  });
+  assert.equal(rawProtoRes.statusCode, 400);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+
+  // 2) readAudioMultipart safely stores __proto__ on its null-prototype fields map
+  injectProtoField = true;
+  const mpAudio = buildMultipartPayload({
+    fields: { durationSec: "4" },
+    file: {
+      field: "audio",
+      filename: "safe.wav",
+      mime: "audio/wav",
+      buffer: buildWavBuffer(4, { payloadBytes: 2048 }),
+    },
+  });
+  const audioRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/transcribe-audio",
+    headers: { ...alice.headers, ...mpAudio.headers },
+    payload: mpAudio.payload,
+  });
+  assert.equal(audioRes.statusCode, 200);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+
+  // 3) readMultipartOrJson safely stores __proto__ on its null-prototype fields map
+  const mpMeal = buildMultipartPayload({
+    fields: { description: "150g水煮鸡胸肉沙拉" },
+  });
+  const mealRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: { ...alice.headers, ...mpMeal.headers },
+    payload: mpMeal.payload,
+  });
+  assert.equal(mealRes.statusCode, 200);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
 
   await app.close();
 });
