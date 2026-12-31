@@ -81,6 +81,7 @@ import {
   OIL_TIER_MULTIPLIERS,
   POROSITY_CLASSES,
   RINSED_OIL_MULTIPLIER,
+  TREND_EMA_WARMUP_DAYS,
   WEIGHT_BASES,
   addDays,
   appendDayStatusTag,
@@ -94,6 +95,7 @@ import {
   checkAtwaterConsistency,
   clamp,
   formatDateInTimeZone,
+  isBoundedWeightDate,
   isCookingOilItem,
   isValidIsoDate,
   normalizeBmrFormula,
@@ -961,12 +963,18 @@ export async function buildApp({
     const profile = preloaded.profile ?? (await repository.getProfile(userID));
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
     const todayDate = formatDateInTimeZone(new Date(), tz);
-    const lookbackStart = addDays(todayDate, -Math.max(days + 14, 45));
+    const safeDays = clamp(Math.round(Number(days) || 20), 7, 90);
+    const lookbackStart = addDays(todayDate, -Math.max(safeDays + 14, 45));
+    const weightLookbackStart = addDays(todayDate, -(safeDays - 1 + TREND_EMA_WARMUP_DAYS));
 
     const [weightLogsList, mealsList, statusList] = await Promise.all([
       preloaded.weightLogs !== undefined
-        ? Promise.resolve(preloaded.weightLogs)
-        : repository.listWeightLogs(userID),
+        ? Promise.resolve(
+            preloaded.weightLogs.filter(
+              (w) => w.logDate >= weightLookbackStart && w.logDate <= todayDate,
+            ),
+          )
+        : repository.listWeightLogs(userID, { startDate: weightLookbackStart, endDate: todayDate }),
       preloaded.meals !== undefined
         ? Promise.resolve(
             preloaded.meals.filter((m) => m.logDate >= lookbackStart && m.logDate <= todayDate),
@@ -2022,7 +2030,14 @@ export async function buildApp({
       body.bodyFatPct != null && body.bodyFatPct !== "" ? Number(body.bodyFatPct) : null;
     const profile = await repository.getProfile(request.identity.userID);
     const tz = profile.timezone || config.defaultTimezone || "Asia/Shanghai";
-    const logDate = body.logDate ?? body.date ?? formatDateInTimeZone(new Date(), tz);
+    const todayDate = formatDateInTimeZone(new Date(), tz);
+    const explicitLogDate = body.logDate ?? body.date;
+    if (explicitLogDate !== undefined && !isBoundedWeightDate(explicitLogDate, todayDate)) {
+      return reply.code(400).send({
+        error: "体重记录日期超出允许范围（仅支持近 10 年至明天内的有效日期）",
+      });
+    }
+    const logDate = explicitLogDate ?? todayDate;
 
     const weightLog = await repository.upsertWeightLog(request.identity.userID, {
       logDate,
@@ -3991,10 +4006,11 @@ export async function buildApp({
     const weekEndDate = addDays(weekStartDate, 6);
     const weekKey = getIsoWeekKey(refDate);
     const lookbackStart = addDays(refDate, -27);
+    const weightLookbackStart = addDays(refDate, -(19 + TREND_EMA_WARMUP_DAYS));
 
     const [mealsLast28d, weightLogsList, statusRows, scheduleRows, dismissed] = await Promise.all([
       repository.listMealsInRange(userID, lookbackStart, weekEndDate),
-      repository.listWeightLogs(userID),
+      repository.listWeightLogs(userID, { startDate: weightLookbackStart, endDate: refDate }),
       repository.getDayStatusesInRange(userID, lookbackStart, weekEndDate),
       repository.listWeeklySchedules(userID, lookbackStart, weekEndDate),
       repository.isInsightDismissed(userID, weekKey),
@@ -4175,6 +4191,7 @@ export async function buildApp({
         const nextMonday = addDays(thisMonday, 7);
         const nextWeekEnd = addDays(nextMonday, 6);
         const trendLookbackStart = addDays(realTodayDate, -45);
+        const weightLookbackStart = addDays(realTodayDate, -(19 + TREND_EMA_WARMUP_DAYS));
         const todayWeekStart = addDays(targetDate, -6);
 
         const mealStart = todayWeekStart < trendLookbackStart ? todayWeekStart : trendLookbackStart;
@@ -4203,7 +4220,10 @@ export async function buildApp({
           repository.listWeeklySchedules(userID, scheduleStart, scheduleEnd),
           repository.listMealPlans(userID, { weekStartDates: [thisMonday, nextMonday] }),
           repository.getActiveRemediationPlan(userID, targetDate),
-          repository.listWeightLogs(userID),
+          repository.listWeightLogs(userID, {
+            startDate: weightLookbackStart,
+            endDate: realTodayDate,
+          }),
           repository.getMemory(userID),
           mealId ? repository.getMealById(userID, mealId) : Promise.resolve(null),
           repository.listRecentConversations(userID, 12),
