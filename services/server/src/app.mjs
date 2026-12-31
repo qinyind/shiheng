@@ -327,7 +327,7 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
     }
 
     const budgetTracker = imageBudget ? imageBudget.createTracker() : null;
-    const fields = {};
+    const fields = Object.create(null);
     const images = [];
     try {
       for await (const part of request.parts()) {
@@ -415,61 +415,125 @@ async function readMultipartOrJson(request, { imageBudget = null, signal = null 
   };
 }
 
-async function readAudioMultipart(request) {
+async function readAudioMultipart(request, { imageBudget = null, signal = null } = {}) {
   if (typeof request.isMultipart !== "function" || !request.isMultipart()) {
     const err = new Error("请以 multipart/form-data 上传音频文件");
     err.statusCode = 400;
     throw err;
   }
-  const fields = {};
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+  if (imageBudget) {
+    const budgetStats = imageBudget.stats;
+    if (budgetStats.availableBytes <= 0) {
+      const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
+      err.code = "IMAGE_BUDGET_EXCEEDED";
+      err.statusCode = 503;
+      throw err;
+    }
+    const rawContentLength = Number(request.headers?.["content-length"]);
+    if (
+      Number.isFinite(rawContentLength) &&
+      rawContentLength > budgetStats.availableBytes + MULTIPART_FRAMING_SLACK_BYTES
+    ) {
+      const err = new Error("当前图片处理并发内存已达上限，请稍后重试");
+      err.code = "IMAGE_BUDGET_EXCEEDED";
+      err.statusCode = 503;
+      throw err;
+    }
+  }
+
+  const budgetTracker = imageBudget ? imageBudget.createTracker() : null;
+  const fields = Object.create(null);
   let audioBuffer = null;
   let audioMime = "";
-  for await (const part of request.parts()) {
-    if (part.type === "file") {
-      if (part.fieldname !== "audio" && part.fieldname !== "file") {
-        part.file.resume();
-        continue;
+  let seenAudioPart = false;
+  try {
+    for await (const part of request.parts()) {
+      if (signal?.aborted) {
+        if (part.type === "file") part.file.resume();
+        throw new DOMException("Aborted", "AbortError");
       }
-      const baseMime = String(part.mimetype || "")
-        .split(";")[0]
-        .trim()
-        .toLowerCase();
-      if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
-        part.file.resume();
-        const err = new Error(
-          "音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式",
-        );
-        err.statusCode = 400;
-        throw err;
-      }
-      const maxAudioBytes = getMaxAudioBytesForMime(baseMime);
-      const chunks = [];
-      let totalBytes = 0;
-      for await (const chunk of part.file) {
-        totalBytes += chunk.length;
-        if (totalBytes > maxAudioBytes) {
+      if (part.type === "file") {
+        if (part.fieldname !== "audio" && part.fieldname !== "file") {
           part.file.resume();
+          continue;
+        }
+        if (seenAudioPart) {
+          part.file.resume();
+          const err = new Error("单次仅支持上传一个音频文件");
+          err.statusCode = 400;
+          throw err;
+        }
+        seenAudioPart = true;
+        const baseMime = String(part.mimetype || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (!ALLOWED_AUDIO_MIMES.has(baseMime)) {
+          part.file.resume();
+          const err = new Error(
+            "音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式",
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+        const maxAudioBytes = getMaxAudioBytesForMime(baseMime);
+        const chunks = [];
+        let totalBytes = 0;
+        for await (const chunk of part.file) {
+          if (signal?.aborted) {
+            part.file.resume();
+            throw new DOMException("Aborted", "AbortError");
+          }
+          totalBytes += chunk.length;
+          if (totalBytes > maxAudioBytes) {
+            part.file.resume();
+            const err = new Error(
+              isWavAudioMime(baseMime) ? "音频文件不能超过 2MB" : "压缩音频文件不能超过 512KB",
+            );
+            err.statusCode = 413;
+            throw err;
+          }
+          try {
+            budgetTracker?.reserve(chunk.length);
+          } catch (budgetErr) {
+            part.file.resume();
+            throw budgetErr;
+          }
+          chunks.push(chunk);
+        }
+        if (part.file.truncated) {
           const err = new Error(
             isWavAudioMime(baseMime) ? "音频文件不能超过 2MB" : "压缩音频文件不能超过 512KB",
           );
           err.statusCode = 413;
           throw err;
         }
-        chunks.push(chunk);
+        audioMime = baseMime;
+        audioBuffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+      } else {
+        fields[part.fieldname] =
+          typeof part.value === "string" ? part.value : String(part.value ?? "");
       }
-      audioMime = baseMime;
-      audioBuffer = Buffer.concat(chunks);
-    } else {
-      fields[part.fieldname] =
-        typeof part.value === "string" ? part.value : String(part.value ?? "");
     }
+    let parsedDurationSec = null;
+    if (audioBuffer && audioBuffer.length > 0) {
+      const inspected = inspectAudioBuffer(audioBuffer, audioMime);
+      parsedDurationSec = inspected.durationSec;
+    }
+    return {
+      fields,
+      audioBuffer,
+      audioMime,
+      parsedDurationSec,
+      releaseImageBudget: () => budgetTracker?.release(),
+    };
+  } catch (error) {
+    budgetTracker?.release();
+    throw error;
   }
-  let parsedDurationSec = null;
-  if (audioBuffer && audioBuffer.length > 0) {
-    const inspected = inspectAudioBuffer(audioBuffer, audioMime);
-    parsedDurationSec = inspected.durationSec;
-  }
-  return { fields, audioBuffer, audioMime, parsedDurationSec };
 }
 
 function writeSseEvent(rawResponse, event, data) {
@@ -2589,9 +2653,14 @@ export async function buildApp({
       const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
       if (!preAcquired.ok) return;
       let releasePreSlot = preAcquired.releaseSlot;
+      let releaseImageBudget = () => {};
       try {
-        const { fields, audioBuffer, audioMime, parsedDurationSec } =
-          await readAudioMultipart(request);
+        const parsed = await readAudioMultipart(request, {
+          imageBudget,
+          signal: preAcquired.controller.signal,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const { fields, audioBuffer, audioMime, parsedDurationSec } = parsed;
         if (!audioBuffer || audioBuffer.length === 0) {
           return reply.code(400).send({ error: "请上传有效音频文件" });
         }
@@ -2670,9 +2739,16 @@ export async function buildApp({
           preview: outcome.result.preview,
           quota: outcome.quota,
         };
+      } catch (error) {
+        if (error?.name === "AbortError" || preAcquired.controller.signal.aborted) {
+          if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
+        }
+        throw error;
       } finally {
         preAcquired.detach();
         releasePreSlot?.();
+        releaseImageBudget();
       }
     },
   );
@@ -2686,9 +2762,14 @@ export async function buildApp({
       const preAcquired = await acquirePreUploadSlot({ request, reply, queue: fastAiQueue });
       if (!preAcquired.ok) return;
       let releasePreSlot = preAcquired.releaseSlot;
+      let releaseImageBudget = () => {};
       try {
-        const { fields, audioBuffer, audioMime, parsedDurationSec } =
-          await readAudioMultipart(request);
+        const parsed = await readAudioMultipart(request, {
+          imageBudget,
+          signal: preAcquired.controller.signal,
+        });
+        releaseImageBudget = parsed.releaseImageBudget;
+        const { fields, audioBuffer, audioMime, parsedDurationSec } = parsed;
         if (!audioBuffer || audioBuffer.length === 0) {
           return reply.code(400).send({ error: "请上传有效音频文件" });
         }
@@ -2752,9 +2833,16 @@ export async function buildApp({
           durationSec: outcome.result.durationSec,
           quota: outcome.quota,
         };
+      } catch (error) {
+        if (error?.name === "AbortError" || preAcquired.controller.signal.aborted) {
+          if (!reply.sent) return reply.code(499).send({ error: "请求已取消" });
+          return;
+        }
+        throw error;
       } finally {
         preAcquired.detach();
         releasePreSlot?.();
+        releaseImageBudget();
       }
     },
   );
