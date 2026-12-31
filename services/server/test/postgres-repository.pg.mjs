@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { SEED_CANONICAL_FOODS, SEED_YIELD_FACTORS } from "../src/nutritionDomain.mjs";
-import { PostgresRepository } from "../src/repository.mjs";
+import {
+  DEFAULT_MEAL_PLANS_LIMIT,
+  MAX_MEAL_PLANS_PER_USER,
+  PostgresRepository,
+} from "../src/repository.mjs";
 import { createDeviceToken, hashPassword } from "../src/security.mjs";
 
 const databaseURL = String(process.env.DATABASE_URL || "").trim();
@@ -736,5 +740,83 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(await repository.authenticate(capTokens[1]), null);
     assert.equal(await repository.authenticate(capTokens[2]), null);
     assert.equal((await repository.listPushSubscriptions(user.id)).length, 0);
+  });
+
+  test("searchFoods escapes %, _, \\ wildcards and createMealPlan enforces per-user cap with listMealPlans limit", async () => {
+    const passwordHash = await hashPassword("pg-bounds-pass-123");
+    const user = await repository.createUser({
+      username: `bounds_${runId}`,
+      displayName: "Bounds Tester",
+      passwordHash,
+    });
+    const otherUser = await repository.createUser({
+      username: `bounds_other_${runId}`,
+      displayName: "Other Bounds Tester",
+      passwordHash,
+    });
+
+    await repository.createTeamFood(user.id, {
+      name: `NormalOats_${runId}`,
+      brand: "Farm",
+      state: "ready_to_eat",
+      kcalPer100g: 350,
+      proteinPer100g: 12,
+      carbsPer100g: 60,
+      fatPer100g: 6,
+    });
+    await repository.createTeamFood(user.id, {
+      name: `Literal100%_Match_${runId}`,
+      brand: "Exact_Brand",
+      state: "ready_to_eat",
+      kcalPer100g: 360,
+      proteinPer100g: 13,
+      carbsPer100g: 61,
+      fatPer100g: 7,
+    });
+
+    const pctMatches = await repository.searchFoods(user.id, { q: "%" });
+    assert.deepEqual(
+      pctMatches.map((f) => f.name),
+      [`Literal100%_Match_${runId}`],
+    );
+
+    const underscoreMatches = await repository.searchFoods(user.id, { q: `100%_Match_${runId}` });
+    assert.deepEqual(
+      underscoreMatches.map((f) => f.name),
+      [`Literal100%_Match_${runId}`],
+    );
+
+    for (let i = 0; i < MAX_MEAL_PLANS_PER_USER; i += 1) {
+      await repository.createMealPlan(user.id, {
+        weekStartDate: "2026-05-04",
+        title: `PG Plan ${i + 1}`,
+        days: [],
+        groceryList: [],
+      });
+    }
+
+    await assert.rejects(
+      () =>
+        repository.createMealPlan(user.id, {
+          weekStartDate: "2026-05-04",
+          title: "PG Plan 51",
+          days: [],
+          groceryList: [],
+        }),
+      (err) => err.statusCode === 422 && err.code === "MEAL_PLAN_LIMIT_EXCEEDED",
+    );
+
+    const otherPlan = await repository.createMealPlan(otherUser.id, {
+      weekStartDate: "2026-05-04",
+      title: "Other User Plan",
+      days: [],
+      groceryList: [],
+    });
+    assert.ok(otherPlan.id);
+
+    const defaultPlans = await repository.listMealPlans(user.id);
+    assert.equal(defaultPlans.length, DEFAULT_MEAL_PLANS_LIMIT);
+    const limitedPlans = await repository.listMealPlans(user.id, { limit: 7 });
+    assert.equal(limitedPlans.length, 7);
   });
 });
