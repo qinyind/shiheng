@@ -26,7 +26,7 @@ import {
 import type { BmrFormula, GoalType } from "../api/types";
 
 export function ProfilePage() {
-  const { api, mode, navigate, openAssistant, signOut, showToast } = useApp();
+  const { api, mode, navigate, openAssistant, signOut, signOutAll, showToast } = useApp();
   const queryClient = useQueryClient();
 
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -373,7 +373,7 @@ export function ProfilePage() {
         </div>
       </section>
 
-      {/* 5. Quiet Bottom Text Button */}
+      {/* 5. Quiet Bottom Text Buttons */}
       <div className="pt-2 flex flex-col items-center gap-1">
         <button
           type="button"
@@ -382,6 +382,15 @@ export function ProfilePage() {
         >
           退出登录
         </button>
+        {mode === "live" && (
+          <button
+            type="button"
+            onClick={() => void signOutAll()}
+            className="touch-target px-6 py-2 text-[13px] font-medium text-[#8E96A3] active:text-[#111214]"
+          >
+            退出所有设备
+          </button>
+        )}
         {mode === "demo" && (
           <span className="text-[11px] font-medium text-[#8E96A3]">当前处于本地演示数据模式</span>
         )}

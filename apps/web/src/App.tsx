@@ -20,12 +20,21 @@ function ShellLoadingFallback() {
 }
 
 function AppShell() {
-  const { token } = useApp();
+  const { token, authStatus } = useApp();
 
-  if (!token) {
+  if (!token || authStatus === "unauthenticated") {
     return (
       <>
         <LoginPage />
+        <Toast />
+      </>
+    );
+  }
+
+  if (authStatus === "verifying") {
+    return (
+      <>
+        <ShellLoadingFallback />
         <Toast />
       </>
     );

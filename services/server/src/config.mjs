@@ -46,6 +46,9 @@ export const MAX_AUDIO_DURATION_SEC = 30;
 export const DEFAULT_AMAP_MAX_QPS = 2;
 export { DEFAULT_PUSH_TIMEOUT_MS, parsePushAllowedHosts };
 export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
+export const DEFAULT_TOKEN_TTL_DAYS = 30;
+export const DEFAULT_TOKEN_IDLE_TTL_DAYS = 14;
+export const DEFAULT_MAX_ACTIVE_DEVICES_PER_USER = 10;
 
 export function isTextOnlyModelName(modelName) {
   const name = String(modelName || "")
@@ -167,6 +170,12 @@ export function readConfig(env = process.env) {
     env.AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
     DEFAULT_AI_AGENT_RETRY_MAX_OUTPUT_TOKENS,
   );
+  const tokenTtlDays = readOptionalNumber(env.TOKEN_TTL_DAYS, DEFAULT_TOKEN_TTL_DAYS);
+  const tokenIdleTtlDays = readOptionalNumber(env.TOKEN_IDLE_TTL_DAYS, DEFAULT_TOKEN_IDLE_TTL_DAYS);
+  const maxActiveDevicesPerUser = readOptionalNumber(
+    env.MAX_ACTIVE_DEVICES_PER_USER,
+    DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+  );
 
   const config = {
     nodeEnv: env.NODE_ENV || "development",
@@ -207,6 +216,9 @@ export function readConfig(env = process.env) {
         : DEFAULT_PUSH_TIMEOUT_MS,
     defaultTimezone: String(env.DEFAULT_TIMEZONE || "Asia/Shanghai").trim() || "Asia/Shanghai",
     reminderPollIntervalMs: Number(env.REMINDER_POLL_INTERVAL_MS || 60_000),
+    tokenTtlDays,
+    tokenIdleTtlDays,
+    maxActiveDevicesPerUser,
   };
 
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
@@ -311,6 +323,27 @@ export function readConfig(env = process.env) {
     config.pushTimeoutMs > 60_000
   ) {
     throw new Error("PUSH_REQUEST_TIMEOUT_MS 无效");
+  }
+  if (
+    !Number.isInteger(config.tokenTtlDays) ||
+    config.tokenTtlDays < 1 ||
+    config.tokenTtlDays > 365
+  ) {
+    throw new Error("TOKEN_TTL_DAYS 无效");
+  }
+  if (
+    !Number.isInteger(config.tokenIdleTtlDays) ||
+    config.tokenIdleTtlDays < 1 ||
+    config.tokenIdleTtlDays > 365
+  ) {
+    throw new Error("TOKEN_IDLE_TTL_DAYS 无效");
+  }
+  if (
+    !Number.isInteger(config.maxActiveDevicesPerUser) ||
+    config.maxActiveDevicesPerUser < 1 ||
+    config.maxActiveDevicesPerUser > 100
+  ) {
+    throw new Error("MAX_ACTIVE_DEVICES_PER_USER 无效");
   }
   const aiURL = new URL(config.aiBaseURL);
   if (!["http:", "https:"].includes(aiURL.protocol)) {

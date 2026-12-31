@@ -312,3 +312,77 @@ export async function syncAndroidLocalAlarms(
     message: `已注册 ${cappedSlots.length} 个 Android 精确本地提醒。`,
   };
 }
+
+export const DEFAULT_ANDROID_REMINDER_SLOTS: LocalReminderSlot[] = [
+  {
+    id: 101,
+    title: "食衡 · 午饭轻提醒",
+    body: "午饭还没记录？拍一张 3 秒搞定。",
+    hour: 12,
+    minute: 30,
+    mealSlot: "lunch",
+  },
+  {
+    id: 102,
+    title: "食衡 · 晚饭轻提醒",
+    body: "看看今晚剩余蛋白与热量预算。",
+    hour: 19,
+    minute: 30,
+    mealSlot: "dinner",
+  },
+];
+
+export const RUNTIME_CACHE_NAMES = ["meal-meter-images-v2", "meal-meter-pages-v2"] as const;
+
+/**
+ * 取消当前浏览器的 Web Push 订阅（若存在），返回已解绑的 endpoint 供服务端清理。
+ * 绝不抛出异常，也不会在无 Service Worker 环境下无限阻塞。
+ */
+export async function unsubscribeWebPush(): Promise<{
+  endpoint: string | null;
+  unsubscribed: boolean;
+}> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return { endpoint: null, unsubscribed: false };
+  }
+  try {
+    let registration: ServiceWorkerRegistration | undefined;
+    if (typeof navigator.serviceWorker.getRegistration === "function") {
+      registration = await navigator.serviceWorker.getRegistration();
+    } else if (navigator.serviceWorker.ready) {
+      registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<undefined>((resolve) => {
+          setTimeout(() => resolve(undefined), 500);
+        }),
+      ]);
+    }
+    const pushManager = registration?.pushManager;
+    if (!pushManager || typeof pushManager.getSubscription !== "function") {
+      return { endpoint: null, unsubscribed: false };
+    }
+    const sub = await pushManager.getSubscription();
+    if (!sub) {
+      return { endpoint: null, unsubscribed: false };
+    }
+    const endpoint = typeof sub.endpoint === "string" && sub.endpoint ? sub.endpoint : null;
+    const unsubscribed = await sub.unsubscribe().catch(() => false);
+    return { endpoint, unsubscribed: Boolean(unsubscribed) };
+  } catch {
+    return { endpoint: null, unsubscribed: false };
+  }
+}
+
+/**
+ * 清理 Service Worker 运行时图片与页面缓存，避免登出后在共享设备上残留个人记录。
+ */
+export async function clearRuntimeCaches(): Promise<void> {
+  if (typeof window === "undefined" || !("caches" in window) || !window.caches) {
+    return;
+  }
+  try {
+    await Promise.allSettled(RUNTIME_CACHE_NAMES.map((name) => window.caches.delete(name)));
+  } catch {
+    // ignore Cache Storage errors
+  }
+}

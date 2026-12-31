@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ApiError,
   createApiClient,
   getStoredAuth,
   persistAuth,
@@ -18,9 +19,16 @@ import {
 import type { AuthUser, DecideMode } from "../api/types";
 import { loadDemoStore } from "../api/demoStoreLoader";
 import { getTodayIsoDate } from "../lib/format";
+import {
+  DEFAULT_ANDROID_REMINDER_SLOTS,
+  clearRuntimeCaches,
+  syncAndroidLocalAlarms,
+  unsubscribeWebPush,
+} from "../lib/nativeBridge";
 import { getWeekStartIsoDate } from "../lib/weekUtils";
 
 export type AppRoute = "today" | "assistant" | "trend" | "recovery" | "profile" | "plan";
+export type AuthStatus = "unauthenticated" | "verifying" | "authenticated";
 
 export interface NearbyCoords {
   lat: number;
@@ -108,11 +116,13 @@ interface AppContextValue {
   setNearbyCoords: (coords: NearbyCoords | null) => void;
   token: string | null;
   mode: ApiMode;
+  authStatus: AuthStatus;
   user: AuthUser | null;
   api: MealMeterApi;
   signInLive: (username: string, password: string) => Promise<void>;
   enterDemoMode: () => Promise<void>;
   signOut: () => Promise<void>;
+  signOutAll: () => Promise<void>;
   quickLogOpen: boolean;
   setQuickLogOpen: (open: boolean) => void;
   foodSearchOpen: boolean;
@@ -159,6 +169,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [token, setToken] = useState<string | null>(initialAuth.token);
   const [mode, setMode] = useState<ApiMode>(initialAuth.mode);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(() => {
+    if (!initialAuth.token) return "unauthenticated";
+    return initialAuth.mode === "demo" ? "authenticated" : "verifying";
+  });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
   const [todayDate, setTodayDate] = useState<string>(getTodayIsoDate);
@@ -200,6 +214,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "default") => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), text, tone });
@@ -213,18 +236,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     writeStoredNearbyCoords(coords);
   }, []);
 
-  const handleUnauthorized = useCallback(() => {
-    if (
-      unauthorizedGuardRef.current ||
-      !sessionRef.current.token ||
-      sessionRef.current.mode === "demo"
-    ) {
-      return;
+  const cleanupDeviceArtifacts = useCallback(async (skipPushUnsubscribe = false) => {
+    const tasks: Array<Promise<unknown>> = [
+      syncAndroidLocalAlarms(false, DEFAULT_ANDROID_REMINDER_SLOTS),
+      clearRuntimeCaches(),
+    ];
+    if (!skipPushUnsubscribe) {
+      tasks.unshift(unsubscribeWebPush());
     }
-    unauthorizedGuardRef.current = true;
+    await Promise.allSettled(tasks);
+  }, []);
+
+  const clearLocalSessionState = useCallback(() => {
     setToken(null);
     setUser(null);
     setMode("live");
+    setAuthStatus("unauthenticated");
     setNearbyCoords(null);
     setPendingPhotoUpload(null);
     pendingPickerRequestRef.current = { mode: "dish", targetTab: "log" };
@@ -235,8 +262,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== "undefined" && window.location.hash !== "") {
       window.location.hash = "";
     }
+  }, [queryClient, setNearbyCoords]);
+
+  const handleUnauthorized = useCallback(() => {
+    if (
+      unauthorizedGuardRef.current ||
+      !sessionRef.current.token ||
+      sessionRef.current.mode === "demo"
+    ) {
+      return;
+    }
+    unauthorizedGuardRef.current = true;
+    clearLocalSessionState();
+    void cleanupDeviceArtifacts();
     showToast("登录已失效，请重新登录", "amber");
-  }, [queryClient, setNearbyCoords, showToast]);
+  }, [cleanupDeviceArtifacts, clearLocalSessionState, showToast]);
 
   const api = useMemo(
     () =>
@@ -245,6 +285,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
     [handleUnauthorized],
   );
+
+  // Verify persisted live session against server on startup instead of trusting local token alone
+  useEffect(() => {
+    if (authStatus !== "verifying") return;
+    if (!token || mode !== "live") {
+      setAuthStatus(token ? "authenticated" : "unauthenticated");
+      return;
+    }
+    let cancelled = false;
+    void api
+      .me()
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.user) {
+          setUser(res.user);
+        }
+        setAuthStatus("authenticated");
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+        // Keep session usable if server is temporarily unreachable (offline PWA startup)
+        setAuthStatus("authenticated");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, authStatus, handleUnauthorized, mode, token]);
 
   // Restore demo user asynchronously when session was persisted in demo mode
   useEffect(() => {
@@ -379,6 +450,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unauthorizedGuardRef.current = false;
       setToken(res.token);
       setMode("live");
+      setAuthStatus("authenticated");
       setUser(res.user);
       setNearbyCoords(null);
       sessionRef.current = { token: res.token, mode: "live" };
@@ -395,6 +467,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     unauthorizedGuardRef.current = false;
     setToken(res.token);
     setMode("demo");
+    setAuthStatus("authenticated");
     setUser(res.user);
     setNearbyCoords(null);
     sessionRef.current = { token: res.token, mode: "demo" };
@@ -404,22 +477,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [navigate, queryClient, setNearbyCoords]);
 
   const signOut = useCallback(async () => {
-    await api.logout();
-    unauthorizedGuardRef.current = false;
-    setToken(null);
-    setUser(null);
-    setMode("live");
-    setNearbyCoords(null);
-    setPendingPhotoUpload(null);
-    pendingPickerRequestRef.current = { mode: "dish", targetTab: "log" };
-    sessionRef.current = { token: null, mode: "live" };
-    persistAuth(null, "live");
-    queryClient.clear();
-    setRoute("today");
-    if (typeof window !== "undefined" && window.location.hash !== "") {
-      window.location.hash = "";
+    unauthorizedGuardRef.current = true;
+    const pushRes = await unsubscribeWebPush();
+    try {
+      await api.logout(pushRes.endpoint);
+    } finally {
+      await cleanupDeviceArtifacts(true);
+      clearLocalSessionState();
+      unauthorizedGuardRef.current = false;
     }
-  }, [api, queryClient, setNearbyCoords]);
+  }, [api, cleanupDeviceArtifacts, clearLocalSessionState]);
+
+  const signOutAll = useCallback(async () => {
+    unauthorizedGuardRef.current = true;
+    try {
+      await api.logoutAll();
+    } finally {
+      await cleanupDeviceArtifacts(false);
+      clearLocalSessionState();
+      unauthorizedGuardRef.current = false;
+      showToast("已退出所有设备", "success");
+    }
+  }, [api, cleanupDeviceArtifacts, clearLocalSessionState, showToast]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -435,11 +514,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setNearbyCoords,
       token,
       mode,
+      authStatus,
       user,
       api,
       signInLive,
       enterDemoMode,
       signOut,
+      signOutAll,
       quickLogOpen,
       setQuickLogOpen,
       foodSearchOpen,
@@ -473,11 +554,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setNearbyCoords,
       token,
       mode,
+      authStatus,
       user,
       api,
       signInLive,
       enterDemoMode,
       signOut,
+      signOutAll,
       quickLogOpen,
       foodSearchOpen,
       templatesOpen,
