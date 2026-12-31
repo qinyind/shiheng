@@ -73,18 +73,19 @@ function buildMultipartPayload({ fields = {}, file = null }) {
   };
 }
 
+function makeJpegSegment(marker, payload) {
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(payload.length + 2, 0);
+  return Buffer.concat([Buffer.from([0xff, marker]), len, payload]);
+}
+
 function buildJpegWithExif(exifSecret = "Exif\0\0GPS_LAT_31.2304_CAMERA_SECRET") {
   const soi = Buffer.from([0xff, 0xd8]);
-  const app0Data = Buffer.from("JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00", "binary");
-  const app0Len = Buffer.alloc(2);
-  app0Len.writeUInt16BE(app0Data.length + 2, 0);
-  const app0 = Buffer.concat([Buffer.from([0xff, 0xe0]), app0Len, app0Data]);
-
-  const exifData = Buffer.from(exifSecret, "utf8");
-  const app1Len = Buffer.alloc(2);
-  app1Len.writeUInt16BE(exifData.length + 2, 0);
-  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1]), app1Len, exifData]);
-
+  const app0 = makeJpegSegment(
+    0xe0,
+    Buffer.from("JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00", "binary"),
+  );
+  const app1 = makeJpegSegment(0xe1, Buffer.from(exifSecret, "utf8"));
   const sos = Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22]);
   const eoi = Buffer.from([0xff, 0xd9]);
   return Buffer.concat([soi, app0, app1, sos, eoi]);
@@ -116,23 +117,49 @@ function makeRiffChunk(fourCC, data) {
   return Buffer.concat([header, data, pad]);
 }
 
+function buildWebpContainer(chunks, { riffSizeOverride = null, trailing = null } = {}) {
+  const body = Buffer.concat(chunks);
+  const riffHeader = Buffer.alloc(12);
+  riffHeader.write("RIFF", 0, "ascii");
+  riffHeader.writeUInt32LE(riffSizeOverride ?? 4 + body.length, 4);
+  riffHeader.write("WEBP", 8, "ascii");
+  return trailing ? Buffer.concat([riffHeader, body, trailing]) : Buffer.concat([riffHeader, body]);
+}
+
 function buildWebpWithExif(secret = "WEBP_EXIF_GPS_SECRET") {
   const vp8xPayload = Buffer.alloc(10, 0);
   vp8xPayload[0] = 0x08; // EXIF flag bit set
   const vp8x = makeRiffChunk("VP8X", vp8xPayload);
   const vp8 = makeRiffChunk("VP8 ", Buffer.from([0x10, 0x20, 0x30, 0x40]));
   const exif = makeRiffChunk("EXIF", Buffer.from(secret, "utf8"));
-  const body = Buffer.concat([vp8x, vp8, exif]);
-  const riffHeader = Buffer.alloc(12);
-  riffHeader.write("RIFF", 0, "ascii");
-  riffHeader.writeUInt32LE(4 + body.length, 4);
-  riffHeader.write("WEBP", 8, "ascii");
-  return Buffer.concat([riffHeader, body]);
+  return buildWebpContainer([vp8x, vp8, exif]);
 }
 
 test("imageSanitizer: rejects spoofed non-image files and MIME mismatches, strips EXIF from JPEG/PNG/WebP", () => {
   assert.equal(detectImageMime(Buffer.from("<html><script>alert(1)</script></html>")), null);
   assert.equal(detectImageMime(Buffer.from("%PDF-1.7 fake pdf")), null);
+
+  // Strict magic-byte detection
+  assert.equal(
+    detectImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02, 0x03, 0x04])),
+    null,
+    "PNG with partial/mismatched 8-byte signature must not be detected",
+  );
+  assert.equal(
+    detectImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+    null,
+    "4-byte PNG prefix must not be detected",
+  );
+  assert.equal(
+    detectImageMime(Buffer.from("RIFF\x04\x00\x00\x00WEBP", "binary")),
+    null,
+    "12-byte WebP header shorter than 20 bytes must not be detected",
+  );
+  assert.equal(
+    detectImageMime(Buffer.from([0xff, 0xd8, 0xab, 0xcd, 0xff, 0xd9])),
+    null,
+    "JPEG without FF D8 FF prefix must not be detected",
+  );
 
   assert.throws(
     () => validateAndSanitizeImageBuffer(Buffer.from("not an image"), "image/jpeg"),
@@ -171,9 +198,198 @@ test("imageSanitizer: rejects spoofed non-image files and MIME mismatches, strip
   const vp8xIdx = cleanWebp.indexOf("VP8X");
   assert.ok(vp8xIdx > 0);
   assert.equal(cleanWebp[vp8xIdx + 8] & 0x08, 0, "VP8X EXIF flag bit should be cleared");
+  assert.equal(8 + cleanWebp.readUInt32LE(4), cleanWebp.length, "RIFF size header must match");
 });
 
-test("Spoofed image uploads with JPEG/PNG/WebP MIME headers return 400 and never call upstream AI; valid EXIF images are stripped", async () => {
+test("imageSanitizer: fails closed on malformed JPEG/PNG/WebP containers and strips all metadata segments and trailing data", () => {
+  const soi = Buffer.from([0xff, 0xd8]);
+  const app0 = makeJpegSegment(
+    0xe0,
+    Buffer.from("JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00", "binary"),
+  );
+  const sosWithStuffing = Buffer.from([
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0xff, 0x00, 0x22, 0xff, 0xd0,
+    0x33,
+  ]);
+  const eoi = Buffer.from([0xff, 0xd9]);
+
+  // JPEG: strip APP1, APP2, APP12, APP13, APP14, APP15, COM, and drop trailing bytes after EOI
+  const jpegAllMeta = Buffer.concat([
+    soi,
+    app0,
+    makeJpegSegment(0xe1, Buffer.from("APP1_EXIF_SECRET")),
+    makeJpegSegment(0xe2, Buffer.from("APP2_ICC_MPF_SECRET")),
+    makeJpegSegment(0xec, Buffer.from("APP12_DUCKY_SECRET")),
+    makeJpegSegment(0xed, Buffer.from("APP13_IPTC_SECRET")),
+    makeJpegSegment(0xee, Buffer.from("APP14_ADOBE_SECRET")),
+    makeJpegSegment(0xef, Buffer.from("APP15_VENDOR_SECRET")),
+    makeJpegSegment(0xfe, Buffer.from("COM_COMMENT_SECRET")),
+    sosWithStuffing,
+    eoi,
+    Buffer.from("TRAILING_AFTER_EOI_SECRET"),
+  ]);
+  const cleanJpegAll = validateAndSanitizeImageBuffer(jpegAllMeta, "image/jpeg").buffer;
+  assert.ok(cleanJpegAll.includes("JFIF"), "APP0 must be preserved");
+  assert.ok(
+    cleanJpegAll.includes(Buffer.from([0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33])),
+    "Scan data including stuffed 0xFF 0x00 and RST0 must be preserved",
+  );
+  assert.deepEqual(cleanJpegAll.subarray(cleanJpegAll.length - 2), eoi);
+  for (const secret of [
+    "APP1_EXIF_SECRET",
+    "APP2_ICC_MPF_SECRET",
+    "APP12_DUCKY_SECRET",
+    "APP13_IPTC_SECRET",
+    "APP14_ADOBE_SECRET",
+    "APP15_VENDOR_SECRET",
+    "COM_COMMENT_SECRET",
+    "TRAILING_AFTER_EOI_SECRET",
+  ]) {
+    assert.equal(cleanJpegAll.includes(secret), false, `JPEG must strip ${secret}`);
+  }
+
+  // Malformed JPEG cases must fail closed with HTTP 400
+  const badJpegs = [
+    // Unexpected non-marker byte before SOS
+    Buffer.concat([soi, app0, Buffer.from([0x42]), sosWithStuffing, eoi]),
+    // Truncated marker (trailing 0xFF)
+    Buffer.concat([soi, app0, Buffer.from([0xff])]),
+    // Truncated segment length field (only 1 byte after marker)
+    Buffer.concat([soi, Buffer.from([0xff, 0xe1, 0x00])]),
+    // Invalid segment length (< 2)
+    Buffer.concat([soi, Buffer.from([0xff, 0xe1, 0x00, 0x01]), sosWithStuffing, eoi]),
+    // Segment length exceeds buffer
+    Buffer.concat([soi, Buffer.from([0xff, 0xe1, 0x00, 0x50, 0x41, 0x42])]),
+    // Missing SOS marker
+    Buffer.concat([soi, app0, eoi]),
+    // Missing EOI trailer
+    Buffer.concat([soi, app0, sosWithStuffing]),
+    // Truncated SOS header
+    Buffer.concat([soi, app0, Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x02])]),
+  ];
+  for (const bad of badJpegs) {
+    assert.throws(
+      () => validateAndSanitizeImageBuffer(bad, "image/jpeg"),
+      (err) => err.statusCode === 400,
+    );
+  }
+
+  // PNG: strip eXIf, tEXt, iTXt, zTXt, tIME, iCCP and drop trailing bytes after IEND
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = makePngChunk("IHDR", Buffer.alloc(13, 1));
+  const idat = makePngChunk("IDAT", Buffer.from([1, 2, 3, 4]));
+  const iend = makePngChunk("IEND", Buffer.alloc(0));
+  const pngAllMeta = Buffer.concat([
+    pngSig,
+    ihdr,
+    makePngChunk("eXIf", Buffer.from("PNG_EXIF_SECRET")),
+    makePngChunk("tEXt", Buffer.from("Key\0PNG_TEXT_SECRET")),
+    makePngChunk("iTXt", Buffer.from("Key\0\0\0\0\0PNG_ITXT_SECRET")),
+    makePngChunk("zTXt", Buffer.from("Key\0\0PNG_ZTXT_SECRET")),
+    makePngChunk("tIME", Buffer.from([0x07, 0xea, 12, 30, 12, 0, 0])),
+    makePngChunk("iCCP", Buffer.from("sRGB\0\0PNG_ICCP_SECRET")),
+    idat,
+    iend,
+    Buffer.from("TRAILING_AFTER_IEND_SECRET"),
+  ]);
+  const cleanPngAll = validateAndSanitizeImageBuffer(pngAllMeta, "image/png").buffer;
+  assert.ok(cleanPngAll.includes("IHDR"));
+  assert.ok(cleanPngAll.includes("IDAT"));
+  assert.ok(cleanPngAll.includes("IEND"));
+  for (const secret of [
+    "PNG_EXIF_SECRET",
+    "PNG_TEXT_SECRET",
+    "PNG_ITXT_SECRET",
+    "PNG_ZTXT_SECRET",
+    "PNG_ICCP_SECRET",
+    "TRAILING_AFTER_IEND_SECRET",
+  ]) {
+    assert.equal(cleanPngAll.includes(secret), false, `PNG must strip ${secret}`);
+  }
+  assert.equal(cleanPngAll.includes("tIME"), false, "PNG must strip tIME");
+  assert.equal(cleanPngAll.includes("iCCP"), false, "PNG must strip iCCP");
+
+  // Malformed PNG cases must fail closed with HTTP 400
+  const badPngs = [
+    // Only 4-byte prefix
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02, 0x03, 0x04]),
+    // Missing IHDR first chunk (IDAT first)
+    Buffer.concat([pngSig, idat, iend]),
+    // Invalid IHDR length
+    Buffer.concat([pngSig, makePngChunk("IHDR", Buffer.alloc(5, 1)), idat, iend]),
+    // Truncated chunk payload
+    Buffer.concat([
+      pngSig,
+      ihdr,
+      Buffer.from([0x00, 0x00, 0x00, 0x20]),
+      Buffer.from("IDAT"),
+      Buffer.from([1, 2]),
+    ]),
+    // Truncated chunk header (< 12 bytes)
+    Buffer.concat([pngSig, ihdr, Buffer.from([0x00, 0x00, 0x00, 0x04, 0x49])]),
+    // Missing IEND
+    Buffer.concat([pngSig, ihdr, idat]),
+    // Non-zero IEND length
+    Buffer.concat([pngSig, ihdr, idat, makePngChunk("IEND", Buffer.from([1]))]),
+  ];
+  for (const bad of badPngs) {
+    assert.throws(
+      () => validateAndSanitizeImageBuffer(bad, "image/png"),
+      (err) => err.statusCode === 400,
+    );
+  }
+
+  // WebP: strip EXIF, XMP, ICCP, clear VP8X bits (0x08, 0x04, 0x20) while preserving Alpha (0x10)
+  const vp8xPayload = Buffer.alloc(10, 0);
+  vp8xPayload[0] = 0x08 | 0x04 | 0x20 | 0x10; // EXIF + XMP + ICCP + ALPH
+  const webpAllMeta = buildWebpContainer([
+    makeRiffChunk("VP8X", vp8xPayload),
+    makeRiffChunk("ICCP", Buffer.from("WEBP_ICCP_SECRET")),
+    makeRiffChunk("VP8L", Buffer.from([0x2f, 0x01, 0x02, 0x03])),
+    makeRiffChunk("EXIF", Buffer.from("WEBP_EXIF_SECRET")),
+    makeRiffChunk("XMP ", Buffer.from("WEBP_XMP_SECRET")),
+  ]);
+  const cleanWebpAll = validateAndSanitizeImageBuffer(webpAllMeta, "image/webp").buffer;
+  for (const secret of ["WEBP_ICCP_SECRET", "WEBP_EXIF_SECRET", "WEBP_XMP_SECRET"]) {
+    assert.equal(cleanWebpAll.includes(secret), false, `WebP must strip ${secret}`);
+  }
+  const vp8xIdx = cleanWebpAll.indexOf("VP8X");
+  assert.ok(vp8xIdx > 0);
+  assert.equal(
+    cleanWebpAll[vp8xIdx + 8],
+    0x10,
+    "VP8X must clear EXIF/XMP/ICCP bits while preserving Alpha bit",
+  );
+  assert.equal(8 + cleanWebpAll.readUInt32LE(4), cleanWebpAll.length);
+
+  // Malformed WebP cases must fail closed with HTTP 400
+  const validVp8 = makeRiffChunk("VP8 ", Buffer.from([0x10, 0x20, 0x30, 0x40]));
+  const truncatedChunkBody = Buffer.concat([
+    Buffer.from("VP8 ", "ascii"),
+    Buffer.from([0x40, 0x00, 0x00, 0x00]), // declares 64 bytes
+    Buffer.from([0x01, 0x02, 0x03, 0x04]), // only 4 bytes present
+  ]);
+  const badWebps = [
+    // Invalid RIFF length (declared larger than buffer)
+    buildWebpContainer([validVp8], { riffSizeOverride: 4 + validVp8.length + 10 }),
+    // Invalid RIFF length (trailing unreferenced bytes)
+    buildWebpContainer([validVp8], { trailing: Buffer.from("EXTRA") }),
+    // Truncated chunk header / trailing data inside RIFF length
+    buildWebpContainer([validVp8, Buffer.from([0x41, 0x42, 0x43])]),
+    // Truncated chunk payload
+    buildWebpContainer([truncatedChunkBody]),
+    // Missing image payload chunk (no VP8 / VP8L / VP8X)
+    buildWebpContainer([makeRiffChunk("EXIF", Buffer.from("ONLY_EXIF"))]),
+  ];
+  for (const bad of badWebps) {
+    assert.throws(
+      () => validateAndSanitizeImageBuffer(bad, "image/webp"),
+      (err) => err.statusCode === 400,
+    );
+  }
+});
+
+test("Spoofed and malformed image uploads return 400 across all four routes without calling upstream AI; valid metadata images are stripped", async () => {
   const repository = new MemoryRepository();
   let upstreamCalls = 0;
   let capturedImageDataUrl = "";
@@ -238,10 +454,88 @@ test("Spoofed image uploads with JPEG/PNG/WebP MIME headers return 400 and never
     });
     assert.equal(res.statusCode, 400, `Expected 400 for spoofed ${mime}`);
   }
-  assert.equal(upstreamCalls, 0, "Spoofed uploads must never invoke upstream AI");
 
-  // Valid JPEG containing EXIF GPS metadata succeeds and strips EXIF before base64 encoding
-  const validJpeg = buildJpegWithExif("Exif\0\0LAT_31.23_LON_121.47_SECRET");
+  // Malformed JPEG, PNG, and WebP containers must return 400 across all 4 upload routes
+  const malformedUploads = [
+    {
+      label: "PNG 4-byte prefix only",
+      mime: "image/png",
+      filename: "bad.png",
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02]),
+    },
+    {
+      label: "PNG truncated chunk",
+      mime: "image/png",
+      filename: "trunc.png",
+      buffer: Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        makePngChunk("IHDR", Buffer.alloc(13, 1)),
+        Buffer.from([0x00, 0x00, 0x00, 0x50]),
+        Buffer.from("IDAT", "ascii"),
+        Buffer.from([1, 2, 3]),
+      ]),
+    },
+    {
+      label: "WebP invalid RIFF length",
+      mime: "image/webp",
+      filename: "bad.webp",
+      buffer: buildWebpContainer([makeRiffChunk("VP8 ", Buffer.from([1, 2, 3, 4]))], {
+        riffSizeOverride: 999,
+      }),
+    },
+    {
+      label: "JPEG truncated segment",
+      mime: "image/jpeg",
+      filename: "bad.jpg",
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x50, 0x45, 0x78]),
+    },
+  ];
+  const uploadRoutes = [
+    { url: "/api/v1/assistant/parse-meal", fields: { description: "测试" } },
+    { url: "/api/v1/assistant/ocr-label", fields: {} },
+    { url: "/api/v1/assistant/decide", fields: { mode: "menu", prompt: "选菜" } },
+    { url: "/api/v1/assistant/agent", fields: { message: "看图", stream: "false" } },
+  ];
+  for (const route of uploadRoutes) {
+    for (const sample of malformedUploads) {
+      const mp = buildMultipartPayload({
+        fields: route.fields,
+        file: {
+          field: "image",
+          filename: sample.filename,
+          mime: sample.mime,
+          buffer: sample.buffer,
+        },
+      });
+      const res = await app.inject({
+        method: "POST",
+        url: route.url,
+        headers: { ...alice.headers, ...mp.headers },
+        payload: mp.payload,
+      });
+      assert.equal(
+        res.statusCode,
+        400,
+        `Expected 400 on ${route.url} for ${sample.label}, got ${res.statusCode}`,
+      );
+    }
+  }
+  assert.equal(upstreamCalls, 0, "Spoofed and malformed uploads must never invoke upstream AI");
+
+  // Valid JPEG containing APP1/APP2/APP12/APP13/APP14/COM + trailing bytes strips all before base64 encoding
+  const validJpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    makeJpegSegment(0xe0, Buffer.from("JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00", "binary")),
+    makeJpegSegment(0xe1, Buffer.from("Exif\0\0LAT_31.23_LON_121.47_SECRET")),
+    makeJpegSegment(0xe2, Buffer.from("APP2_MPF_THUMB_SECRET")),
+    makeJpegSegment(0xec, Buffer.from("APP12_SECRET")),
+    makeJpegSegment(0xed, Buffer.from("APP13_SECRET")),
+    makeJpegSegment(0xee, Buffer.from("APP14_SECRET")),
+    makeJpegSegment(0xfe, Buffer.from("COM_SECRET")),
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22]),
+    Buffer.from([0xff, 0xd9]),
+    Buffer.from("EOF_TRAILING_SECRET"),
+  ]);
   const validMp = buildMultipartPayload({
     fields: { description: "鸡胸肉", mealSlot: "lunch" },
     file: { field: "image", filename: "dish.jpg", mime: "image/jpeg", buffer: validJpeg },
@@ -256,11 +550,18 @@ test("Spoofed image uploads with JPEG/PNG/WebP MIME headers return 400 and never
   assert.equal(upstreamCalls, 1);
   assert.ok(capturedImageDataUrl.startsWith("data:image/jpeg;base64,"));
   const decodedSent = Buffer.from(capturedImageDataUrl.split(",")[1], "base64");
-  assert.equal(
-    decodedSent.includes("LAT_31.23_LON_121.47_SECRET"),
-    false,
-    "EXIF metadata must be stripped",
-  );
+  assert.ok(decodedSent.includes("JFIF"), "APP0 should remain intact");
+  for (const secret of [
+    "LAT_31.23_LON_121.47_SECRET",
+    "APP2_MPF_THUMB_SECRET",
+    "APP12_SECRET",
+    "APP13_SECRET",
+    "APP14_SECRET",
+    "COM_SECRET",
+    "EOF_TRAILING_SECRET",
+  ]) {
+    assert.equal(decodedSent.includes(secret), false, `${secret} must be stripped`);
+  }
 
   await app.close();
 });
