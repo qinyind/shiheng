@@ -29,10 +29,51 @@ export function safeEqual(left, right) {
   return timingSafeEqual(paddedA, paddedB) && a.length === b.length;
 }
 
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 128;
+export const PASSWORD_PASSPHRASE_MIN_LENGTH = 16;
+export const PASSWORD_POLICY_HINT =
+  "密码长度需为 12-128 位，且满足以下任一条件：(1) 包含大写字母、小写字母、数字、符号中至少 3 类且至少 6 个不同字符；(2) 不少于 16 位且包含至少 2 类字符和至少 8 个不同字符的口令";
+
+export function validatePasswordPolicy(password) {
+  const plain = String(password || "");
+  if (plain.length < PASSWORD_MIN_LENGTH || plain.length > PASSWORD_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `密码长度需为 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 位。${PASSWORD_POLICY_HINT}`,
+    };
+  }
+  if (plain.trim().length === 0) {
+    return {
+      ok: false,
+      error: `密码不能仅包含空白字符。${PASSWORD_POLICY_HINT}`,
+    };
+  }
+  let classes = 0;
+  if (/[a-z]/.test(plain)) classes += 1;
+  if (/[A-Z]/.test(plain)) classes += 1;
+  if (/[0-9]/.test(plain)) classes += 1;
+  if (/[^a-zA-Z0-9]/.test(plain)) classes += 1;
+
+  const uniqueChars = new Set([...plain]).size;
+  const meetsMixedClassRule = classes >= 3 && uniqueChars >= 6;
+  const meetsPassphraseRule =
+    plain.length >= PASSWORD_PASSPHRASE_MIN_LENGTH && classes >= 2 && uniqueChars >= 8;
+
+  if (!meetsMixedClassRule && !meetsPassphraseRule) {
+    return {
+      ok: false,
+      error: `密码强度不足。${PASSWORD_POLICY_HINT}`,
+    };
+  }
+  return { ok: true, error: null };
+}
+
 export async function hashPassword(password) {
   const plain = String(password || "");
-  if (plain.length < 8) {
-    throw new Error("密码长度至少为 8 位");
+  const validation = validatePasswordPolicy(plain);
+  if (!validation.ok) {
+    throw new Error(validation.error);
   }
   const salt = randomBytes(SCRYPT_SALT_BYTES);
   const derived = await scryptAsync(plain, salt, SCRYPT_KEYLEN, {

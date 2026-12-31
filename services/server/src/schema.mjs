@@ -519,6 +519,19 @@ export const insightDismissals = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.weekKey] })],
 );
 
+export const loginLockouts = pgTable(
+  "login_lockouts",
+  {
+    username: text("username").primaryKey(),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    lockoutCount: integer("lockout_count").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastFailedAt: timestamp("last_failed_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("idx_login_lockouts_expires_at").on(table.expiresAt)],
+);
+
 export const schema = {
   users,
   deviceTokens,
@@ -545,4 +558,5 @@ export const schema = {
   placeDishes,
   amapPoiCache,
   insightDismissals,
+  loginLockouts,
 };

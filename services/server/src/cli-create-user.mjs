@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readConfig } from "./config.mjs";
 import { PostgresRepository } from "./repository.mjs";
-import { hashPassword } from "./security.mjs";
+import { PASSWORD_POLICY_HINT, hashPassword } from "./security.mjs";
 
 export function parseCreateUserArgs(argv = process.argv.slice(2), env = process.env) {
   const args = {
@@ -57,8 +57,9 @@ async function main() {
   const args = parseCreateUserArgs();
   if (!args.username || !args.password) {
     console.error(
-      "用法: npm run user:create -- --username <账号> --password <密码(>=8位)> [--name <昵称>]",
+      "用法: npm run user:create -- --username <账号> --password <强密码> [--name <昵称>]",
     );
+    console.error(`密码要求: ${PASSWORD_POLICY_HINT}`);
     process.exit(1);
   }
   const config = readConfig();

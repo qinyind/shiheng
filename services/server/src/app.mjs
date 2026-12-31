@@ -66,6 +66,11 @@ import {
   DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
   DEFAULT_AMAP_DAILY_LIMIT,
+  DEFAULT_LOGIN_LOCKOUT_BASE_SEC,
+  DEFAULT_LOGIN_LOCKOUT_MAX_SEC,
+  DEFAULT_LOGIN_LOCKOUT_PRUNE_INTERVAL_MS,
+  DEFAULT_LOGIN_LOCKOUT_THRESHOLD,
+  DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS,
   DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
   DEFAULT_TOKEN_IDLE_TTL_DAYS,
   DEFAULT_TOKEN_TTL_DAYS,
@@ -508,12 +513,21 @@ function buildFastifyLoggerOption(logger) {
   return logger;
 }
 
+function formatLoginLockoutMessage(retryAfterSec) {
+  if (retryAfterSec >= 60) {
+    const minutes = Math.ceil(retryAfterSec / 60);
+    return `登录失败次数过多，账号已临时锁定，请约 ${minutes} 分钟后重试`;
+  }
+  return `登录失败次数过多，账号已临时锁定，请 ${retryAfterSec} 秒后重试`;
+}
+
 export async function buildApp({
   config,
   repository,
   fetchImpl = fetch,
   amapClient = null,
   pushLookup = undefined,
+  nowImpl = () => new Date(),
   logger = true,
 }) {
   const app = Fastify({
@@ -559,6 +573,13 @@ export async function buildApp({
   const tokenIdleTtlMs = (config.tokenIdleTtlDays ?? DEFAULT_TOKEN_IDLE_TTL_DAYS) * 86_400_000;
   const maxActiveDevicesPerUser =
     config.maxActiveDevicesPerUser ?? DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
+  const loginLockoutThreshold = config.loginLockoutThreshold ?? DEFAULT_LOGIN_LOCKOUT_THRESHOLD;
+  const loginLockoutBaseMs = (config.loginLockoutBaseSec ?? DEFAULT_LOGIN_LOCKOUT_BASE_SEC) * 1_000;
+  const loginLockoutMaxMs = (config.loginLockoutMaxSec ?? DEFAULT_LOGIN_LOCKOUT_MAX_SEC) * 1_000;
+  const loginLockoutWindowMs =
+    (config.loginLockoutWindowHours ?? DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS) * 3_600_000;
+  const loginLockoutPruneIntervalMs =
+    config.loginLockoutPruneIntervalMs ?? DEFAULT_LOGIN_LOCKOUT_PRUNE_INTERVAL_MS;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
   const amapDailyLimit = config.amapDailyLimit ?? DEFAULT_AMAP_DAILY_LIMIT;
@@ -605,7 +626,22 @@ export async function buildApp({
     return reply.code(500).send({ error: "服务器内部错误" });
   });
 
+  const loginLockoutPruneTimer = setInterval(
+    () => {
+      if (typeof repository.pruneExpiredLoginLockouts === "function") {
+        repository.pruneExpiredLoginLockouts({ now: nowImpl() }).catch((error) => {
+          app.log.error(error, "Failed to prune expired login lockouts");
+        });
+      }
+    },
+    Math.max(5_000, loginLockoutPruneIntervalMs),
+  );
+  if (typeof loginLockoutPruneTimer.unref === "function") {
+    loginLockoutPruneTimer.unref();
+  }
+
   app.addHook("onClose", async () => {
+    clearInterval(loginLockoutPruneTimer);
     fastAiQueue.abortAll();
     longAiQueue.abortAll();
     amap.rateLimiter?.abortAll?.();
@@ -1250,12 +1286,48 @@ export async function buildApp({
       const username = parsed.data.username;
       const password = parsed.data.password;
       const deviceName = parsed.data.deviceName || "Web PWA";
+      const now = nowImpl();
+      const nowMs = now.getTime();
+
+      const existingLockout = await repository.getLoginLockout(username, { now });
+      if (existingLockout?.lockedUntil) {
+        const lockedUntilMs = new Date(existingLockout.lockedUntil).getTime();
+        if (lockedUntilMs > nowMs) {
+          const retryAfterSec = Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1_000));
+          reply.header("Retry-After", String(retryAfterSec));
+          return reply.code(429).send({
+            error: formatLoginLockoutMessage(retryAfterSec),
+            retryAfterSec,
+          });
+        }
+      }
+
       const user = await repository.findUserByUsername(username);
       const dummyHash = await DUMMY_PASSWORD_HASH_PROMISE;
       const valid = await verifyPassword(password, user ? user.passwordHash : dummyHash);
       if (!user || !valid) {
+        const failureState = await repository.recordLoginFailure(username, {
+          now,
+          threshold: loginLockoutThreshold,
+          baseCooldownMs: loginLockoutBaseMs,
+          maxCooldownMs: loginLockoutMaxMs,
+          windowMs: loginLockoutWindowMs,
+        });
+        if (failureState?.lockedUntil) {
+          const lockedUntilMs = new Date(failureState.lockedUntil).getTime();
+          if (lockedUntilMs > nowMs) {
+            const retryAfterSec = Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1_000));
+            reply.header("Retry-After", String(retryAfterSec));
+            return reply.code(429).send({
+              error: formatLoginLockoutMessage(retryAfterSec),
+              retryAfterSec,
+            });
+          }
+        }
         return reply.code(401).send({ error: "用户名或密码错误" });
       }
+
+      await repository.clearLoginLockout(username);
 
       const token = createDeviceToken();
       const createdDevice = await repository.createDevice({
@@ -1263,9 +1335,10 @@ export async function buildApp({
         userID: user.id,
         deviceName,
         token,
-        expiresAt: new Date(Date.now() + tokenTtlMs),
+        expiresAt: new Date(nowMs + tokenTtlMs),
         maxActiveDevices: maxActiveDevicesPerUser,
         idleTtlMs: tokenIdleTtlMs,
+        now,
       });
       const profile = await repository.getProfile(user.id);
       return reply.code(200).send({
