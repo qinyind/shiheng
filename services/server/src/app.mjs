@@ -24,7 +24,12 @@ import {
 } from "@diet/domain/contracts";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
-import { AmapClient } from "./amap.mjs";
+import {
+  AmapClient,
+  normalizeAmapRadiusM,
+  normalizeAmapTypes,
+  sanitizeAmapError,
+} from "./amap.mjs";
 import { getMaxAudioBytesForMime, inspectAudioBuffer, isWavAudioMime } from "./audioParser.mjs";
 import { validateAndSanitizeImageBuffer } from "./imageSanitizer.mjs";
 import { parseWithSchema } from "./validation.mjs";
@@ -49,6 +54,7 @@ import {
   DEFAULT_AI_LONG_MAX_QUEUE,
   DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
+  DEFAULT_AMAP_DAILY_LIMIT,
   MAX_AUDIO_DURATION_SEC,
   MAX_IMAGE_UPLOAD_BYTES,
   resolveAiEndpoint,
@@ -458,6 +464,37 @@ function writeSseEvent(rawResponse, event, data) {
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+const LOGGER_REDACT_PATHS = [
+  "req.headers.authorization",
+  "req.headers.cookie",
+  "*.apiKey",
+  "*.amapApiKey",
+  "*.aiKey",
+  "*.aiVisionKey",
+  "*.key",
+];
+
+function buildFastifyLoggerOption(logger) {
+  if (logger === true) {
+    return {
+      redact: {
+        paths: LOGGER_REDACT_PATHS,
+        censor: "[REDACTED]",
+      },
+    };
+  }
+  if (logger && typeof logger === "object") {
+    return {
+      ...logger,
+      redact: logger.redact ?? {
+        paths: LOGGER_REDACT_PATHS,
+        censor: "[REDACTED]",
+      },
+    };
+  }
+  return logger;
+}
+
 export async function buildApp({
   config,
   repository,
@@ -467,7 +504,7 @@ export async function buildApp({
   logger = true,
 }) {
   const app = Fastify({
-    logger,
+    logger: buildFastifyLoggerOption(logger),
     bodyLimit: 1_048_576, // 1 MiB for JSON routes; binary images use @fastify/multipart (3 MiB limit)
     trustProxy: config.trustProxy ?? false,
   });
@@ -507,12 +544,15 @@ export async function buildApp({
   const aiTimeoutMs = config.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
+  const amapDailyLimit = config.amapDailyLimit ?? DEFAULT_AMAP_DAILY_LIMIT;
   const amap =
     amapClient ||
     new AmapClient({
       apiKey: config.amapApiKey || "",
       maxQps: config.amapMaxQps,
+      maxQueue: config.amapMaxQueue,
       cacheTtlHours: config.amapCacheTtlHours,
+      cacheMaxEntries: config.amapCacheMaxEntries,
       repository,
       fetchImpl,
     });
@@ -551,6 +591,7 @@ export async function buildApp({
   app.addHook("onClose", async () => {
     fastAiQueue.abortAll();
     longAiQueue.abortAll();
+    amap.rateLimiter?.abortAll?.();
     for (const entry of inFlightAI.values()) {
       entry.controller.abort();
     }
@@ -3517,14 +3558,8 @@ export async function buildApp({
       ) {
         return reply.code(400).send({ error: "请提供有效的经纬度坐标 lat / lng" });
       }
-      const radiusM =
-        body.radiusM !== undefined
-          ? clamp(Math.round(Number(body.radiusM) || 1500), 300, 3000)
-          : 1500;
-      const types =
-        String(body.types || "050000")
-          .trim()
-          .slice(0, 40) || "050000";
+      const radiusM = normalizeAmapRadiusM(body.radiusM);
+      const types = normalizeAmapTypes(body.types);
       const budgetCny =
         body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Number(body.budgetCny) : null;
       const requestedDate =
@@ -3567,10 +3602,24 @@ export async function buildApp({
               radiusM,
               types,
               signal: controller.signal,
+              consumeQuota: () => repository.consumeAmapQuota(userID, amapDailyLimit, tz),
             });
+            if (amapResult.quotaExceeded) {
+              notice = "今日附近门店实时检索次数已达上限，先为你展示已沉淀的好店白名单。";
+            }
           } catch (error) {
             if (!controller.signal.aborted) {
-              request.log.error(error);
+              const safeError = sanitizeAmapError(error, config.amapApiKey);
+              request.log.error(
+                {
+                  err: {
+                    name: safeError.name,
+                    code: safeError.code,
+                    message: safeError.message,
+                  },
+                },
+                "AMap nearby search failed",
+              );
             }
             notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
           }
@@ -4329,9 +4378,13 @@ export async function buildApp({
                 amapResult = await amap.searchNearby({
                   lat,
                   lng,
-                  radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
+                  radiusM: normalizeAmapRadiusM(radiusM),
                   signal: controller.signal,
+                  consumeQuota: () => repository.consumeAmapQuota(userID, amapDailyLimit, tz),
                 });
+                if (amapResult.quotaExceeded) {
+                  notice = "今日附近门店实时检索次数已达上限，先展示你的好店白名单。";
+                }
               } catch {
                 notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
               }

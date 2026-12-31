@@ -1,16 +1,69 @@
-import { DEFAULT_AMAP_CACHE_TTL_HOURS, DEFAULT_AMAP_MAX_QPS } from "./config.mjs";
+import {
+  DEFAULT_AMAP_CACHE_MAX_ENTRIES,
+  DEFAULT_AMAP_CACHE_TTL_HOURS,
+  DEFAULT_AMAP_MAX_QPS,
+  DEFAULT_AMAP_MAX_QUEUE,
+} from "./config.mjs";
 import { encodeGeohash, haversineDistanceM, isInMainlandChina } from "./phase2Domain.mjs";
 
 const AMAP_COORDINATE_CONVERT_URL = "https://restapi.amap.com/v3/assistant/coordinate/convert";
 const AMAP_PLACE_AROUND_URL = "https://restapi.amap.com/v5/place/around";
 
+export const AMAP_RADIUS_BUCKETS = Object.freeze([1000, 1500, 3000]);
+export const DEFAULT_AMAP_FOOD_TYPE = "050000";
+export const ALLOWED_AMAP_FOOD_TYPES = Object.freeze(
+  new Set([
+    "050000", // 餐饮服务
+    "050100", // 中餐厅
+    "050200", // 外国餐厅
+    "050300", // 快餐厅
+    "050400", // 休闲餐饮场所
+    "050500", // 咖啡厅
+    "050600", // 茶艺馆
+    "050700", // 冷饮店
+    "050800", // 糕饼店
+    "050900", // 甜品店
+  ]),
+);
+
 /**
- * In-memory token-bucket rate limiter protecting AMap's 3 QPS personal quota (default 2 QPS).
+ * Quantize arbitrary search radii to the supported distance buckets (1000, 1500, 3000 m)
+ * so varying radiusM cannot bust the 24-hour geohash6 POI cache.
+ */
+export function normalizeAmapRadiusM(radiusM) {
+  const num = Number(radiusM);
+  if (!Number.isFinite(num) || num <= 0) return 1500;
+  let closest = AMAP_RADIUS_BUCKETS[0];
+  let bestDiff = Math.abs(num - closest);
+  for (let i = 1; i < AMAP_RADIUS_BUCKETS.length; i += 1) {
+    const candidate = AMAP_RADIUS_BUCKETS[i];
+    const diff = Math.abs(num - candidate);
+    if (diff < bestDiff) {
+      closest = candidate;
+      bestDiff = diff;
+    }
+  }
+  return closest;
+}
+
+/**
+ * Restrict AMap POI `types` to an allowlist of food category codes (defaulting to `050000`).
+ */
+export function normalizeAmapTypes(types) {
+  const clean = String(types || "").trim();
+  return ALLOWED_AMAP_FOOD_TYPES.has(clean) ? clean : DEFAULT_AMAP_FOOD_TYPE;
+}
+
+/**
+ * In-memory bounded token-bucket rate limiter protecting AMap's 3 QPS personal quota (default 2 QPS).
+ * Modeled on FifoConcurrencyQueue: rejects excess waiters immediately with `AMAP_QUEUE_FULL`
+ * and drops aborted waiters cleanly without consuming tokens or sleeping.
  * Supports injectable clock/sleep functions for deterministic zero-delay unit testing.
  */
 export class TokenBucketRateLimiter {
   constructor({
     maxQps = DEFAULT_AMAP_MAX_QPS,
+    maxQueue = DEFAULT_AMAP_MAX_QUEUE,
     nowFn = () => Date.now(),
     sleepFn = (ms, signal) =>
       new Promise((resolve, reject) => {
@@ -28,13 +81,28 @@ export class TokenBucketRateLimiter {
       }),
   } = {}) {
     this.maxQps = Math.min(3, Math.max(0.5, Number(maxQps) || DEFAULT_AMAP_MAX_QPS));
+    this.maxQueue =
+      Number.isFinite(Number(maxQueue)) && Number(maxQueue) >= 0
+        ? Math.floor(Number(maxQueue))
+        : DEFAULT_AMAP_MAX_QUEUE;
     this.capacity = Math.max(1, this.maxQps);
     this.tokens = this.capacity;
     this.nowFn = nowFn;
     this.sleepFn = sleepFn;
     this.lastRefillMs = this.nowFn();
-    this.chain = Promise.resolve();
+    this.waiters = [];
+    this.processing = false;
     this.waitCount = 0;
+  }
+
+  get stats() {
+    return {
+      processing: this.processing,
+      queued: this.waiters.length,
+      maxQps: this.maxQps,
+      maxQueue: this.maxQueue,
+      waitCount: this.waitCount,
+    };
   }
 
   #refill() {
@@ -46,25 +114,104 @@ export class TokenBucketRateLimiter {
     }
   }
 
-  acquire(signal) {
-    const run = async () => {
-      if (signal?.aborted) throw signal.reason || new DOMException("Aborted", "AbortError");
+  async acquire(signal) {
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException("Aborted", "AbortError");
+    }
+
+    if (!this.processing && this.waiters.length === 0) {
       this.#refill();
-      if (this.tokens < 1) {
-        const waitMs = Math.ceil(((1 - this.tokens) / this.maxQps) * 1000);
-        this.waitCount += 1;
-        await this.sleepFn(waitMs, signal);
+      if (this.tokens >= 1) {
+        this.tokens = Math.max(0, this.tokens - 1);
+        return;
+      }
+    }
+
+    if (this.waiters.length >= this.maxQueue) {
+      const error = new Error("高德检索请求队列已满，请稍后重试");
+      error.code = "AMAP_QUEUE_FULL";
+      throw error;
+    }
+
+    return new Promise((resolve, reject) => {
+      const entry = {
+        signal,
+        settled: false,
+        resolve: () => {
+          if (entry.settled) return;
+          entry.settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        reject: (err) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      };
+
+      const onAbort = () => {
+        const idx = this.waiters.indexOf(entry);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        entry.reject(signal.reason || new DOMException("Aborted", "AbortError"));
+      };
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiters.push(entry);
+      this.#pump();
+    });
+  }
+
+  abortAll() {
+    while (this.waiters.length > 0) {
+      const next = this.waiters.shift();
+      next.reject(new DOMException("Server closing", "AbortError"));
+    }
+  }
+
+  async #pump() {
+    if (this.processing) return;
+    this.processing = true;
+    try {
+      while (this.waiters.length > 0) {
+        const entry = this.waiters.shift();
+        if (!entry || entry.settled) continue;
+        if (entry.signal?.aborted) {
+          entry.reject(entry.signal.reason || new DOMException("Aborted", "AbortError"));
+          continue;
+        }
         this.#refill();
         if (this.tokens < 1) {
-          // Handle fake test clocks that advance asynchronously or minimally
-          this.tokens = 1;
+          const waitMs = Math.ceil(((1 - this.tokens) / this.maxQps) * 1000);
+          this.waitCount += 1;
+          try {
+            await this.sleepFn(waitMs, entry.signal);
+          } catch (err) {
+            entry.reject(err);
+            continue;
+          }
+          if (entry.settled || entry.signal?.aborted) {
+            if (!entry.settled) {
+              entry.reject(entry.signal.reason || new DOMException("Aborted", "AbortError"));
+            }
+            continue;
+          }
+          this.#refill();
+          if (this.tokens < 1) {
+            // Handle fake test clocks that advance asynchronously or minimally
+            this.tokens = 1;
+          }
         }
+        this.tokens = Math.max(0, this.tokens - 1);
+        entry.resolve();
       }
-      this.tokens = Math.max(0, this.tokens - 1);
-    };
-    const next = this.chain.then(run, run);
-    this.chain = next.catch(() => {});
-    return next;
+    } finally {
+      this.processing = false;
+      if (this.waiters.length > 0) {
+        this.#pump();
+      }
+    }
   }
 }
 
@@ -132,24 +279,54 @@ function normalizeAmapPoi(raw, originLat, originLng) {
   };
 }
 
-function redactKey(text, apiKey) {
-  if (!apiKey) return String(text || "");
-  return String(text || "")
-    .split(apiKey)
-    .join("[REDACTED]");
+export function redactKey(text, apiKey) {
+  let out = String(text || "");
+  if (apiKey) {
+    out = out.split(apiKey).join("[REDACTED]");
+    const encoded = encodeURIComponent(apiKey);
+    if (encoded && encoded !== apiKey) {
+      out = out.split(encoded).join("[REDACTED]");
+    }
+  }
+  out = out.replace(/(restapi\.amap\.com[^\s"']*?[?&]key=)[^&\s"']+/gi, "$1[REDACTED]");
+  return out;
+}
+
+export function sanitizeAmapError(error, apiKey, depth = 0) {
+  const rawMessage =
+    error && typeof error === "object" && "message" in error ? error.message : String(error || "");
+  const message = redactKey(rawMessage, apiKey);
+  const sanitized = new Error(message || "高德服务请求失败");
+  if (error && typeof error === "object") {
+    if (typeof error.name === "string" && error.name) {
+      sanitized.name = error.name;
+    }
+    if (error.code !== undefined) {
+      sanitized.code = error.code;
+    }
+    if (error.cause !== undefined && depth < 3) {
+      sanitized.cause =
+        error.cause instanceof Error || (typeof error.cause === "object" && error.cause !== null)
+          ? sanitizeAmapError(error.cause, apiKey, depth + 1)
+          : redactKey(String(error.cause), apiKey);
+    }
+  }
+  return sanitized;
 }
 
 /**
  * Server-side AMap Web Service proxy client.
  * - Keeps AMAP_API_KEY strictly server-side (never exposed in responses/errors).
  * - Converts WGS-84 -> GCJ-02 ONLY for Mainland China coordinates (never reverses GCJ-02 -> WGS-84).
- * - Enforces in-memory token bucket (default 2 QPS) + 24h geohash6 cache via repository.
+ * - Enforces bounded in-memory token bucket (default 2 QPS) + 24h geohash6 cache via repository.
  */
 export class AmapClient {
   constructor({
     apiKey = "",
     maxQps = DEFAULT_AMAP_MAX_QPS,
+    maxQueue = DEFAULT_AMAP_MAX_QUEUE,
     cacheTtlHours = DEFAULT_AMAP_CACHE_TTL_HOURS,
+    cacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES,
     repository,
     fetchImpl = fetch,
     timeoutMs = 10_000,
@@ -157,10 +334,14 @@ export class AmapClient {
   }) {
     this.apiKey = String(apiKey || "").trim();
     this.cacheTtlHours = Number(cacheTtlHours) || DEFAULT_AMAP_CACHE_TTL_HOURS;
+    this.cacheMaxEntries =
+      Number.isInteger(cacheMaxEntries) && cacheMaxEntries >= 1
+        ? cacheMaxEntries
+        : DEFAULT_AMAP_CACHE_MAX_ENTRIES;
     this.repository = repository;
     this.fetchImpl = fetchImpl;
     this.timeoutMs = timeoutMs;
-    this.rateLimiter = rateLimiter || new TokenBucketRateLimiter({ maxQps });
+    this.rateLimiter = rateLimiter || new TokenBucketRateLimiter({ maxQps, maxQueue });
   }
 
   get configured() {
@@ -187,14 +368,20 @@ export class AmapClient {
       output: "json",
       key: this.apiKey,
     });
-    const res = await this.fetchImpl(`${AMAP_COORDINATE_CONVERT_URL}?${params.toString()}`, {
-      method: "GET",
-      signal: this.#composeSignal(signal),
-    });
-    if (!res.ok) {
-      throw new Error(`高德坐标转换请求失败（HTTP ${res.status}）`);
+    let res;
+    let body;
+    try {
+      res = await this.fetchImpl(`${AMAP_COORDINATE_CONVERT_URL}?${params.toString()}`, {
+        method: "GET",
+        signal: this.#composeSignal(signal),
+      });
+      if (!res.ok) {
+        throw new Error(`高德坐标转换请求失败（HTTP ${res.status}）`);
+      }
+      body = await res.json();
+    } catch (error) {
+      throw sanitizeAmapError(error, this.apiKey);
     }
-    const body = await res.json();
     if (String(body?.status) !== "1") {
       throw new Error(redactKey(`高德坐标转换失败：${body?.info || "未知错误"}`, this.apiKey));
     }
@@ -205,11 +392,19 @@ export class AmapClient {
     return { lat: parsed.lat, lng: parsed.lng, coordSystem: "gcj02", converted: true };
   }
 
-  async searchNearby({ lat, lng, radiusM = 1500, types = "050000", signal } = {}) {
+  async searchNearby({
+    lat,
+    lng,
+    radiusM = 1500,
+    types = DEFAULT_AMAP_FOOD_TYPE,
+    signal,
+    consumeQuota = null,
+  } = {}) {
     if (!this.apiKey) {
       return {
         amapConfigured: false,
         cacheHit: false,
+        quotaExceeded: false,
         coordSystem: "wgs84",
         searchLat: lat,
         searchLng: lng,
@@ -218,8 +413,8 @@ export class AmapClient {
     }
 
     const geohash6 = encodeGeohash(lat, lng, 6);
-    const cleanTypes = String(types || "050000").trim() || "050000";
-    const safeRadius = Math.min(3000, Math.max(300, Math.round(Number(radiusM) || 1500)));
+    const cleanTypes = normalizeAmapTypes(types);
+    const safeRadius = normalizeAmapRadiusM(radiusM);
     const cacheKey = `${geohash6}:${safeRadius}:${cleanTypes}`;
 
     if (this.repository) {
@@ -232,10 +427,26 @@ export class AmapClient {
         return {
           amapConfigured: true,
           cacheHit: true,
+          quotaExceeded: false,
           coordSystem: isInMainlandChina(lat, lng) ? "gcj02" : "wgs84",
           searchLat: cached.latGcj,
           searchLng: cached.lngGcj,
           pois,
+        };
+      }
+    }
+
+    if (typeof consumeQuota === "function") {
+      const quota = await consumeQuota();
+      if (quota && quota.allowed === false) {
+        return {
+          amapConfigured: true,
+          cacheHit: false,
+          quotaExceeded: true,
+          coordSystem: "wgs84",
+          searchLat: lat,
+          searchLng: lng,
+          pois: [],
         };
       }
     }
@@ -252,14 +463,20 @@ export class AmapClient {
       page_num: "1",
       key: this.apiKey,
     });
-    const res = await this.fetchImpl(`${AMAP_PLACE_AROUND_URL}?${params.toString()}`, {
-      method: "GET",
-      signal: this.#composeSignal(signal),
-    });
-    if (!res.ok) {
-      throw new Error(`高德周边检索失败（HTTP ${res.status}）`);
+    let res;
+    let body;
+    try {
+      res = await this.fetchImpl(`${AMAP_PLACE_AROUND_URL}?${params.toString()}`, {
+        method: "GET",
+        signal: this.#composeSignal(signal),
+      });
+      if (!res.ok) {
+        throw new Error(`高德周边检索失败（HTTP ${res.status}）`);
+      }
+      body = await res.json();
+    } catch (error) {
+      throw sanitizeAmapError(error, this.apiKey);
     }
-    const body = await res.json();
     if (String(body?.status) !== "1") {
       throw new Error(redactKey(`高德周边检索失败：${body?.info || "未知错误"}`, this.apiKey));
     }
@@ -275,12 +492,14 @@ export class AmapClient {
         lngGcj: converted.lng,
         pois,
         ttlHours: this.cacheTtlHours,
+        maxEntries: this.cacheMaxEntries,
       });
     }
 
     return {
       amapConfigured: true,
       cacheHit: false,
+      quotaExceeded: false,
       coordSystem: converted.coordSystem,
       searchLat: converted.lat,
       searchLng: converted.lng,
