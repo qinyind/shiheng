@@ -529,7 +529,7 @@ test("并发安全: 4 路并发 agent turn 同时触发 preview_weekly_recipes �
       await new Promise((r) => setTimeout(r, 25));
       return makeWeeklyRecipeAiResponse();
     }
-    const userMsg = (body.messages || []).find((m) => m.role === "user");
+    const userMsg = (body.messages || []).findLast((m) => m.role === "user");
     const key =
       typeof userMsg?.content === "string"
         ? userMsg.content

@@ -55,6 +55,7 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
       "ai_conversations",
       "food_analyses",
       "ai_user_daily_usage",
+      "amap_user_daily_usage",
       "weekly_schedules",
       "meal_plans",
       "saved_places",
@@ -454,7 +455,20 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(await repository.deleteSavedPlace(user.id, poiId), true);
     assert.equal(await repository.getSavedPlaceByPoiId(user.id, poiId), null);
 
-    // amap_poi_cache
+    // amap_user_daily_usage (separate from AI quota)
+    const amapQ1 = await repository.consumeAmapQuota(user.id, 2);
+    assert.equal(amapQ1.allowed, true);
+    assert.equal(amapQ1.usedToday, 1);
+    const amapQ2 = await repository.consumeAmapQuota(user.id, 2);
+    assert.equal(amapQ2.allowed, true);
+    assert.equal(amapQ2.usedToday, 2);
+    const amapQ3 = await repository.consumeAmapQuota(user.id, 2);
+    assert.equal(amapQ3.allowed, false);
+    assert.equal(amapQ3.remaining, 0);
+    assert.equal((await repository.peekAmapQuota(user.id, 2)).usedToday, 2);
+    assert.equal((await repository.peekAIQuota(user.id, 10)).usedToday, 0);
+
+    // amap_poi_cache (TTL pruning & max entries cap)
     const cacheKey = `wx4g0b:${runId}`;
     await repository.saveAmapPoiCache(cacheKey, {
       latGcj: 39.91,
@@ -468,6 +482,11 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
 
     const futureTime = new Date(Date.now() + 25 * 3_600_000);
     assert.equal(await repository.getAmapPoiCache(cacheKey, futureTime), null);
+    const remainingExpired = await repository.pool.query(
+      "SELECT COUNT(*)::int AS cnt FROM amap_poi_cache WHERE cache_key = $1",
+      [cacheKey],
+    );
+    assert.equal(remainingExpired.rows[0].cnt, 0);
 
     // insight_dismissals
     const weekKey = "2026-W19";
@@ -621,7 +640,7 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
   });
 
   test("device token expiration, idle timeout, active device cap, push device binding, and bulk revocation", async () => {
-    // Verify 0005 migration columns exist
+    // Verify 0006 migration columns exist
     const dtCols = await repository.pool.query(`
       SELECT column_name, is_nullable
       FROM information_schema.columns

@@ -44,6 +44,9 @@ export const MAX_COMPRESSED_AUDIO_UPLOAD_BYTES = 512 * 1024;
 export const MAX_AUDIO_DURATION_SEC = 30;
 // AMap personal developer quota guard: personal free tier hard limit is 3 QPS -> default 2 QPS
 export const DEFAULT_AMAP_MAX_QPS = 2;
+export const DEFAULT_AMAP_DAILY_LIMIT = 30;
+export const DEFAULT_AMAP_MAX_QUEUE = 16;
+export const DEFAULT_AMAP_CACHE_MAX_ENTRIES = 2000;
 export { DEFAULT_PUSH_TIMEOUT_MS, parsePushAllowedHosts };
 export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
 export const DEFAULT_TOKEN_TTL_DAYS = 30;
@@ -123,9 +126,15 @@ export function readConfig(env = process.env) {
   const aiVisionModel = String(env.AI_VISION_MODEL || "").trim();
   const amapApiKey = String(env.AMAP_API_KEY || "").trim();
   const amapMaxQps = readOptionalNumber(env.AMAP_MAX_QPS, DEFAULT_AMAP_MAX_QPS);
+  const amapDailyLimit = readOptionalNumber(env.AMAP_DAILY_LIMIT, DEFAULT_AMAP_DAILY_LIMIT);
+  const amapMaxQueue = readOptionalNumber(env.AMAP_MAX_QUEUE, DEFAULT_AMAP_MAX_QUEUE);
   const amapCacheTtlHours = readOptionalNumber(
     env.AMAP_CACHE_TTL_HOURS,
     DEFAULT_AMAP_CACHE_TTL_HOURS,
+  );
+  const amapCacheMaxEntries = readOptionalNumber(
+    env.AMAP_CACHE_MAX_ENTRIES,
+    DEFAULT_AMAP_CACHE_MAX_ENTRIES,
   );
   const dbPoolMax = readOptionalNumber(env.DB_POOL_MAX, DEFAULT_DB_POOL_MAX);
   const aiMaxConcurrent = readOptionalNumber(env.AI_MAX_CONCURRENT, DEFAULT_AI_MAX_CONCURRENT);
@@ -205,7 +214,10 @@ export function readConfig(env = process.env) {
     aiAgentRetryMaxOutputTokens,
     amapApiKey,
     amapMaxQps,
+    amapDailyLimit,
+    amapMaxQueue,
     amapCacheTtlHours,
+    amapCacheMaxEntries,
     vapidPublicKey: String(env.VAPID_PUBLIC_KEY || "").trim(),
     vapidPrivateKey: String(env.VAPID_PRIVATE_KEY || "").trim(),
     vapidSubject: String(env.VAPID_SUBJECT || "mailto:admin@example.com").trim(),
@@ -311,11 +323,32 @@ export function readConfig(env = process.env) {
     throw new Error("AMAP_MAX_QPS 需在 (0, 3] 之间（严格不超高德个人 3 QPS 上限）");
   }
   if (
+    !Number.isInteger(config.amapDailyLimit) ||
+    config.amapDailyLimit < 1 ||
+    config.amapDailyLimit > 10_000
+  ) {
+    throw new Error("AMAP_DAILY_LIMIT 无效");
+  }
+  if (
+    !Number.isInteger(config.amapMaxQueue) ||
+    config.amapMaxQueue < 0 ||
+    config.amapMaxQueue > 200
+  ) {
+    throw new Error("AMAP_MAX_QUEUE 无效");
+  }
+  if (
     !Number.isFinite(config.amapCacheTtlHours) ||
     config.amapCacheTtlHours < 1 ||
     config.amapCacheTtlHours > 168
   ) {
     throw new Error("AMAP_CACHE_TTL_HOURS 需在 1-168 小时之间");
+  }
+  if (
+    !Number.isInteger(config.amapCacheMaxEntries) ||
+    config.amapCacheMaxEntries < 10 ||
+    config.amapCacheMaxEntries > 100_000
+  ) {
+    throw new Error("AMAP_CACHE_MAX_ENTRIES 无效");
   }
   if (
     !Number.isInteger(config.pushTimeoutMs) ||

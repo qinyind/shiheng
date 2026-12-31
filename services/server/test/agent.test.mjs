@@ -826,7 +826,9 @@ test("AI 深度中枢：单轮多图上传 2 张营养表并直接记餐，严�
 
   const boundary = "----MealMeterMultiImgBoundary";
   const fakeJpeg = Buffer.from([
-    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22,
+    0xff, 0xd9,
   ]);
   const parts = [
     `--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n我吃了1片50克这个面包和1瓶250克这个牛奶\r\n`,
@@ -1108,10 +1110,13 @@ test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐�
     const reqBody = JSON.parse(opts.body);
     seenToolChoices.push(reqBody.tool_choice ?? null);
     if (callIndex === 1) {
-      // 确保历史对话不再污染 messages 数组，而是放入 system 背景块
+      // 确保历史对话不再平铺进 system 指令，而是作为独立对话消息放入 messages 数组
       const sysMsg = reqBody.messages.find((m) => m.role === "system");
-      assert.match(String(sysMsg?.content || ""), /近期对话背景/);
-      assert.equal(reqBody.messages.filter((m) => m.role === "assistant").length, 0);
+      assert.doesNotMatch(String(sysMsg?.content || ""), /近期对话背景/);
+      assert.doesNotMatch(String(sysMsg?.content || ""), /上一轮回复：已生成预览卡/);
+      const historyAssistantMsgs = reqBody.messages.filter((m) => m.role === "assistant");
+      assert.equal(historyAssistantMsgs.length, 1);
+      assert.match(String(historyAssistantMsgs[0]?.content || ""), /上一轮回复：已生成预览卡/);
       return makeJsonTextResponse("已生成记餐预览卡，核对确认后即可生效。");
     }
     assert.equal(reqBody.tool_choice, "required", "纠偏重试必须携带 tool_choice: 'required'");

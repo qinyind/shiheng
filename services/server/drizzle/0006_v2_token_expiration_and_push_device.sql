@@ -1,4 +1,4 @@
--- 0005_v2_token_expiration_and_push_device.sql: Add device token expiration and push subscription device binding (idempotent)
+-- 0006_v2_token_expiration_and_push_device.sql: Add device token expiration and push subscription device binding (idempotent)
 
 ALTER TABLE device_tokens
   ADD COLUMN IF NOT EXISTS expires_at timestamptz;

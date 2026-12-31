@@ -380,6 +380,19 @@ export const aiUserDailyUsage = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.usageDate] })],
 );
 
+export const amapUserDailyUsage = pgTable(
+  "amap_user_daily_usage",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    usageDate: text("usage_date").notNull(),
+    requestCount: integer("request_count").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.usageDate] })],
+);
+
 // ---------------------------------------------------------------------------
 // Phase 2 Tables
 // ---------------------------------------------------------------------------
@@ -525,6 +538,7 @@ export const schema = {
   aiConversations,
   foodAnalyses,
   aiUserDailyUsage,
+  amapUserDailyUsage,
   weeklySchedules,
   mealPlans,
   savedPlaces,

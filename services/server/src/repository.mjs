@@ -9,6 +9,7 @@ import {
   aiConversations,
   aiUserDailyUsage,
   amapPoiCache,
+  amapUserDailyUsage,
   canonicalFoods,
   cookingYieldFactors,
   dayStatuses,
@@ -40,6 +41,7 @@ import {
   resolveCanonicalChainItemId,
 } from "@diet/domain";
 import {
+  DEFAULT_AMAP_CACHE_MAX_ENTRIES,
   DEFAULT_DB_POOL_MAX,
   DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
   DEFAULT_TOKEN_IDLE_TTL_DAYS,
@@ -65,7 +67,8 @@ const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
 const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
 const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql");
 const phase4SqlPath = join(__dirname, "../drizzle/0004_v2_isolate_team_foods.sql");
-const phase5SqlPath = join(__dirname, "../drizzle/0005_v2_token_expiration_and_push_device.sql");
+const phase5SqlPath = join(__dirname, "../drizzle/0005_v2_amap_daily_usage.sql");
+const phase6SqlPath = join(__dirname, "../drizzle/0006_v2_token_expiration_and_push_device.sql");
 const DAY_MS = 86_400_000;
 const DEFAULT_TOKEN_TTL_MS = DEFAULT_TOKEN_TTL_DAYS * DAY_MS;
 const DEFAULT_TOKEN_IDLE_TTL_MS = DEFAULT_TOKEN_IDLE_TTL_DAYS * DAY_MS;
@@ -535,6 +538,7 @@ export class PostgresRepository {
       tokenTtlMs = DEFAULT_TOKEN_TTL_MS,
       tokenIdleTtlMs = DEFAULT_TOKEN_IDLE_TTL_MS,
       maxActiveDevicesPerUser = DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+      amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES,
     } = {},
   ) {
     const safePoolMax =
@@ -549,6 +553,10 @@ export class PostgresRepository {
       Number.isInteger(maxActiveDevicesPerUser) && maxActiveDevicesPerUser >= 1
         ? maxActiveDevicesPerUser
         : DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
+    this.amapCacheMaxEntries =
+      Number.isInteger(amapCacheMaxEntries) && amapCacheMaxEntries >= 1
+        ? amapCacheMaxEntries
+        : DEFAULT_AMAP_CACHE_MAX_ENTRIES;
     this.pool = new pg.Pool({ connectionString: databaseURL, max: safePoolMax });
     this.pool.on("error", (error) => {
       console.error("Postgres pool error:", error);
@@ -567,6 +575,8 @@ export class PostgresRepository {
     await this.pool.query(phase4Ddl);
     const phase5Ddl = await readFile(phase5SqlPath, "utf8");
     await this.pool.query(phase5Ddl);
+    const phase6Ddl = await readFile(phase6SqlPath, "utf8");
+    await this.pool.query(phase6Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -1903,6 +1913,38 @@ export class PostgresRepository {
     return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
   }
 
+  async consumeAmapQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
+    const result = await this.pool.query(
+      `INSERT INTO amap_user_daily_usage (user_id, usage_date, request_count)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (user_id, usage_date) DO UPDATE
+       SET request_count = amap_user_daily_usage.request_count + 1, updated_at = now()
+       WHERE amap_user_daily_usage.request_count < $3
+       RETURNING request_count`,
+      [userID, usageDate, dailyLimit],
+    );
+    const count = result.rows[0]?.request_count;
+    if (!count) {
+      return { allowed: false, dailyLimit, usedToday: dailyLimit, remaining: 0 };
+    }
+    const usedToday = Number(count);
+    return { allowed: true, dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
+  }
+
+  async peekAmapQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
+    const rows = await this.db
+      .select({ requestCount: amapUserDailyUsage.requestCount })
+      .from(amapUserDailyUsage)
+      .where(
+        and(eq(amapUserDailyUsage.userId, userID), eq(amapUserDailyUsage.usageDate, usageDate)),
+      )
+      .limit(1);
+    const usedToday = Number(rows[0]?.requestCount || 0);
+    return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
+  }
+
   // --- Phase 2: Weekly Schedules, Meal Plans, Saved Places, AMap Cache, Insight Dismissals ---
 
   async listWeeklySchedules(userID, startDate, endDate) {
@@ -2174,6 +2216,22 @@ export class PostgresRepository {
     return rows.length > 0;
   }
 
+  async pruneAmapPoiCache(now = new Date(), maxEntries = this.amapCacheMaxEntries) {
+    const safeMax =
+      Number.isInteger(maxEntries) && maxEntries >= 1 ? maxEntries : this.amapCacheMaxEntries;
+    await this.pool.query(`DELETE FROM amap_poi_cache WHERE expires_at <= $1`, [now]);
+    await this.pool.query(
+      `DELETE FROM amap_poi_cache
+       WHERE cache_key IN (
+         SELECT cache_key
+         FROM amap_poi_cache
+         ORDER BY expires_at DESC, fetched_at DESC
+         OFFSET $1
+       )`,
+      [safeMax],
+    );
+  }
+
   async getAmapPoiCache(cacheKey, now = new Date()) {
     const rows = await this.db
       .select()
@@ -2182,7 +2240,13 @@ export class PostgresRepository {
       .limit(1);
     const row = rows[0];
     if (!row) return null;
-    if (new Date(row.expiresAt).getTime() <= now.getTime()) return null;
+    if (new Date(row.expiresAt).getTime() <= now.getTime()) {
+      await this.pool.query(
+        `DELETE FROM amap_poi_cache WHERE cache_key = $1 AND expires_at <= $2`,
+        [cacheKey, now],
+      );
+      return null;
+    }
     return {
       cacheKey: row.cacheKey,
       latGcj: Number(row.latGcj),
@@ -2193,8 +2257,17 @@ export class PostgresRepository {
     };
   }
 
-  async saveAmapPoiCache(cacheKey, { latGcj, lngGcj, pois = [], ttlHours = 24 }) {
-    const now = new Date();
+  async saveAmapPoiCache(
+    cacheKey,
+    {
+      latGcj,
+      lngGcj,
+      pois = [],
+      ttlHours = 24,
+      maxEntries = this.amapCacheMaxEntries,
+      now = new Date(),
+    },
+  ) {
     const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
     await this.db
       .insert(amapPoiCache)
@@ -2210,6 +2283,7 @@ export class PostgresRepository {
         target: amapPoiCache.cacheKey,
         set: { latGcj, lngGcj, poisJson: pois, fetchedAt: now, expiresAt },
       });
+    await this.pruneAmapPoiCache(now, maxEntries);
   }
 
   async isInsightDismissed(userID, weekKey) {
@@ -2293,6 +2367,7 @@ export class MemoryRepository {
     tokenTtlMs = DEFAULT_TOKEN_TTL_MS,
     tokenIdleTtlMs = DEFAULT_TOKEN_IDLE_TTL_MS,
     maxActiveDevicesPerUser = DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
+    amapCacheMaxEntries = DEFAULT_AMAP_CACHE_MAX_ENTRIES,
   } = {}) {
     this.tokenTtlMs =
       Number.isFinite(tokenTtlMs) && tokenTtlMs > 0 ? tokenTtlMs : DEFAULT_TOKEN_TTL_MS;
@@ -2304,6 +2379,10 @@ export class MemoryRepository {
       Number.isInteger(maxActiveDevicesPerUser) && maxActiveDevicesPerUser >= 1
         ? maxActiveDevicesPerUser
         : DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
+    this.amapCacheMaxEntries =
+      Number.isInteger(amapCacheMaxEntries) && amapCacheMaxEntries >= 1
+        ? amapCacheMaxEntries
+        : DEFAULT_AMAP_CACHE_MAX_ENTRIES;
     this.users = new Map();
     this.usersByUsername = new Map();
     this.devices = new Map();
@@ -2322,6 +2401,7 @@ export class MemoryRepository {
     this.conversations = new Map();
     this.analyses = new Map();
     this.usage = new Map();
+    this.amapUsage = new Map();
     // Phase 2 in-memory stores
     this.weeklySchedules = new Map();
     this.mealPlans = new Map();
@@ -3207,6 +3287,30 @@ export class MemoryRepository {
     return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
   }
 
+  async consumeAmapQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
+    const key = `${userID}:${usageDate}`;
+    const count = this.amapUsage.get(key) || 0;
+    if (count >= dailyLimit) {
+      return { allowed: false, dailyLimit, usedToday: count, remaining: 0 };
+    }
+    const next = count + 1;
+    this.amapUsage.set(key, next);
+    return {
+      allowed: true,
+      dailyLimit,
+      usedToday: next,
+      remaining: Math.max(0, dailyLimit - next),
+    };
+  }
+
+  async peekAmapQuota(userID, dailyLimit, _timezone = "UTC") {
+    const usageDate = getUtcQuotaDate();
+    const key = `${userID}:${usageDate}`;
+    const usedToday = this.amapUsage.get(key) || 0;
+    return { dailyLimit, usedToday, remaining: Math.max(0, dailyLimit - usedToday) };
+  }
+
   // --- Phase 2 MemoryRepository Methods ---
 
   async listWeeklySchedules(userID, startDate, endDate) {
@@ -3421,19 +3525,53 @@ export class MemoryRepository {
     return true;
   }
 
+  async pruneAmapPoiCache(now = new Date(), maxEntries = this.amapCacheMaxEntries) {
+    const nowMs = now.getTime();
+    for (const [key, entry] of this.amapPoiCache.entries()) {
+      if (new Date(entry.expiresAt).getTime() <= nowMs) {
+        this.amapPoiCache.delete(key);
+      }
+    }
+    const safeMax =
+      Number.isInteger(maxEntries) && maxEntries >= 1 ? maxEntries : this.amapCacheMaxEntries;
+    if (this.amapPoiCache.size > safeMax) {
+      const sorted = [...this.amapPoiCache.entries()].sort(([, a], [, b]) => {
+        const expDiff = new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime();
+        if (expDiff !== 0) return expDiff;
+        return new Date(a.fetchedAt).getTime() - new Date(b.fetchedAt).getTime();
+      });
+      const overflow = this.amapPoiCache.size - safeMax;
+      for (let i = 0; i < overflow; i += 1) {
+        this.amapPoiCache.delete(sorted[i][0]);
+      }
+    }
+  }
+
   async getAmapPoiCache(cacheKey, now = new Date()) {
+    const nowMs = now.getTime();
+    for (const [key, entry] of this.amapPoiCache.entries()) {
+      if (new Date(entry.expiresAt).getTime() <= nowMs) {
+        this.amapPoiCache.delete(key);
+      }
+    }
     const entry = this.amapPoiCache.get(cacheKey);
     if (!entry) return null;
-    if (new Date(entry.expiresAt).getTime() <= now.getTime()) {
-      this.amapPoiCache.delete(cacheKey);
-      return null;
-    }
     return structuredClone(entry);
   }
 
-  async saveAmapPoiCache(cacheKey, { latGcj, lngGcj, pois = [], ttlHours = 24 }) {
-    const now = new Date();
+  async saveAmapPoiCache(
+    cacheKey,
+    {
+      latGcj,
+      lngGcj,
+      pois = [],
+      ttlHours = 24,
+      maxEntries = this.amapCacheMaxEntries,
+      now = new Date(),
+    },
+  ) {
     const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
+    this.amapPoiCache.delete(cacheKey);
     this.amapPoiCache.set(cacheKey, {
       cacheKey,
       latGcj,
@@ -3442,6 +3580,7 @@ export class MemoryRepository {
       fetchedAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
     });
+    await this.pruneAmapPoiCache(now, maxEntries);
   }
 
   async isInsightDismissed(userID, weekKey) {

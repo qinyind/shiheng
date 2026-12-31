@@ -613,9 +613,10 @@ test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 4
   let capturedPrompt = "";
   const fetchImpl = async (_url, options) => {
     const reqBody = JSON.parse(options.body);
-    capturedPrompt = Array.isArray(reqBody.messages[0].content)
-      ? reqBody.messages[0].content[0].text
-      : reqBody.messages[0].content;
+    const userMsg = reqBody.messages.find((m) => m.role === "user");
+    capturedPrompt = Array.isArray(userMsg?.content)
+      ? userMsg.content[0].text
+      : String(userMsg?.content || "");
     return new Response(
       JSON.stringify({
         choices: [
@@ -669,8 +670,15 @@ test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 4
     payload: { summaryText: "我家用小号陶瓷碗，一碗熟米饭约 180g，习惯少油" },
   });
 
-  // 1) Multipart binary upload (small valid JPEG header bytes)
-  const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1024, 1)]);
+  // 1) Multipart binary upload (valid minimal JPEG container)
+  const fakeJpeg = Buffer.concat([
+    Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
+      0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    ]),
+    Buffer.alloc(1024, 0x11),
+    Buffer.from([0xff, 0xd9]),
+  ]);
   const mp = buildMultipartPayload({
     fields: { description: "一碗米饭和炒鸡胸", mealSlot: "lunch", oilTier: "normal" },
     file: { field: "image", filename: "lunch.jpg", mime: "image/jpeg", buffer: fakeJpeg },
@@ -853,7 +861,8 @@ test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放�
 
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
-    const text = body.messages[0].content;
+    const userMsg = body.messages.find((m) => m.role === "user");
+    const text = String(userMsg?.content || "");
     if (text.includes("第一餐")) {
       order.push("start-1");
       markFirstStarted();

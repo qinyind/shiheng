@@ -24,9 +24,15 @@ import {
 } from "@diet/domain/contracts";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
-import { AmapClient } from "./amap.mjs";
+import {
+  AmapClient,
+  normalizeAmapRadiusM,
+  normalizeAmapTypes,
+  sanitizeAmapError,
+} from "./amap.mjs";
 import { getMaxAudioBytesForMime, inspectAudioBuffer, isWavAudioMime } from "./audioParser.mjs";
 import { validateAndSanitizeImageBuffer } from "./imageSanitizer.mjs";
+import { UNTRUSTED_PLACE_DATA_NOTICE, sanitizeUntrustedText } from "./promptSafety.mjs";
 import { parseWithSchema } from "./validation.mjs";
 import {
   AudioFallbackError,
@@ -49,6 +55,7 @@ import {
   DEFAULT_AI_LONG_MAX_QUEUE,
   DEFAULT_AI_MAX_IMAGE_BUDGET_BYTES,
   DEFAULT_AI_TIMEOUT_MS,
+  DEFAULT_AMAP_DAILY_LIMIT,
   DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
   DEFAULT_TOKEN_IDLE_TTL_DAYS,
   DEFAULT_TOKEN_TTL_DAYS,
@@ -461,6 +468,37 @@ function writeSseEvent(rawResponse, event, data) {
   rawResponse.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+const LOGGER_REDACT_PATHS = [
+  "req.headers.authorization",
+  "req.headers.cookie",
+  "*.apiKey",
+  "*.amapApiKey",
+  "*.aiKey",
+  "*.aiVisionKey",
+  "*.key",
+];
+
+function buildFastifyLoggerOption(logger) {
+  if (logger === true) {
+    return {
+      redact: {
+        paths: LOGGER_REDACT_PATHS,
+        censor: "[REDACTED]",
+      },
+    };
+  }
+  if (logger && typeof logger === "object") {
+    return {
+      ...logger,
+      redact: logger.redact ?? {
+        paths: LOGGER_REDACT_PATHS,
+        censor: "[REDACTED]",
+      },
+    };
+  }
+  return logger;
+}
+
 export async function buildApp({
   config,
   repository,
@@ -470,7 +508,7 @@ export async function buildApp({
   logger = true,
 }) {
   const app = Fastify({
-    logger,
+    logger: buildFastifyLoggerOption(logger),
     bodyLimit: 1_048_576, // 1 MiB for JSON routes; binary images use @fastify/multipart (3 MiB limit)
     trustProxy: config.trustProxy ?? false,
   });
@@ -514,12 +552,15 @@ export async function buildApp({
     config.maxActiveDevicesPerUser ?? DEFAULT_MAX_ACTIVE_DEVICES_PER_USER;
   const inFlightAI = new Map();
   const corsOrigin = config.corsOrigin || "";
+  const amapDailyLimit = config.amapDailyLimit ?? DEFAULT_AMAP_DAILY_LIMIT;
   const amap =
     amapClient ||
     new AmapClient({
       apiKey: config.amapApiKey || "",
       maxQps: config.amapMaxQps,
+      maxQueue: config.amapMaxQueue,
       cacheTtlHours: config.amapCacheTtlHours,
+      cacheMaxEntries: config.amapCacheMaxEntries,
       repository,
       fetchImpl,
     });
@@ -558,6 +599,7 @@ export async function buildApp({
   app.addHook("onClose", async () => {
     fastAiQueue.abortAll();
     longAiQueue.abortAll();
+    amap.rateLimiter?.abortAll?.();
     for (const entry of inFlightAI.values()) {
       entry.controller.abort();
     }
@@ -575,6 +617,27 @@ export async function buildApp({
     if (request.method === "OPTIONS") {
       return reply.code(204).send();
     }
+  });
+
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (!reply.getHeader("x-content-type-options")) {
+      reply.header("X-Content-Type-Options", "nosniff");
+    }
+    if (!reply.getHeader("x-frame-options")) {
+      reply.header("X-Frame-Options", "DENY");
+    }
+    if (!reply.getHeader("referrer-policy")) {
+      reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    }
+    if (request.url === "/api" || request.url.startsWith("/api/")) {
+      if (!reply.getHeader("cache-control")) {
+        reply.header("Cache-Control", "no-store");
+        if (!reply.getHeader("pragma")) {
+          reply.header("Pragma", "no-cache");
+        }
+      }
+    }
+    return payload;
   });
 
   await app.register(rateLimit, {
@@ -2855,6 +2918,9 @@ export async function buildApp({
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
       };
       if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
       reply.raw.writeHead(200, headers);
@@ -3556,14 +3622,8 @@ export async function buildApp({
       ) {
         return reply.code(400).send({ error: "请提供有效的经纬度坐标 lat / lng" });
       }
-      const radiusM =
-        body.radiusM !== undefined
-          ? clamp(Math.round(Number(body.radiusM) || 1500), 300, 3000)
-          : 1500;
-      const types =
-        String(body.types || "050000")
-          .trim()
-          .slice(0, 40) || "050000";
+      const radiusM = normalizeAmapRadiusM(body.radiusM);
+      const types = normalizeAmapTypes(body.types);
       const budgetCny =
         body.budgetCny !== undefined && Number(body.budgetCny) > 0 ? Number(body.budgetCny) : null;
       const requestedDate =
@@ -3606,10 +3666,24 @@ export async function buildApp({
               radiusM,
               types,
               signal: controller.signal,
+              consumeQuota: () => repository.consumeAmapQuota(userID, amapDailyLimit, tz),
             });
+            if (amapResult.quotaExceeded) {
+              notice = "今日附近门店实时检索次数已达上限，先为你展示已沉淀的好店白名单。";
+            }
           } catch (error) {
             if (!controller.signal.aborted) {
-              request.log.error(error);
+              const safeError = sanitizeAmapError(error, config.amapApiKey);
+              request.log.error(
+                {
+                  err: {
+                    name: safeError.name,
+                    code: safeError.code,
+                    message: safeError.message,
+                  },
+                },
+                "AMap nearby search failed",
+              );
             }
             notice = "附近门店实时检索暂时繁忙，先为你展示已沉淀的好店白名单。";
           }
@@ -4341,22 +4415,41 @@ export async function buildApp({
           },
           searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
             const savedRecords = await repository.listSavedPlaces(userID);
+            const sanitizeSavedPlace = (
+              saved,
+              { includeAddress = false, includeChains = false } = {},
+            ) => {
+              const safeName = sanitizeUntrustedText(saved.name, 100);
+              const safeCategory = sanitizeUntrustedText(saved.category, 80);
+              const entry = {
+                poiId: sanitizeUntrustedText(saved.poiId, 64),
+                placeId: saved.id,
+                name: safeName,
+                category: safeCategory,
+                avgCostCny: saved.avgCostCny ?? null,
+                visitCount: saved.visitCount,
+                dishes: (saved.dishes || []).map((d) => ({
+                  ...d,
+                  name: sanitizeUntrustedText(d.name, 80),
+                })),
+              };
+              if (includeAddress) {
+                entry.address = sanitizeUntrustedText(saved.address, 160);
+              }
+              if (includeChains) {
+                entry.chainMatches = matchChainItems(safeName, safeCategory);
+              }
+              return entry;
+            };
             if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
               return {
+                dataNotice: UNTRUSTED_PLACE_DATA_NOTICE,
                 amapConfigured: amap.configured,
                 hasCoords: false,
                 remainingBudget: todayContext.remaining,
-                savedPlaces: savedRecords.map((saved) => ({
-                  poiId: saved.poiId,
-                  placeId: saved.id,
-                  name: saved.name,
-                  category: saved.category,
-                  address: saved.address,
-                  avgCostCny: saved.avgCostCny ?? null,
-                  visitCount: saved.visitCount,
-                  dishes: saved.dishes,
-                  chainMatches: matchChainItems(saved.name, saved.category),
-                })),
+                savedPlaces: savedRecords.map((saved) =>
+                  sanitizeSavedPlace(saved, { includeAddress: true, includeChains: true }),
+                ),
                 discoveredPlaces: [],
                 notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
               };
@@ -4368,9 +4461,13 @@ export async function buildApp({
                 amapResult = await amap.searchNearby({
                   lat,
                   lng,
-                  radiusM: clamp(Math.round(Number(radiusM) || 1500), 300, 5000),
+                  radiusM: normalizeAmapRadiusM(radiusM),
                   signal: controller.signal,
+                  consumeQuota: () => repository.consumeAmapQuota(userID, amapDailyLimit, tz),
                 });
+                if (amapResult.quotaExceeded) {
+                  notice = "今日附近门店实时检索次数已达上限，先展示你的好店白名单。";
+                }
               } catch {
                 notice = "附近实时检索暂时繁忙，先展示你的好店白名单。";
               }
@@ -4385,39 +4482,37 @@ export async function buildApp({
               )
               .slice(0, 6)
               .map((poi) => {
-                const chainMatches = matchChainItems(poi.name, poi.category);
+                const safePoiId = sanitizeUntrustedText(poi.poiId, 64);
+                const safeName = sanitizeUntrustedText(poi.name, 100);
+                const safeCategory = sanitizeUntrustedText(poi.category, 80);
+                const safeAddress = sanitizeUntrustedText(poi.address, 160);
+                const chainMatches = matchChainItems(safeName, safeCategory);
                 const advice = buildRuleFallbackPlaceAdvice({
-                  poiName: poi.name,
-                  category: poi.category,
+                  poiName: safeName,
+                  category: safeCategory,
                   avgCostCny: poi.avgCostCny,
                   chainMatches,
                   remainingBudget: todayContext.remaining,
                 });
                 return {
-                  poiId: poi.poiId,
-                  name: poi.name,
-                  category: poi.category,
-                  address: poi.address,
+                  poiId: safePoiId,
+                  name: safeName,
+                  category: safeCategory,
+                  address: safeAddress,
                   distanceM: poi.distanceM,
                   avgCostCny: poi.avgCostCny ?? null,
                   fitnessScore: advice.fitnessScore,
                   chainMatches,
                   aiSuggestion: advice.aiSuggestion || null,
+                  untrustedData: true,
                 };
               });
             return {
+              dataNotice: UNTRUSTED_PLACE_DATA_NOTICE,
               amapConfigured: amapResult.amapConfigured,
               hasCoords: true,
               remainingBudget: todayContext.remaining,
-              savedPlaces: savedRecords.map((saved) => ({
-                poiId: saved.poiId,
-                placeId: saved.id,
-                name: saved.name,
-                category: saved.category,
-                avgCostCny: saved.avgCostCny ?? null,
-                visitCount: saved.visitCount,
-                dishes: saved.dishes,
-              })),
+              savedPlaces: savedRecords.map((saved) => sanitizeSavedPlace(saved)),
               discoveredPlaces,
               notice,
             };
@@ -4542,6 +4637,9 @@ export async function buildApp({
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
           "X-Accel-Buffering": "no",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "strict-origin-when-cross-origin",
         };
         if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
         reply.raw.writeHead(200, headers);
