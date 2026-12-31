@@ -181,13 +181,18 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
   assert.equal(textOk.statusCode, 200);
   assert.equal(deepseekCalls.length, 1);
 
+  const validMinimalJpeg = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22,
+    0xff, 0xd9,
+  ]);
   const imgMp = buildMultipartPayload({
     fields: { description: "看图识餐" },
     file: {
       field: "image",
       filename: "meal.jpg",
       mime: "image/jpeg",
-      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]),
+      buffer: validMinimalJpeg,
     },
   });
   const imgBlocked = await app1.inject({
@@ -217,7 +222,7 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
       field: "image",
       filename: "menu.jpg",
       mime: "image/jpeg",
-      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]),
+      buffer: validMinimalJpeg,
     },
   });
   const decideBlocked = await app1.inject({
@@ -296,13 +301,27 @@ test("视觉模型分流：纯文本 DeepSeek 收图返回 422 指引；配置 A
   });
   const alice2 = await createAuthedUser(app2, repo2);
 
+  const validMinimalPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from([0x00, 0x00, 0x00, 0x0d]),
+    Buffer.from("IHDR", "ascii"),
+    Buffer.alloc(13, 1),
+    Buffer.alloc(4, 0),
+    Buffer.from([0x00, 0x00, 0x00, 0x04]),
+    Buffer.from("IDAT", "ascii"),
+    Buffer.from([1, 2, 3, 4]),
+    Buffer.alloc(4, 0),
+    Buffer.from([0x00, 0x00, 0x00, 0x00]),
+    Buffer.from("IEND", "ascii"),
+    Buffer.alloc(4, 0),
+  ]);
   const imgMp2 = buildMultipartPayload({
     fields: { description: "拍图识别" },
     file: {
       field: "image",
       filename: "apple.png",
       mime: "image/png",
-      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]),
+      buffer: validMinimalPng,
     },
   });
   const imgRouted = await app2.inject({

@@ -96,12 +96,12 @@ function buildMultipartBody({ fields = {}, files = [] }) {
 }
 
 function makeFakeJpeg(bytes = 4096) {
-  const buf = Buffer.alloc(bytes, 0xab);
-  buf[0] = 0xff;
-  buf[1] = 0xd8;
-  buf[bytes - 2] = 0xff;
-  buf[bytes - 1] = 0xd9;
-  return buf;
+  const header = Buffer.from([
+    0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+  ]);
+  const eoi = Buffer.from([0xff, 0xd9]);
+  const scanLen = Math.max(0, bytes - header.length - eoi.length);
+  return Buffer.concat([header, Buffer.alloc(scanLen, 0x11), eoi]);
 }
 
 function makeOpenAiJsonResponse(content) {
