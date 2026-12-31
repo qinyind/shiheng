@@ -4,10 +4,11 @@ set -euo pipefail
 # Host deployment script for 食衡 (Meal Meter v2)
 # - Pulls pinned GHCR API image tag (never builds on host)
 # - Verifies PWA archive against SHA256SUMS and extracts into a versioned release dir
-# - Atomically switches WEB_DIST_DIR `current` symlink
 # - Restarts API via `docker compose up -d --no-build api` and polls `/health`
-# - Automatically rolls back both API image tag and web symlink on health-check failure
-# - Persists active & previous release metadata to a host state file for auditability
+# - Atomically switches WEB_DIST_DIR `current` symlink and refreshes gateway only after API health passes
+# - Automatically rolls back API container (and web symlink/gateway only if cutover already ran) on failure
+# - Syncs API_IMAGE and IMAGE_TAG into services/server/.env and persists host release state
+# - Prunes superseded web release directories and local API Docker images beyond KEEP_RELEASES
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_DEPLOY_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -258,14 +259,18 @@ atomic_switch_symlink() {
   local target_dir="$1"
   local link_path="$2"
   local tmp_link="${link_path}.tmp.$$"
-  ln -sfn "${target_dir}" "${tmp_link}"
-  mv -Tf "${tmp_link}" "${link_path}"
+  ln -sfn "${target_dir}" "${tmp_link}" || return 1
+  mv -Tf "${tmp_link}" "${link_path}" || {
+    rm -f "${tmp_link}"
+    return 1
+  }
 }
 
 compose_api() {
   API_IMAGE="$1" IMAGE_TAG="$2" "${DOCKER_BIN}" compose -f "${COMPOSE_DIR}/compose.yaml" "${@:3}"
 }
 
+WEB_SYMLINK_SWITCHED="false"
 GATEWAY_RECREATED="false"
 maybe_recreate_gateway() {
   if [[ "${RECREATE_GATEWAY}" == "false" ]]; then
@@ -282,7 +287,7 @@ maybe_recreate_gateway() {
     fi
   fi
   log "Refreshing Caddy gateway bind mount in ${PROXY_COMPOSE_DIR}..."
-  "${DOCKER_BIN}" compose -f "${PROXY_COMPOSE_DIR}/compose.yaml" up -d --force-recreate --no-deps gateway
+  "${DOCKER_BIN}" compose -f "${PROXY_COMPOSE_DIR}/compose.yaml" up -d --force-recreate --no-deps gateway || return 1
   GATEWAY_RECREATED="true"
 }
 
@@ -364,18 +369,72 @@ wait_for_health() {
   return 1
 }
 
+sync_server_env_file() {
+  local image="$1"
+  local tag="$2"
+  local env_file="${COMPOSE_DIR}/.env"
+  local tmp_env="${env_file}.tmp.$$"
+
+  if [[ -f "${env_file}" ]]; then
+    if ! SYNC_API_IMAGE="${image}" SYNC_IMAGE_TAG="${tag}" awk '
+      BEGIN {
+        seen_image = 0
+        seen_tag = 0
+      }
+      /^[[:space:]]*API_IMAGE=/ {
+        if (!seen_image) {
+          print "API_IMAGE=" ENVIRON["SYNC_API_IMAGE"]
+          seen_image = 1
+        }
+        next
+      }
+      /^[[:space:]]*IMAGE_TAG=/ {
+        if (!seen_tag) {
+          print "IMAGE_TAG=" ENVIRON["SYNC_IMAGE_TAG"]
+          seen_tag = 1
+        }
+        next
+      }
+      { print }
+      END {
+        if (!seen_image) {
+          print "API_IMAGE=" ENVIRON["SYNC_API_IMAGE"]
+        }
+        if (!seen_tag) {
+          print "IMAGE_TAG=" ENVIRON["SYNC_IMAGE_TAG"]
+        }
+      }
+    ' "${env_file}" > "${tmp_env}"; then
+      rm -f "${tmp_env}"
+      return 1
+    fi
+    chmod --reference="${env_file}" "${tmp_env}" 2>/dev/null || true
+  else
+    {
+      printf 'API_IMAGE=%s\n' "${image}"
+      printf 'IMAGE_TAG=%s\n' "${tag}"
+    } > "${tmp_env}"
+  fi
+
+  mv -f "${tmp_env}" "${env_file}"
+  log "Synced ${env_file} with API_IMAGE=${image} IMAGE_TAG=${tag}"
+}
+
 rollback_release() {
-  err "Health check failed for ${API_IMAGE}:${IMAGE_TAG}. Starting automatic rollback..."
+  local reason="${1:-Health check failed for ${API_IMAGE}:${IMAGE_TAG}}"
+  err "${reason}. Starting automatic rollback..."
   compose_api "${API_IMAGE}" "${IMAGE_TAG}" logs --tail=50 api 2>&1 || true
 
-  if [[ -n "${PREV_WEB_TARGET}" && -d "${PREV_WEB_TARGET}" ]]; then
-    log "Restoring web symlink ${WEB_CURRENT_LINK} -> ${PREV_WEB_TARGET}"
-    atomic_switch_symlink "${PREV_WEB_TARGET}" "${WEB_CURRENT_LINK}"
-    if [[ "${GATEWAY_RECREATED}" == "true" ]]; then
-      maybe_recreate_gateway || true
+  if [[ "${WEB_SYMLINK_SWITCHED}" == "true" ]]; then
+    if [[ -n "${PREV_WEB_TARGET}" && -d "${PREV_WEB_TARGET}" ]]; then
+      log "Restoring web symlink ${WEB_CURRENT_LINK} -> ${PREV_WEB_TARGET}"
+      atomic_switch_symlink "${PREV_WEB_TARGET}" "${WEB_CURRENT_LINK}" || true
+      if [[ "${GATEWAY_RECREATED}" == "true" ]]; then
+        maybe_recreate_gateway || true
+      fi
+    else
+      err "No previous web release directory recorded; skipping web symlink rollback."
     fi
-  else
-    err "No previous web release directory recorded; skipping web symlink rollback."
   fi
 
   if [[ -n "${PREV_TAG}" ]]; then
@@ -383,6 +442,7 @@ rollback_release() {
     compose_api "${PREV_IMAGE}" "${PREV_TAG}" up -d --no-build api
     if wait_for_health "${HEALTH_TIMEOUT_SECONDS}" "${HEALTH_INTERVAL_SECONDS}"; then
       log "Rollback health check passed for ${PREV_IMAGE}:${PREV_TAG}."
+      sync_server_env_file "${PREV_IMAGE}" "${PREV_TAG}"
     else
       err "Rollback health check ALSO failed for ${PREV_IMAGE}:${PREV_TAG}! Manual intervention required."
     fi
@@ -407,6 +467,60 @@ EOF
   mv -f "${tmp_state}" "${STATE_FILE}"
 }
 
+is_image_in_use() {
+  local ref="$1"
+  local img_id="$2"
+  shift 2
+  local running_ref normalized_running
+  local normalized_id="${img_id#sha256:}"
+  for running_ref in "$@"; do
+    [[ -z "${running_ref}" ]] && continue
+    if [[ "${running_ref}" == "${ref}" ]]; then
+      return 0
+    fi
+    normalized_running="${running_ref#sha256:}"
+    if [[ -n "${normalized_id}" && "${normalized_running}" =~ ^[0-9a-fA-F]{12,}$ ]]; then
+      if [[ "${normalized_running}" == "${normalized_id}"* || "${normalized_id}" == "${normalized_running}"* ]]; then
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+prune_old_images() {
+  local keep="$1"
+  local -a running_images=()
+  local -a api_images=()
+  mapfile -t running_images < <("${DOCKER_BIN}" ps --format '{{.Image}}' 2>/dev/null || true)
+  mapfile -t api_images < <("${DOCKER_BIN}" images --format '{{.Repository}}|{{.Tag}}|{{.ID}}' "${API_IMAGE}" 2>/dev/null || true)
+
+  local img_count=0
+  local entry repo tag image_id
+  for entry in "${api_images[@]}"; do
+    [[ -z "${entry}" ]] && continue
+    IFS='|' read -r repo tag image_id <<< "${entry}"
+    if [[ "${repo}" != "${API_IMAGE}" ]]; then
+      continue
+    fi
+    if [[ -z "${tag}" || "${tag}" == "<none>" ]]; then
+      continue
+    fi
+    img_count=$((img_count + 1))
+    if (( img_count <= keep )); then
+      continue
+    fi
+    if [[ "${tag}" == "${IMAGE_TAG}" || ( -n "${NEXT_PREV_TAG}" && "${tag}" == "${NEXT_PREV_TAG}" ) ]]; then
+      continue
+    fi
+    if (( ${#running_images[@]} > 0 )) && is_image_in_use "${repo}:${tag}" "${image_id}" "${running_images[@]}"; then
+      continue
+    fi
+    log "Pruning old Docker image: ${repo}:${tag}"
+    "${DOCKER_BIN}" rmi "${repo}:${tag}" >/dev/null 2>&1 || true
+  done
+}
+
 prune_old_releases() {
   local keep="${KEEP_RELEASES}"
   if [[ ! "${keep}" =~ ^[0-9]+$ ]] || (( keep < 1 )); then
@@ -426,6 +540,8 @@ prune_old_releases() {
     log "Pruning old web release directory: ${dir}"
     rm -rf "${dir}"
   done
+
+  prune_old_images "${keep}"
 }
 
 # 1. Authenticate to GHCR if token is provided
@@ -461,23 +577,32 @@ else
   extract_web_archive "${local_archive}" "${NEW_WEB_DIR}"
 fi
 
-# 4. Atomically switch WEB_DIST_DIR symlink
-log "Atomically switching ${WEB_CURRENT_LINK} -> ${NEW_WEB_DIR}"
-atomic_switch_symlink "${NEW_WEB_DIR}" "${WEB_CURRENT_LINK}"
-maybe_recreate_gateway
-
-# 5. Restart API container without local build
+# 4. Restart API container without local build
 log "Starting API container ${API_IMAGE}:${IMAGE_TAG}..."
 compose_api "${API_IMAGE}" "${IMAGE_TAG}" up -d --no-build api
 
-# 6. Verify /health or automatically roll back
+# 5. Verify /health before cutting over live web assets or gateway
 if ! wait_for_health "${HEALTH_TIMEOUT_SECONDS}" "${HEALTH_INTERVAL_SECONDS}"; then
-  rollback_release
+  rollback_release "Health check failed for ${API_IMAGE}:${IMAGE_TAG}"
   exit 1
 fi
 
-# 7. Persist release state & prune old web releases
+# 6. Atomically switch WEB_DIST_DIR symlink and refresh gateway
+log "Atomically switching ${WEB_CURRENT_LINK} -> ${NEW_WEB_DIR}"
+if ! atomic_switch_symlink "${NEW_WEB_DIR}" "${WEB_CURRENT_LINK}"; then
+  rollback_release "Failed to switch web symlink ${WEB_CURRENT_LINK} -> ${NEW_WEB_DIR}"
+  exit 1
+fi
+WEB_SYMLINK_SWITCHED="true"
+
+if ! maybe_recreate_gateway; then
+  rollback_release "Failed to recreate Caddy gateway in ${PROXY_COMPOSE_DIR}"
+  exit 1
+fi
+
+# 7. Persist release state, sync server .env, and prune old releases/images
 write_state_file
+sync_server_env_file "${API_IMAGE}" "${IMAGE_TAG}"
 prune_old_releases
 
 log "Deployment succeeded: image=${API_IMAGE}:${IMAGE_TAG} sha=${GIT_SHA} web=${NEW_WEB_DIR} state=${STATE_FILE}"
