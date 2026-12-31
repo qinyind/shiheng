@@ -95,7 +95,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_DB: meal_meter
           POSTGRES_USER: meal_meter
@@ -131,7 +131,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_DB: meal_meter
           POSTGRES_USER: meal_meter
@@ -150,6 +150,66 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci_dummy_password
         run: docker compose -f services/server/compose.yaml config --quiet
+
+      - name: Validate reverse-proxy Docker Compose config
+        env:
+          APP_DOMAIN: ci.example.com
+        run: docker compose -f services/server/reverse-proxy/compose.yaml config --quiet
+
+      - name: Verify CI postgres image matches compose.yaml
+        run: |
+          set -euo pipefail
+          compose_image="$(
+            awk '
+              /^  postgres:[[:space:]]*$/ { in_pg = 1; next }
+              in_pg && /^  [^[:space:]]/ { in_pg = 0 }
+              in_pg && /^[[:space:]]+image:[[:space:]]*/ {
+                sub(/^[[:space:]]+image:[[:space:]]*/, "")
+                sub(/[[:space:]]*(#.*)?$/, "")
+                gsub(/^["'\'']|["'\'']$/, "")
+                print
+                exit
+              }
+            ' services/server/compose.yaml
+          )"
+          if [ -z "$compose_image" ]; then
+            echo "Failed to extract postgres image from services/server/compose.yaml" >&2
+            exit 1
+          fi
+
+          ci_images="$(
+            awk '
+              /^      postgres:[[:space:]]*$/ { in_pg = 1; next }
+              in_pg && /^      [^[:space:]]/ { in_pg = 0 }
+              in_pg && /^[[:space:]]+image:[[:space:]]*/ {
+                sub(/^[[:space:]]+image:[[:space:]]*/, "")
+                sub(/[[:space:]]*(#.*)?$/, "")
+                gsub(/^["'\'']|["'\'']$/, "")
+                print
+                in_pg = 0
+              }
+            ' .github/workflows/ci.yml
+          )"
+          if [ -z "$ci_images" ]; then
+            echo "Failed to extract postgres images from .github/workflows/ci.yml" >&2
+            exit 1
+          fi
+
+          count=0
+          while IFS= read -r ci_image; do
+            [ -z "$ci_image" ] && continue
+            count=$((count + 1))
+            if [ "$ci_image" != "$compose_image" ]; then
+              echo "CI postgres image mismatch: ci.yml has '$ci_image' but services/server/compose.yaml has '$compose_image'" >&2
+              exit 1
+            fi
+          done <<< "$ci_images"
+
+          if [ "$count" -lt 2 ]; then
+            echo "Expected at least 2 postgres service images in .github/workflows/ci.yml, found $count" >&2
+            exit 1
+          fi
+          echo "Verified $count CI postgres service images match services/server/compose.yaml ($compose_image)"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
