@@ -32,6 +32,7 @@ import {
   STIRFRY_BASE_OIL_RATES,
   TREND_EMA_ALPHA,
   TREND_EMA_SPAN_DAYS,
+  TREND_EMA_WARMUP_DAYS,
   WEIGHT_BASES as DOMAIN_WEIGHT_BASES,
   WEIGHT_WINSORIZE_LIMIT_KG,
   YIELD_FACTOR_TABLE,
@@ -51,7 +52,12 @@ import {
   verifyGb28050Label as domainVerifyGb28050Label,
 } from "@diet/domain";
 
-export { normalizeFoodSource, normalizeTargetSource, normalizeTdeeCalibrationStatus };
+export {
+  TREND_EMA_WARMUP_DAYS,
+  normalizeFoodSource,
+  normalizeTargetSource,
+  normalizeTdeeCalibrationStatus,
+};
 
 // ---------------------------------------------------------------------------
 // Authoritative Domain Enums (imported from @diet/domain)
@@ -1311,10 +1317,23 @@ export function formatDateInTimeZone(date = new Date(), timeZone = "Asia/Shangha
   return date.toISOString().slice(0, 10);
 }
 
+export const WEIGHT_LOG_MAX_PAST_DAYS = 3650;
+export const WEIGHT_LOG_MAX_FUTURE_DAYS = 1;
+
 export function isValidIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export function isBoundedWeightDate(value, referenceTodayDate) {
+  if (!isValidIsoDate(value)) return false;
+  const refDate = isValidIsoDate(referenceTodayDate)
+    ? referenceTodayDate
+    : formatDateInTimeZone(new Date(), "UTC");
+  const minDate = addDays(refDate, -WEIGHT_LOG_MAX_PAST_DAYS);
+  const maxDate = addDays(refDate, WEIGHT_LOG_MAX_FUTURE_DAYS);
+  return value >= minDate && value <= maxDate;
 }
 
 export function addDays(isoDate, deltaDays) {
@@ -2285,11 +2304,19 @@ export function calculateTrendAndCalibration({
     ? todayDate
     : formatDateInTimeZone(new Date(), profile.timezone);
   const sortedWeights = [...weightLogs]
-    .filter((w) => isValidIsoDate(w.logDate) && Number.isFinite(Number(w.weightKg)))
+    .filter(
+      (w) =>
+        isValidIsoDate(w.logDate) &&
+        w.logDate <= endDate &&
+        Number.isFinite(Number(w.weightKg)) &&
+        Number(w.weightKg) > 0,
+    )
     .sort((a, b) => a.logDate.localeCompare(b.logDate));
 
   const weightByDate = new Map(sortedWeights.map((w) => [w.logDate, w]));
   const windowStart = addDays(endDate, -(safeDays - 1));
+  const maxSpanDays = safeDays - 1 + TREND_EMA_WARMUP_DAYS;
+  const minCalcStartDate = addDays(endDate, -maxSpanDays);
 
   // Delegate 20-day EMA & ±2.0 kg Winsorization to @diet/domain computeWeightTrendSeries
   const domainRawWeights = sortedWeights.map((w) => ({
@@ -2298,48 +2325,70 @@ export function calculateTrendAndCalibration({
     bodyFatPct: w.bodyFatPct != null ? round1(w.bodyFatPct) : null,
     source: w.source || undefined,
   }));
-  const domainTrendSeries = computeWeightTrendSeries(domainRawWeights, { asOfDate: endDate });
-  const domainPointByDate = new Map(domainTrendSeries.map((p) => [p.date, p]));
+  const domainTrendSeries = computeWeightTrendSeries(domainRawWeights, {
+    asOfDate: endDate,
+    maxSpanDays,
+  });
 
-  const earliestDate =
+  const rawEarliestDate =
     sortedWeights[0]?.logDate && sortedWeights[0].logDate < windowStart
       ? sortedWeights[0].logDate
       : windowStart;
-  const totalSpan = Math.max(0, diffDays(earliestDate, endDate));
-  const fullSeries = [];
+  const calcStartDate = rawEarliestDate < minCalcStartDate ? minCalcStartDate : rawEarliestDate;
+  const totalSpan = Math.max(0, diffDays(calcStartDate, endDate));
+
+  const date7dAgo = addDays(endDate, -7);
+  const date14dAgo = addDays(endDate, -ADAPTIVE_WINDOW_DAYS);
+  const series = [];
+  let latestEmaPoint = null;
+  let ema7dAgo = null;
+  let emaStart = null;
+  let emaEnd = null;
+  let dpIdx = 0;
+
   for (let i = 0; i <= totalSpan; i += 1) {
-    const date = addDays(earliestDate, i);
-    const dp = domainPointByDate.get(date);
-    if (dp) {
-      fullSeries.push({
-        date: dp.date,
-        rawWeightKg: dp.rawWeightKg,
-        emaWeightKg: dp.emaWeightKg,
-        winsorized: dp.winsorized,
-        interpolated: dp.interpolated,
-        bodyFatPct: dp.bodyFatPct ?? null,
-        source: dp.source ?? null,
-      });
-    } else {
-      fullSeries.push({
-        date,
-        rawWeightKg: null,
-        emaWeightKg: null,
-        winsorized: false,
-        interpolated: false,
-        bodyFatPct: null,
-        source: null,
-      });
+    const date = addDays(calcStartDate, i);
+    while (dpIdx < domainTrendSeries.length && domainTrendSeries[dpIdx].date < date) {
+      dpIdx += 1;
+    }
+    const dp =
+      dpIdx < domainTrendSeries.length && domainTrendSeries[dpIdx].date === date
+        ? domainTrendSeries[dpIdx]
+        : null;
+    const point = dp
+      ? {
+          date: dp.date,
+          rawWeightKg: dp.rawWeightKg,
+          emaWeightKg: dp.emaWeightKg,
+          winsorized: dp.winsorized,
+          interpolated: dp.interpolated,
+          bodyFatPct: dp.bodyFatPct ?? null,
+          source: dp.source ?? null,
+        }
+      : {
+          date,
+          rawWeightKg: null,
+          emaWeightKg: null,
+          winsorized: false,
+          interpolated: false,
+          bodyFatPct: null,
+          source: null,
+        };
+
+    if (point.emaWeightKg != null) {
+      latestEmaPoint = point;
+    }
+    if (date === date7dAgo) ema7dAgo = point.emaWeightKg;
+    if (date === date14dAgo) emaStart = point.emaWeightKg;
+    if (date === endDate) emaEnd = point.emaWeightKg;
+
+    if (date >= windowStart) {
+      series.push(point);
     }
   }
 
-  const series = fullSeries.filter((point) => point.date >= windowStart);
-
   const latestActual = sortedWeights[sortedWeights.length - 1] || null;
   const prevActual = sortedWeights.length >= 2 ? sortedWeights[sortedWeights.length - 2] : null;
-  const latestEmaPoint = [...fullSeries].reverse().find((p) => p.emaWeightKg != null) || null;
-  const emaByDate = new Map(fullSeries.map((p) => [p.date, p.emaWeightKg]));
-  const ema7dAgo = emaByDate.get(addDays(endDate, -7));
   const weeklyDeltaKg =
     latestEmaPoint?.emaWeightKg != null && ema7dAgo != null
       ? round2(latestEmaPoint.emaWeightKg - ema7dAgo)
@@ -2475,9 +2524,6 @@ export function calculateTrendAndCalibration({
     dailyIntakes: domainDailyIntakes,
     lastGoalChangeOrResetDate: lastResetDate,
   });
-
-  const emaEnd = emaByDate.get(endDate);
-  const emaStart = emaByDate.get(addDays(endDate, -ADAPTIVE_WINDOW_DAYS));
 
   let status = "calibrated";
   let skipReason = null;

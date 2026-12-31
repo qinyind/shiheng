@@ -464,6 +464,7 @@ export {
   COLD_START_LOCK_DAYS,
   computeWeightTrendSeries,
   daysBetween,
+  DEFAULT_MAX_TREND_SPAN_DAYS,
   GOAL_OR_FEAST_RESET_DAMPING_DAYS,
   HALVED_DAMPING_LAMBDA,
   LOW_CONFIDENCE_SHARE_DAMPING_THRESHOLD,
@@ -474,6 +475,7 @@ export {
   summarizeLatestWeightFluctuation,
   TREND_EMA_ALPHA,
   TREND_EMA_SPAN_DAYS,
+  TREND_EMA_WARMUP_DAYS,
   WEIGHT_WINSORIZE_LIMIT_KG,
 } from "./tdee.ts";
 export type { AdaptiveTdeeInput, DailyIntakeRecord, RawWeightSample } from "./tdee.ts";

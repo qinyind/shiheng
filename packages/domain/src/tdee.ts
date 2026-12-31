@@ -29,6 +29,8 @@ import { round } from "./numbers.ts";
 
 export const TREND_EMA_SPAN_DAYS = 20;
 export const TREND_EMA_ALPHA = 2 / (TREND_EMA_SPAN_DAYS + 1); // 2/21 ≈ 0.095238
+export const TREND_EMA_WARMUP_DAYS = 180;
+export const DEFAULT_MAX_TREND_SPAN_DAYS = 90 + TREND_EMA_WARMUP_DAYS;
 export const WEIGHT_WINSORIZE_LIMIT_KG = 2.0;
 
 export const BODY_TISSUE_KCAL_PER_KG = 7700;
@@ -71,74 +73,78 @@ export function daysBetween(startDate: DateKey, endDate: DateKey): number {
  */
 export function computeWeightTrendSeries(
   samples: readonly RawWeightSample[],
-  options?: { asOfDate?: DateKey },
+  options?: { asOfDate?: DateKey; maxSpanDays?: number },
 ): TrendPoint[] {
   if (samples.length === 0) return [];
 
+  const asOfDate = options?.asOfDate;
   const byDate = new Map<DateKey, RawWeightSample>();
   for (const s of samples) {
-    if (Number.isFinite(s.weightKg) && s.weightKg > 0) {
+    if (Number.isFinite(s.weightKg) && s.weightKg > 0 && (!asOfDate || s.date <= asOfDate)) {
       byDate.set(s.date, s);
     }
   }
   const sortedDates = [...byDate.keys()].sort();
   if (sortedDates.length === 0) return [];
 
-  const firstDate = sortedDates[0];
+  const firstObservedDate = sortedDates[0];
   const lastObservedDate = sortedDates[sortedDates.length - 1];
-  const endDate =
-    options?.asOfDate && options.asOfDate > lastObservedDate ? options.asOfDate : lastObservedDate;
+  const endDate = asOfDate ?? lastObservedDate;
 
-  const totalSpan = Math.max(0, daysBetween(firstDate, endDate));
-  const calendarDates: DateKey[] = [];
-  for (let i = 0; i <= totalSpan; i++) {
-    calendarDates.push(shiftDate(firstDate, i));
-  }
+  const maxSpanDays = Math.max(
+    0,
+    Math.floor(
+      typeof options?.maxSpanDays === "number" && Number.isFinite(options.maxSpanDays)
+        ? options.maxSpanDays
+        : DEFAULT_MAX_TREND_SPAN_DAYS,
+    ),
+  );
+  const minAllowedStartDate = shiftDate(endDate, -maxSpanDays);
+  const calcStartDate =
+    firstObservedDate < minAllowedStartDate ? minAllowedStartDate : firstObservedDate;
 
-  const observedIndices: number[] = [];
-  for (let i = 0; i < calendarDates.length; i++) {
-    if (byDate.has(calendarDates[i])) {
-      observedIndices.push(i);
-    }
-  }
-
-  const interpolatedValues = new Array<number>(calendarDates.length);
-  for (let seg = 0; seg < observedIndices.length; seg++) {
-    const idx = observedIndices[seg];
-    const val = byDate.get(calendarDates[idx])!.weightKg;
-    interpolatedValues[idx] = val;
-
-    if (seg === 0 && idx > 0) {
-      for (let k = 0; k < idx; k++) interpolatedValues[k] = val;
-    }
-    if (seg < observedIndices.length - 1) {
-      const nextIdx = observedIndices[seg + 1];
-      const nextVal = byDate.get(calendarDates[nextIdx])!.weightKg;
-      const gap = nextIdx - idx;
-      for (let step = 1; step < gap; step++) {
-        interpolatedValues[idx + step] = val + ((nextVal - val) * step) / gap;
-      }
-    } else if (idx < calendarDates.length - 1) {
-      for (let k = idx + 1; k < calendarDates.length; k++) {
-        interpolatedValues[k] = val;
-      }
-    }
-  }
-
+  const totalSpan = Math.max(0, daysBetween(calcStartDate, endDate));
   const series: TrendPoint[] = [];
-  let prevEma = interpolatedValues[0];
+  let ptr = 0;
+  let prevEma = 0;
 
-  for (let i = 0; i < calendarDates.length; i++) {
-    const date = calendarDates[i];
-    const sample = byDate.get(date);
+  for (let i = 0; i <= totalSpan; i++) {
+    const date = shiftDate(calcStartDate, i);
+    while (ptr < sortedDates.length && sortedDates[ptr] < date) {
+      ptr++;
+    }
+
+    const isObserved = ptr < sortedDates.length && sortedDates[ptr] === date;
+    const sample = isObserved ? byDate.get(date)! : undefined;
     const rawWeightKg = sample ? round(sample.weightKg, 2) : null;
-    const interpWeight = interpolatedValues[i];
     const interpolated = rawWeightKg === null;
+
+    let interpWeight: number;
+    if (sample) {
+      interpWeight = sample.weightKg;
+    } else {
+      const prevSample = ptr > 0 ? byDate.get(sortedDates[ptr - 1])! : null;
+      const nextSample = ptr < sortedDates.length ? byDate.get(sortedDates[ptr])! : null;
+      if (prevSample && nextSample) {
+        const gap = daysBetween(prevSample.date, nextSample.date);
+        const step = daysBetween(prevSample.date, date);
+        interpWeight =
+          gap > 0
+            ? prevSample.weightKg + ((nextSample.weightKg - prevSample.weightKg) * step) / gap
+            : prevSample.weightKg;
+      } else if (prevSample) {
+        interpWeight = prevSample.weightKg;
+      } else {
+        interpWeight = nextSample!.weightKg;
+      }
+    }
 
     let effectiveInput = interpWeight;
     let winsorized = false;
 
-    if (i > 0) {
+    if (i === 0) {
+      prevEma = interpWeight;
+    } else {
       const diff = interpWeight - prevEma;
       if (rawWeightKg !== null && Math.abs(diff) > WEIGHT_WINSORIZE_LIMIT_KG) {
         winsorized = true;
@@ -318,7 +324,10 @@ export function calibrateAdaptiveTdee(input: AdaptiveTdeeInput): TdeeCalibration
   }
 
   // 14 天窗口差分反推 TDEE_obs（仅使用 dayStatus === 'complete' 的日子）
-  const series = computeWeightTrendSeries(input.weights, { asOfDate: input.asOfDate });
+  const series = computeWeightTrendSeries(input.weights, {
+    asOfDate: input.asOfDate,
+    maxSpanDays: ADAPTIVE_WINDOW_DAYS + TREND_EMA_WARMUP_DAYS,
+  });
   const windowStartDate = shiftDate(input.asOfDate, -ADAPTIVE_WINDOW_DAYS);
   const startPoint = series.find((p) => p.date === windowStartDate);
   const endPoint = series.find((p) => p.date === input.asOfDate);

@@ -5,12 +5,16 @@ import test from "node:test";
 import { parseTrustProxy, readConfig } from "../src/config.mjs";
 import { createUserAccount } from "../src/cli-create-user.mjs";
 import {
+  WEIGHT_LOG_MAX_FUTURE_DAYS,
+  WEIGHT_LOG_MAX_PAST_DAYS,
+  addDays,
   calculateAbsorbedOil,
   calculateRemediationPreview,
   calculateSafetyFloors,
   calculateTrendAndCalibration,
   calculateYieldConversion,
   estimateBmrKcal,
+  isBoundedWeightDate,
   verifyGb28050Label,
   verifyMealItem,
 } from "../src/nutritionDomain.mjs";
@@ -223,6 +227,98 @@ test("科学引擎：3 种 BMR 公式、IOC 安全底线与动态 TDEE 4 条护�
   assert.equal(trend.calibration.dampingLambda, 0.1);
   assert.equal(trend.calibration.excludedDaysLast14d, 1);
   assert.ok(Math.abs(trend.calibration.weeklyDeltaKcal) <= 100);
+});
+
+test("isBoundedWeightDate：仅允许近 10 年至明天内的合法日历日期", () => {
+  const refToday = "2026-12-26";
+  assert.equal(isBoundedWeightDate(refToday, refToday), true);
+  assert.equal(isBoundedWeightDate(addDays(refToday, WEIGHT_LOG_MAX_FUTURE_DAYS), refToday), true);
+  assert.equal(
+    isBoundedWeightDate(addDays(refToday, WEIGHT_LOG_MAX_FUTURE_DAYS + 1), refToday),
+    false,
+  );
+  assert.equal(isBoundedWeightDate(addDays(refToday, -WEIGHT_LOG_MAX_PAST_DAYS), refToday), true);
+  assert.equal(
+    isBoundedWeightDate(addDays(refToday, -(WEIGHT_LOG_MAX_PAST_DAYS + 1)), refToday),
+    false,
+  );
+  assert.equal(isBoundedWeightDate("0001-01-01", refToday), false);
+  assert.equal(isBoundedWeightDate("0100-01-01", refToday), false);
+  assert.equal(isBoundedWeightDate("9999-12-31", refToday), false);
+  assert.equal(isBoundedWeightDate("2026-02-29", refToday), false);
+  assert.equal(isBoundedWeightDate("not-a-date", refToday), false);
+});
+
+test("calculateTrendAndCalibration：稀疏/单点/密集历史 EMA、插值、截尾与 TDEE 校准一致性，以及极端日期线性有界执行", () => {
+  const profile = {
+    sex: "male",
+    age: 30,
+    heightCm: 175,
+    weightKg: 75,
+    activityLevel: "moderate",
+    goal: "cut",
+    timezone: "Asia/Shanghai",
+    currentTdeeKcal: 2500,
+  };
+
+  // 1. Sparse history with linear interpolation & >±2kg Winsorization
+  const sparse = calculateTrendAndCalibration({
+    profile,
+    weightLogs: [
+      { logDate: "2026-12-20", weightKg: 75.0, source: "manual" },
+      // 2026-12-21 missing -> linearly interpolated to 74.8
+      { logDate: "2026-12-22", weightKg: 74.6, source: "manual" },
+      // 2026-12-23 +3.6kg spike -> Winsorized
+      { logDate: "2026-12-23", weightKg: 78.2, source: "manual" },
+    ],
+    days: 7,
+    todayDate: "2026-12-23",
+  });
+  assert.equal(sparse.series.length, 7);
+  const p20 = sparse.series.find((p) => p.date === "2026-12-20");
+  const p21 = sparse.series.find((p) => p.date === "2026-12-21");
+  const p23 = sparse.series.find((p) => p.date === "2026-12-23");
+  assert.equal(p20.emaWeightKg, 75.0);
+  assert.equal(p21.rawWeightKg, null);
+  assert.equal(p21.interpolated, true);
+  assert.equal(p23.winsorized, true);
+  assert.equal(sparse.latestWeightKg, 78.2);
+  assert.equal(sparse.latestEmaKg, p23.emaWeightKg);
+  assert.equal(sparse.syncedToday, true);
+
+  // 2. Single-point weight history
+  const single = calculateTrendAndCalibration({
+    profile,
+    weightLogs: [{ logDate: "2026-12-26", weightKg: 72.4, source: "manual" }],
+    days: 20,
+    todayDate: "2026-12-26",
+  });
+  assert.equal(single.series.length, 20);
+  assert.equal(single.latestWeightKg, 72.4);
+  assert.equal(single.latestEmaKg, 72.4);
+  assert.equal(single.weeklyDeltaKg, null);
+  assert.equal(single.calibration.status, "cold_start_locked");
+
+  // 3. Extreme historical (0001-01-01) and future (9999-12-31) dates finish in bounded linear time
+  const startMs = Date.now();
+  const extreme = calculateTrendAndCalibration({
+    profile,
+    weightLogs: [
+      { logDate: "0001-01-01", weightKg: 80.0, source: "manual" },
+      { logDate: "2026-12-24", weightKg: 73.0, source: "manual" },
+      { logDate: "2026-12-26", weightKg: 72.8, source: "manual" },
+      { logDate: "9999-12-31", weightKg: 55.0, source: "manual" },
+    ],
+    days: 20,
+    todayDate: "2026-12-26",
+  });
+  const elapsedMs = Date.now() - startMs;
+  assert.equal(extreme.series.length, 20);
+  assert.equal(extreme.series[0].date, "2026-12-07");
+  assert.equal(extreme.series[extreme.series.length - 1].date, "2026-12-26");
+  assert.equal(extreme.latestWeightKg, 72.8);
+  assert.ok(extreme.latestEmaKg != null);
+  assert.ok(elapsedMs < 200, `Expected bounded linear execution (<200ms), got ${elapsedMs}ms`);
 });
 
 test("ReminderScheduler：最多 2 次/天、已记当餐自动跳过、410 Gone 自动清理失效订阅", async () => {

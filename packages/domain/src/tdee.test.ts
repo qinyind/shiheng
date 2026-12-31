@@ -198,4 +198,48 @@ describe("tdee (20-day EMA trend weight, Winsorization, 14-day adaptive TDEE & 4
     assert.equal(missingWindowStart.updated, false);
     assert.equal(missingWindowStart.skipReason, "INSUFFICIENT_WINDOW_DATA");
   });
+
+  it("bounds span to maxSpanDays and finishes in linear time even with extreme historical or future dates", () => {
+    const startMs = Date.now();
+    const series = computeWeightTrendSeries(
+      [
+        { date: "0001-01-01", weightKg: 80.0 },
+        { date: "2026-12-20", weightKg: 74.0 },
+        { date: "2026-12-26", weightKg: 73.4 },
+        { date: "9999-12-31", weightKg: 60.0 },
+      ],
+      { asOfDate: "2026-12-26", maxSpanDays: 199 },
+    );
+    const elapsedMs = Date.now() - startMs;
+
+    assert.equal(series.length, 200);
+    assert.equal(series[0].date, shiftDate("2026-12-26", -199));
+    assert.equal(series[series.length - 1].date, "2026-12-26");
+    assert.equal(series[series.length - 1].rawWeightKg, 73.4);
+    assert.ok(elapsedMs < 200, `Expected bounded execution (<200ms), got ${elapsedMs}ms`);
+  });
+
+  it("preserves 20-day EMA parity with 180-day warm-up buffer over long histories", () => {
+    const start = "2025-01-01";
+    const totalDays = 365;
+    const weights: RawWeightSample[] = Array.from({ length: totalDays }, (_, i) => ({
+      date: shiftDate(start, i),
+      weightKg: 82 - i * 0.02 + Math.sin(i / 5) * 0.3,
+    }));
+    const asOfDate = shiftDate(start, totalDays - 1);
+
+    const full = computeWeightTrendSeries(weights, { asOfDate, maxSpanDays: 500 });
+    const bounded = computeWeightTrendSeries(weights, { asOfDate, maxSpanDays: 19 + 180 });
+
+    const fullTail = full.slice(-20);
+    const boundedTail = bounded.slice(-20);
+    assert.equal(boundedTail.length, 20);
+    for (let i = 0; i < 20; i++) {
+      assert.equal(boundedTail[i].date, fullTail[i].date);
+      assert.equal(boundedTail[i].emaWeightKg, fullTail[i].emaWeightKg);
+      assert.equal(boundedTail[i].rawWeightKg, fullTail[i].rawWeightKg);
+      assert.equal(boundedTail[i].winsorized, fullTail[i].winsorized);
+      assert.equal(boundedTail[i].interpolated, fullTail[i].interpolated);
+    }
+  });
 });

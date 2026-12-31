@@ -10,6 +10,7 @@ import {
   calculateTrendAndCalibration,
   estimateBodyFatFromCircumference,
   estimateDecomposedTdee,
+  formatDateInTimeZone,
 } from "../src/nutritionDomain.mjs";
 
 const baseConfig = {
@@ -485,21 +486,24 @@ test("体重记录、20 日 EMA 趋势与数据导出", async () => {
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   const alice = await createAuthedUser(app, repository);
 
+  const todayDate = formatDateInTimeZone(new Date(), baseConfig.defaultTimezone);
+  const twoDaysAgo = addDays(todayDate, -2);
+
   // Manual weight log using `date` alias
   const w1 = await app.inject({
     method: "POST",
     url: "/api/v1/weights",
     headers: alice.headers,
-    payload: { date: "2026-12-24", weightKg: 72.0 },
+    payload: { date: twoDaysAgo, weightKg: 72.0 },
   });
   assert.equal(w1.statusCode, 201);
-  assert.equal(w1.json().weightLog.logDate, "2026-12-24");
+  assert.equal(w1.json().weightLog.logDate, twoDaysAgo);
 
   const w2 = await app.inject({
     method: "POST",
     url: "/api/v1/weights",
     headers: alice.headers,
-    payload: { date: "2026-12-26", weightKg: 72.5, bodyFatPct: 16.5 },
+    payload: { date: todayDate, weightKg: 72.5, bodyFatPct: 16.5 },
   });
   assert.equal(w2.statusCode, 201);
 
@@ -2027,6 +2031,102 @@ test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam:
   );
   assert.doesNotMatch(migrationSql, /\bDELETE\s+FROM\b/i);
   assert.doesNotMatch(migrationSql, /\bDROP\s+COLUMN\b/i);
+
+  await app.close();
+});
+
+test("体重日期边界校验与历史极端日期防护：拒绝越界日期并返回快速有界的趋势与助手响应", async () => {
+  const repository = new MemoryRepository();
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "趋势正常，继续保持稳定记录。" } }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  const app = await buildApp({
+    config: baseConfig,
+    repository,
+    fetchImpl: mockFetch,
+    logger: false,
+  });
+  const alice = await createAuthedUser(app, repository, "weight_bounds_user");
+  const todayDate = formatDateInTimeZone(new Date(), baseConfig.defaultTimezone);
+
+  // 1. Out-of-range dates return HTTP 400 (both logDate and date alias)
+  const invalidPayloads = [
+    { logDate: "0001-01-01", weightKg: 72.0 },
+    { logDate: "0100-01-01", weightKg: 72.0 },
+    { date: "1999-01-01", weightKg: 72.0 },
+    { logDate: "9999-12-31", weightKg: 72.0 },
+    { date: addDays(todayDate, 2), weightKg: 72.0 },
+    { logDate: addDays(todayDate, -3651), weightKg: 72.0 },
+  ];
+  for (const payload of invalidPayloads) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/weights",
+      headers: alice.headers,
+      payload,
+    });
+    assert.equal(res.statusCode, 400, `Expected 400 for payload ${JSON.stringify(payload)}`);
+  }
+
+  // 2. Omitted logDate defaults to today; valid recent date and tomorrow (+1d) are accepted
+  const defaultTodayRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/weights",
+    headers: alice.headers,
+    payload: { weightKg: 72.1 },
+  });
+  assert.equal(defaultTodayRes.statusCode, 201);
+  assert.equal(defaultTodayRes.json().weightLog.logDate, todayDate);
+
+  const tomorrowRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/weights",
+    headers: alice.headers,
+    payload: { logDate: addDays(todayDate, 1), weightKg: 72.0 },
+  });
+  assert.equal(tomorrowRes.statusCode, 201);
+
+  // 3. Legacy extreme dates already stored in repository do not stall /api/v1/trend or /api/v1/assistant/chat
+  await repository.upsertWeightLog(alice.user.id, {
+    logDate: "0001-01-01",
+    weightKg: 80.0,
+    source: "manual",
+  });
+  await repository.upsertWeightLog(alice.user.id, {
+    logDate: "9999-12-31",
+    weightKg: 55.0,
+    source: "manual",
+  });
+
+  const trendStart = Date.now();
+  const trendRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/trend?days=20",
+    headers: alice.headers,
+  });
+  const trendElapsedMs = Date.now() - trendStart;
+  assert.equal(trendRes.statusCode, 200);
+  assert.equal(trendRes.json().series.length, 20);
+  assert.equal(trendRes.json().latestWeightKg, 72.1);
+  assert.ok(trendElapsedMs < 500, `Expected fast /api/v1/trend (<500ms), got ${trendElapsedMs}ms`);
+
+  const chatStart = Date.now();
+  const chatRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/chat",
+    headers: alice.headers,
+    payload: { message: "帮我看一下最近的体重趋势" },
+  });
+  const chatElapsedMs = Date.now() - chatStart;
+  assert.equal(chatRes.statusCode, 200);
+  assert.ok(
+    chatElapsedMs < 1000,
+    `Expected fast /api/v1/assistant/chat (<1000ms), got ${chatElapsedMs}ms`,
+  );
 
   await app.close();
 });
