@@ -570,6 +570,27 @@ export async function buildApp({
     }
   });
 
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (!reply.getHeader("x-content-type-options")) {
+      reply.header("X-Content-Type-Options", "nosniff");
+    }
+    if (!reply.getHeader("x-frame-options")) {
+      reply.header("X-Frame-Options", "DENY");
+    }
+    if (!reply.getHeader("referrer-policy")) {
+      reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    }
+    if (request.url === "/api" || request.url.startsWith("/api/")) {
+      if (!reply.getHeader("cache-control")) {
+        reply.header("Cache-Control", "no-store");
+        if (!reply.getHeader("pragma")) {
+          reply.header("Pragma", "no-cache");
+        }
+      }
+    }
+    return payload;
+  });
+
   await app.register(rateLimit, {
     global: true,
     max: 120,
@@ -2817,6 +2838,9 @@ export async function buildApp({
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
       };
       if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
       reply.raw.writeHead(200, headers);
@@ -4503,6 +4527,9 @@ export async function buildApp({
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
           "X-Accel-Buffering": "no",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "strict-origin-when-cross-origin",
         };
         if (corsOrigin) headers["Access-Control-Allow-Origin"] = corsOrigin;
         reply.raw.writeHead(200, headers);
