@@ -27,6 +27,7 @@ import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
 import { AmapClient } from "./amap.mjs";
 import { getMaxAudioBytesForMime, inspectAudioBuffer, isWavAudioMime } from "./audioParser.mjs";
 import { validateAndSanitizeImageBuffer } from "./imageSanitizer.mjs";
+import { UNTRUSTED_PLACE_DATA_NOTICE, sanitizeUntrustedText } from "./promptSafety.mjs";
 import { parseWithSchema } from "./validation.mjs";
 import {
   AudioFallbackError,
@@ -4326,22 +4327,41 @@ export async function buildApp({
           },
           searchNearbyPlaces: async ({ lat, lng, budgetCny, radiusM = 1500 }) => {
             const savedRecords = await repository.listSavedPlaces(userID);
+            const sanitizeSavedPlace = (
+              saved,
+              { includeAddress = false, includeChains = false } = {},
+            ) => {
+              const safeName = sanitizeUntrustedText(saved.name, 100);
+              const safeCategory = sanitizeUntrustedText(saved.category, 80);
+              const entry = {
+                poiId: sanitizeUntrustedText(saved.poiId, 64),
+                placeId: saved.id,
+                name: safeName,
+                category: safeCategory,
+                avgCostCny: saved.avgCostCny ?? null,
+                visitCount: saved.visitCount,
+                dishes: (saved.dishes || []).map((d) => ({
+                  ...d,
+                  name: sanitizeUntrustedText(d.name, 80),
+                })),
+              };
+              if (includeAddress) {
+                entry.address = sanitizeUntrustedText(saved.address, 160);
+              }
+              if (includeChains) {
+                entry.chainMatches = matchChainItems(safeName, safeCategory);
+              }
+              return entry;
+            };
             if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
               return {
+                dataNotice: UNTRUSTED_PLACE_DATA_NOTICE,
                 amapConfigured: amap.configured,
                 hasCoords: false,
                 remainingBudget: todayContext.remaining,
-                savedPlaces: savedRecords.map((saved) => ({
-                  poiId: saved.poiId,
-                  placeId: saved.id,
-                  name: saved.name,
-                  category: saved.category,
-                  address: saved.address,
-                  avgCostCny: saved.avgCostCny ?? null,
-                  visitCount: saved.visitCount,
-                  dishes: saved.dishes,
-                  chainMatches: matchChainItems(saved.name, saved.category),
-                })),
+                savedPlaces: savedRecords.map((saved) =>
+                  sanitizeSavedPlace(saved, { includeAddress: true, includeChains: true }),
+                ),
                 discoveredPlaces: [],
                 notice: "暂未开启定位，已为你展示常去好店白名单；开启定位后可探索附近新店。",
               };
@@ -4370,39 +4390,37 @@ export async function buildApp({
               )
               .slice(0, 6)
               .map((poi) => {
-                const chainMatches = matchChainItems(poi.name, poi.category);
+                const safePoiId = sanitizeUntrustedText(poi.poiId, 64);
+                const safeName = sanitizeUntrustedText(poi.name, 100);
+                const safeCategory = sanitizeUntrustedText(poi.category, 80);
+                const safeAddress = sanitizeUntrustedText(poi.address, 160);
+                const chainMatches = matchChainItems(safeName, safeCategory);
                 const advice = buildRuleFallbackPlaceAdvice({
-                  poiName: poi.name,
-                  category: poi.category,
+                  poiName: safeName,
+                  category: safeCategory,
                   avgCostCny: poi.avgCostCny,
                   chainMatches,
                   remainingBudget: todayContext.remaining,
                 });
                 return {
-                  poiId: poi.poiId,
-                  name: poi.name,
-                  category: poi.category,
-                  address: poi.address,
+                  poiId: safePoiId,
+                  name: safeName,
+                  category: safeCategory,
+                  address: safeAddress,
                   distanceM: poi.distanceM,
                   avgCostCny: poi.avgCostCny ?? null,
                   fitnessScore: advice.fitnessScore,
                   chainMatches,
                   aiSuggestion: advice.aiSuggestion || null,
+                  untrustedData: true,
                 };
               });
             return {
+              dataNotice: UNTRUSTED_PLACE_DATA_NOTICE,
               amapConfigured: amapResult.amapConfigured,
               hasCoords: true,
               remainingBudget: todayContext.remaining,
-              savedPlaces: savedRecords.map((saved) => ({
-                poiId: saved.poiId,
-                placeId: saved.id,
-                name: saved.name,
-                category: saved.category,
-                avgCostCny: saved.avgCostCny ?? null,
-                visitCount: saved.visitCount,
-                dishes: saved.dishes,
-              })),
+              savedPlaces: savedRecords.map((saved) => sanitizeSavedPlace(saved)),
               discoveredPlaces,
               notice,
             };

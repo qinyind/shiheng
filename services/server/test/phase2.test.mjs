@@ -474,8 +474,9 @@ test("语音多模态 parse-audio：成功返回可编辑 transcript+拆解卡�
   let mode = "ok";
   const fetchImpl = async (_url, opts) => {
     const req = JSON.parse(opts.body);
-    assert.ok(Array.isArray(req.messages[0].content));
-    assert.equal(req.messages[0].content[1].type, "input_audio");
+    const userMsg = req.messages.find((m) => m.role === "user");
+    assert.ok(Array.isArray(userMsg?.content));
+    assert.equal(userMsg.content[1].type, "input_audio");
     if (mode === "unsupported") {
       return new Response(JSON.stringify({ error: { message: "input_audio is not supported" } }), {
         status: 400,
@@ -624,7 +625,8 @@ test("DeepSeek 原生 ASR 两步语音解析：/v1/tools/asr 转写 WAV 后串�
       );
     }
     const req = JSON.parse(opts.body);
-    assert.match(req.messages[0].content, /180克水煮鸡胸肉/);
+    const userMsg = req.messages.find((m) => m.role === "user");
+    assert.match(String(userMsg?.content || ""), /180克水煮鸡胸肉/);
     return new Response(
       JSON.stringify({
         choices: [
