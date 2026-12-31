@@ -34,3 +34,42 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+
+  - package-ecosystem: "docker"
+    directory: "/services/server"
+    schedule:
+      interval: "weekly"
+    groups:
+      server-docker-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/services/server"
+    schedule:
+      interval: "weekly"
+    groups:
+      server-compose-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/services/server/reverse-proxy"
+    schedule:
+      interval: "weekly"
+    groups:
+      reverse-proxy-compose-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
