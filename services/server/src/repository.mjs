@@ -16,6 +16,7 @@ import {
   deviceTokens,
   foodAnalyses,
   insightDismissals,
+  loginLockouts,
   mealItems,
   mealLogs,
   mealPlans,
@@ -43,6 +44,10 @@ import {
 import {
   DEFAULT_AMAP_CACHE_MAX_ENTRIES,
   DEFAULT_DB_POOL_MAX,
+  DEFAULT_LOGIN_LOCKOUT_BASE_SEC,
+  DEFAULT_LOGIN_LOCKOUT_MAX_SEC,
+  DEFAULT_LOGIN_LOCKOUT_THRESHOLD,
+  DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS,
   DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
   DEFAULT_TOKEN_IDLE_TTL_DAYS,
   DEFAULT_TOKEN_TTL_DAYS,
@@ -85,9 +90,32 @@ const phase3SqlPath = join(__dirname, "../drizzle/0003_v2_packaged_servings.sql"
 const phase4SqlPath = join(__dirname, "../drizzle/0004_v2_isolate_team_foods.sql");
 const phase5SqlPath = join(__dirname, "../drizzle/0005_v2_amap_daily_usage.sql");
 const phase6SqlPath = join(__dirname, "../drizzle/0006_v2_token_expiration_and_push_device.sql");
+const phase7SqlPath = join(__dirname, "../drizzle/0007_v2_login_lockouts.sql");
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const DEFAULT_TOKEN_TTL_MS = DEFAULT_TOKEN_TTL_DAYS * DAY_MS;
 const DEFAULT_TOKEN_IDLE_TTL_MS = DEFAULT_TOKEN_IDLE_TTL_DAYS * DAY_MS;
+const DEFAULT_LOGIN_LOCKOUT_BASE_MS = DEFAULT_LOGIN_LOCKOUT_BASE_SEC * 1_000;
+const DEFAULT_LOGIN_LOCKOUT_MAX_MS = DEFAULT_LOGIN_LOCKOUT_MAX_SEC * 1_000;
+const DEFAULT_LOGIN_LOCKOUT_WINDOW_MS = DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS * HOUR_MS;
+
+function normalizeLockoutUsername(username) {
+  return String(username || "")
+    .trim()
+    .toLowerCase();
+}
+
+function mapLoginLockoutRow(row) {
+  if (!row) return null;
+  return {
+    username: row.username,
+    failedAttempts: Number(row.failedAttempts ?? row.failed_attempts ?? 0),
+    lockoutCount: Number(row.lockoutCount ?? row.lockout_count ?? 0),
+    lockedUntil: toIsoString(row.lockedUntil ?? row.locked_until),
+    lastFailedAt: toIsoString(row.lastFailedAt ?? row.last_failed_at),
+    expiresAt: toIsoString(row.expiresAt ?? row.expires_at),
+  };
+}
 
 function parseSafeDate(value, fallback = new Date(), fieldName = "timestamp") {
   if (value === undefined || value === null || value === "") return fallback;
@@ -633,6 +661,8 @@ export class PostgresRepository {
     await this.pool.query(phase5Ddl);
     const phase6Ddl = await readFile(phase6SqlPath, "utf8");
     await this.pool.query(phase6Ddl);
+    const phase7Ddl = await readFile(phase7SqlPath, "utf8");
+    await this.pool.query(phase7Ddl);
     await this.#seedReferenceTables();
   }
 
@@ -2473,6 +2503,146 @@ export class PostgresRepository {
       savedPlaces: savedPlaceRows,
     };
   }
+
+  // --- Login Lockouts ---
+
+  async getLoginLockout(username, { now = new Date() } = {}) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return null;
+    const nowDate = now instanceof Date ? now : new Date(now);
+    const rows = await this.db
+      .select()
+      .from(loginLockouts)
+      .where(and(eq(loginLockouts.username, cleanUsername), gt(loginLockouts.expiresAt, nowDate)))
+      .limit(1);
+    return rows[0] ? mapLoginLockoutRow(rows[0]) : null;
+  }
+
+  async recordLoginFailure(
+    username,
+    {
+      now = new Date(),
+      threshold = DEFAULT_LOGIN_LOCKOUT_THRESHOLD,
+      baseCooldownMs = DEFAULT_LOGIN_LOCKOUT_BASE_MS,
+      maxCooldownMs = DEFAULT_LOGIN_LOCKOUT_MAX_MS,
+      windowMs = DEFAULT_LOGIN_LOCKOUT_WINDOW_MS,
+    } = {},
+  ) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return null;
+    const nowDate = now instanceof Date ? now : new Date(now);
+    const safeThreshold = Math.max(
+      1,
+      Math.floor(Number(threshold) || DEFAULT_LOGIN_LOCKOUT_THRESHOLD),
+    );
+    const safeBaseMs = Math.max(
+      1_000,
+      Math.floor(Number(baseCooldownMs) || DEFAULT_LOGIN_LOCKOUT_BASE_MS),
+    );
+    const safeMaxMs = Math.max(
+      safeBaseMs,
+      Math.floor(Number(maxCooldownMs) || DEFAULT_LOGIN_LOCKOUT_MAX_MS),
+    );
+    const safeWindowMs = Math.max(
+      1_000,
+      Math.floor(Number(windowMs) || DEFAULT_LOGIN_LOCKOUT_WINDOW_MS),
+    );
+
+    const res = await this.pool.query(
+      `
+        INSERT INTO login_lockouts (
+          username, failed_attempts, lockout_count, locked_until, last_failed_at, expires_at
+        )
+        VALUES (
+          $1,
+          1,
+          CASE WHEN 1 >= $2 THEN 1 ELSE 0 END,
+          CASE WHEN 1 >= $2 THEN $3::timestamptz + ($4::double precision * interval '1 millisecond') ELSE NULL END,
+          $3::timestamptz,
+          CASE
+            WHEN 1 >= $2 THEN $3::timestamptz + (($4::double precision + $6::double precision) * interval '1 millisecond')
+            ELSE $3::timestamptz + ($6::double precision * interval '1 millisecond')
+          END
+        )
+        ON CONFLICT (username) DO UPDATE SET
+          failed_attempts = CASE
+            WHEN login_lockouts.expires_at <= $3::timestamptz THEN 1
+            WHEN login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until > $3::timestamptz
+              THEN login_lockouts.failed_attempts
+            ELSE login_lockouts.failed_attempts + 1
+          END,
+          lockout_count = CASE
+            WHEN login_lockouts.expires_at <= $3::timestamptz THEN
+              CASE WHEN 1 >= $2 THEN 1 ELSE 0 END
+            WHEN login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until > $3::timestamptz
+              THEN login_lockouts.lockout_count
+            WHEN login_lockouts.failed_attempts + 1 >= $2 THEN
+              login_lockouts.lockout_count + 1
+            ELSE login_lockouts.lockout_count
+          END,
+          locked_until = CASE
+            WHEN login_lockouts.expires_at <= $3::timestamptz THEN
+              CASE WHEN 1 >= $2 THEN $3::timestamptz + ($4::double precision * interval '1 millisecond') ELSE NULL END
+            WHEN login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until > $3::timestamptz
+              THEN login_lockouts.locked_until
+            WHEN login_lockouts.failed_attempts + 1 >= $2 THEN
+              $3::timestamptz + (
+                LEAST(
+                  $5::double precision,
+                  $4::double precision * POWER(2, LEAST(login_lockouts.lockout_count, 10))
+                ) * interval '1 millisecond'
+              )
+            ELSE NULL
+          END,
+          last_failed_at = CASE
+            WHEN login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until > $3::timestamptz
+              THEN login_lockouts.last_failed_at
+            ELSE $3::timestamptz
+          END,
+          expires_at = CASE
+            WHEN login_lockouts.expires_at <= $3::timestamptz THEN
+              CASE
+                WHEN 1 >= $2 THEN $3::timestamptz + (($4::double precision + $6::double precision) * interval '1 millisecond')
+                ELSE $3::timestamptz + ($6::double precision * interval '1 millisecond')
+              END
+            WHEN login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until > $3::timestamptz
+              THEN login_lockouts.expires_at
+            WHEN login_lockouts.failed_attempts + 1 >= $2 THEN
+              $3::timestamptz + (
+                (
+                  LEAST(
+                    $5::double precision,
+                    $4::double precision * POWER(2, LEAST(login_lockouts.lockout_count, 10))
+                  ) + $6::double precision
+                ) * interval '1 millisecond'
+              )
+            ELSE $3::timestamptz + ($6::double precision * interval '1 millisecond')
+          END
+        RETURNING username, failed_attempts, lockout_count, locked_until, last_failed_at, expires_at
+      `,
+      [cleanUsername, safeThreshold, nowDate.toISOString(), safeBaseMs, safeMaxMs, safeWindowMs],
+    );
+    return mapLoginLockoutRow(res.rows[0]);
+  }
+
+  async clearLoginLockout(username) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return false;
+    const deleted = await this.db
+      .delete(loginLockouts)
+      .where(eq(loginLockouts.username, cleanUsername))
+      .returning({ username: loginLockouts.username });
+    return deleted.length > 0;
+  }
+
+  async pruneExpiredLoginLockouts({ now = new Date() } = {}) {
+    const nowDate = now instanceof Date ? now : new Date(now);
+    const deleted = await this.db
+      .delete(loginLockouts)
+      .where(lte(loginLockouts.expiresAt, nowDate))
+      .returning({ username: loginLockouts.username });
+    return deleted.length;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2526,6 +2696,7 @@ export class MemoryRepository {
     this.placeDishes = new Map();
     this.amapPoiCache = new Map();
     this.insightDismissals = new Map();
+    this.loginLockouts = new Map();
   }
 
   async initialize() {}
@@ -3795,5 +3966,105 @@ export class MemoryRepository {
       mealPlans: mealPlanRows,
       savedPlaces: savedPlaceRows,
     };
+  }
+
+  // --- Login Lockouts ---
+
+  async getLoginLockout(username, { now = new Date() } = {}) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return null;
+    const nowMs = (now instanceof Date ? now : new Date(now)).getTime();
+    const record = this.loginLockouts.get(cleanUsername);
+    if (!record) return null;
+    if (new Date(record.expiresAt).getTime() <= nowMs) {
+      return null;
+    }
+    return { ...record };
+  }
+
+  async recordLoginFailure(
+    username,
+    {
+      now = new Date(),
+      threshold = DEFAULT_LOGIN_LOCKOUT_THRESHOLD,
+      baseCooldownMs = DEFAULT_LOGIN_LOCKOUT_BASE_MS,
+      maxCooldownMs = DEFAULT_LOGIN_LOCKOUT_MAX_MS,
+      windowMs = DEFAULT_LOGIN_LOCKOUT_WINDOW_MS,
+    } = {},
+  ) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return null;
+    const nowDate = now instanceof Date ? now : new Date(now);
+    const nowMs = nowDate.getTime();
+    const safeThreshold = Math.max(
+      1,
+      Math.floor(Number(threshold) || DEFAULT_LOGIN_LOCKOUT_THRESHOLD),
+    );
+    const safeBaseMs = Math.max(
+      1_000,
+      Math.floor(Number(baseCooldownMs) || DEFAULT_LOGIN_LOCKOUT_BASE_MS),
+    );
+    const safeMaxMs = Math.max(
+      safeBaseMs,
+      Math.floor(Number(maxCooldownMs) || DEFAULT_LOGIN_LOCKOUT_MAX_MS),
+    );
+    const safeWindowMs = Math.max(
+      1_000,
+      Math.floor(Number(windowMs) || DEFAULT_LOGIN_LOCKOUT_WINDOW_MS),
+    );
+
+    const existing = this.loginLockouts.get(cleanUsername);
+    if (
+      existing &&
+      new Date(existing.expiresAt).getTime() > nowMs &&
+      existing.lockedUntil &&
+      new Date(existing.lockedUntil).getTime() > nowMs
+    ) {
+      return { ...existing };
+    }
+
+    const isFresh = !existing || new Date(existing.expiresAt).getTime() <= nowMs;
+    const nextFailedAttempts = isFresh ? 1 : existing.failedAttempts + 1;
+    const prevLockoutCount = isFresh ? 0 : existing.lockoutCount;
+
+    let nextLockoutCount = prevLockoutCount;
+    let lockedUntil = null;
+    let expiresAtMs = nowMs + safeWindowMs;
+
+    if (nextFailedAttempts >= safeThreshold) {
+      const cooldownMs = Math.min(safeMaxMs, safeBaseMs * 2 ** Math.min(prevLockoutCount, 10));
+      nextLockoutCount = prevLockoutCount + 1;
+      lockedUntil = new Date(nowMs + cooldownMs).toISOString();
+      expiresAtMs = nowMs + cooldownMs + safeWindowMs;
+    }
+
+    const updated = {
+      username: cleanUsername,
+      failedAttempts: nextFailedAttempts,
+      lockoutCount: nextLockoutCount,
+      lockedUntil,
+      lastFailedAt: nowDate.toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    };
+    this.loginLockouts.set(cleanUsername, updated);
+    return { ...updated };
+  }
+
+  async clearLoginLockout(username) {
+    const cleanUsername = normalizeLockoutUsername(username);
+    if (!cleanUsername) return false;
+    return this.loginLockouts.delete(cleanUsername);
+  }
+
+  async pruneExpiredLoginLockouts({ now = new Date() } = {}) {
+    const nowMs = (now instanceof Date ? now : new Date(now)).getTime();
+    let pruned = 0;
+    for (const [key, record] of this.loginLockouts.entries()) {
+      if (new Date(record.expiresAt).getTime() <= nowMs) {
+        this.loginLockouts.delete(key);
+        pruned += 1;
+      }
+    }
+    return pruned;
   }
 }

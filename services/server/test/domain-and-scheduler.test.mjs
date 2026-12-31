@@ -30,10 +30,10 @@ test("config 默认值：AI_TIMEOUT_MS=55000、AI_MAX_CONCURRENT=4 与 TRUST_PRO
 });
 
 test("security scrypt 加盐哈希与恒定时间比对", async () => {
-  const h1 = await hashPassword("my-secret-pass");
-  const h2 = await hashPassword("my-secret-pass");
+  const h1 = await hashPassword("My-Secret-Pass-1");
+  const h2 = await hashPassword("My-Secret-Pass-1");
   assert.notEqual(h1, h2); // unique per-user salt
-  assert.equal(await verifyPassword("my-secret-pass", h1), true);
+  assert.equal(await verifyPassword("My-Secret-Pass-1", h1), true);
   assert.equal(await verifyPassword("wrong-pass", h1), false);
   assert.equal(safeEqual("abc", "abc"), true);
   assert.equal(safeEqual("abc", "abd"), false);

@@ -66,6 +66,7 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
       "place_dishes",
       "amap_poi_cache",
       "insight_dismissals",
+      "login_lockouts",
     ]) {
       assert.ok(tableNames.has(expectedTable), `Expected table ${expectedTable} to exist`);
     }
@@ -818,5 +819,106 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(defaultPlans.length, DEFAULT_MEAL_PLANS_LIMIT);
     const limitedPlans = await repository.listMealPlans(user.id, { limit: 7 });
     assert.equal(limitedPlans.length, 7);
+  });
+
+  test("login_lockouts atomic progressive lockout, persistence across repository reconnect, reset, and pruning", async () => {
+    const username = `lockout_${runId}`;
+    const staleUsername = `lockout_stale_${runId}`;
+    const t0 = new Date("2026-06-01T10:00:00.000Z");
+
+    // Clean slate
+    await repository.clearLoginLockout(username);
+    await repository.clearLoginLockout(staleUsername);
+
+    // Failures 1..4 do not lock
+    for (let i = 1; i <= 4; i += 1) {
+      const state = await repository.recordLoginFailure(username.toUpperCase(), {
+        now: t0,
+        threshold: 5,
+        baseCooldownMs: 300_000,
+        maxCooldownMs: 3_600_000,
+        windowMs: 86_400_000,
+      });
+      assert.equal(state.username, username);
+      assert.equal(state.failedAttempts, i);
+      assert.equal(state.lockoutCount, 0);
+      assert.equal(state.lockedUntil, null);
+    }
+
+    // 5th failure triggers 5-minute lockout
+    const locked1 = await repository.recordLoginFailure(username, {
+      now: t0,
+      threshold: 5,
+      baseCooldownMs: 300_000,
+      maxCooldownMs: 3_600_000,
+      windowMs: 86_400_000,
+    });
+    assert.equal(locked1.failedAttempts, 5);
+    assert.equal(locked1.lockoutCount, 1);
+    assert.equal(
+      new Date(locked1.lockedUntil).getTime() - t0.getTime(),
+      300_000,
+      "First lockout should be 5 minutes",
+    );
+
+    // Calling recordLoginFailure while actively locked is idempotent (does not double-increment)
+    const duringLock = await repository.recordLoginFailure(username, {
+      now: new Date(t0.getTime() + 60_000),
+      threshold: 5,
+      baseCooldownMs: 300_000,
+      maxCooldownMs: 3_600_000,
+      windowMs: 86_400_000,
+    });
+    assert.equal(duringLock.lockoutCount, 1);
+    assert.equal(duringLock.lockedUntil, locked1.lockedUntil);
+
+    // Verify persistence across a fresh PostgresRepository connection (simulated restart)
+    const reconnectedRepo = new PostgresRepository(databaseURL);
+    try {
+      const persisted = await reconnectedRepo.getLoginLockout(username, {
+        now: new Date(t0.getTime() + 60_000),
+      });
+      assert.ok(persisted);
+      assert.equal(persisted.lockoutCount, 1);
+      assert.equal(persisted.lockedUntil, locked1.lockedUntil);
+    } finally {
+      await reconnectedRepo.close();
+    }
+
+    // After 5-minute cooldown expires, next failure doubles cooldown to 10 minutes
+    const tAfter1 = new Date(t0.getTime() + 301_000);
+    const locked2 = await repository.recordLoginFailure(username, {
+      now: tAfter1,
+      threshold: 5,
+      baseCooldownMs: 300_000,
+      maxCooldownMs: 3_600_000,
+      windowMs: 86_400_000,
+    });
+    assert.equal(locked2.lockoutCount, 2);
+    assert.equal(
+      new Date(locked2.lockedUntil).getTime() - tAfter1.getTime(),
+      600_000,
+      "Second lockout should double to 10 minutes",
+    );
+
+    // Clear resets immediately
+    assert.equal(await repository.clearLoginLockout(username), true);
+    assert.equal(await repository.getLoginLockout(username, { now: tAfter1 }), null);
+
+    // Prune removes expired rows only
+    await repository.recordLoginFailure(staleUsername, {
+      now: new Date("2025-01-01T00:00:00.000Z"),
+      windowMs: 60_000,
+    });
+    const pruned = await repository.pruneExpiredLoginLockouts({
+      now: new Date("2025-01-01T00:05:00.000Z"),
+    });
+    assert.ok(pruned >= 1);
+    assert.equal(
+      await repository.getLoginLockout(staleUsername, {
+        now: new Date("2025-01-01T00:00:30.000Z"),
+      }),
+      null,
+    );
   });
 });

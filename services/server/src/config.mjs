@@ -52,6 +52,11 @@ export const DEFAULT_AMAP_CACHE_TTL_HOURS = 24;
 export const DEFAULT_TOKEN_TTL_DAYS = 30;
 export const DEFAULT_TOKEN_IDLE_TTL_DAYS = 14;
 export const DEFAULT_MAX_ACTIVE_DEVICES_PER_USER = 10;
+export const DEFAULT_LOGIN_LOCKOUT_THRESHOLD = 5;
+export const DEFAULT_LOGIN_LOCKOUT_BASE_SEC = 300;
+export const DEFAULT_LOGIN_LOCKOUT_MAX_SEC = 3600;
+export const DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS = 24;
+export const DEFAULT_LOGIN_LOCKOUT_PRUNE_INTERVAL_MS = 15 * 60_000;
 
 export function isTextOnlyModelName(modelName) {
   const name = String(modelName || "")
@@ -185,6 +190,26 @@ export function readConfig(env = process.env) {
     env.MAX_ACTIVE_DEVICES_PER_USER,
     DEFAULT_MAX_ACTIVE_DEVICES_PER_USER,
   );
+  const loginLockoutThreshold = readOptionalNumber(
+    env.LOGIN_LOCKOUT_THRESHOLD,
+    DEFAULT_LOGIN_LOCKOUT_THRESHOLD,
+  );
+  const loginLockoutBaseSec = readOptionalNumber(
+    env.LOGIN_LOCKOUT_BASE_SEC,
+    DEFAULT_LOGIN_LOCKOUT_BASE_SEC,
+  );
+  const loginLockoutMaxSec = readOptionalNumber(
+    env.LOGIN_LOCKOUT_MAX_SEC,
+    DEFAULT_LOGIN_LOCKOUT_MAX_SEC,
+  );
+  const loginLockoutWindowHours = readOptionalNumber(
+    env.LOGIN_LOCKOUT_WINDOW_HOURS,
+    DEFAULT_LOGIN_LOCKOUT_WINDOW_HOURS,
+  );
+  const loginLockoutPruneIntervalMs = readOptionalNumber(
+    env.LOGIN_LOCKOUT_PRUNE_INTERVAL_MS,
+    DEFAULT_LOGIN_LOCKOUT_PRUNE_INTERVAL_MS,
+  );
 
   const config = {
     nodeEnv: env.NODE_ENV || "development",
@@ -231,6 +256,11 @@ export function readConfig(env = process.env) {
     tokenTtlDays,
     tokenIdleTtlDays,
     maxActiveDevicesPerUser,
+    loginLockoutThreshold,
+    loginLockoutBaseSec,
+    loginLockoutMaxSec,
+    loginLockoutWindowHours,
+    loginLockoutPruneIntervalMs,
   };
 
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
@@ -377,6 +407,41 @@ export function readConfig(env = process.env) {
     config.maxActiveDevicesPerUser > 100
   ) {
     throw new Error("MAX_ACTIVE_DEVICES_PER_USER 无效");
+  }
+  if (
+    !Number.isInteger(config.loginLockoutThreshold) ||
+    config.loginLockoutThreshold < 1 ||
+    config.loginLockoutThreshold > 50
+  ) {
+    throw new Error("LOGIN_LOCKOUT_THRESHOLD 无效");
+  }
+  if (
+    !Number.isInteger(config.loginLockoutBaseSec) ||
+    config.loginLockoutBaseSec < 1 ||
+    config.loginLockoutBaseSec > 3600
+  ) {
+    throw new Error("LOGIN_LOCKOUT_BASE_SEC 无效");
+  }
+  if (
+    !Number.isInteger(config.loginLockoutMaxSec) ||
+    config.loginLockoutMaxSec < config.loginLockoutBaseSec ||
+    config.loginLockoutMaxSec > 86_400
+  ) {
+    throw new Error("LOGIN_LOCKOUT_MAX_SEC 无效");
+  }
+  if (
+    !Number.isInteger(config.loginLockoutWindowHours) ||
+    config.loginLockoutWindowHours < 1 ||
+    config.loginLockoutWindowHours > 168
+  ) {
+    throw new Error("LOGIN_LOCKOUT_WINDOW_HOURS 无效");
+  }
+  if (
+    !Number.isInteger(config.loginLockoutPruneIntervalMs) ||
+    config.loginLockoutPruneIntervalMs < 5_000 ||
+    config.loginLockoutPruneIntervalMs > 86_400_000
+  ) {
+    throw new Error("LOGIN_LOCKOUT_PRUNE_INTERVAL_MS 无效");
   }
   const aiURL = new URL(config.aiBaseURL);
   if (!["http:", "https:"].includes(aiURL.protocol)) {

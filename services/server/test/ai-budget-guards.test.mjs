@@ -43,7 +43,7 @@ const baseConfig = {
 };
 
 async function createAuthedUser(app, repository, username = "alice") {
-  const passwordHash = await hashPassword("Pass123456!");
+  const passwordHash = await hashPassword("Pass1234567!");
   const user = await repository.createUser({
     username,
     displayName: username,
@@ -53,7 +53,7 @@ async function createAuthedUser(app, repository, username = "alice") {
   const loginRes = await app.inject({
     method: "POST",
     url: "/api/v1/auth/login",
-    payload: { username, password: "Pass123456!", deviceName: "Test Phone" },
+    payload: { username, password: "Pass1234567!", deviceName: "Test Phone" },
   });
   assert.equal(loginRes.statusCode, 200);
   const { token } = loginRes.json();

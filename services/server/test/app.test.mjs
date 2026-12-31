@@ -140,14 +140,14 @@ test("登录接口限制暴力尝试（10次/15分钟）", async () => {
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
-      payload: { username: "alice", password: "bad-password" },
+      payload: { username: `alice-${i}`, password: "bad-password" },
     });
     assert.equal(res.statusCode, 401);
   }
   const blocked = await app.inject({
     method: "POST",
     url: "/api/v1/auth/login",
-    payload: { username: "alice", password: "bad-password" },
+    payload: { username: "alice-10", password: "bad-password" },
   });
   assert.equal(blocked.statusCode, 429);
   await app.close();
@@ -169,7 +169,7 @@ test("trustProxy=1 时伪造 X-Forwarded-For 无法绕过登录接口限流（10
       method: "POST",
       url: "/api/v1/auth/login",
       headers: { "x-forwarded-for": `198.51.100.${i + 1}, 203.0.113.${i + 1}` },
-      payload: { username: "alice", password: "bad-password" },
+      payload: { username: `alice-${i}`, password: "bad-password" },
     });
     assert.equal(res.statusCode, 401);
   }
@@ -178,7 +178,7 @@ test("trustProxy=1 时伪造 X-Forwarded-For 无法绕过登录接口限流（10
     method: "POST",
     url: "/api/v1/auth/login",
     headers: { "x-forwarded-for": "198.51.100.99" },
-    payload: { username: "alice", password: "bad-password" },
+    payload: { username: "alice-10", password: "bad-password" },
   });
   assert.equal(blocked.statusCode, 429);
 

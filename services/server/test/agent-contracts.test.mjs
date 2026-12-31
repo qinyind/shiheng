@@ -70,12 +70,12 @@ function makeJsonToolCallResponse(toolCallId, name, argsObj) {
 }
 
 async function createAuthedUser(app, repository, username = "contract_user") {
-  const passwordHash = await hashPassword("Pass123456!");
+  const passwordHash = await hashPassword("Pass1234567!");
   const user = await repository.createUser({ username, passwordHash, displayName: username });
   const login = await app.inject({
     method: "POST",
     url: "/api/v1/auth/login",
-    payload: { username, password: "Pass123456!" },
+    payload: { username, password: "Pass1234567!" },
   });
   return { user, headers: { authorization: `Bearer ${login.json().token}` } };
 }
