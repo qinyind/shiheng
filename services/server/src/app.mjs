@@ -3,24 +3,34 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { randomUUID } from "node:crypto";
 import {
+  AssistantAgentRequestSchema,
   AssistantChatRequestSchema,
   AssistantDecideRequestSchema,
   CreateMealRequestSchema,
+  CreateMealTemplateRequestSchema,
+  CreatePlaceDishRequestSchema,
+  CreateTeamFoodRequestSchema,
   CreateWeightLogRequestSchema,
   DateKeySchema,
+  FoodSearchQuerySchema,
+  GenerateRecipesRequestSchema,
   LoginRequestSchema,
   OcrLabelRequestSchema,
   ParseMealRequestSchema,
   RemediationApplyRequestSchema,
   RemediationPreviewRequestSchema,
   RepeatYesterdayRequestSchema,
+  SaveRecipePlanRequestSchema,
   TodayHandoffRequestSchema,
   UpdateDayStatusRequestSchema,
+  UpdateGroceryChecklistRequestSchema,
   UpdateMealRequestSchema,
   UpdateMemoryRequestSchema,
   UpdateProfileRequestSchema,
   UpdateRemindersRequestSchema,
   UpdateScheduleDayRequestSchema,
+  UpdateTeamFoodRequestSchema,
+  UpsertSavedPlaceRequestSchema,
 } from "@diet/domain/contracts";
 import { FifoConcurrencyQueue, ImageByteBudget } from "./aiQueue.mjs";
 import { resolveDeepThinkMode, runMealMeterAgent } from "./agentKernel.mjs";
@@ -65,7 +75,6 @@ import {
   FOOD_STATES,
   MEAL_SLOTS,
   MORNING_HANDOFF_MIN_EXCESS_KCAL,
-  OIL_TIERS,
   OIL_TIER_MULTIPLIERS,
   POROSITY_CLASSES,
   RINSED_OIL_MULTIPLIER,
@@ -1709,12 +1718,18 @@ export async function buildApp({
   // -------------------------------------------------------------------------
 
   app.get("/api/v1/foods/search", async (request, reply) => {
-    const q = String(request.query?.q || "").trim();
-    const state = String(request.query?.state || "").trim();
-    const limit = Number(request.query?.limit || 20);
-    if (state && !FOOD_STATES.includes(state)) {
-      return reply.code(400).send({ error: "无效的食物生熟状态 state" });
-    }
+    const rawQuery = request.query && typeof request.query === "object" ? request.query : {};
+    const parsedQuery = parseWithSchema(
+      FoodSearchQuerySchema,
+      {
+        q: rawQuery.q !== undefined ? String(rawQuery.q) : "",
+        state: rawQuery.state !== undefined ? String(rawQuery.state).trim() : undefined,
+        limit: rawQuery.limit === "" || rawQuery.limit === undefined ? undefined : rawQuery.limit,
+      },
+      { reply, fallbackMessage: "食物搜索参数格式无效" },
+    );
+    if (!parsedQuery.ok) return;
+    const { q, state = "", limit } = parsedQuery.data;
     const foods = await repository.searchFoods(request.identity.userID, { q, state, limit });
     return { foods };
   });
@@ -1728,23 +1743,19 @@ export async function buildApp({
   });
 
   app.post("/api/v1/foods/team", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "")
-      .trim()
-      .slice(0, 100);
-    if (!name) return reply.code(400).send({ error: "请填写食物名称" });
+    const parsedBody = parseWithSchema(
+      CreateTeamFoodRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "自定义食物参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
+    const name = body.name;
 
-    const kcalPer100g = Number(body.kcalPer100g ?? body.kcal);
-    const proteinPer100g = Number(body.proteinPer100g ?? body.proteinG ?? body.protein ?? 0);
-    const carbsPer100g = Number(body.carbsPer100g ?? body.carbsG ?? body.carbs ?? 0);
-    const fatPer100g = Number(body.fatPer100g ?? body.fatG ?? body.fat ?? 0);
-    if (
-      ![kcalPer100g, proteinPer100g, carbsPer100g, fatPer100g].every(
-        (v) => Number.isFinite(v) && v >= 0 && v <= 1000,
-      )
-    ) {
-      return reply.code(400).send({ error: "每 100g 营养数值无效" });
-    }
+    const kcalPer100g = body.kcalPer100g ?? body.kcal;
+    const proteinPer100g = body.proteinPer100g ?? body.proteinG ?? body.protein ?? 0;
+    const carbsPer100g = body.carbsPer100g ?? body.carbsG ?? body.carbs ?? 0;
+    const fatPer100g = body.fatPer100g ?? body.fatG ?? body.fat ?? 0;
     if (proteinPer100g + carbsPer100g + fatPer100g > 105) {
       return reply.code(422).send({ error: "每 100g 三大营养素合计超过 105g，请核对标签数值" });
     }
@@ -1762,48 +1773,32 @@ export async function buildApp({
       });
     }
 
-    const state = FOOD_STATES.includes(body.state) ? body.state : "ready_to_eat";
-    const porosityClass = POROSITY_CLASSES.includes(body.porosityClass)
-      ? body.porosityClass
-      : "none";
+    const servingSizeG =
+      typeof body.servingSizeG === "number" && Number.isFinite(body.servingSizeG)
+        ? round1(body.servingSizeG)
+        : 100;
+    const packageNetG =
+      typeof body.packageNetG === "number" && Number.isFinite(body.packageNetG)
+        ? round1(body.packageNetG)
+        : null;
     const food = await repository.createTeamFood(request.identity.userID, {
-      name,
-      brand: String(body.brand || "")
-        .trim()
-        .slice(0, 80),
-      barcode: body.barcode ? String(body.barcode).trim().slice(0, 64) : null,
-      state,
-      ediblePct: Number.isFinite(Number(body.ediblePct))
-        ? Math.min(100, Math.max(1, Number(body.ediblePct)))
-        : 100,
-      porosityClass,
-      servingSizeG:
-        Number.isFinite(Number(body.servingSizeG)) &&
-        Number(body.servingSizeG) > 0 &&
-        Number(body.servingSizeG) <= 5000
-          ? round1(Number(body.servingSizeG))
-          : 100,
-      servingUnit:
-        String(body.servingUnit || "份")
-          .trim()
-          .slice(0, 10) || "份",
-      packageNetG:
-        body.packageNetG !== undefined &&
-        body.packageNetG !== null &&
-        Number.isFinite(Number(body.packageNetG)) &&
-        Number(body.packageNetG) > 0
-          ? Math.min(20000, round1(Number(body.packageNetG)))
-          : null,
-      servingNote: body.servingNote ? String(body.servingNote).trim().slice(0, 80) : null,
+      name: name.slice(0, 100),
+      brand: (body.brand ?? "").slice(0, 80),
+      barcode: body.barcode ? body.barcode : null,
+      state: body.state,
+      ediblePct: body.ediblePct,
+      porosityClass: body.porosityClass,
+      servingSizeG,
+      servingUnit: body.servingUnit || "份",
+      packageNetG,
+      servingNote: body.servingNote ? body.servingNote.slice(0, 80) : null,
       kcalPer100g: round1(kcalPer100g),
       proteinPer100g: round1(proteinPer100g),
       carbsPer100g: round1(carbsPer100g),
       fatPer100g: round1(fatPer100g),
-      fiberPer100g: Math.max(0, round1(Number(body.fiberPer100g ?? body.fiberG ?? 0) || 0)),
-      sodiumMgPer100g: Math.max(0, round1(Number(body.sodiumMgPer100g ?? body.sodiumMg ?? 0) || 0)),
-      source: String(body.source || "user_custom")
-        .trim()
-        .slice(0, 40),
+      fiberPer100g: round1(body.fiberPer100g ?? body.fiberG ?? 0),
+      sodiumMgPer100g: round1(body.sodiumMgPer100g ?? body.sodiumMg ?? 0),
+      source: body.source || "user_custom",
       sharedWithTeam: false,
     });
     return reply.code(201).send({ food });
@@ -1815,52 +1810,29 @@ export async function buildApp({
     const existing = await repository.getTeamFoodById(request.identity.userID, foodID);
     if (!existing) return reply.code(404).send({ error: "未找到该扫码食物记录" });
 
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      UpdateTeamFoodRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "自定义食物更新参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const patch = {};
-    if (body.name !== undefined) {
-      const n = String(body.name || "")
-        .trim()
-        .slice(0, 100);
-      if (!n) return reply.code(400).send({ error: "食物名称不能为空" });
-      patch.name = n;
-    }
-    if (body.brand !== undefined)
-      patch.brand = String(body.brand || "")
-        .trim()
-        .slice(0, 80);
-    if (body.barcode !== undefined)
-      patch.barcode = body.barcode ? String(body.barcode).trim().slice(0, 64) : null;
-    if (body.servingSizeG !== undefined) {
-      const s = Number(body.servingSizeG);
-      if (!Number.isFinite(s) || s <= 0 || s > 5000) {
-        return reply.code(400).send({ error: "单份克重需在 1-5000g 之间" });
-      }
-      patch.servingSizeG = round1(s);
-    }
-    if (body.servingUnit !== undefined) {
-      patch.servingUnit =
-        String(body.servingUnit || "份")
-          .trim()
-          .slice(0, 10) || "份";
-    }
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.brand !== undefined) patch.brand = body.brand ?? "";
+    if (body.barcode !== undefined) patch.barcode = body.barcode ? body.barcode : null;
+    if (body.servingSizeG !== undefined) patch.servingSizeG = round1(body.servingSizeG);
+    if (body.servingUnit !== undefined) patch.servingUnit = body.servingUnit || "份";
     if (body.packageNetG !== undefined) {
       patch.packageNetG =
-        body.packageNetG === null || body.packageNetG === ""
-          ? null
-          : Number.isFinite(Number(body.packageNetG)) && Number(body.packageNetG) > 0
-            ? Math.min(20000, round1(Number(body.packageNetG)))
-            : existing.packageNetG;
+        body.packageNetG === null || body.packageNetG === "" ? null : round1(body.packageNetG);
     }
     if (body.servingNote !== undefined) {
-      patch.servingNote = body.servingNote ? String(body.servingNote).trim().slice(0, 80) : null;
+      patch.servingNote = body.servingNote ? body.servingNote : null;
     }
     for (const key of ["kcalPer100g", "proteinPer100g", "carbsPer100g", "fatPer100g"]) {
       if (body[key] !== undefined) {
-        const v = Number(body[key]);
-        if (!Number.isFinite(v) || v < 0 || v > 1000) {
-          return reply.code(400).send({ error: `无效的营养数值：${key}` });
-        }
-        patch[key] = round1(v);
+        patch[key] = round1(body[key]);
       }
     }
     const food = await repository.updateTeamFood(request.identity.userID, foodID, patch);
@@ -1881,20 +1853,19 @@ export async function buildApp({
   });
 
   app.post("/api/v1/templates", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "")
-      .trim()
-      .slice(0, 80);
-    const rawItems = Array.isArray(body.items) ? body.items : [];
-    if (!name || rawItems.length === 0 || rawItems.length > 30) {
-      return reply.code(400).send({ error: "请提供模板名称与至少 1 条食材" });
-    }
-    const items = rawItems.map((item) => normalizeInboundMealItem(item));
+    const parsedBody = parseWithSchema(
+      CreateMealTemplateRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "餐食模板参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
+    const items = body.items.map((item) => normalizeInboundMealItem(item));
     if (items.some((i) => !i)) return reply.code(400).send({ error: "模板食材格式无效" });
     const totals = sumMealItems(items);
     const template = await repository.createTemplate(request.identity.userID, {
-      name,
-      mealSlot: MEAL_SLOTS.includes(body.mealSlot) ? body.mealSlot : "lunch",
+      name: body.name,
+      mealSlot: body.mealSlot,
       items,
       kcal: totals.kcal,
       proteinG: totals.proteinG,
@@ -2108,7 +2079,13 @@ export async function buildApp({
     };
   });
 
-  app.get("/api/v1/export", async (request) => repository.exportUserData(request.identity.userID));
+  app.get(
+    "/api/v1/export",
+    {
+      config: { rateLimit: { max: 5, timeWindow: "1 minute", groupId: "data-rights" } },
+    },
+    async (request) => repository.exportUserData(request.identity.userID),
+  );
 
   app.delete(
     "/api/v1/ai/cache",
@@ -3191,37 +3168,25 @@ export async function buildApp({
       config: { rateLimit: { max: 12, timeWindow: "1 minute", groupId: "ai-assistant" } },
     },
     async (request, reply) => {
-      const body = request.body && typeof request.body === "object" ? request.body : {};
-      const rawStart = body.startDate ? String(body.startDate) : undefined;
-      if (rawStart && !isValidIsoDate(rawStart)) {
-        return reply.code(400).send({ error: "startDate 格式需为 YYYY-MM-DD" });
-      }
-      if (body.cookingMode !== undefined && !COOKING_MODES.includes(body.cookingMode)) {
-        return reply
-          .code(400)
-          .send({ error: "cookingMode 仅支持 self_cook、mixed 或 takeout_friendly" });
-      }
+      const parsedBody = parseWithSchema(
+        GenerateRecipesRequestSchema,
+        request.body && typeof request.body === "object" ? request.body : {},
+        { reply, fallbackMessage: "生成食谱参数格式无效" },
+      );
+      if (!parsedBody.ok) return;
+      const body = parsedBody.data;
       const [week, memory, profile] = await Promise.all([
-        buildWeeklyPlanResponse(request.identity.userID, rawStart),
+        buildWeeklyPlanResponse(request.identity.userID, body.startDate),
         repository.getMemory(request.identity.userID),
         repository.getProfile(request.identity.userID),
       ]);
 
       const preferences = {
-        daysCount:
-          body.daysCount !== undefined ? clamp(Math.round(Number(body.daysCount) || 7), 1, 7) : 7,
-        budgetCny:
-          body.budgetCny !== undefined && Number(body.budgetCny) > 0
-            ? Math.round(Number(body.budgetCny))
-            : null,
-        cookingMode: COOKING_MODES.includes(body.cookingMode) ? body.cookingMode : "mixed",
-        dislikes: Array.isArray(body.dislikes)
-          ? body.dislikes
-              .map((d) => String(d).trim())
-              .filter(Boolean)
-              .slice(0, 12)
-          : [],
-        includeStaples: body.includeStaples !== false,
+        daysCount: body.daysCount,
+        budgetCny: body.budgetCny != null ? Math.round(body.budgetCny) : null,
+        cookingMode: body.cookingMode,
+        dislikes: body.dislikes.filter(Boolean),
+        includeStaples: body.includeStaples,
       };
 
       const outcome = await runQueuedAiTask({
@@ -3251,50 +3216,37 @@ export async function buildApp({
   );
 
   app.post("/api/v1/plan/recipes/save", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const weekStartDate = String(body.weekStartDate || "").trim();
-    if (!isValidIsoDate(weekStartDate)) {
-      return reply.code(400).send({ error: "weekStartDate 格式需为 YYYY-MM-DD" });
-    }
-    const title = String(body.title || "")
-      .trim()
-      .slice(0, 80);
-    if (!title) {
-      return reply.code(400).send({ error: "请填写食谱方案标题" });
-    }
-    if (!Array.isArray(body.days) || body.days.length === 0 || body.days.length > 7) {
-      return reply.code(400).send({ error: "请提供 1-7 天有效食谱内容" });
-    }
+    const parsedBody = parseWithSchema(
+      SaveRecipePlanRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "食谱方案参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
+    const weekStartDate = body.weekStartDate;
+    const title = body.title.slice(0, 80);
 
     const normalizedDays = body.days.map((day, idx) => {
-      const rawDate = String(day?.planDate ?? day?.date ?? addDays(weekStartDate, idx)).trim();
-      const planDate = isValidIsoDate(rawDate) ? rawDate : addDays(weekStartDate, idx);
-      const meals = (Array.isArray(day?.meals) ? day.meals : []).map((m) => ({
-        mealSlot: MEAL_SLOTS.includes(m?.mealSlot) ? m.mealSlot : "lunch",
-        title: String(m?.title || "均衡餐")
-          .trim()
-          .slice(0, 80),
-        kcal: round1(Math.max(0, Number(m?.kcal) || 0)),
-        proteinG: round1(Math.max(0, Number(m?.proteinG) || 0)),
-        carbsG: round1(Math.max(0, Number(m?.carbsG) || 0)),
-        fatG: round1(Math.max(0, Number(m?.fatG) || 0)),
-        prepMinutes:
-          Number.isFinite(Number(m?.prepMinutes)) && Number(m.prepMinutes) >= 0
-            ? Math.round(Number(m.prepMinutes))
-            : null,
-        cookingNote: m?.cookingNote ? String(m.cookingNote).trim().slice(0, 120) : null,
-        ingredients: (Array.isArray(m?.ingredients) ? m.ingredients : [])
+      const planDate = day.planDate ?? day.date ?? addDays(weekStartDate, idx);
+      const meals = day.meals.map((m) => ({
+        mealSlot: m.mealSlot,
+        title: m.title.slice(0, 80),
+        kcal: round1(m.kcal),
+        proteinG: round1(m.proteinG),
+        carbsG: round1(m.carbsG),
+        fatG: round1(m.fatG),
+        prepMinutes: m.prepMinutes != null ? Math.round(m.prepMinutes) : null,
+        cookingNote: m.cookingNote ? m.cookingNote.trim().slice(0, 120) : null,
+        ingredients: m.ingredients
           .map((ing) => {
-            const name = String(ing?.name || "")
-              .trim()
-              .slice(0, 60);
-            const edibleGrams = round1(Math.max(0, Number(ing?.edibleGrams ?? ing?.grams) || 0));
+            const name = ing.name.slice(0, 60);
+            const edibleGrams = round1(ing.edibleGrams ?? ing.grams ?? 0);
             if (!name || edibleGrams <= 0) return null;
             return {
               name,
-              category: inferGroceryCategory(name, ing?.category),
+              category: inferGroceryCategory(name, ing.category),
               edibleGrams,
-              ediblePct: inferEdiblePct(name, ing?.ediblePct),
+              ediblePct: inferEdiblePct(name, ing.ediblePct),
             };
           })
           .filter(Boolean),
@@ -3302,9 +3254,9 @@ export async function buildApp({
       return {
         planDate,
         weekday: getIsoWeekday(planDate),
-        dayType: DAY_TYPES.includes(day?.dayType) ? day.dayType : "rest",
-        eventType: EVENT_TYPES.includes(day?.eventType) ? day.eventType : "normal",
-        targetKcal: Math.round(Number(day?.targetKcal) || 0),
+        dayType: day.dayType ?? "rest",
+        eventType: day.eventType ?? "normal",
+        targetKcal: Math.round(day.targetKcal ?? 0),
         totalKcal: round1(meals.reduce((s, m) => s + m.kcal, 0)),
         totalProteinG: round1(meals.reduce((s, m) => s + m.proteinG, 0)),
         totalCarbsG: round1(meals.reduce((s, m) => s + m.carbsG, 0)),
@@ -3316,7 +3268,7 @@ export async function buildApp({
     const existingChecked = new Map();
     if (Array.isArray(body.groceryList)) {
       for (const item of body.groceryList) {
-        if (item?.id && item?.checked) existingChecked.set(String(item.id), true);
+        if (item.id && item.checked) existingChecked.set(item.id, true);
       }
     }
     const groceryList =
@@ -3324,47 +3276,32 @@ export async function buildApp({
         ? body.groceryList.map((g, idx) => {
             const cat = inferGroceryCategory(g.name, g.category);
             return {
-              id: String(g.id || `groc_${idx + 1}`),
-              name: String(g.name || "食材")
-                .trim()
-                .slice(0, 60),
+              id: g.id || `groc_${idx + 1}`,
+              name: g.name.slice(0, 60),
               category: cat,
-              categoryLabel: String(g.categoryLabel || GROCERY_CATEGORY_LABELS[cat] || ""),
-              edibleGrams: round1(Math.max(0, Number(g.edibleGrams) || 0)),
+              categoryLabel: g.categoryLabel || GROCERY_CATEGORY_LABELS[cat] || "",
+              edibleGrams: round1(g.edibleGrams ?? 0),
               ediblePct: inferEdiblePct(g.name, g.ediblePct),
-              purchaseGrams: Math.max(
-                1,
-                Math.ceil(Number(g.purchaseGrams) || Number(g.edibleGrams) || 1),
-              ),
+              purchaseGrams: Math.max(1, Math.ceil(g.purchaseGrams ?? g.edibleGrams ?? 1)),
               checked: Boolean(g.checked),
-              usedInDays: Array.isArray(g.usedInDays) ? g.usedInDays.map(String) : [],
+              usedInDays: g.usedInDays ?? [],
             };
           })
         : aggregateGroceryList(normalizedDays, existingChecked);
 
     const preferences = {
-      daysCount: clamp(
-        Math.round(Number(body.preferences?.daysCount) || normalizedDays.length),
-        1,
-        7,
-      ),
+      daysCount: clamp(body.preferences?.daysCount ?? normalizedDays.length, 1, 7),
       budgetCny:
-        body.preferences?.budgetCny != null && Number(body.preferences.budgetCny) > 0
-          ? Math.round(Number(body.preferences.budgetCny))
-          : null,
-      cookingMode: COOKING_MODES.includes(body.preferences?.cookingMode)
-        ? body.preferences.cookingMode
-        : "mixed",
-      dislikes: Array.isArray(body.preferences?.dislikes)
-        ? body.preferences.dislikes.map(String).slice(0, 12)
-        : [],
+        body.preferences?.budgetCny != null ? Math.round(body.preferences.budgetCny) : null,
+      cookingMode: body.preferences?.cookingMode ?? "mixed",
+      dislikes: (body.preferences?.dislikes ?? []).filter(Boolean),
       includeStaples: body.preferences?.includeStaples !== false,
     };
 
     const mealPlan = await repository.createMealPlan(request.identity.userID, {
       weekStartDate,
       title,
-      summary: body.summary ? String(body.summary).trim().slice(0, 200) : null,
+      summary: body.summary ? body.summary.trim().slice(0, 200) : null,
       preferences,
       days: normalizedDays,
       groceryList,
@@ -3389,16 +3326,20 @@ export async function buildApp({
     const existing = await repository.getMealPlanById(request.identity.userID, planID);
     if (!existing) return reply.code(404).send({ error: "食谱计划不存在" });
 
-    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const parsedBody = parseWithSchema(
+      UpdateGroceryChecklistRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "采买清单更新参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
     const updates = new Map();
     if (Array.isArray(body.items)) {
       for (const item of body.items) {
-        if (item?.id !== undefined) updates.set(String(item.id), Boolean(item.checked));
+        updates.set(item.id, item.checked);
       }
-    } else if (body.itemId !== undefined) {
-      updates.set(String(body.itemId), Boolean(body.checked));
-    } else {
-      return reply.code(400).send({ error: "请提供 itemId/checked 或 items 更新列表" });
+    } else if (body.itemId !== undefined && body.checked !== undefined) {
+      updates.set(body.itemId, body.checked);
     }
 
     let matchedAny = false;
@@ -3817,56 +3758,27 @@ export async function buildApp({
   });
 
   app.post("/api/v1/places/saved", async (request, reply) => {
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const poiId = String(body.poiId || "")
-      .trim()
-      .slice(0, 100);
-    const name = String(body.name || "")
-      .trim()
-      .slice(0, 120);
-    const lat = Number(body.lat);
-    const lng = Number(body.lng);
-    if (!poiId || !name) return reply.code(400).send({ error: "请提供 poiId 与门店名称 name" });
-    if (
-      !Number.isFinite(lat) ||
-      lat < -90 ||
-      lat > 90 ||
-      !Number.isFinite(lng) ||
-      lng < -180 ||
-      lng > 180
-    ) {
-      return reply.code(400).send({ error: "门店坐标 lat / lng 无效" });
-    }
-    if (
-      body.oilRating !== undefined &&
-      body.oilRating !== null &&
-      !OIL_TIERS.includes(body.oilRating)
-    ) {
-      return reply.code(400).send({ error: "oilRating 仅支持 light、normal 或 heavy" });
-    }
+    const parsedBody = parseWithSchema(
+      UpsertSavedPlaceRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "收藏门店参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
 
     const place = await repository.upsertSavedPlace(request.identity.userID, {
-      poiId,
-      name,
-      category: String(body.category || "")
-        .trim()
-        .slice(0, 100),
-      address: String(body.address || "")
-        .trim()
-        .slice(0, 200),
-      lat,
-      lng,
-      avgCostCny:
-        body.avgCostCny != null && Number.isFinite(Number(body.avgCostCny))
-          ? Number(body.avgCostCny)
-          : null,
-      businessHours: body.businessHours ? String(body.businessHours).trim().slice(0, 120) : "",
+      poiId: body.poiId,
+      name: body.name,
+      category: body.category,
+      address: body.address,
+      lat: body.lat,
+      lng: body.lng,
+      avgCostCny: body.avgCostCny ?? null,
+      businessHours: body.businessHours ?? "",
       fitnessScore:
-        body.fitnessScore !== undefined
-          ? clamp(Math.round(Number(body.fitnessScore) || 75), 0, 100)
-          : 75,
-      oilRating: OIL_TIERS.includes(body.oilRating) ? body.oilRating : "normal",
-      note: body.note ? String(body.note).trim().slice(0, 240) : "",
+        body.fitnessScore !== undefined ? clamp(Math.round(body.fitnessScore), 0, 100) : 75,
+      oilRating: body.oilRating ?? "normal",
+      note: body.note ?? "",
     });
     return reply.code(201).send({ place });
   });
@@ -3880,66 +3792,43 @@ export async function buildApp({
   });
 
   app.post("/api/v1/places/:poiId/dishes", async (request, reply) => {
-    const poiId = String(request.params.poiId || "")
-      .trim()
-      .slice(0, 100);
-    if (!poiId) return reply.code(400).send({ error: "poiId 无效" });
-    const body = request.body && typeof request.body === "object" ? request.body : {};
-    const name = String(body.name || "")
-      .trim()
-      .slice(0, 100);
-    const grams = body.grams !== undefined ? Number(body.grams) : 100;
-    const kcal = Number(body.kcal);
-    const proteinG = Number(body.proteinG ?? body.protein ?? 0);
-    const carbsG = Number(body.carbsG ?? body.carbs ?? 0);
-    const fatG = Number(body.fatG ?? body.fat ?? 0);
-
-    if (!name) return reply.code(400).send({ error: "请填写实测菜品名称" });
-    if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) {
-      return reply.code(400).send({ error: "菜品克重 grams 无效" });
-    }
-    if (![kcal, proteinG, carbsG, fatG].every((v) => Number.isFinite(v) && v >= 0 && v <= 10_000)) {
-      return reply.code(400).send({ error: "菜品营养数值无效" });
-    }
+    const poiId = String(request.params.poiId || "").trim();
+    if (!poiId || poiId.length > 100) return reply.code(400).send({ error: "poiId 无效" });
+    const parsedBody = parseWithSchema(
+      CreatePlaceDishRequestSchema,
+      request.body && typeof request.body === "object" ? request.body : {},
+      { reply, fallbackMessage: "门店菜品参数格式无效" },
+    );
+    if (!parsedBody.ok) return;
+    const body = parsedBody.data;
+    const proteinG = body.proteinG ?? body.protein ?? 0;
+    const carbsG = body.carbsG ?? body.carbs ?? 0;
+    const fatG = body.fatG ?? body.fat ?? 0;
 
     let place = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
     if (!place) {
-      if (body.place && typeof body.place === "object" && String(body.place.name || "").trim()) {
-        const rawLat =
-          body.place.lat !== undefined && body.place.lat !== null && body.place.lat !== ""
-            ? Number(body.place.lat)
-            : NaN;
-        const rawLng =
-          body.place.lng !== undefined && body.place.lng !== null && body.place.lng !== ""
-            ? Number(body.place.lng)
-            : NaN;
+      if (body.place) {
+        const hasLat = typeof body.place.lat === "number" && Number.isFinite(body.place.lat);
+        const hasLng = typeof body.place.lng === "number" && Number.isFinite(body.place.lng);
         const isManualPlace = poiId.startsWith("manual_");
-        if ((!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) && !isManualPlace) {
+        if ((!hasLat || !hasLng) && !isManualPlace) {
           return reply.code(400).send({ error: "自动收藏门店需提供有效的 place.lat / place.lng" });
         }
-        const pLat = Number.isFinite(rawLat) ? rawLat : 0;
-        const pLng = Number.isFinite(rawLng) ? rawLng : 0;
         place = await repository.upsertSavedPlace(request.identity.userID, {
           poiId,
-          name: String(body.place.name).trim().slice(0, 120),
-          category: String(body.place.category || "")
-            .trim()
-            .slice(0, 100),
-          address: String(body.place.address || "")
-            .trim()
-            .slice(0, 200),
-          lat: pLat,
-          lng: pLng,
-          avgCostCny: body.place.avgCostCny != null ? Number(body.place.avgCostCny) : null,
-          businessHours: body.place.businessHours
-            ? String(body.place.businessHours).trim().slice(0, 120)
-            : "",
+          name: body.place.name,
+          category: body.place.category,
+          address: body.place.address,
+          lat: hasLat ? body.place.lat : 0,
+          lng: hasLng ? body.place.lng : 0,
+          avgCostCny: body.place.avgCostCny ?? null,
+          businessHours: body.place.businessHours ?? "",
           fitnessScore:
             body.place.fitnessScore !== undefined
-              ? clamp(Math.round(Number(body.place.fitnessScore) || 75), 0, 100)
+              ? clamp(Math.round(body.place.fitnessScore), 0, 100)
               : 75,
-          oilRating: OIL_TIERS.includes(body.place.oilRating) ? body.place.oilRating : "normal",
-          note: body.place.note ? String(body.place.note).trim().slice(0, 240) : "",
+          oilRating: body.place.oilRating ?? "normal",
+          note: body.place.note ?? "",
         });
       } else {
         return reply
@@ -3948,25 +3837,15 @@ export async function buildApp({
       }
     }
 
-    const allowedDishSources = new Set([
-      "user_logged",
-      "evergreen_chain",
-      "ai_estimated",
-      "manual",
-    ]);
-    const rawSource = String(body.source || "user_logged").trim();
-    const dishSource = allowedDishSources.has(rawSource) ? rawSource : "user_logged";
     const dish = await repository.addPlaceDish(request.identity.userID, poiId, {
-      name,
-      grams: round1(grams),
-      kcal: round1(kcal),
+      name: body.name,
+      grams: round1(body.grams),
+      kcal: round1(body.kcal),
       proteinG: round1(proteinG),
       carbsG: round1(carbsG),
       fatG: round1(fatG),
-      oilNote: String(body.oilNote || "")
-        .trim()
-        .slice(0, 120),
-      source: dishSource,
+      oilNote: body.oilNote ?? "",
+      source: body.source,
     });
     const updatedPlace = await repository.getSavedPlaceByPoiId(request.identity.userID, poiId);
     return reply.code(201).send({ place: updatedPlace, dish });
@@ -4188,12 +4067,19 @@ export async function buildApp({
           releaseImageBudget();
         };
 
-        const message = String(fields.message ?? fields.description ?? fields.text ?? "").trim();
+        const parsedFields = parseWithSchema(
+          AssistantAgentRequestSchema,
+          fields && typeof fields === "object" ? fields : {},
+          { reply, fallbackMessage: "助手请求参数格式无效" },
+        );
+        if (!parsedFields.ok) return;
+        const validatedFields = parsedFields.data;
+
+        const message = String(
+          validatedFields.message ?? validatedFields.description ?? validatedFields.text ?? "",
+        ).trim();
         if (!message && images.length === 0) {
           return reply.code(400).send({ error: "请输入你想说的话或上传图片" });
-        }
-        if (message.length > 2000) {
-          return reply.code(400).send({ error: "输入内容不能超过 2000 字" });
         }
 
         const aiEndpoint = resolveAiEndpoint(config, { hasImage: images.length > 0 });
@@ -4207,45 +4093,34 @@ export async function buildApp({
         }
 
         const userID = request.identity.userID;
-        const requestedDate =
-          fields.date && isValidIsoDate(String(fields.date)) ? String(fields.date) : undefined;
-        const viewingDate =
-          fields.viewingDate && isValidIsoDate(String(fields.viewingDate))
-            ? String(fields.viewingDate)
-            : null;
-        const mealSlot = MEAL_SLOTS.includes(fields.mealSlot) ? fields.mealSlot : "lunch";
+        const requestedDate = validatedFields.date || undefined;
+        const viewingDate = validatedFields.viewingDate || null;
+        const mealSlot = validatedFields.mealSlot || "lunch";
         const oil = normalizeOilSelection(
-          fields.oilTier,
-          fields.rinsed === true || fields.rinsed === "true",
+          validatedFields.oilTier || undefined,
+          validatedFields.rinsed === true || validatedFields.rinsed === "true",
         );
-        const mealId =
-          fields.mealId && UUID_PATTERN.test(String(fields.mealId)) ? String(fields.mealId) : null;
-        const draftSummary = String(fields.draftSummary || "")
-          .trim()
-          .slice(0, 400);
+        const mealId = validatedFields.mealId || null;
+        const draftSummary = String(validatedFields.draftSummary || "").trim();
         const deepThink =
-          fields.deepThink === true || fields.deepThink === "true"
+          validatedFields.deepThink === true || validatedFields.deepThink === "true"
             ? true
-            : fields.deepThink === false || fields.deepThink === "false"
+            : validatedFields.deepThink === false || validatedFields.deepThink === "false"
               ? false
               : undefined;
         const predictedDeepThink = resolveDeepThinkMode({ deepThink, message });
-        const rawLat = fields.lat !== undefined && fields.lat !== "" ? Number(fields.lat) : NaN;
-        const rawLng = fields.lng !== undefined && fields.lng !== "" ? Number(fields.lng) : NaN;
         const userCoords =
-          Number.isFinite(rawLat) &&
-          Math.abs(rawLat) <= 90 &&
-          Number.isFinite(rawLng) &&
-          Math.abs(rawLng) <= 180
-            ? { lat: rawLat, lng: rawLng }
+          typeof validatedFields.lat === "number" && typeof validatedFields.lng === "number"
+            ? { lat: validatedFields.lat, lng: validatedFields.lng }
             : null;
         const wantsStream =
-          fields.stream !== false &&
-          fields.stream !== "false" &&
-          (fields.stream === true ||
-            fields.stream === "true" ||
+          validatedFields.stream !== false &&
+          validatedFields.stream !== "false" &&
+          (validatedFields.stream === true ||
+            validatedFields.stream === "true" ||
             String(request.headers.accept || "").includes("text/event-stream") ||
-            fields.stream === undefined);
+            validatedFields.stream === undefined ||
+            validatedFields.stream === "");
 
         const turnStartedAt = Date.now();
         const profile = await repository.getProfile(userID);

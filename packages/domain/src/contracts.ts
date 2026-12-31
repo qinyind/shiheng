@@ -374,7 +374,7 @@ export const MealItemInputSchema = z.object({
   basePer100g: MacrosSchema.optional(),
   source: z.string().max(40).default("manual"),
   needsConfirmation: z.boolean().default(false),
-  verificationNotes: z.array(z.string()).default([]),
+  verificationNotes: z.array(z.string().max(200)).max(20).default([]),
 });
 export type MealItemInput = z.infer<typeof MealItemInputSchema>;
 
@@ -999,8 +999,8 @@ export type UpdateDayStatusRequest = z.infer<typeof UpdateDayStatusRequestSchema
 
 // Foods & Templates
 export const FoodSearchQuerySchema = z.object({
-  q: z.string().default(""),
-  state: FoodStateSchema.optional(),
+  q: z.string().trim().max(100).default(""),
+  state: z.union([FoodStateSchema, z.literal("")]).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 export type FoodSearchQuery = z.infer<typeof FoodSearchQuerySchema>;
@@ -1010,29 +1010,73 @@ export const FoodSearchResponseSchema = z.object({
 });
 export type FoodSearchResponse = z.infer<typeof FoodSearchResponseSchema>;
 
-export const CreateTeamFoodRequestSchema = z.object({
-  name: z.string().min(1).max(120),
-  aliases: z.array(z.string()).default([]),
-  brand: z.string().max(80).nullable().optional(),
-  category: FoodCategorySchema,
-  state: FoodStateSchema,
-  ediblePct: z.number().min(1).max(100).default(100),
-  porosityClass: PorosityClassSchema.default("none"),
-  barcode: z.string().max(64).nullable().optional(),
-  servingSizeG: z.number().positive().nullable().optional(),
-  kcalPer100g: z.number().min(0),
-  proteinPer100g: z.number().min(0),
-  carbsPer100g: z.number().min(0),
-  fatPer100g: z.number().min(0),
-  fiberPer100g: z.number().min(0).nullable().optional(),
-  sodiumMgPer100g: z.number().min(0).nullable().optional(),
-});
+export const CreateTeamFoodRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    aliases: z.array(z.string().trim().max(60)).max(20).default([]),
+    brand: z.string().trim().max(160).nullable().optional(),
+    category: FoodCategorySchema.optional(),
+    state: FoodStateSchema.default("ready_to_eat"),
+    ediblePct: z.coerce.number().finite().min(1).max(100).default(100),
+    porosityClass: PorosityClassSchema.default("none"),
+    barcode: z.string().trim().max(64).nullable().optional(),
+    servingSizeG: z
+      .union([z.coerce.number().finite().positive().max(5000), z.literal("")])
+      .nullable()
+      .optional(),
+    servingUnit: z.string().trim().max(10).nullable().optional(),
+    packageNetG: z
+      .union([z.coerce.number().finite().positive().max(20000), z.literal("")])
+      .nullable()
+      .optional(),
+    servingNote: z.string().trim().max(160).nullable().optional(),
+    kcalPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+    kcal: z.coerce.number().finite().min(0).max(1000).optional(),
+    proteinPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+    proteinG: z.coerce.number().finite().min(0).max(1000).optional(),
+    protein: z.coerce.number().finite().min(0).max(1000).optional(),
+    carbsPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+    carbsG: z.coerce.number().finite().min(0).max(1000).optional(),
+    carbs: z.coerce.number().finite().min(0).max(1000).optional(),
+    fatPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+    fatG: z.coerce.number().finite().min(0).max(1000).optional(),
+    fat: z.coerce.number().finite().min(0).max(1000).optional(),
+    fiberPer100g: z.coerce.number().finite().min(0).max(1000).nullable().optional(),
+    fiberG: z.coerce.number().finite().min(0).max(1000).nullable().optional(),
+    sodiumMgPer100g: z.coerce.number().finite().min(0).max(100000).nullable().optional(),
+    sodiumMg: z.coerce.number().finite().min(0).max(100000).nullable().optional(),
+    source: z.string().trim().max(40).optional(),
+    forceSave: z.boolean().optional(),
+    sharedWithTeam: z.boolean().optional(),
+  })
+  .refine((v) => v.kcalPer100g !== undefined || v.kcal !== undefined, {
+    message: "kcalPer100g is required",
+    path: ["kcalPer100g"],
+  });
 export type CreateTeamFoodRequest = z.infer<typeof CreateTeamFoodRequestSchema>;
 
+export const UpdateTeamFoodRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  brand: z.string().trim().max(80).nullable().optional(),
+  barcode: z.string().trim().max(64).nullable().optional(),
+  servingSizeG: z.coerce.number().finite().positive().max(5000).optional(),
+  servingUnit: z.string().trim().max(10).nullable().optional(),
+  packageNetG: z
+    .union([z.coerce.number().finite().positive().max(20000), z.literal("")])
+    .nullable()
+    .optional(),
+  servingNote: z.string().trim().max(80).nullable().optional(),
+  kcalPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+  proteinPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+  carbsPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+  fatPer100g: z.coerce.number().finite().min(0).max(1000).optional(),
+});
+export type UpdateTeamFoodRequest = z.infer<typeof UpdateTeamFoodRequestSchema>;
+
 export const CreateMealTemplateRequestSchema = z.object({
-  name: z.string().min(1).max(80),
-  mealSlot: MealSlotSchema,
-  items: z.array(MealTemplateItemSchema).min(1),
+  name: z.string().trim().min(1).max(80),
+  mealSlot: MealSlotSchema.default("lunch"),
+  items: z.array(MealItemInputSchema).min(1).max(30),
 });
 export type CreateMealTemplateRequest = z.infer<typeof CreateMealTemplateRequestSchema>;
 
@@ -1219,6 +1263,36 @@ export const AssistantChatRequestSchema = z.object({
   stream: z.boolean().optional(),
 });
 export type AssistantChatRequest = z.infer<typeof AssistantChatRequestSchema>;
+
+export const AssistantAgentRequestSchema = z.object({
+  message: z.string().max(2000).optional(),
+  description: z.string().max(2000).optional(),
+  text: z.string().max(2000).optional(),
+  date: z.union([DateKeySchema, z.literal("")]).optional(),
+  viewingDate: z
+    .union([DateKeySchema, z.literal("")])
+    .nullable()
+    .optional(),
+  mealSlot: z.union([MealSlotSchema, z.literal("")]).optional(),
+  oilTier: z.union([OilTierSchema, z.literal("rinsed"), z.literal("")]).optional(),
+  rinsed: z.union([z.boolean(), z.enum(["true", "false", ""])]).optional(),
+  mealId: z
+    .union([z.string().uuid(), z.literal("")])
+    .nullable()
+    .optional(),
+  draftSummary: z.string().max(400).nullable().optional(),
+  deepThink: z.union([z.boolean(), z.enum(["true", "false", ""])]).optional(),
+  lat: z
+    .union([z.coerce.number().finite().min(-90).max(90), z.literal("")])
+    .nullable()
+    .optional(),
+  lng: z
+    .union([z.coerce.number().finite().min(-180).max(180), z.literal("")])
+    .nullable()
+    .optional(),
+  stream: z.union([z.boolean(), z.enum(["true", "false", ""])]).optional(),
+});
+export type AssistantAgentRequest = z.infer<typeof AssistantAgentRequestSchema>;
 
 export const ASSISTANT_CARD_MAX_BYTES = 16_384;
 
@@ -1428,48 +1502,48 @@ export const WeeklyScheduleDaySchema = z.object({
 export type WeeklyScheduleDay = z.infer<typeof WeeklyScheduleDaySchema>;
 
 export const GroceryItemSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
   category: GroceryCategorySchema,
-  categoryLabel: z.string().min(1),
-  edibleGrams: z.number().min(0),
-  ediblePct: z.number().min(1).max(100).default(100),
-  purchaseGrams: z.number().min(0),
+  categoryLabel: z.string().trim().min(1).max(60),
+  edibleGrams: z.number().finite().min(0).max(100_000),
+  ediblePct: z.number().finite().min(1).max(100).default(100),
+  purchaseGrams: z.number().finite().min(0).max(100_000),
   checked: z.boolean().default(false),
-  usedInDays: z.array(DateKeySchema).default([]),
+  usedInDays: z.array(DateKeySchema).max(7).default([]),
 });
 export type GroceryItem = z.infer<typeof GroceryItemSchema>;
 
 export const MealPlanPreferencesSchema = z.object({
   daysCount: z.number().int().min(1).max(7).default(7),
-  budgetCny: z.number().positive().nullable().default(null),
+  budgetCny: z.number().finite().positive().max(100_000).nullable().default(null),
   cookingMode: RecipeCookingModeSchema.default("self_cook"),
-  dislikes: z.array(z.string()).default([]),
+  dislikes: z.array(z.string().trim().max(40)).max(12).default([]),
   includeStaples: z.boolean().default(true),
 });
 export type MealPlanPreferences = z.infer<typeof MealPlanPreferencesSchema>;
 
 export const RecipeIngredientSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1).max(100),
   category: GroceryCategorySchema,
-  edibleGrams: z.number().positive(),
-  ediblePct: z.number().min(1).max(100).optional(),
+  edibleGrams: z.number().finite().positive().max(50_000),
+  ediblePct: z.number().finite().min(1).max(100).optional(),
   state: FoodStateSchema.optional(),
-  yieldCategory: z.string().nullable().optional(),
-  yieldFactor: z.number().positive().optional(),
+  yieldCategory: z.string().max(60).nullable().optional(),
+  yieldFactor: z.number().finite().positive().max(20).optional(),
 });
 export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
 
 export const RecipeMealSchema = z.object({
   mealSlot: MealSlotSchema,
-  title: z.string().min(1),
-  kcal: z.number().min(0),
-  proteinG: z.number().min(0),
-  carbsG: z.number().min(0),
-  fatG: z.number().min(0),
-  prepMinutes: z.number().int().min(0).nullable().optional(),
-  cookingNote: z.string().nullable().optional(),
-  ingredients: z.array(RecipeIngredientSchema).default([]),
+  title: z.string().trim().min(1).max(120),
+  kcal: z.number().finite().min(0).max(20_000),
+  proteinG: z.number().finite().min(0).max(2_000),
+  carbsG: z.number().finite().min(0).max(2_000),
+  fatG: z.number().finite().min(0).max(2_000),
+  prepMinutes: z.number().int().min(0).max(1440).nullable().optional(),
+  cookingNote: z.string().max(240).nullable().optional(),
+  ingredients: z.array(RecipeIngredientSchema).max(30).default([]),
 });
 export type RecipeMeal = z.infer<typeof RecipeMealSchema>;
 
@@ -1478,22 +1552,22 @@ export const RecipeDaySchema = z.object({
   weekday: IsoWeekdaySchema,
   dayType: DayTypeSchema,
   eventType: ScheduleEventTypeSchema.default("normal"),
-  targetKcal: z.number().min(0),
-  totalKcal: z.number().min(0),
-  totalProteinG: z.number().min(0),
-  totalCarbsG: z.number().min(0),
-  totalFatG: z.number().min(0),
-  meals: z.array(RecipeMealSchema),
+  targetKcal: z.number().finite().min(0).max(20_000),
+  totalKcal: z.number().finite().min(0).max(20_000),
+  totalProteinG: z.number().finite().min(0).max(2_000),
+  totalCarbsG: z.number().finite().min(0).max(2_000),
+  totalFatG: z.number().finite().min(0).max(2_000),
+  meals: z.array(RecipeMealSchema).max(8),
 });
 export type RecipeDay = z.infer<typeof RecipeDaySchema>;
 
 export const RecipePlanPreviewSchema = z.object({
   weekStartDate: DateKeySchema,
-  title: z.string().min(1),
+  title: z.string().trim().min(1).max(120),
   preferences: MealPlanPreferencesSchema,
-  days: z.array(RecipeDaySchema),
-  groceryList: z.array(GroceryItemSchema),
-  summary: z.string().nullable().default(null),
+  days: z.array(RecipeDaySchema).max(7),
+  groceryList: z.array(GroceryItemSchema).max(200),
+  summary: z.string().max(500).nullable().default(null),
 });
 export type RecipePlanPreview = z.infer<typeof RecipePlanPreviewSchema>;
 
@@ -1535,10 +1609,10 @@ export type BatchUpdateScheduleRequest = z.infer<typeof BatchUpdateScheduleReque
 
 export const GenerateRecipesRequestSchema = z.object({
   startDate: DateKeySchema.optional(),
-  daysCount: z.number().int().min(1).max(7).default(7),
-  budgetCny: z.number().positive().nullable().optional(),
-  cookingMode: RecipeCookingModeSchema.default("self_cook"),
-  dislikes: z.array(z.string()).default([]),
+  daysCount: z.coerce.number().int().min(1).max(7).default(7),
+  budgetCny: z.coerce.number().finite().positive().max(100_000).nullable().optional(),
+  cookingMode: RecipeCookingModeSchema.default("mixed"),
+  dislikes: z.array(z.string().trim().max(40)).max(12).default([]),
   includeStaples: z.boolean().default(true),
 });
 export type GenerateRecipesRequest = z.infer<typeof GenerateRecipesRequestSchema>;
@@ -1549,27 +1623,78 @@ export const GenerateRecipesResponseSchema = z.object({
 });
 export type GenerateRecipesResponse = z.infer<typeof GenerateRecipesResponseSchema>;
 
+export const SaveRecipeIngredientInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  category: GroceryCategorySchema.optional(),
+  edibleGrams: z.coerce.number().finite().min(0).max(50_000).optional(),
+  grams: z.coerce.number().finite().min(0).max(50_000).optional(),
+  ediblePct: z.coerce.number().finite().min(1).max(100).optional(),
+  state: FoodStateSchema.optional(),
+  yieldCategory: z.string().max(60).nullable().optional(),
+  yieldFactor: z.coerce.number().finite().positive().max(20).optional(),
+});
+
+export const SaveRecipeMealInputSchema = z.object({
+  mealSlot: MealSlotSchema.default("lunch"),
+  title: z.string().trim().min(1).max(120),
+  kcal: z.coerce.number().finite().min(0).max(20_000).default(0),
+  proteinG: z.coerce.number().finite().min(0).max(2_000).default(0),
+  carbsG: z.coerce.number().finite().min(0).max(2_000).default(0),
+  fatG: z.coerce.number().finite().min(0).max(2_000).default(0),
+  prepMinutes: z.coerce.number().int().min(0).max(1440).nullable().optional(),
+  cookingNote: z.string().max(240).nullable().optional(),
+  ingredients: z.array(SaveRecipeIngredientInputSchema).max(30).default([]),
+});
+
+export const SaveRecipeDayInputSchema = z.object({
+  planDate: DateKeySchema.optional(),
+  date: DateKeySchema.optional(),
+  weekday: IsoWeekdaySchema.optional(),
+  dayType: DayTypeSchema.optional(),
+  eventType: ScheduleEventTypeSchema.optional(),
+  targetKcal: z.coerce.number().finite().min(0).max(20_000).optional(),
+  totalKcal: z.coerce.number().finite().min(0).max(20_000).optional(),
+  totalProteinG: z.coerce.number().finite().min(0).max(2_000).optional(),
+  totalCarbsG: z.coerce.number().finite().min(0).max(2_000).optional(),
+  totalFatG: z.coerce.number().finite().min(0).max(2_000).optional(),
+  meals: z.array(SaveRecipeMealInputSchema).max(8).default([]),
+});
+
+export const SaveGroceryItemInputSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().min(1).max(120),
+  category: GroceryCategorySchema.optional(),
+  categoryLabel: z.string().trim().max(60).optional(),
+  edibleGrams: z.coerce.number().finite().min(0).max(100_000).optional(),
+  ediblePct: z.coerce.number().finite().min(1).max(100).optional(),
+  purchaseGrams: z.coerce.number().finite().min(0).max(100_000).optional(),
+  checked: z.boolean().optional(),
+  usedInDays: z.array(DateKeySchema).max(7).optional(),
+});
+
 export const SaveRecipePlanRequestSchema = z.object({
   weekStartDate: DateKeySchema,
-  title: z.string().min(1).max(120),
-  preferences: MealPlanPreferencesSchema.optional(),
-  days: z.array(RecipeDaySchema).min(1),
-  groceryList: z.array(GroceryItemSchema).optional(),
-  summary: z.string().nullable().optional(),
+  title: z.string().trim().min(1).max(120),
+  preferences: MealPlanPreferencesSchema.partial().optional(),
+  days: z.array(SaveRecipeDayInputSchema).min(1).max(7),
+  groceryList: z.array(SaveGroceryItemInputSchema).max(200).optional(),
+  summary: z.string().max(500).nullable().optional(),
 });
 export type SaveRecipePlanRequest = z.infer<typeof SaveRecipePlanRequestSchema>;
 
 export const UpdateGroceryChecklistRequestSchema = z
   .object({
-    itemId: z.string().min(1).optional(),
+    itemId: z.string().trim().min(1).max(120).optional(),
     checked: z.boolean().optional(),
     items: z
       .array(
         z.object({
-          id: z.string().min(1),
+          id: z.string().trim().min(1).max(120),
           checked: z.boolean(),
         }),
       )
+      .min(1)
+      .max(200)
       .optional(),
   })
   .refine(
@@ -1735,30 +1860,48 @@ export const NearbyPlacesResponseSchema = z.object({
 export type NearbyPlacesResponse = z.infer<typeof NearbyPlacesResponseSchema>;
 
 export const UpsertSavedPlaceRequestSchema = z.object({
-  poiId: z.string().min(1).max(120),
-  name: z.string().min(1).max(120),
-  category: z.string().max(80).default("餐饮"),
-  address: z.string().max(240).default(""),
-  lat: z.number().min(-90).max(90),
-  lng: z.number().min(-180).max(180),
-  avgCostCny: z.number().min(0).nullable().optional(),
-  businessHours: z.string().max(120).nullable().optional(),
-  fitnessScore: z.number().min(0).max(100).optional(),
+  poiId: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().max(100).default(""),
+  address: z.string().trim().max(200).default(""),
+  lat: z.coerce.number().finite().min(-90).max(90),
+  lng: z.coerce.number().finite().min(-180).max(180),
+  avgCostCny: z.coerce.number().finite().min(0).max(100_000).nullable().optional(),
+  businessHours: z.string().trim().max(120).nullable().optional(),
+  fitnessScore: z.coerce.number().finite().min(0).max(100).optional(),
   oilRating: PlaceOilRatingSchema.nullable().optional(),
-  note: z.string().max(300).nullable().optional(),
+  note: z.string().trim().max(240).nullable().optional(),
 });
 export type UpsertSavedPlaceRequest = z.infer<typeof UpsertSavedPlaceRequestSchema>;
 
+export const EmbeddedSavedPlaceInputSchema = UpsertSavedPlaceRequestSchema.omit({
+  poiId: true,
+  lat: true,
+  lng: true,
+}).extend({
+  lat: z
+    .union([z.coerce.number().finite().min(-90).max(90), z.literal("")])
+    .nullable()
+    .optional(),
+  lng: z
+    .union([z.coerce.number().finite().min(-180).max(180), z.literal("")])
+    .nullable()
+    .optional(),
+});
+
 export const CreatePlaceDishRequestSchema = z.object({
-  name: z.string().min(1).max(120),
-  grams: z.number().positive().max(5000).default(200),
-  kcal: z.number().min(0),
-  proteinG: z.number().min(0),
-  carbsG: z.number().min(0),
-  fatG: z.number().min(0),
-  oilNote: z.string().max(200).nullable().optional(),
+  name: z.string().trim().min(1).max(100),
+  grams: z.coerce.number().finite().positive().max(5000).default(100),
+  kcal: z.coerce.number().finite().min(0).max(10_000),
+  proteinG: z.coerce.number().finite().min(0).max(10_000).optional(),
+  protein: z.coerce.number().finite().min(0).max(10_000).optional(),
+  carbsG: z.coerce.number().finite().min(0).max(10_000).optional(),
+  carbs: z.coerce.number().finite().min(0).max(10_000).optional(),
+  fatG: z.coerce.number().finite().min(0).max(10_000).optional(),
+  fat: z.coerce.number().finite().min(0).max(10_000).optional(),
+  oilNote: z.string().trim().max(120).nullable().optional(),
   source: PlaceDishSourceSchema.default("user_logged"),
-  place: UpsertSavedPlaceRequestSchema.omit({ poiId: true }).optional(),
+  place: EmbeddedSavedPlaceInputSchema.optional(),
 });
 export type CreatePlaceDishRequest = z.infer<typeof CreatePlaceDishRequestSchema>;
 
