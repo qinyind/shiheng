@@ -55,6 +55,22 @@ export function getUtcQuotaDate(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
+export const MAX_MEAL_PLANS_PER_USER = 50;
+export const DEFAULT_MEAL_PLANS_LIMIT = 50;
+export const MAX_FOOD_SEARCH_QUERY_LEN = 100;
+export const TEAM_FOODS_SEARCH_LIMIT = 60;
+
+export function escapeLikePattern(value) {
+  return String(value || "").replace(/[\\%_]/g, "\\$&");
+}
+
+function createMealPlanLimitError(cap = MAX_MEAL_PLANS_PER_USER) {
+  const err = new Error(`已达到食谱方案存储上限（最多 ${cap} 个），请先清理旧方案后再保存`);
+  err.statusCode = 422;
+  err.code = "MEAL_PLAN_LIMIT_EXCEEDED";
+  return err;
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const initialSqlPath = join(__dirname, "../drizzle/0001_v2_initial.sql");
 const phase2SqlPath = join(__dirname, "../drizzle/0002_v2_phase2.sql");
@@ -218,6 +234,46 @@ const PACKAGED_SYNONYM_GROUPS = [
   ["蛋白粉", "乳清"],
   ["鸡胸", "鸡胸肉"],
 ];
+
+function expandTeamFoodSearchTerms(rawQuery) {
+  const trimmed = String(rawQuery || "").trim();
+  if (!trimmed) return [];
+  const terms = new Set([trimmed]);
+  const normQuery = normalizeFoodMatchText(trimmed);
+  if (normQuery && !/[\\%_]/.test(trimmed)) {
+    for (const group of PACKAGED_SYNONYM_GROUPS) {
+      if (group.some((kw) => normQuery.includes(kw))) {
+        for (const kw of group) terms.add(kw);
+      }
+    }
+  }
+  return [...terms];
+}
+
+function matchesLiteralFoodQuery(candidate, rawQuery) {
+  const needle = String(rawQuery || "")
+    .trim()
+    .toLowerCase();
+  if (!needle) return true;
+  if (
+    String(candidate.name || "")
+      .toLowerCase()
+      .includes(needle)
+  )
+    return true;
+  if (
+    String(candidate.brand || "")
+      .toLowerCase()
+      .includes(needle)
+  )
+    return true;
+  const aliases = Array.isArray(candidate.aliases) ? candidate.aliases : [];
+  return aliases.some((alias) =>
+    String(alias || "")
+      .toLowerCase()
+      .includes(needle),
+  );
+}
 
 function scoreFoodCandidate(candidate, normalizedQuery) {
   if (!normalizedQuery) return 10;
@@ -1069,12 +1125,42 @@ export class PostgresRepository {
   // --- Foods & Yield Factors ---
 
   async searchFoods(userID, { q = "", state = "", limit = 20 } = {}) {
-    const query = String(q || "").trim();
+    const query = String(q || "")
+      .trim()
+      .slice(0, MAX_FOOD_SEARCH_QUERY_LEN);
     const stateFilter = FOOD_STATES.includes(state) ? state : "";
     const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const hasLikeMeta = /[\\%_]/.test(query);
 
-    const [teamRows, yieldFactors] = await Promise.all([
-      this.db
+    let teamRowsPromise;
+    if (query) {
+      const terms = expandTeamFoodSearchTerms(query);
+      const teamParams = [userID];
+      const teamConds = [`user_id = $1`];
+      if (stateFilter) {
+        teamParams.push(stateFilter);
+        teamConds.push(`state = $${teamParams.length}`);
+      }
+      const termClauses = [];
+      for (const term of terms) {
+        teamParams.push(`%${escapeLikePattern(term)}%`);
+        const idx = teamParams.length;
+        termClauses.push(`(name ILIKE $${idx} ESCAPE '\\' OR brand ILIKE $${idx} ESCAPE '\\')`);
+      }
+      teamConds.push(`(${termClauses.join(" OR ")})`);
+      teamParams.push(TEAM_FOODS_SEARCH_LIMIT);
+      teamRowsPromise = this.pool
+        .query(
+          `SELECT *
+           FROM team_foods
+           WHERE ${teamConds.join(" AND ")}
+           ORDER BY updated_at DESC, name ASC
+           LIMIT $${teamParams.length}`,
+          teamParams,
+        )
+        .then((res) => res.rows);
+    } else {
+      teamRowsPromise = this.db
         .select()
         .from(teamFoods)
         .where(
@@ -1082,14 +1168,20 @@ export class PostgresRepository {
             eq(teamFoods.userId, userID),
             ...(stateFilter ? [eq(teamFoods.state, stateFilter)] : []),
           ),
-        ),
-      this.listYieldFactors(),
-    ]);
+        )
+        .orderBy(desc(teamFoods.updatedAt), asc(teamFoods.name))
+        .limit(TEAM_FOODS_SEARCH_LIMIT);
+    }
+
+    const [teamRows, yieldFactors] = await Promise.all([teamRowsPromise, this.listYieldFactors()]);
 
     let canonicalRows;
     if (query) {
-      const params = [query, `%${query}%`];
-      let whereClause = `(name % $1 OR name ILIKE $2 OR aliases::text ILIKE $2)`;
+      const escapedLike = `%${escapeLikePattern(query)}%`;
+      const params = [query, escapedLike];
+      let whereClause = hasLikeMeta
+        ? `(name ILIKE $2 ESCAPE '\\' OR aliases::text ILIKE $2 ESCAPE '\\')`
+        : `(name % $1 OR name ILIKE $2 ESCAPE '\\' OR aliases::text ILIKE $2 ESCAPE '\\')`;
       if (stateFilter) {
         params.push(stateFilter);
         whereClause += ` AND state = $${params.length}`;
@@ -1118,8 +1210,13 @@ export class PostgresRepository {
       ...teamRows.map(mapTeamFoodRow),
       ...canonicalRows.map((r) => mapCanonicalFoodRow(r, yieldFactors)),
     ]
+      .filter((item) => {
+        if (!query) return true;
+        if (hasLikeMeta || !normQuery) return matchesLiteralFoodQuery(item, query);
+        return true;
+      })
       .map((item) => ({ item, score: scoreFoodCandidate(item, normQuery) }))
-      .filter(({ score }) => !normQuery || score > 0)
+      .filter(({ score }) => !query || hasLikeMeta || !normQuery || score > 0)
       .sort((a, b) => {
         if (a.item.tier !== b.item.tier) return a.item.tier - b.item.tier;
         if (b.score !== a.score) return b.score - a.score;
@@ -1809,36 +1906,56 @@ export class PostgresRepository {
   ) {
     const id = randomUUID();
     const now = new Date();
-    const rows = await this.db
-      .insert(mealPlans)
-      .values({
-        id,
-        userId: userID,
-        weekStartDate,
-        title,
-        summary,
-        preferencesJson: preferences,
-        daysJson: days,
-        groceryListJson: groceryList,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-    return mapMealPlanRow(rows[0]);
+    const saved = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`meal_plans:${userID}`}))`);
+      const countRows = await tx
+        .select({ count: sql`count(*)::int` })
+        .from(mealPlans)
+        .where(eq(mealPlans.userId, userID));
+      const existingCount = Number(countRows[0]?.count ?? 0);
+      if (existingCount >= MAX_MEAL_PLANS_PER_USER) {
+        throw createMealPlanLimitError(MAX_MEAL_PLANS_PER_USER);
+      }
+      const rows = await tx
+        .insert(mealPlans)
+        .values({
+          id,
+          userId: userID,
+          weekStartDate,
+          title,
+          summary,
+          preferencesJson: preferences,
+          daysJson: days,
+          groceryListJson: groceryList,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      return rows[0];
+    });
+    return mapMealPlanRow(saved);
   }
 
-  async listMealPlans(userID, { weekStartDate, weekStartDates } = {}) {
+  async listMealPlans(
+    userID,
+    { weekStartDate, weekStartDates, limit = DEFAULT_MEAL_PLANS_LIMIT } = {},
+  ) {
     const conds = [eq(mealPlans.userId, userID)];
     if (weekStartDate) conds.push(eq(mealPlans.weekStartDate, weekStartDate));
     if (Array.isArray(weekStartDates)) {
       if (weekStartDates.length === 0) return [];
       conds.push(inArray(mealPlans.weekStartDate, weekStartDates));
     }
+    const safeLimit = Math.min(
+      Math.max(Math.trunc(Number(limit) || DEFAULT_MEAL_PLANS_LIMIT), 1),
+      MAX_MEAL_PLANS_PER_USER,
+    );
     const rows = await this.db
       .select()
       .from(mealPlans)
       .where(and(...conds))
-      .orderBy(desc(mealPlans.updatedAt));
+      .orderBy(desc(mealPlans.updatedAt))
+      .limit(safeLimit);
     return rows.map(mapMealPlanRow);
   }
 
@@ -2452,21 +2569,44 @@ export class MemoryRepository {
   }
 
   async searchFoods(userID, { q = "", state = "", limit = 20 } = {}) {
-    const query = String(q || "").trim();
+    const query = String(q || "")
+      .trim()
+      .slice(0, MAX_FOOD_SEARCH_QUERY_LEN);
     const normQuery = normalizeFoodMatchText(query);
     const stateFilter = FOOD_STATES.includes(state) ? state : "";
     const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const hasLikeMeta = /[\\%_]/.test(query);
+    const teamTerms = query ? expandTeamFoodSearchTerms(query).map((t) => t.toLowerCase()) : [];
 
     const teamList = [...this.teamFoods.values()]
-      .filter((f) => f.userId === userID && (!stateFilter || f.state === stateFilter))
+      .filter((f) => {
+        if (f.userId !== userID) return false;
+        if (stateFilter && f.state !== stateFilter) return false;
+        if (!query) return true;
+        const nameLower = String(f.name || "").toLowerCase();
+        const brandLower = String(f.brand || "").toLowerCase();
+        return teamTerms.some((term) => nameLower.includes(term) || brandLower.includes(term));
+      })
+      .sort(
+        (a, b) =>
+          String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")) ||
+          String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"),
+      )
+      .slice(0, TEAM_FOODS_SEARCH_LIMIT)
       .map(mapTeamFoodRow);
+
     const canonicalList = this.canonicalFoods
       .filter((f) => !stateFilter || f.state === stateFilter)
       .map((f) => mapCanonicalFoodRow(f, this.yieldFactors));
 
     return [...teamList, ...canonicalList]
+      .filter((item) => {
+        if (!query) return true;
+        if (hasLikeMeta || !normQuery) return matchesLiteralFoodQuery(item, query);
+        return true;
+      })
       .map((item) => ({ item, score: scoreFoodCandidate(item, normQuery) }))
-      .filter(({ score }) => !normQuery || score > 0)
+      .filter(({ score }) => !query || hasLikeMeta || !normQuery || score > 0)
       .sort((a, b) => {
         if (a.item.tier !== b.item.tier) return a.item.tier - b.item.tier;
         if (b.score !== a.score) return b.score - a.score;
@@ -2974,6 +3114,13 @@ export class MemoryRepository {
     userID,
     { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] },
   ) {
+    let existingCount = 0;
+    for (const existing of this.mealPlans.values()) {
+      if (existing.userId === userID) existingCount += 1;
+    }
+    if (existingCount >= MAX_MEAL_PLANS_PER_USER) {
+      throw createMealPlanLimitError(MAX_MEAL_PLANS_PER_USER);
+    }
     const id = randomUUID();
     const now = new Date().toISOString();
     const plan = {
@@ -2992,8 +3139,15 @@ export class MemoryRepository {
     return mapMealPlanRow(structuredClone(plan));
   }
 
-  async listMealPlans(userID, { weekStartDate, weekStartDates } = {}) {
+  async listMealPlans(
+    userID,
+    { weekStartDate, weekStartDates, limit = DEFAULT_MEAL_PLANS_LIMIT } = {},
+  ) {
     if (Array.isArray(weekStartDates) && weekStartDates.length === 0) return [];
+    const safeLimit = Math.min(
+      Math.max(Math.trunc(Number(limit) || DEFAULT_MEAL_PLANS_LIMIT), 1),
+      MAX_MEAL_PLANS_PER_USER,
+    );
     return [...this.mealPlans.values()]
       .filter(
         (p) =>
@@ -3002,6 +3156,7 @@ export class MemoryRepository {
           (!Array.isArray(weekStartDates) || weekStartDates.includes(p.weekStartDate)),
       )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, safeLimit)
       .map((p) => mapMealPlanRow(structuredClone(p)));
   }
 
