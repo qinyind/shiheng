@@ -1108,10 +1108,13 @@ test("AI 深度中枢通用防伪造纠偏：模型空口声称已生成记餐�
     const reqBody = JSON.parse(opts.body);
     seenToolChoices.push(reqBody.tool_choice ?? null);
     if (callIndex === 1) {
-      // 确保历史对话不再污染 messages 数组，而是放入 system 背景块
+      // 确保历史对话不再平铺进 system 指令，而是作为独立对话消息放入 messages 数组
       const sysMsg = reqBody.messages.find((m) => m.role === "system");
-      assert.match(String(sysMsg?.content || ""), /近期对话背景/);
-      assert.equal(reqBody.messages.filter((m) => m.role === "assistant").length, 0);
+      assert.doesNotMatch(String(sysMsg?.content || ""), /近期对话背景/);
+      assert.doesNotMatch(String(sysMsg?.content || ""), /上一轮回复：已生成预览卡/);
+      const historyAssistantMsgs = reqBody.messages.filter((m) => m.role === "assistant");
+      assert.equal(historyAssistantMsgs.length, 1);
+      assert.match(String(historyAssistantMsgs[0]?.content || ""), /上一轮回复：已生成预览卡/);
       return makeJsonTextResponse("已生成记餐预览卡，核对确认后即可生效。");
     }
     assert.equal(reqBody.tool_choice, "required", "纠偏重试必须携带 tool_choice: 'required'");

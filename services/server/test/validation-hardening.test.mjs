@@ -180,7 +180,7 @@ test("Spoofed image uploads with JPEG/PNG/WebP MIME headers return 400 and never
   const fetchImpl = async (_url, opts) => {
     upstreamCalls += 1;
     const body = JSON.parse(opts.body);
-    const userContent = body.messages?.[0]?.content;
+    const userContent = body.messages?.find((m) => m.role === "user")?.content;
     if (Array.isArray(userContent)) {
       const imgPart = userContent.find((p) => p.type === "image_url");
       capturedImageDataUrl = imgPart?.image_url?.url || "";

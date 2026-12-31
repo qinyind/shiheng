@@ -613,9 +613,10 @@ test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 4
   let capturedPrompt = "";
   const fetchImpl = async (_url, options) => {
     const reqBody = JSON.parse(options.body);
-    capturedPrompt = Array.isArray(reqBody.messages[0].content)
-      ? reqBody.messages[0].content[0].text
-      : reqBody.messages[0].content;
+    const userMsg = reqBody.messages.find((m) => m.role === "user");
+    capturedPrompt = Array.isArray(userMsg?.content)
+      ? userMsg.content[0].text
+      : String(userMsg?.content || "");
     return new Response(
       JSON.stringify({
         choices: [
@@ -853,7 +854,8 @@ test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放�
 
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
-    const text = body.messages[0].content;
+    const userMsg = body.messages.find((m) => m.role === "user");
+    const text = String(userMsg?.content || "");
     if (text.includes("第一餐")) {
       order.push("start-1");
       markFirstStarted();
