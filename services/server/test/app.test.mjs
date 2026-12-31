@@ -30,7 +30,11 @@ const baseConfig = {
   defaultTimezone: "Asia/Shanghai",
 };
 
-async function createAuthedUser(app, repository, { username = "alice", password = "strong-password-1", displayName = "Alice" } = {}) {
+async function createAuthedUser(
+  app,
+  repository,
+  { username = "alice", password = "strong-password-1", displayName = "Alice" } = {},
+) {
   const created = await createUserAccount({ repository, username, password, displayName });
   const login = await app.inject({
     method: "POST",
@@ -50,7 +54,11 @@ function buildMultipartPayload({ fields = {}, file = null }) {
   const boundary = `----MealMeterBoundary${Math.random().toString(16).slice(2)}`;
   const chunks = [];
   for (const [key, value] of Object.entries(fields)) {
-    chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`));
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`,
+      ),
+    );
   }
   if (file) {
     chunks.push(
@@ -79,14 +87,31 @@ test("健康检查、登录、me、登出及旧版 /v1/sync 与注册接口不�
   // Legacy /v1/sync and public signup must not exist
   const legacySync = await app.inject({ method: "GET", url: "/v1/sync" });
   assert.equal(legacySync.statusCode, 404);
-  const publicRegister = await app.inject({ method: "POST", url: "/api/v1/auth/register", payload: { username: "bob", password: "password123" } });
+  const publicRegister = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/register",
+    payload: { username: "bob", password: "password123" },
+  });
   assert.equal(publicRegister.statusCode, 401);
 
-  await createUserAccount({ repository, username: "alice", password: "correct-password", displayName: "爱丽丝" });
-  const wrong = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "wrong-password" } });
+  await createUserAccount({
+    repository,
+    username: "alice",
+    password: "correct-password",
+    displayName: "爱丽丝",
+  });
+  const wrong = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { username: "alice", password: "wrong-password" },
+  });
   assert.equal(wrong.statusCode, 401);
 
-  const ok = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "correct-password", deviceName: "Safari PWA" } });
+  const ok = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { username: "alice", password: "correct-password", deviceName: "Safari PWA" },
+  });
   assert.equal(ok.statusCode, 200);
   const { token, user } = ok.json();
   assert.ok(token.startsWith("mm_"));
@@ -112,17 +137,29 @@ test("登录接口限制暴力尝试（10次/15分钟）", async () => {
   const app = await buildApp({ config: baseConfig, repository, logger: false });
   await createUserAccount({ repository, username: "alice", password: "correct-password" });
   for (let i = 0; i < 10; i += 1) {
-    const res = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "bad-password" } });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/login",
+      payload: { username: "alice", password: "bad-password" },
+    });
     assert.equal(res.statusCode, 401);
   }
-  const blocked = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "alice", password: "bad-password" } });
+  const blocked = await app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { username: "alice", password: "bad-password" },
+  });
   assert.equal(blocked.statusCode, 429);
   await app.close();
 });
 
 test("trustProxy=1 时伪造 X-Forwarded-For 无法绕过登录接口限流（10次/15分钟）", async () => {
   const repository = new MemoryRepository();
-  const app = await buildApp({ config: { ...baseConfig, trustProxy: 1 }, repository, logger: false });
+  const app = await buildApp({
+    config: { ...baseConfig, trustProxy: 1 },
+    repository,
+    logger: false,
+  });
   await createUserAccount({ repository, username: "alice", password: "correct-password" });
 
   // Under Fastify >=5.12.1 (GHSA-3m5p-2c4r-xxw2 fix), numeric hop-count trustProxy fails closed
@@ -163,7 +200,17 @@ test("严格多用户 user_id 数据隔离：餐次、模板、记忆、食物�
       logDate: "2026-12-26",
       mealSlot: "lunch",
       title: "Alice 午餐",
-      items: [{ name: "熟鸡胸肉", state: "cooked_boiled", grams: 150, kcal: 235, proteinG: 46.5, carbsG: 0.8, fatG: 4.8 }],
+      items: [
+        {
+          name: "熟鸡胸肉",
+          state: "cooked_boiled",
+          grams: 150,
+          kcal: 235,
+          proteinG: 46.5,
+          carbsG: 0.8,
+          fatG: 4.8,
+        },
+      ],
     },
   });
   assert.equal(mealRes.statusCode, 201);
@@ -192,15 +239,32 @@ test("严格多用户 user_id 数据隔离：餐次、模板、记忆、食物�
   });
 
   // Bob cannot patch or delete Alice's meal, cannot see Alice's memory or private barcode food
-  const bobPatch = await app.inject({ method: "PATCH", url: `/api/v1/meals/${mealId}`, headers: bob.headers, payload: { title: "Hijack" } });
+  const bobPatch = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/meals/${mealId}`,
+    headers: bob.headers,
+    payload: { title: "Hijack" },
+  });
   assert.equal(bobPatch.statusCode, 404);
-  const bobDel = await app.inject({ method: "DELETE", url: `/api/v1/meals/${mealId}`, headers: bob.headers });
+  const bobDel = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/meals/${mealId}`,
+    headers: bob.headers,
+  });
   assert.equal(bobDel.statusCode, 404);
-  const bobToday = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: bob.headers });
+  const bobToday = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: bob.headers,
+  });
   assert.equal(bobToday.json().meals.length, 0);
   const bobMem = await app.inject({ method: "GET", url: "/api/v1/memory", headers: bob.headers });
   assert.equal(bobMem.json().summaryText, "");
-  const bobBarcode = await app.inject({ method: "GET", url: "/api/v1/foods/barcode/690000111222", headers: bob.headers });
+  const bobBarcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/690000111222",
+    headers: bob.headers,
+  });
   assert.equal(bobBarcode.statusCode, 404);
 
   await app.close();
@@ -222,8 +286,29 @@ test("今日总览、餐次增删改（含油度重算）、复用昨天、切�
       title: "鸡胸糙米饭",
       oilTier: "normal",
       items: [
-        { name: "煎鸡胸肉", state: "cooked_stirfried", grams: 150, rawEquivGrams: 200, porosityClass: "dense", absorbedOilG: 9, kcal: 328.5, proteinG: 46.5, carbsG: 0.9, fatG: 14.4 },
-        { name: "熟米饭", state: "cooked_steamed", grams: 180, porosityClass: "none", absorbedOilG: 0, kcal: 208.8, proteinG: 4.7, carbsG: 46.6, fatG: 0.5 },
+        {
+          name: "煎鸡胸肉",
+          state: "cooked_stirfried",
+          grams: 150,
+          rawEquivGrams: 200,
+          porosityClass: "dense",
+          absorbedOilG: 9,
+          kcal: 328.5,
+          proteinG: 46.5,
+          carbsG: 0.9,
+          fatG: 14.4,
+        },
+        {
+          name: "熟米饭",
+          state: "cooked_steamed",
+          grams: 180,
+          porosityClass: "none",
+          absorbedOilG: 0,
+          kcal: 208.8,
+          proteinG: 4.7,
+          carbsG: 46.6,
+          fatG: 0.5,
+        },
       ],
     },
   });
@@ -254,7 +339,11 @@ test("今日总览、餐次增删改（含油度重算）、复用昨天、切�
   assert.ok(patched.json().meal.kcal < originalKcal);
 
   // Toggle training day -> returns updated TodayResponse with higher carb target
-  const restDay = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  const restDay = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: alice.headers,
+  });
   const restTargetKcal = restDay.json().targets.kcal;
   assert.ok(restDay.json().yesterdayLunch);
 
@@ -270,7 +359,11 @@ test("今日总览、餐次增删改（含油度重算）、复用昨天、切�
   assert.ok(trainDay.json().weekBudget.daysLogged >= 2);
 
   // Delete meal
-  const del = await app.inject({ method: "DELETE", url: `/api/v1/meals/${copiedId}`, headers: alice.headers });
+  const del = await app.inject({
+    method: "DELETE",
+    url: `/api/v1/meals/${copiedId}`,
+    headers: alice.headers,
+  });
   assert.equal(del.statusCode, 200);
 
   await app.close();
@@ -329,7 +422,11 @@ test("食物库搜索按 Tier 0 > Tier 1 > Tier 2 排序且严格按 state 过�
   assert.ok(foods.every((f) => f.state === "raw"));
 
   // Barcode lookup
-  const barcode = await app.inject({ method: "GET", url: "/api/v1/foods/barcode/6912345678901", headers: alice.headers });
+  const barcode = await app.inject({
+    method: "GET",
+    url: "/api/v1/foods/barcode/6912345678901",
+    headers: alice.headers,
+  });
   assert.equal(barcode.statusCode, 200);
   assert.equal(barcode.json().found, true);
   assert.equal(barcode.json().food.name, "山姆鲜切鸡胸肉");
@@ -343,8 +440,24 @@ test("食物库搜索按 Tier 0 > Tier 1 > Tier 2 排序且严格按 state 过�
       name: "练后标准餐",
       mealSlot: "dinner",
       items: [
-        { name: "熟米饭", state: "cooked_steamed", grams: 200, kcal: 232, proteinG: 5.2, carbsG: 51.8, fatG: 0.6 },
-        { name: "熟鸡胸肉", state: "cooked_boiled", grams: 150, kcal: 235.5, proteinG: 46.5, carbsG: 0.8, fatG: 4.8 },
+        {
+          name: "熟米饭",
+          state: "cooked_steamed",
+          grams: 200,
+          kcal: 232,
+          proteinG: 5.2,
+          carbsG: 51.8,
+          fatG: 0.6,
+        },
+        {
+          name: "熟鸡胸肉",
+          state: "cooked_boiled",
+          grams: 150,
+          kcal: 235.5,
+          proteinG: 46.5,
+          carbsG: 0.8,
+          fatG: 4.8,
+        },
       ],
     },
   });
@@ -391,7 +504,11 @@ test("体重记录、20 日 EMA 趋势与数据导出", async () => {
   assert.equal(w2.statusCode, 201);
 
   // Profile does not expose removed webhook fields
-  const profileRes = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  const profileRes = await app.inject({
+    method: "GET",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+  });
   assert.ok(profileRes.json().safetyFloors.minKcal >= 1500);
   assert.equal("webhookToken" in profileRes.json(), false);
   assert.equal("webhookConnected" in profileRes.json(), false);
@@ -405,14 +522,22 @@ test("体重记录、20 日 EMA 趋势与数据导出", async () => {
   assert.equal(legacyHook.statusCode, 401);
 
   // Trend endpoint
-  const trend = await app.inject({ method: "GET", url: "/api/v1/trend?days=20", headers: alice.headers });
+  const trend = await app.inject({
+    method: "GET",
+    url: "/api/v1/trend?days=20",
+    headers: alice.headers,
+  });
   assert.equal(trend.statusCode, 200);
   assert.equal(trend.json().days, 20);
   assert.equal(trend.json().series.length, 20);
   assert.equal(trend.json().calibration.status, "cold_start_locked");
 
   // Full export
-  const exported = await app.inject({ method: "GET", url: "/api/v1/export", headers: alice.headers });
+  const exported = await app.inject({
+    method: "GET",
+    url: "/api/v1/export",
+    headers: alice.headers,
+  });
   assert.equal(exported.statusCode, 200);
   assert.equal(exported.json().version, "2.0.0");
   assert.equal(exported.json().weightLogs.length, 2);
@@ -429,7 +554,15 @@ test("确定性聚餐安全补救预览与应用：守住 IOC 底线、每日扣
     method: "PUT",
     url: "/api/v1/profile",
     headers: alice.headers,
-    payload: { sex: "male", age: 28, heightCm: 178, weightKg: 75, activityLevel: "active", goal: "cut", goalRatePct: -18 },
+    payload: {
+      sex: "male",
+      age: 28,
+      heightCm: 178,
+      weightKg: 75,
+      activityLevel: "active",
+      goal: "cut",
+      goalRatePct: -18,
+    },
   });
   assert.equal(putProfileRes.statusCode, 200);
   assert.ok(putProfileRes.json().safetyFloors.minKcal >= 1500);
@@ -462,7 +595,11 @@ test("确定性聚餐安全补救预览与应用：守住 IOC 底线、每日扣
   });
   assert.equal(applyRes.statusCode, 201);
 
-  const nextDay = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-27", headers: alice.headers });
+  const nextDay = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-27",
+    headers: alice.headers,
+  });
   assert.equal(nextDay.statusCode, 200);
   assert.ok(nextDay.json().activeRemediation);
   assert.ok(nextDay.json().targets.remediationDeltaKcal < 0);
@@ -481,20 +618,42 @@ test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 4
       : reqBody.messages[0].content;
     return new Response(
       JSON.stringify({
-        choices: [{
-          message: {
-            content: JSON.stringify({
-              title: "米饭配炒鸡胸",
-              confidence: "high",
-              summary: "已拆解熟米饭与炒鸡胸，待确认入账。",
-              ingredients: [
-                // Matches CFCT cooked_steamed 熟米饭 (200g -> 232 kcal) while AI estimates 500 kcal (>40% deviation -> needsConfirmation!)
-                { name: "熟米饭", state: "cooked_steamed", weightBasis: "edible", grams: 200, porosityClass: "none", kcal: 500, proteinG: 5, carbsG: 110, fatG: 1 },
-                { name: "鸡胸肉", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "dense", kcal: 320, proteinG: 45, carbsG: 1, fatG: 14 },
-              ],
-            }),
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: "米饭配炒鸡胸",
+                confidence: "high",
+                summary: "已拆解熟米饭与炒鸡胸，待确认入账。",
+                ingredients: [
+                  // Matches CFCT cooked_steamed 熟米饭 (200g -> 232 kcal) while AI estimates 500 kcal (>40% deviation -> needsConfirmation!)
+                  {
+                    name: "熟米饭",
+                    state: "cooked_steamed",
+                    weightBasis: "edible",
+                    grams: 200,
+                    porosityClass: "none",
+                    kcal: 500,
+                    proteinG: 5,
+                    carbsG: 110,
+                    fatG: 1,
+                  },
+                  {
+                    name: "鸡胸肉",
+                    state: "cooked_stirfried",
+                    weightBasis: "edible",
+                    grams: 150,
+                    porosityClass: "dense",
+                    kcal: 320,
+                    proteinG: 45,
+                    carbsG: 1,
+                    fatG: 14,
+                  },
+                ],
+              }),
+            },
           },
-        }],
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
@@ -530,7 +689,11 @@ test("AI 助手 parse-meal（multipart 二进制图片 + 记忆注入 + 双轨 4
   assert.equal(parsed.json().quota.remaining, 99);
 
   // Must NEVER write directly into meal_logs!
-  const mealsAfterParse = await repository.listMealsInRange(alice.user.id, "2020-01-01", "2030-01-01");
+  const mealsAfterParse = await repository.listMealsInRange(
+    alice.user.id,
+    "2020-01-01",
+    "2030-01-01",
+  );
   assert.equal(mealsAfterParse.length, 0);
 
   // 2) Oversized image (>3MB) rejected with 413
@@ -560,23 +723,25 @@ test("AI 助手 ocr-label（GB 28050 kJ 自动转 kcal 与超 25% 阻断）、de
     if (callNum === 1) {
       return new Response(
         JSON.stringify({
-          choices: [{
-            message: {
-              content: JSON.stringify({
-                name: "0蔗糖希腊酸奶",
-                brand: "简爱",
-                basis: "per_100g",
-                servingSizeG: 135,
-                energyValue: 264,
-                energyUnit: "kJ",
-                proteinG: 10.0,
-                carbsG: 4.0,
-                fatG: 0.8,
-                fiberG: 0,
-                sodiumMg: 45,
-              }),
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  name: "0蔗糖希腊酸奶",
+                  brand: "简爱",
+                  basis: "per_100g",
+                  servingSizeG: 135,
+                  energyValue: 264,
+                  energyUnit: "kJ",
+                  proteinG: 10.0,
+                  carbsG: 4.0,
+                  fatG: 0.8,
+                  fiberG: 0,
+                  sodiumMg: 45,
+                }),
+              },
             },
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -585,27 +750,30 @@ test("AI 助手 ocr-label（GB 28050 kJ 自动转 kcal 与超 25% 阻断）、de
     if (callNum === 2) {
       return new Response(
         JSON.stringify({
-          choices: [{
-            message: {
-              content: JSON.stringify({
-                reply: "第一行：今晚重点补足蛋白质。\n第二行：优先选清蒸或少油做法。\n第三行应该被截断",
-                recommendations: [
-                  {
-                    id: "rec-1",
-                    title: "鸡胸肉配西兰花",
-                    subtitle: "高蛋白低脂稳收尾",
-                    kcal: 420,
-                    proteinG: 46,
-                    carbsG: 32,
-                    fatG: 10,
-                    tags: ["高蛋白"],
-                    items: ["熟鸡胸肉 150g", "西兰花 200g"],
-                    reason: "完美贴合剩余预算",
-                  },
-                ],
-              }),
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply:
+                    "第一行：今晚重点补足蛋白质。\n第二行：优先选清蒸或少油做法。\n第三行应该被截断",
+                  recommendations: [
+                    {
+                      id: "rec-1",
+                      title: "鸡胸肉配西兰花",
+                      subtitle: "高蛋白低脂稳收尾",
+                      kcal: 420,
+                      proteinG: 46,
+                      carbsG: 32,
+                      fatG: 10,
+                      tags: ["高蛋白"],
+                      items: ["熟鸡胸肉 150g", "西兰花 200g"],
+                      reason: "完美贴合剩余预算",
+                    },
+                  ],
+                }),
+              },
             },
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -618,7 +786,10 @@ test("AI 助手 ocr-label（GB 28050 kJ 自动转 kcal 与超 25% 阻断）、de
       `data: ${JSON.stringify({ choices: [{ delta: { content: '<CARD_JSON>{"type":"memory_suggestion","payload":{"proposedSummaryText":"平时外食偏好少油，蛋白粉每勺30g","reason":"便于后续精准估算"}}</CARD_JSON>' } }] })}\n\n`,
       `data: [DONE]\n\n`,
     ].join("");
-    return new Response(sseChunks, { status: 200, headers: { "content-type": "text/event-stream" } });
+    return new Response(sseChunks, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
   };
 
   const app = await buildApp({ config: baseConfig, repository, fetchImpl, logger: false });
@@ -673,8 +844,12 @@ test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放�
   const order = [];
   let releaseFirst;
   let markFirstStarted;
-  const firstStarted = new Promise((r) => { markFirstStarted = r; });
-  const firstHold = new Promise((r) => { releaseFirst = r; });
+  const firstStarted = new Promise((r) => {
+    markFirstStarted = r;
+  });
+  const firstHold = new Promise((r) => {
+    releaseFirst = r;
+  });
 
   const fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body);
@@ -689,16 +864,30 @@ test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放�
     }
     return new Response(
       JSON.stringify({
-        choices: [{
-          message: {
-            content: JSON.stringify({
-              title: "测试餐",
-              confidence: "high",
-              summary: "OK",
-              ingredients: [{ name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.4, carbsG: 20, fatG: 0.3 }],
-            }),
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: "测试餐",
+                confidence: "high",
+                summary: "OK",
+                ingredients: [
+                  {
+                    name: "苹果",
+                    state: "raw",
+                    weightBasis: "edible",
+                    grams: 150,
+                    porosityClass: "none",
+                    kcal: 78,
+                    proteinG: 0.4,
+                    carbsG: 20,
+                    fatG: 0.3,
+                  },
+                ],
+              }),
+            },
           },
-        }],
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
@@ -712,12 +901,26 @@ test("AI 轻量 FIFO 等待队列（第 3 个并发不直接 503，按顺序放�
   });
   const alice = await createAuthedUser(app, repository);
 
-  const req1 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "第一餐苹果" } });
+  const req1 = app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "第一餐苹果" },
+  });
   await firstStarted;
   // Second concurrent request queues cleanly in FIFO instead of immediate 503!
-  const req2 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "第二餐苹果" } });
+  const req2 = app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "第二餐苹果" },
+  });
   await new Promise((r) => setTimeout(r, 20));
-  const statusWhileQueued = await app.inject({ method: "GET", url: "/api/v1/ai/status", headers: alice.headers });
+  const statusWhileQueued = await app.inject({
+    method: "GET",
+    url: "/api/v1/ai/status",
+    headers: alice.headers,
+  });
   assert.equal(statusWhileQueued.json().activeRequests, 1);
   assert.equal(statusWhileQueued.json().queuedRequests, 1);
 
@@ -734,8 +937,12 @@ test("AI 同输入并发 in-flight 去重（只调一次上游、只扣一次额
   let calls = 0;
   let releaseReq;
   let markStarted;
-  const started = new Promise((r) => { markStarted = r; });
-  const hold = new Promise((r) => { releaseReq = r; });
+  const started = new Promise((r) => {
+    markStarted = r;
+  });
+  const hold = new Promise((r) => {
+    releaseReq = r;
+  });
 
   const fetchImpl = async () => {
     calls += 1;
@@ -743,16 +950,30 @@ test("AI 同输入并发 in-flight 去重（只调一次上游、只扣一次额
     await hold;
     return new Response(
       JSON.stringify({
-        choices: [{
-          message: {
-            content: JSON.stringify({
-              title: "苹果",
-              confidence: "high",
-              summary: "OK",
-              ingredients: [{ name: "苹果", state: "raw", weightBasis: "edible", grams: 150, porosityClass: "none", kcal: 78, proteinG: 0.4, carbsG: 20.7, fatG: 0.3 }],
-            }),
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: "苹果",
+                confidence: "high",
+                summary: "OK",
+                ingredients: [
+                  {
+                    name: "苹果",
+                    state: "raw",
+                    weightBasis: "edible",
+                    grams: 150,
+                    porosityClass: "none",
+                    kcal: 78,
+                    proteinG: 0.4,
+                    carbsG: 20.7,
+                    fatG: 0.3,
+                  },
+                ],
+              }),
+            },
           },
-        }],
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
@@ -766,12 +987,27 @@ test("AI 同输入并发 in-flight 去重（只调一次上游、只扣一次额
   });
   const alice = await createAuthedUser(app, repository);
 
-  const r1 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一个红富士苹果" } });
+  const r1 = app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "一个红富士苹果" },
+  });
   await started;
   // Identical concurrent request coalesces in-flight without consuming a second slot or quota
-  const r2 = app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一个红富士苹果" } });
+  const r2 = app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "一个红富士苹果" },
+  });
   // Different concurrent request when maxQueue=0 immediately gets 503
-  const busy = await app.inject({ method: "POST", url: "/api/v1/assistant/parse-meal", headers: alice.headers, payload: { description: "一根香蕉" } });
+  const busy = await app.inject({
+    method: "POST",
+    url: "/api/v1/assistant/parse-meal",
+    headers: alice.headers,
+    payload: { description: "一根香蕉" },
+  });
   assert.equal(busy.statusCode, 503);
 
   releaseReq();
@@ -792,11 +1028,14 @@ test("聚餐补救方案 A 一键翻篇标记当日为 feast；chat 非流式 JS
   const fetchImpl = async () =>
     new Response(
       JSON.stringify({
-        choices: [{
-          message: {
-            content: '已为你预览改成少油版，点击下方确认生效。<CARD_JSON>{"type":"meal_edit_preview","payload":{"oilTier":"light","rinsed":false,"note":"改成少油"}}</CARD_JSON>',
+        choices: [
+          {
+            message: {
+              content:
+                '已为你预览改成少油版，点击下方确认生效。<CARD_JSON>{"type":"meal_edit_preview","payload":{"oilTier":"light","rinsed":false,"note":"改成少油"}}</CARD_JSON>',
+            },
           },
-        }],
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
@@ -813,7 +1052,17 @@ test("聚餐补救方案 A 一键翻篇标记当日为 feast；chat 非流式 JS
       mealSlot: "dinner",
       title: "火锅聚餐",
       oilTier: "heavy",
-      items: [{ name: "肥牛卷", state: "cooked_boiled", grams: 300, kcal: 960, proteinG: 48, carbsG: 2, fatG: 84 }],
+      items: [
+        {
+          name: "肥牛卷",
+          state: "cooked_boiled",
+          grams: 300,
+          kcal: 960,
+          proteinG: 48,
+          carbsG: 2,
+          fatG: 84,
+        },
+      ],
     },
   });
   const mealId = mealRes.json().meal.id;
@@ -826,7 +1075,11 @@ test("聚餐补救方案 A 一键翻篇标记当日为 feast；chat 非流式 JS
     payload: { date: "2026-12-26", optionCode: "A", excessKcal: 650 },
   });
   assert.equal(applyA.statusCode, 201);
-  const todayAfter = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  const todayAfter = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: alice.headers,
+  });
   assert.equal(todayAfter.json().dayStatus, "feast");
 
   // Non-streaming JSON chat returns meal_edit_preview without mutating DB
@@ -848,7 +1101,9 @@ test("真实 HTTP 客户端断开连接时中止上游 AI 请求并释放队列�
   const repository = new MemoryRepository();
   let upstreamAborted = false;
   let markStarted;
-  const started = new Promise((r) => { markStarted = r; });
+  const started = new Promise((r) => {
+    markStarted = r;
+  });
   let callIndex = 0;
 
   const app = await buildApp({
@@ -860,24 +1115,42 @@ test("真实 HTTP 客户端断开连接时中止上游 AI 请求并释放队列�
       if (callIndex === 1) {
         markStarted();
         return new Promise((_res, rej) => {
-          opts.signal.addEventListener("abort", () => {
-            upstreamAborted = true;
-            rej(new DOMException("Aborted", "AbortError"));
-          }, { once: true });
+          opts.signal.addEventListener(
+            "abort",
+            () => {
+              upstreamAborted = true;
+              rej(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
         });
       }
       return new Response(
         JSON.stringify({
-          choices: [{
-            message: {
-              content: JSON.stringify({
-                title: "香蕉",
-                confidence: "high",
-                summary: "OK",
-                ingredients: [{ name: "香蕉", state: "raw", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 89, proteinG: 1.1, carbsG: 22.8, fatG: 0.3 }],
-              }),
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: "香蕉",
+                  confidence: "high",
+                  summary: "OK",
+                  ingredients: [
+                    {
+                      name: "香蕉",
+                      state: "raw",
+                      weightBasis: "edible",
+                      grams: 100,
+                      porosityClass: "none",
+                      kcal: 89,
+                      proteinG: 1.1,
+                      carbsG: 22.8,
+                      fatG: 0.3,
+                    },
+                  ],
+                }),
+              },
             },
-          }],
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -968,13 +1241,21 @@ test("推送订阅与低打扰提醒配置（maxPerDay 硬限 <= 2）与清除�
   assert.equal(putRem.json().pushSubscribed, true);
   assert.equal(putRem.json().subscriptionCount, 1);
 
-  const getRem = await app.inject({ method: "GET", url: "/api/v1/reminders", headers: alice.headers });
+  const getRem = await app.inject({
+    method: "GET",
+    url: "/api/v1/reminders",
+    headers: alice.headers,
+  });
   assert.equal(getRem.statusCode, 200);
   assert.equal(getRem.json().pushSubscribed, true);
   assert.equal(getRem.json().vapidPublicKey, "BTestVapidPublicKey123");
 
   await repository.saveAnalysis(alice.user.id, "parse_meal", "h1", { dummy: true });
-  const cleared = await app.inject({ method: "DELETE", url: "/api/v1/ai/cache", headers: alice.headers });
+  const cleared = await app.inject({
+    method: "DELETE",
+    url: "/api/v1/ai/cache",
+    headers: alice.headers,
+  });
   assert.equal(cleared.statusCode, 200);
   assert.equal(cleared.json().analysesCleared, 1);
 
@@ -1070,20 +1351,42 @@ test("POST /api/v1/push/subscribe 严格拦截非 HTTPS、非 443、凭证、IP 
 
   const stored = await repository.listPushSubscriptions(alice.user.id);
   assert.equal(stored.length, 5);
-  assert.equal(stored.some((s) => s.endpoint === validEndpoints[0]), false, "Oldest subscription should be evicted");
-  assert.equal(stored.some((s) => s.endpoint === validEndpoints[5]), true, "6th subscription should be retained");
+  assert.equal(
+    stored.some((s) => s.endpoint === validEndpoints[0]),
+    false,
+    "Oldest subscription should be evicted",
+  );
+  assert.equal(
+    stored.some((s) => s.endpoint === validEndpoints[5]),
+    true,
+    "6th subscription should be retained",
+  );
 
   await app.close();
 });
 
 test("能量定标引擎与闭环校准：US Navy 围度体脂、NEAT 分解、周守恒碳循、7天早期纠偏及 apply 路由", async () => {
   // 1. Hodgdon & Beckett (1984) US Navy body fat equation
-  const maleBf = estimateBodyFatFromCircumference({ sex: "male", heightCm: 180, waistCm: 88, neckCm: 37 });
+  const maleBf = estimateBodyFatFromCircumference({
+    sex: "male",
+    heightCm: 180,
+    waistCm: 88,
+    neckCm: 37,
+  });
   assert.equal(maleBf?.method, "us_navy_1984");
   assert.ok(maleBf.bodyFatPct > 17 && maleBf.bodyFatPct < 21, `male BF=${maleBf.bodyFatPct}`);
-  const femaleBf = estimateBodyFatFromCircumference({ sex: "female", heightCm: 165, waistCm: 72, neckCm: 32, hipCm: 95 });
+  const femaleBf = estimateBodyFatFromCircumference({
+    sex: "female",
+    heightCm: 165,
+    waistCm: 72,
+    neckCm: 32,
+    hipCm: 95,
+  });
   assert.equal(femaleBf?.method, "us_navy_1984");
-  assert.ok(femaleBf.bodyFatPct > 23 && femaleBf.bodyFatPct < 29, `female BF=${femaleBf.bodyFatPct}`);
+  assert.ok(
+    femaleBf.bodyFatPct > 23 && femaleBf.bodyFatPct < 29,
+    `female BF=${femaleBf.bodyFatPct}`,
+  );
 
   // 2. Decomposed TDEE: sedentary/light office worker (6000 steps, 2x lift) << old flat 1.55 (2658)
   const baseProfile = {
@@ -1110,7 +1413,10 @@ test("能量定标引擎与闭环校准：US Navy 围度体脂、NEAT 分解、�
   assert.equal(decomposed.resolvedNeatBand, "light");
   assert.equal(decomposed.bmrFormulaUsed, "katch_mcardle");
   assert.equal(decomposed.bodyFatPct, 23);
-  assert.ok(decomposed.formulaTdeeKcal < 2350 && decomposed.formulaTdeeKcal > 1950, `formula=${decomposed.formulaTdeeKcal}`);
+  assert.ok(
+    decomposed.formulaTdeeKcal < 2350 && decomposed.formulaTdeeKcal > 1950,
+    `formula=${decomposed.formulaTdeeKcal}`,
+  );
 
   // 3. Weekly-conserved carb split: 2 training + 5 rest ~= 7 * avg
   const calProfile = { ...baseProfile, currentTdeeKcal: 2200, goal: "cut", goalRatePct: -10 };
@@ -1119,7 +1425,10 @@ test("能量定标引擎与闭环校准：US Navy 围度体脂、NEAT 分解、�
   assert.equal(tTrain.goalRatePct, -10);
   const weeklyActual = 2 * tTrain.kcal + 5 * tRest.kcal;
   const weeklyAvg = 7 * Math.round(2200 * 0.9);
-  assert.ok(Math.abs(weeklyActual - weeklyAvg) <= 15, `weekly conservation off: ${weeklyActual} vs ${weeklyAvg}`);
+  assert.ok(
+    Math.abs(weeklyActual - weeklyAvg) <= 15,
+    `weekly conservation off: ${weeklyActual} vs ${weeklyAvg}`,
+  );
 
   // 4. 7-day early check triggers when observed intake vs EMA diverges by >= 200 kcal
   const endDate = "2026-12-27";
@@ -1215,10 +1524,24 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
       title: "只记了早饭",
       oilTier: "light",
       rinsed: false,
-      items: [{ name: "全麦吐司+鸡蛋", state: "ready_to_eat", grams: 240, kcal: 620, proteinG: 32, carbsG: 68, fatG: 18 }],
+      items: [
+        {
+          name: "全麦吐司+鸡蛋",
+          state: "ready_to_eat",
+          grams: 240,
+          kcal: 620,
+          proteinG: 32,
+          carbsG: 68,
+          fatG: 18,
+        },
+      ],
     },
   });
-  const day22 = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-22", headers: alice.headers });
+  const day22 = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-22",
+    headers: alice.headers,
+  });
   assert.equal(day22.statusCode, 200);
   assert.equal(day22.json().yesterdayHandoff?.kind, "incomplete_log");
   assert.equal(day22.json().yesterdayHandoff?.yesterdayDate, "2026-12-21");
@@ -1245,10 +1568,24 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
       title: "周末火锅聚餐",
       oilTier: "heavy",
       rinsed: false,
-      items: [{ name: "火锅套餐", state: "cooked_boiled", grams: 900, kcal: 2550, proteinG: 120, carbsG: 210, fatG: 130 }],
+      items: [
+        {
+          name: "火锅套餐",
+          state: "cooked_boiled",
+          grams: 900,
+          kcal: 2550,
+          proteinG: 120,
+          carbsG: 210,
+          fatG: 130,
+        },
+      ],
     },
   });
-  const day24 = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-24", headers: alice.headers });
+  const day24 = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-24",
+    headers: alice.headers,
+  });
   assert.equal(day24.json().yesterdayHandoff?.kind, "excess_budget");
   const flipRes = await app.inject({
     method: "POST",
@@ -1258,7 +1595,11 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
   });
   assert.equal(flipRes.statusCode, 200);
   assert.equal(flipRes.json().yesterdayHandoff, null);
-  assert.equal(flipRes.json().activeRemediation, null, "方案 A 翻篇不应在次日永久占据 activeRemediation");
+  assert.equal(
+    flipRes.json().activeRemediation,
+    null,
+    "方案 A 翻篇不应在次日永久占据 activeRemediation",
+  );
   assert.equal((await repository.getDayStatus(alice.user.id, "2026-12-23")).dayStatus, "feast");
 
   // 3. Flow B2: Excess budget (2600 kcal on 2026-12-25) -> gentle_spread applies 3-day deduction starting today (2026-12-26)
@@ -1272,10 +1613,24 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
       title: "聚餐大餐",
       oilTier: "heavy",
       rinsed: false,
-      items: [{ name: "烤肉大餐", state: "cooked_baked", grams: 850, kcal: 2600, proteinG: 130, carbsG: 180, fatG: 145 }],
+      items: [
+        {
+          name: "烤肉大餐",
+          state: "cooked_baked",
+          grams: 850,
+          kcal: 2600,
+          proteinG: 130,
+          carbsG: 180,
+          fatG: 145,
+        },
+      ],
     },
   });
-  const day26Before = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-26", headers: alice.headers });
+  const day26Before = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-26",
+    headers: alice.headers,
+  });
   assert.equal(day26Before.json().yesterdayHandoff?.kind, "excess_budget");
   const spreadRes = await app.inject({
     method: "POST",
@@ -1289,8 +1644,18 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
   assert.ok(spreadRes.json().targets.remediationDeltaKcal < 0);
 
   // 4. Flow C: Scheduled training on 2026-12-30 (no active remediation left by 2026-12-31) + rest on 2026-12-31 -> defer_training_to_today flips both & boosts today carbs
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-30", dayType: "training", eventType: "normal", bufferKcal: 0 });
-  await repository.upsertWeeklySchedule(alice.user.id, { planDate: "2026-12-31", dayType: "rest", eventType: "normal", bufferKcal: 0 });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-30",
+    dayType: "training",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
+  await repository.upsertWeeklySchedule(alice.user.id, {
+    planDate: "2026-12-31",
+    dayType: "rest",
+    eventType: "normal",
+    bufferKcal: 0,
+  });
   await app.inject({
     method: "POST",
     url: "/api/v1/meals",
@@ -1301,11 +1666,25 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
       title: "常规饮食",
       oilTier: "light",
       rinsed: false,
-      items: [{ name: "鸡胸米饭", state: "cooked_boiled", grams: 550, kcal: 1850, proteinG: 145, carbsG: 205, fatG: 48 }],
+      items: [
+        {
+          name: "鸡胸米饭",
+          state: "cooked_boiled",
+          grams: 550,
+          kcal: 1850,
+          proteinG: 145,
+          carbsG: 205,
+          fatG: 48,
+        },
+      ],
     },
   });
 
-  const day31Before = await app.inject({ method: "GET", url: "/api/v1/today?date=2026-12-31", headers: alice.headers });
+  const day31Before = await app.inject({
+    method: "GET",
+    url: "/api/v1/today?date=2026-12-31",
+    headers: alice.headers,
+  });
   assert.equal(day31Before.json().dayType, "rest");
   assert.equal(day31Before.json().yesterdayHandoff?.kind, "training_check");
   const restCarbs = day31Before.json().targets.carbsG;
@@ -1321,7 +1700,10 @@ test("次日早间轻量衔接（漏记保护 mark_rough / 超标衔接 flip_pag
   assert.equal(deferRes.json().dayType, "training");
   assert.ok(deferRes.json().targets.carbsG > restCarbs, "顺延力训到今天后，今日碳水配额应立即上调");
   assert.equal((await repository.getWeeklySchedule(alice.user.id, "2026-12-30"))?.dayType, "rest");
-  assert.equal((await repository.getWeeklySchedule(alice.user.id, "2026-12-31"))?.dayType, "training");
+  assert.equal(
+    (await repository.getWeeklySchedule(alice.user.id, "2026-12-31"))?.dayType,
+    "training",
+  );
 
   await app.close();
 });
@@ -1338,21 +1720,51 @@ test("多餐次复用昨天：支持早饭/晚饭/加餐、无午饭兜底及 ye
       mealSlot: "breakfast",
       title: "水煮蛋燕麦",
       oilTier: "light",
-      items: [{ name: "燕麦", state: "dried", grams: 50, kcal: 189, proteinG: 6.9, carbsG: 33.1, fatG: 3.4 }],
+      items: [
+        {
+          name: "燕麦",
+          state: "dried",
+          grams: 50,
+          kcal: 189,
+          proteinG: 6.9,
+          carbsG: 33.1,
+          fatG: 3.4,
+        },
+      ],
     },
     {
       logDate: "2026-12-25",
       mealSlot: "dinner",
       title: "香煎鸡胸糙米饭",
       oilTier: "light",
-      items: [{ name: "鸡胸肉", state: "cooked_stirfried", grams: 160, kcal: 308, proteinG: 42.5, carbsG: 1.0, fatG: 10.2 }],
+      items: [
+        {
+          name: "鸡胸肉",
+          state: "cooked_stirfried",
+          grams: 160,
+          kcal: 308,
+          proteinG: 42.5,
+          carbsG: 1.0,
+          fatG: 10.2,
+        },
+      ],
     },
     {
       logDate: "2026-12-25",
       mealSlot: "snack",
       title: "乳清蛋白配香蕉",
       oilTier: "light",
-      items: [{ name: "乳清蛋白粉", state: "dried", grams: 40, kcal: 152, proteinG: 32, carbsG: 2, fatG: 1 }],
+      items: [
+        {
+          name: "乳清蛋白粉",
+          state: "dried",
+          grams: 40,
+          kcal: 152,
+          proteinG: 32,
+          carbsG: 2,
+          fatG: 1,
+        },
+      ],
     },
   ];
 
@@ -1379,7 +1791,11 @@ test("多餐次复用昨天：支持早饭/晚饭/加餐、无午饭兜底及 ye
     todayBody.yesterdayMeals.map((m) => m.mealSlot),
     ["breakfast", "dinner", "snack"],
   );
-  assert.ok(todayBody.yesterdayMeals.every((m) => Boolean(m.id && m.title && typeof m.kcal === "number" && typeof m.proteinG === "number")));
+  assert.ok(
+    todayBody.yesterdayMeals.every((m) =>
+      Boolean(m.id && m.title && typeof m.kcal === "number" && typeof m.proteinG === "number"),
+    ),
+  );
   assert.ok(todayBody.yesterdayLunch);
   assert.equal(todayBody.yesterdayLunch.mealSlot, "snack");
 
@@ -1427,8 +1843,14 @@ test("多餐次复用昨天：支持早饭/晚饭/加餐、无午饭兜底及 ye
 test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam: true，且迁移脚本幂等重置旧数据", async () => {
   const repository = new MemoryRepository();
   const app = await buildApp({ config: baseConfig, repository, logger: false });
-  const alice = await createAuthedUser(app, repository, { username: "alice_iso", displayName: "Alice Iso" });
-  const bob = await createAuthedUser(app, repository, { username: "bob_iso", displayName: "Bob Iso" });
+  const alice = await createAuthedUser(app, repository, {
+    username: "alice_iso",
+    displayName: "Alice Iso",
+  });
+  const bob = await createAuthedUser(app, repository, {
+    username: "bob_iso",
+    displayName: "Bob Iso",
+  });
 
   // 1. User A posts a food with sharedWithTeam: true and forceSave: true (mismatched macros allowed for own private food)
   const createAliceFood = await app.inject({
@@ -1450,7 +1872,11 @@ test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam:
   });
   assert.equal(createAliceFood.statusCode, 201);
   const aliceFood = createAliceFood.json().food;
-  assert.equal(aliceFood.sharedWithTeam, false, "POST /api/v1/foods/team must always persist sharedWithTeam: false");
+  assert.equal(
+    aliceFood.sharedWithTeam,
+    false,
+    "POST /api/v1/foods/team must always persist sharedWithTeam: false",
+  );
 
   // Direct repository.createTeamFood with sharedWithTeam: true also persists false
   const directFood = await repository.createTeamFood(alice.user.id, {
@@ -1514,7 +1940,10 @@ test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam:
     headers: bob.headers,
   });
   assert.equal(bobSearchPoison.statusCode, 200);
-  assert.equal(bobSearchPoison.json().foods.some((f) => f.id === aliceFood.id), false);
+  assert.equal(
+    bobSearchPoison.json().foods.some((f) => f.id === aliceFood.id),
+    false,
+  );
 
   // ScannedFoodsSheet.tsx calls api.searchFoods("", "all") -> GET /api/v1/foods/search? and filters tier === 0 || Boolean(barcode)
   const bobSheetRes = await app.inject({
@@ -1526,7 +1955,10 @@ test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam:
   const bobSheetFoods = bobSheetRes.json().foods.filter((f) => f.tier === 0 || Boolean(f.barcode));
   assert.equal(bobSheetFoods.length, 1);
   assert.equal(bobSheetFoods[0].id, bobFood.id);
-  assert.equal(bobSheetFoods.some((f) => f.id === aliceFood.id || f.id === directFood.id), false);
+  assert.equal(
+    bobSheetFoods.some((f) => f.id === aliceFood.id || f.id === directFood.id),
+    false,
+  );
 
   // User B can edit & delete every item in their ScannedFoodsSheet list, but gets 404 on User A's food
   const bobPatchAlice = await app.inject({
@@ -1580,10 +2012,12 @@ test("安全回归：team_foods 严格按 userId 隔离，忽略 sharedWithTeam:
     new URL("../drizzle/0004_v2_isolate_team_foods.sql", import.meta.url),
     "utf8",
   );
-  assert.match(migrationSql, /UPDATE\s+team_foods\s+SET\s+shared_with_team\s*=\s*false\s+WHERE\s+shared_with_team\s*=\s*true/i);
+  assert.match(
+    migrationSql,
+    /UPDATE\s+team_foods\s+SET\s+shared_with_team\s*=\s*false\s+WHERE\s+shared_with_team\s*=\s*true/i,
+  );
   assert.doesNotMatch(migrationSql, /\bDELETE\s+FROM\b/i);
   assert.doesNotMatch(migrationSql, /\bDROP\s+COLUMN\b/i);
 
   await app.close();
 });
-

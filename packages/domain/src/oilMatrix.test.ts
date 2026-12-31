@@ -23,7 +23,12 @@ describe("oilMatrix (2D oil absorption matrix)", () => {
       "cooked_baked",
     ] as const) {
       assert.equal(getBaseOilAbsorptionRate("sponge", method), 0);
-      const res = calculateAbsorbedOil({ rawGrams: 200, porosityClass: "sponge", method, oilTier: "heavy" });
+      const res = calculateAbsorbedOil({
+        rawGrams: 200,
+        porosityClass: "sponge",
+        method,
+        oilTier: "heavy",
+      });
       assert.equal(res.absorbedOilG, 0);
       assert.equal(res.addedKcal, 0);
     }
@@ -132,7 +137,8 @@ describe("oilMatrix (2D oil absorption matrix)", () => {
     assert.equal(brushedBake.absorbedOilG, 3);
 
     assert.throws(
-      () => calculateAbsorbedOil({ rawGrams: -1, porosityClass: "dense", method: "cooked_stirfried" }),
+      () =>
+        calculateAbsorbedOil({ rawGrams: -1, porosityClass: "dense", method: "cooked_stirfried" }),
       RangeError,
     );
   });

@@ -30,9 +30,9 @@ describe("weekUtils", () => {
     expect(res.cappedBufferKcal).toBe(350);
     expect(res.wasCapped).toBe(true);
     expect(res.notice).toContain("350 kcal");
-    expect(res.breakfastTargetKcal + res.lunchTargetKcal + res.dinnerFeastBudgetKcal).toBeGreaterThanOrEqual(
-      2200
-    );
+    expect(
+      res.breakfastTargetKcal + res.lunchTargetKcal + res.dinnerFeastBudgetKcal,
+    ).toBeGreaterThanOrEqual(2200);
   });
 
   it("formats meters and kilometers cleanly", () => {

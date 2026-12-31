@@ -15,13 +15,56 @@ describe("weeklyInsights (flexible weekly adherence & deterministic 14d+ hidden 
       weekStartDate: "2026-04-06",
       asOfDate: "2026-04-12",
       days: [
-        { date: "2026-04-06", consumedKcal: 1980, targetKcal: 2000, proteinG: 145, targetProteinG: 150 }, // green (-1%, 97%)
-        { date: "2026-04-07", consumedKcal: 2220, targetKcal: 2000, proteinG: 130, targetProteinG: 150 }, // green (+11%, 86.7%)
-        { date: "2026-04-08", consumedKcal: 1780, targetKcal: 2000, proteinG: 128, targetProteinG: 150 }, // green (-11%, 85.3%)
-        { date: "2026-04-09", consumedKcal: 2050, targetKcal: 2000, proteinG: 155, targetProteinG: 150 }, // green
-        { date: "2026-04-10", consumedKcal: 2850, targetKcal: 2000, proteinG: 120, targetProteinG: 150, dayStatus: "feast" }, // feast neutral
-        { date: "2026-04-11", consumedKcal: 2010, targetKcal: 2000, proteinG: 140, targetProteinG: 150 }, // green
-        { date: "2026-04-12", consumedKcal: 2400, targetKcal: 2000, proteinG: 100, targetProteinG: 150 }, // missed (+20%, 67%)
+        {
+          date: "2026-04-06",
+          consumedKcal: 1980,
+          targetKcal: 2000,
+          proteinG: 145,
+          targetProteinG: 150,
+        }, // green (-1%, 97%)
+        {
+          date: "2026-04-07",
+          consumedKcal: 2220,
+          targetKcal: 2000,
+          proteinG: 130,
+          targetProteinG: 150,
+        }, // green (+11%, 86.7%)
+        {
+          date: "2026-04-08",
+          consumedKcal: 1780,
+          targetKcal: 2000,
+          proteinG: 128,
+          targetProteinG: 150,
+        }, // green (-11%, 85.3%)
+        {
+          date: "2026-04-09",
+          consumedKcal: 2050,
+          targetKcal: 2000,
+          proteinG: 155,
+          targetProteinG: 150,
+        }, // green
+        {
+          date: "2026-04-10",
+          consumedKcal: 2850,
+          targetKcal: 2000,
+          proteinG: 120,
+          targetProteinG: 150,
+          dayStatus: "feast",
+        }, // feast neutral
+        {
+          date: "2026-04-11",
+          consumedKcal: 2010,
+          targetKcal: 2000,
+          proteinG: 140,
+          targetProteinG: 150,
+        }, // green
+        {
+          date: "2026-04-12",
+          consumedKcal: 2400,
+          targetKcal: 2000,
+          proteinG: 100,
+          targetProteinG: 150,
+        }, // missed (+20%, 67%)
       ],
     });
 
@@ -55,7 +98,15 @@ describe("weeklyInsights (flexible weekly adherence & deterministic 14d+ hidden 
     const lowProt = computeWeeklyAdherence({
       weekStartDate: "2026-04-06",
       asOfDate: "2026-04-06",
-      days: [{ date: "2026-04-06", consumedKcal: 2000, targetKcal: 2000, proteinG: 120, targetProteinG: 150 }], // 80% < 85%
+      days: [
+        {
+          date: "2026-04-06",
+          consumedKcal: 2000,
+          targetKcal: 2000,
+          proteinG: 120,
+          targetProteinG: 150,
+        },
+      ], // 80% < 85%
     });
     assert.equal(lowProt.days[0].status, "missed");
     assert.equal(lowProt.greenDays, 0);
@@ -66,9 +117,27 @@ describe("weeklyInsights (flexible weekly adherence & deterministic 14d+ hidden 
       weekStartDate: "2026-04-06",
       asOfDate: "2026-04-08", // Wed
       days: [
-        { date: "2026-04-06", consumedKcal: 2000, targetKcal: 2000, proteinG: 150, targetProteinG: 150 },
-        { date: "2026-04-07", consumedKcal: 1980, targetKcal: 2000, proteinG: 145, targetProteinG: 150 },
-        { date: "2026-04-08", consumedKcal: 2020, targetKcal: 2000, proteinG: 148, targetProteinG: 150 },
+        {
+          date: "2026-04-06",
+          consumedKcal: 2000,
+          targetKcal: 2000,
+          proteinG: 150,
+          targetProteinG: 150,
+        },
+        {
+          date: "2026-04-07",
+          consumedKcal: 1980,
+          targetKcal: 2000,
+          proteinG: 145,
+          targetProteinG: 150,
+        },
+        {
+          date: "2026-04-08",
+          consumedKcal: 2020,
+          targetKcal: 2000,
+          proteinG: 148,
+          targetProteinG: 150,
+        },
         {
           date: "2026-04-10", // Fri (future!)
           consumedKcal: 0,
@@ -163,7 +232,10 @@ describe("weeklyInsights (flexible weekly adherence & deterministic 14d+ hidden 
       codes.includes("low_protein_lunch_evening_overage"),
       `Expected low_protein_lunch_evening_overage in ${codes}`,
     );
-    assert.ok(codes.includes("high_low_confidence_share"), `Expected high_low_confidence_share in ${codes}`);
+    assert.ok(
+      codes.includes("high_low_confidence_share"),
+      `Expected high_low_confidence_share in ${codes}`,
+    );
 
     // Sample size gate: if only 2 days have low lunch protein (<3), pattern MUST NOT trigger
     const tooFewLowLunchLogs = logs.map((d, idx) => ({

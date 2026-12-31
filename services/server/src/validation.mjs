@@ -23,7 +23,11 @@ export function formatZodError(zodError, fallbackMessage = "请求参数格式�
   };
 }
 
-export function parseWithSchema(schema, input, { reply = null, fallbackMessage = "请求参数格式无效" } = {}) {
+export function parseWithSchema(
+  schema,
+  input,
+  { reply = null, fallbackMessage = "请求参数格式无效" } = {},
+) {
   const result = schema.safeParse(input);
   if (!result.success) {
     const payload = formatZodError(result.error, fallbackMessage);

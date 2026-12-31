@@ -20,7 +20,7 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
     nodes.push(
       <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-semibold text-[#111214]">
         {match[1].trim()}
-      </strong>
+      </strong>,
     );
     lastIdx = boldPattern.lastIndex;
   }
@@ -61,7 +61,7 @@ export function FormattedAssistantText({ text, streaming = false }: FormattedAss
           className="text-[14px] font-bold text-[#111214] pt-0.5 leading-[1.45]"
         >
           {renderInline(headingText, `h-${idx}`)}
-        </div>
+        </div>,
       );
       return;
     }
@@ -72,7 +72,7 @@ export function FormattedAssistantText({ text, streaming = false }: FormattedAss
         <div key={`li-${idx}`} className="flex items-start gap-2 leading-[1.55]">
           <span className="w-1.5 h-1.5 rounded-full bg-[#111214]/45 mt-[9px] shrink-0" />
           <span className="flex-1 min-w-0">{renderInline(itemText, `li-${idx}`)}</span>
-        </div>
+        </div>,
       );
       return;
     }
@@ -80,7 +80,7 @@ export function FormattedAssistantText({ text, streaming = false }: FormattedAss
     blocks.push(
       <p key={`p-${idx}`} className="leading-[1.55]">
         {renderInline(trimmed, `p-${idx}`)}
-      </p>
+      </p>,
     );
   });
 

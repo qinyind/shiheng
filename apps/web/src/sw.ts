@@ -17,7 +17,7 @@ precacheAndRoute(self.__WB_MANIFEST ?? []);
 // 静态图片采用 StaleWhileRevalidate；API 严格不缓存写接口，仅做网络优先读兜底
 registerRoute(
   ({ request }) => request.destination === "image",
-  new StaleWhileRevalidate({ cacheName: "meal-meter-images-v2" })
+  new StaleWhileRevalidate({ cacheName: "meal-meter-images-v2" }),
 );
 
 registerRoute(
@@ -28,8 +28,8 @@ registerRoute(
     }),
     {
       denylist: [/^\/api\//],
-    }
-  )
+    },
+  ),
 );
 
 interface PushPayload {
@@ -69,7 +69,7 @@ self.addEventListener("push", (event) => {
       badge: "/icons/icon-192.png",
       tag: payload.tag || "meal-meter-reminder",
       data: { url: targetUrl },
-    })
+    }),
   );
 });
 
@@ -89,6 +89,6 @@ self.addEventListener("notificationclick", (event) => {
         }
       }
       return self.clients.openWindow(targetUrl);
-    })
+    }),
   );
 });

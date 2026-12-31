@@ -103,7 +103,9 @@ function toEditableItem(item: MealItemRecord, meal: MealRecord): EditableDraftIt
   const estimatedInitialOilG =
     typeof item.absorbedOilG === "number" && Number.isFinite(item.absorbedOilG)
       ? item.absorbedOilG
-      : (safeEdible / yieldFactor) * getOilBaseRate(porosityClass, item.state, item.name) * initialMultiplier;
+      : (safeEdible / yieldFactor) *
+        getOilBaseRate(porosityClass, item.state, item.name) *
+        initialMultiplier;
 
   const baseFat = Math.max(0, item.fatG - estimatedInitialOilG);
   const baseKcal = Math.max(0, item.kcal - estimatedInitialOilG * KCAL_PER_GRAM_FAT);
@@ -151,12 +153,12 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
 
   const computed = useMemo(
     () => calculateDraftNutrition(draftItems, oilChoice),
-    [draftItems, oilChoice]
+    [draftItems, oilChoice],
   );
 
   const serializeItems = (): MealItemRecord[] => {
     const nonZeroItems = computed.items.filter(
-      (item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1)
+      (item) => !(isCookingOilItem(item) && item.grams <= 0 && computed.items.length > 1),
     );
     return nonZeroItems.map((item) => ({
       id: item.id,
@@ -255,7 +257,7 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
           };
         }
         return { ...item, grams: Math.max(10, Math.round(item.grams + delta)) };
-      })
+      }),
     );
   };
 
@@ -343,18 +345,17 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
                       )}
                     </div>
                     <div className="text-[11px] font-medium text-[#525B69] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-semibold text-[#111214]">{Math.round(item.kcal)} kcal</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                        蛋{item.proteinG}g
+                      <span className="font-semibold text-[#111214]">
+                        {Math.round(item.kcal)} kcal
                       </span>
                       <span className="inline-flex items-center gap-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-                        碳{item.carbsG}g
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />蛋{item.proteinG}g
                       </span>
                       <span className="inline-flex items-center gap-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />
-                        脂{item.fatG}g
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />碳{item.carbsG}g
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1]" />脂{item.fatG}g
                       </span>
                       {item.absorbedOilG > 0 && (
                         <span className="text-[#B45309]">含油{item.absorbedOilG}g</span>
@@ -417,7 +418,11 @@ export function MealDetailSheet({ meal, onClose }: MealDetailSheetProps) {
               className="touch-target-h flex items-center gap-1 text-[12px] font-medium text-[#525B69]"
             >
               <span>{showProvenance ? "收起生熟折算与成分依据" : "查看生熟折算与成分依据"}</span>
-              {showProvenance ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              {showProvenance ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
             </button>
             {showProvenance && (
               <div className="mt-1.5 rounded-2xl bg-[#F3F4F6] p-3 text-[12px] leading-relaxed text-[#525B69] tabular-nums space-y-1">

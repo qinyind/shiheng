@@ -105,26 +105,46 @@ describe("remediation (IOC REDs / ISSN / ACSM+Pontzer safety engine)", () => {
 
   it("computes ACSM net MET (minus 1 MET) * 0.72 Pontzer factor and caps single session at 300 kcal", () => {
     // Brisk walk 4.3 MET -> net 3.3 MET * 75kg * 0.75h = 185.625 -> * 0.72 = 134 kcal
-    const walk = calculateEffectiveExerciseOffset({ activityKey: "brisk_walk", weightKg: 75, durationMinutes: 45 });
+    const walk = calculateEffectiveExerciseOffset({
+      activityKey: "brisk_walk",
+      weightKg: 75,
+      durationMinutes: 45,
+    });
     assert.equal(walk.compensationFactor, PONTZER_NET_EFFECTIVENESS);
     assert.equal(walk.netKcal, Math.round(3.3 * 75 * 0.75));
     assert.equal(walk.effectiveKcal, Math.round(walk.netKcal * 0.72));
 
     // Extreme 120-min jog should still hard-cap at 300 kcal
-    const extreme = calculateEffectiveExerciseOffset({ activityKey: "easy_jog", weightKg: 90, durationMinutes: 120 });
+    const extreme = calculateEffectiveExerciseOffset({
+      activityKey: "easy_jog",
+      weightKg: 90,
+      durationMinutes: 120,
+    });
     assert.equal(extreme.effectiveKcal, MAX_EXERCISE_OFFSET_KCAL);
   });
 
   it("triggers protein rescue ONLY when deficit > 15g and suppresses it when calories are heavily exceeded", () => {
-    const smallGap = evaluateProteinRescue({ proteinDeficitG: 14, remainingKcal: 300, excessKcal: 0 });
+    const smallGap = evaluateProteinRescue({
+      proteinDeficitG: 14,
+      remainingKcal: 300,
+      excessKcal: 0,
+    });
     assert.equal(smallGap.triggered, false);
 
-    const realGap = evaluateProteinRescue({ proteinDeficitG: 28, remainingKcal: 260, excessKcal: 0 });
+    const realGap = evaluateProteinRescue({
+      proteinDeficitG: 28,
+      remainingKcal: 260,
+      excessKcal: 0,
+    });
     assert.equal(realGap.triggered, true);
     assert.equal(realGap.suggestions.length, 3);
     assert.ok(realGap.suggestions[0].proteinG >= 15);
 
-    const doubleOverrunGuard = evaluateProteinRescue({ proteinDeficitG: 30, remainingKcal: -450, excessKcal: 450 });
+    const doubleOverrunGuard = evaluateProteinRescue({
+      proteinDeficitG: 30,
+      remainingKcal: -450,
+      excessKcal: 450,
+    });
     assert.equal(doubleOverrunGuard.triggered, false);
     assert.equal(doubleOverrunGuard.suppressedForCalorieSafety, true);
   });

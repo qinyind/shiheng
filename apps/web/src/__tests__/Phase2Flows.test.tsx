@@ -17,7 +17,7 @@ function renderApp() {
   return render(
     <QueryClientProvider client={queryClient}>
       <App />
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -43,7 +43,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     // Enter 周计划 from Today top pill while bottom nav remains strictly 3 tabs
     expect(screen.getAllByRole("button", { name: /^(今日|助手|趋势)$/ })).toHaveLength(3);
     await user.click(screen.getByRole("button", { name: "周计划" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument(),
+    );
 
     // 7-day strip renders 7 day options
     const dayOptions = await screen.findAllByRole("option");
@@ -132,7 +134,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     await user.click(screen.getByRole("button", { name: /好店白名单/ }));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "好店白名单" })).toBeInTheDocument();
-      expect(screen.getAllByRole("button", { name: "一键记今日" }).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByRole("button", { name: "一键记今日" }).length).toBeGreaterThanOrEqual(
+        1,
+      );
     });
   });
 
@@ -170,7 +174,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     await user.click(screen.getByRole("button", { name: "按住或点击说话记餐" }));
     await waitFor(() => {
       expect(screen.getByTestId("dictation-fallback-banner")).toHaveTextContent(
-        "已切换文字输入，可直接用键盘语音听写"
+        "已切换文字输入，可直接用键盘语音听写",
       );
     });
 
@@ -211,7 +215,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
       expect(screen.getByTestId("audio-transcript-box")).toBeInTheDocument();
       expect(screen.getByTestId("assistant-plan-command-preview")).toBeInTheDocument();
       expect(screen.getByLabelText("语音听写排班原文")).toHaveValue(
-        "周三出差挪到周四，周五聚餐留 350 大卡"
+        "周三出差挪到周四，周五聚餐留 350 大卡",
       );
     });
   });
@@ -242,7 +246,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/today")) {
@@ -271,7 +275,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             suggestion: null,
             activeRemediation: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/insights/weekly")) {
@@ -308,7 +312,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             summaryLines: [],
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/places/saved")) {
@@ -329,13 +333,16 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             places: [],
             notice: "服务端未配置高德地图 Key，当前仅显示已存好店。",
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/api/v1/assistant/parse-audio") || url.includes("/api/v1/assistant/transcribe-audio")) {
+      if (
+        url.includes("/api/v1/assistant/parse-audio") ||
+        url.includes("/api/v1/assistant/transcribe-audio")
+      ) {
         return new Response(
           JSON.stringify({ error: "当前模型不支持语音输入", fallback: "dictation" }),
-          { status: 422, headers: { "Content-Type": "application/json" } }
+          { status: 422, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/trend")) {
@@ -355,7 +362,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               estimatedTdeeKcal: 2300,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/memory")) {
@@ -396,7 +403,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       return new Response(JSON.stringify({}), {
@@ -425,8 +432,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     Object.defineProperty(navigator, "geolocation", {
       configurable: true,
       value: {
-        getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) =>
-          ok({ coords: { latitude: 31.23, longitude: 121.47 } }),
+        getCurrentPosition: (
+          ok: (p: { coords: { latitude: number; longitude: number } }) => void,
+        ) => ok({ coords: { latitude: 31.23, longitude: 121.47 } }),
       },
     });
     await user.click(screen.getByRole("button", { name: "使用当前定位" }));
@@ -470,7 +478,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     await user.click(screen.getByRole("button", { name: "完成录音并识别" }));
     await waitFor(() => {
       expect(screen.getByTestId("dictation-fallback-banner")).toHaveTextContent(
-        "已切换文字输入，可直接用键盘语音听写"
+        "已切换文字输入，可直接用键盘语音听写",
       );
     });
   });
@@ -508,7 +516,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
             mealPlan: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/assistant/plan-command")) {
@@ -522,7 +530,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             quota: { dailyLimit: 100, remaining: 99 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/plan/generate-recipes")) {
@@ -532,7 +540,13 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               weekStartDate: "2026-12-21",
               title: "实测高蛋白周食谱",
               summary: "已严格避开全部忌口并平衡蛋白分配。",
-              preferences: { daysCount: 3, budgetCny: 320, cookingMode: "mixed", dislikes: [], includeStaples: true },
+              preferences: {
+                daysCount: 3,
+                budgetCny: 320,
+                cookingMode: "mixed",
+                dislikes: [],
+                includeStaples: true,
+              },
               days: [
                 {
                   planDate: "2026-12-21",
@@ -548,7 +562,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
                       proteinG: 46,
                       carbsG: 60,
                       fatG: 12,
-                      ingredients: [{ name: "鸡胸肉", edibleGrams: 180, ediblePct: 100, category: "protein" }],
+                      ingredients: [
+                        { name: "鸡胸肉", edibleGrams: 180, ediblePct: 100, category: "protein" },
+                      ],
                     },
                   ],
                 },
@@ -557,7 +573,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             quota: { dailyLimit: 100, remaining: 98 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/plan/recipes/save")) {
@@ -570,7 +586,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               ...body,
             },
           }),
-          { status: 201, headers: { "Content-Type": "application/json" } }
+          { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/profile")) {
@@ -593,7 +609,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             },
             safetyFloors: { minKcal: 1650, minProteinG: 140, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/today")) {
@@ -609,7 +625,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     const user = userEvent.setup();
     renderApp();
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument(),
+    );
 
     // 1. Empty changes disables 应用排班
     await user.type(screen.getByPlaceholderText(/一句话改排班/), "不用改了");
@@ -668,7 +686,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             suggestion: null,
             activeRemediation: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/places/saved")) {
@@ -731,7 +749,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
             places: [],
             notice: null,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/places/B0CHAIN01/dishes")) {
@@ -755,7 +773,7 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
               fatG: 13,
             },
           }),
-          { status: 201, headers: { "Content-Type": "application/json" } }
+          { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
       return new Response(JSON.stringify({}), {
@@ -767,8 +785,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     Object.defineProperty(navigator, "geolocation", {
       configurable: true,
       value: {
-        getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) =>
-          ok({ coords: { latitude: 31.2304, longitude: 121.4737 } }),
+        getCurrentPosition: (
+          ok: (p: { coords: { latitude: number; longitude: number } }) => void,
+        ) => ok({ coords: { latitude: 31.2304, longitude: 121.4737 } }),
       },
     });
 
@@ -782,7 +801,9 @@ describe("Meal Meter v2 Phase 2 Flows", () => {
     // 1. Click 使用当前定位 -> first fetch; click 重新定位 with SAME coords -> second fetch!
     await user.click(screen.getByRole("button", { name: "使用当前定位" }));
     await waitFor(() => expect(nearbyCallCount).toBe(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "重新定位" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "重新定位" })).toBeInTheDocument(),
+    );
 
     await user.click(screen.getByRole("button", { name: "重新定位" }));
     await waitFor(() => expect(nearbyCallCount).toBe(2));
@@ -828,7 +849,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     await user.click(screen.getByRole("button", { name: "发送" }));
 
     await waitFor(() =>
-      expect(screen.getByText(/一杯纯黑咖啡只有约 2–5 kcal/)).toBeInTheDocument()
+      expect(screen.getByText(/一杯纯黑咖啡只有约 2–5 kcal/)).toBeInTheDocument(),
     );
 
     // Switch away to Today and back to Assistant
@@ -836,9 +857,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "助手" }));
 
-    await waitFor(() =>
-      expect(screen.getByText("早起喝黑咖啡算热量吗？")).toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.getByText("早起喝黑咖啡算热量吗？")).toBeInTheDocument());
     expect(screen.getByText(/一杯纯黑咖啡只有约 2–5 kcal/)).toBeInTheDocument();
   });
 
@@ -866,10 +885,14 @@ describe("UX Continuity Fixes (10-item batch)", () => {
     await user.click(screen.getByText("青椒肉丝饭"));
 
     await waitFor(() => expect(screen.getByTestId("meal-detail-total-kcal")).toBeInTheDocument());
-    const initialKcal = Number(screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""));
+    const initialKcal = Number(
+      screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""),
+    );
 
     await user.click(screen.getByRole("button", { name: "少油" }));
-    const lightKcal = Number(screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""));
+    const lightKcal = Number(
+      screen.getByTestId("meal-detail-total-kcal").textContent?.replace(/,/g, ""),
+    );
     expect(lightKcal).toBeLessThan(initialKcal);
     expect(screen.getByRole("button", { name: "存为常吃模板" })).toBeInTheDocument();
   });
@@ -906,7 +929,7 @@ describe("UX Continuity Fixes (10-item batch)", () => {
             },
             safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/trend")) {
@@ -926,24 +949,30 @@ describe("UX Continuity Fixes (10-item batch)", () => {
               estimatedTdeeKcal: null,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/reminders")) {
         return new Response(
           JSON.stringify({
-            rule: { enabled: false, maxPerDay: 2, lunchTime: "12:30", dinnerTime: "19:30", skipIfLogged: true },
+            rule: {
+              enabled: false,
+              maxPerDay: 2,
+              lunchTime: "12:30",
+              dinnerTime: "19:30",
+              skipIfLogged: true,
+            },
             vapidPublicKey: "",
             pushSubscribed: false,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/api/v1/ai/status")) {
-        return new Response(
-          JSON.stringify({ configured: true, dailyLimit: 100, remaining: 99 }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
+        return new Response(JSON.stringify({ configured: true, dailyLimit: 100, remaining: 99 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       return new Response(JSON.stringify({}), {
         status: 200,
@@ -986,7 +1015,9 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
     window.location.hash = "#/plan";
     renderApp();
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "周计划" })).toBeInTheDocument(),
+    );
     expect(screen.getByText(/本周 ·/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "沿用上周排班" })).toBeInTheDocument();
 
@@ -1028,7 +1059,9 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "记一笔" }));
     await user.click(await screen.findByText("搜索食物库"));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "搜索食物库" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "搜索食物库" })).toBeInTheDocument(),
+    );
 
     const matches = await screen.findAllByText(/熟米饭|鸡胸肉|牛肉|鸡蛋/);
     await user.click(matches[0]);
@@ -1048,7 +1081,7 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
       new Response(JSON.stringify({ error: "未登录" }), {
         status: 401,
         headers: { "Content-Type": "application/json" },
-      })
+      }),
     );
     renderApp();
     await waitFor(() => expect(screen.getByRole("button", { name: "登录" })).toBeInTheDocument());
@@ -1080,13 +1113,22 @@ describe("Systemic 12-item Upgrade Flows (P0 + P1 + P2)", () => {
             },
             safetyFloors: { minKcal: 1600, minProteinG: 120, minFatRegularG: 45 },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      return new Response(JSON.stringify({ meals: [], consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }, remaining: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 }, targets: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 }, progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 } }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          meals: [],
+          consumed: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 },
+          remaining: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 },
+          targets: { kcal: 2000, proteinG: 140, carbsG: 200, fatG: 60 },
+          progress: { kcalPct: 0, proteinPct: 0, carbsPct: 0, fatPct: 0 },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     });
     renderApp();
     await waitFor(() => expect(screen.getByText("30 秒设定基础档案")).toBeInTheDocument());
@@ -1103,7 +1145,7 @@ describe("AI Deep Hub Components & Flows", () => {
 
   it("renders bold markdown and bullet lists without raw asterisks via FormattedAssistantText", () => {
     const { container } = render(
-      <FormattedAssistantText text={"这顿约 **440 kcal**\n- 蛋白 25g\n- 碳水 34g"} />
+      <FormattedAssistantText text={"这顿约 **440 kcal**\n- 蛋白 25g\n- 碳水 34g"} />,
     );
     const strong = container.querySelector("strong");
     expect(strong).not.toBeNull();
@@ -1155,13 +1197,9 @@ describe("AI Deep Hub Components & Flows", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <AppProvider>
-          <AssistantActionCards
-            entries={entries}
-            onDismiss={vi.fn()}
-            onMarkApplied={vi.fn()}
-          />
+          <AssistantActionCards entries={entries} onDismiss={vi.fn()} onMarkApplied={vi.fn()} />
         </AppProvider>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
 
     expect(screen.getByTestId("food-label-card")).toBeInTheDocument();
@@ -1211,13 +1249,9 @@ describe("AI Deep Hub Components & Flows", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <AppProvider>
-          <AssistantActionCards
-            entries={entries}
-            onDismiss={vi.fn()}
-            onMarkApplied={vi.fn()}
-          />
+          <AssistantActionCards entries={entries} onDismiss={vi.fn()} onMarkApplied={vi.fn()} />
         </AppProvider>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
     expect(screen.getByText("确认修改已记餐食")).toBeInTheDocument();
     expect(screen.getByText("2026-12-28")).toBeInTheDocument();

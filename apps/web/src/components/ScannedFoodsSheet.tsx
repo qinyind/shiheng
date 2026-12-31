@@ -11,8 +11,14 @@ const QUICK_GRAMS = [50, 100, 150, 200] as const;
 const SERVING_UNIT_OPTIONS = ["片", "盒", "瓶", "袋", "个", "根", "勺", "杯", "罐", "份"] as const;
 
 export function ScannedFoodsSheet() {
-  const { scannedFoodsOpen, setScannedFoodsOpen, triggerPhotoPicker, api, selectedDate, showToast } =
-    useApp();
+  const {
+    scannedFoodsOpen,
+    setScannedFoodsOpen,
+    triggerPhotoPicker,
+    api,
+    selectedDate,
+    showToast,
+  } = useApp();
   const queryClient = useQueryClient();
 
   const [barcodeInput, setBarcodeInput] = useState("");
@@ -207,7 +213,7 @@ export function ScannedFoodsSheet() {
   const isFormOpen = adding || editingFood !== null;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const unitOptions = SERVING_UNIT_OPTIONS.includes(
-    servingUnit as (typeof SERVING_UNIT_OPTIONS)[number]
+    servingUnit as (typeof SERVING_UNIT_OPTIONS)[number],
   )
     ? SERVING_UNIT_OPTIONS
     : [servingUnit, ...SERVING_UNIT_OPTIONS];
@@ -264,12 +270,7 @@ export function ScannedFoodsSheet() {
                 placeholder="输入 13 位包装条码查询…"
                 className="flex-1 min-w-0 touch-target-h bg-transparent text-[13px] text-[#111214] placeholder-[#8E96A3] outline-none tabular-nums"
               />
-              <TouchPillButton
-                type="submit"
-                variant="soft"
-                compactVisual
-                pillClassName="px-3"
-              >
+              <TouchPillButton type="submit" variant="soft" compactVisual pillClassName="px-3">
                 <Search className="w-3.5 h-3.5" />
                 <span>查询</span>
               </TouchPillButton>
@@ -294,11 +295,7 @@ export function ScannedFoodsSheet() {
                   <span className="text-[15px] font-bold text-[#111214]">
                     {editingFood ? "编辑包装食品" : "新增常用包装食品"}
                   </span>
-                  <TouchPillButton
-                    variant="ghost"
-                    compactVisual
-                    onClick={resetForm}
-                  >
+                  <TouchPillButton variant="ghost" compactVisual onClick={resetForm}>
                     取消
                   </TouchPillButton>
                 </div>
@@ -422,7 +419,10 @@ export function ScannedFoodsSheet() {
               ) : (
                 foods.map((item) => {
                   const isLogging = loggingFoodId === item.id;
-                  const numericGrams = Math.max(5, Math.min(2000, Math.round(Number(logGrams) || 100)));
+                  const numericGrams = Math.max(
+                    5,
+                    Math.min(2000, Math.round(Number(logGrams) || 100)),
+                  );
                   const scale = numericGrams / 100;
                   const sz = Number(item.servingSizeG) || 100;
                   const unit = item.servingUnit || "份";
@@ -438,10 +438,12 @@ export function ScannedFoodsSheet() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[15px] font-bold text-[#111214] truncate">{item.name}</div>
+                          <div className="text-[15px] font-bold text-[#111214] truncate">
+                            {item.name}
+                          </div>
                           <div className="text-[12px] font-medium text-[#525B69] tabular-nums mt-0.5">
-                            {item.brand ? `${item.brand} · ` : ""}
-                            每 100g {Math.round(item.kcalPer100g)} kcal · 蛋白 {item.proteinPer100g}g
+                            {item.brand ? `${item.brand} · ` : ""}每 100g{" "}
+                            {Math.round(item.kcalPer100g)} kcal · 蛋白 {item.proteinPer100g}g
                           </div>
                           {hasCustomSpec ? (
                             <div className="text-[11px] font-semibold text-[#047857] tabular-nums mt-0.5">
@@ -538,8 +540,11 @@ export function ScannedFoodsSheet() {
 
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[12px] font-medium text-[#525B69] tabular-nums">
-                              约 <strong className="text-[#111214]">{Math.round(item.kcalPer100g * scale)} kcal</strong> · 蛋白{" "}
-                              {(item.proteinPer100g * scale).toFixed(1)}g
+                              约{" "}
+                              <strong className="text-[#111214]">
+                                {Math.round(item.kcalPer100g * scale)} kcal
+                              </strong>{" "}
+                              · 蛋白 {(item.proteinPer100g * scale).toFixed(1)}g
                             </span>
                             <TouchPillButton
                               variant="solid"

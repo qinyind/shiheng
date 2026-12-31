@@ -34,7 +34,11 @@ import {
 } from "./schema.mjs";
 import { hashToken } from "./security.mjs";
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./pushSecurity.mjs";
-import { isValidIanaTimeZone, normalizeFoodSource, resolveCanonicalChainItemId } from "@diet/domain";
+import {
+  isValidIanaTimeZone,
+  normalizeFoodSource,
+  resolveCanonicalChainItemId,
+} from "@diet/domain";
 import { DEFAULT_DB_POOL_MAX } from "./config.mjs";
 import {
   FOOD_STATES,
@@ -237,10 +241,13 @@ function scoreFoodCandidate(candidate, normalizedQuery) {
   ) {
     return 65;
   }
-  if (aliases.some((alias) => {
-    const a = normalizeFoodMatchText(alias);
-    return a.includes(normalizedQuery) || normalizedQuery.includes(a);
-  })) return 55;
+  if (
+    aliases.some((alias) => {
+      const a = normalizeFoodMatchText(alias);
+      return a.includes(normalizedQuery) || normalizedQuery.includes(a);
+    })
+  )
+    return 55;
   for (const group of PACKAGED_SYNONYM_GROUPS) {
     if (
       group.some((kw) => normalizedQuery.includes(kw)) &&
@@ -376,14 +383,16 @@ function mapMealRow(meal, items) {
         proteinG,
         carbsG,
         fatG,
-        basePer100g: item.basePer100g || (grams > 0
-          ? {
-              kcal: round1((Math.max(0, kcal - (item.absorbedOilG ?? 0) * 9) / grams) * 100),
-              proteinG: round1((proteinG / grams) * 100),
-              carbsG: round1((carbsG / grams) * 100),
-              fatG: round1((Math.max(0, fatG - (item.absorbedOilG ?? 0)) / grams) * 100),
-            }
-          : { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }),
+        basePer100g:
+          item.basePer100g ||
+          (grams > 0
+            ? {
+                kcal: round1((Math.max(0, kcal - (item.absorbedOilG ?? 0) * 9) / grams) * 100),
+                proteinG: round1((proteinG / grams) * 100),
+                carbsG: round1((carbsG / grams) * 100),
+                fatG: round1((Math.max(0, fatG - (item.absorbedOilG ?? 0)) / grams) * 100),
+              }
+            : { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }),
         source: item.source ?? "manual",
         canonicalSource: item.source ? normalizeFoodSource(item.source) : "user_custom",
         needsConfirmation: Boolean(item.needsConfirmation),
@@ -458,7 +467,9 @@ function mapMealPlanRow(row) {
     summary: row.summary ?? null,
     preferences: row.preferencesJson ?? row.preferences ?? {},
     days: Array.isArray(row.daysJson ?? row.days) ? (row.daysJson ?? row.days) : [],
-    groceryList: Array.isArray(row.groceryListJson ?? row.groceryList) ? (row.groceryListJson ?? row.groceryList) : [],
+    groceryList: Array.isArray(row.groceryListJson ?? row.groceryList)
+      ? (row.groceryListJson ?? row.groceryList)
+      : [],
     createdAt: toIsoString(row.createdAt),
     updatedAt: toIsoString(row.updatedAt),
   };
@@ -509,9 +520,8 @@ function mapSavedPlaceRow(row, dishes = []) {
 
 export class PostgresRepository {
   constructor(databaseURL, { poolMax = DEFAULT_DB_POOL_MAX } = {}) {
-    const safePoolMax = Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 100
-      ? poolMax
-      : DEFAULT_DB_POOL_MAX;
+    const safePoolMax =
+      Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 100 ? poolMax : DEFAULT_DB_POOL_MAX;
     this.pool = new pg.Pool({ connectionString: databaseURL, max: safePoolMax });
     this.pool.on("error", (error) => {
       console.error("Postgres pool error:", error);
@@ -579,9 +589,17 @@ export class PostgresRepository {
 
   // --- Users & Auth ---
 
-  async createUser({ id = randomUUID(), username, displayName, passwordHash, timezone = "Asia/Shanghai" }) {
+  async createUser({
+    id = randomUUID(),
+    username,
+    displayName,
+    passwordHash,
+    timezone = "Asia/Shanghai",
+  }) {
     const cleanUsername = String(username).trim().toLowerCase();
-    const cleanName = String(displayName || cleanUsername).trim().slice(0, 80);
+    const cleanName = String(displayName || cleanUsername)
+      .trim()
+      .slice(0, 80);
     // Keep legacy NOT NULL UNIQUE columns populated for existing PostgreSQL schemas.
     const legacyToken = `legacy_${randomUUID()}`;
     const legacyTokenHash = hashToken(legacyToken);
@@ -604,7 +622,9 @@ export class PostgresRepository {
   }
 
   async findUserByUsername(username) {
-    const clean = String(username || "").trim().toLowerCase();
+    const clean = String(username || "")
+      .trim()
+      .toLowerCase();
     const rows = await this.db.select().from(users).where(eq(users.username, clean)).limit(1);
     return rows[0] || null;
   }
@@ -668,7 +688,13 @@ export class PostgresRepository {
     const rows = await this.db
       .update(deviceTokens)
       .set({ revokedAt: new Date() })
-      .where(and(eq(deviceTokens.userId, userID), eq(deviceTokens.id, deviceID), isNull(deviceTokens.revokedAt)))
+      .where(
+        and(
+          eq(deviceTokens.userId, userID),
+          eq(deviceTokens.id, deviceID),
+          isNull(deviceTokens.revokedAt),
+        ),
+      )
       .returning({ id: deviceTokens.id });
     return rows.length > 0;
   }
@@ -726,7 +752,8 @@ export class PostgresRepository {
       if (patch[key] !== undefined) updateSet[key] = patch[key];
     }
     if (updateSet.goal !== undefined) updateSet.goal = normalizeGoal(updateSet.goal);
-    if (updateSet.bmrFormula !== undefined) updateSet.bmrFormula = normalizeBmrFormula(updateSet.bmrFormula);
+    if (updateSet.bmrFormula !== undefined)
+      updateSet.bmrFormula = normalizeBmrFormula(updateSet.bmrFormula);
     if (updateSet.goal !== undefined && updateSet.goal !== existing.goal) {
       updateSet.goalChangedAt = new Date();
     }
@@ -744,7 +771,11 @@ export class PostgresRepository {
   }
 
   async getMemory(userID) {
-    const rows = await this.db.select().from(userMemories).where(eq(userMemories.userId, userID)).limit(1);
+    const rows = await this.db
+      .select()
+      .from(userMemories)
+      .where(eq(userMemories.userId, userID))
+      .limit(1);
     if (!rows[0]) return { summaryText: "", updatedAt: null };
     return { summaryText: rows[0].content, updatedAt: toIsoString(rows[0].updatedAt) };
   }
@@ -786,7 +817,13 @@ export class PostgresRepository {
     const rows = await this.db
       .select()
       .from(dayStatuses)
-      .where(and(eq(dayStatuses.userId, userID), gte(dayStatuses.logDate, startDate), lte(dayStatuses.logDate, endDate)));
+      .where(
+        and(
+          eq(dayStatuses.userId, userID),
+          gte(dayStatuses.logDate, startDate),
+          lte(dayStatuses.logDate, endDate),
+        ),
+      );
     return rows.map((row) => ({
       date: row.logDate,
       dayType: row.dayType,
@@ -836,7 +873,13 @@ export class PostgresRepository {
     const meals = await this.db
       .select()
       .from(mealLogs)
-      .where(and(eq(mealLogs.userId, userID), gte(mealLogs.logDate, startDate), lte(mealLogs.logDate, endDate)))
+      .where(
+        and(
+          eq(mealLogs.userId, userID),
+          gte(mealLogs.logDate, startDate),
+          lte(mealLogs.logDate, endDate),
+        ),
+      )
       .orderBy(asc(mealLogs.logDate), asc(mealLogs.loggedAt));
     if (meals.length === 0) return [];
     const mealIds = meals.map((m) => m.id);
@@ -959,7 +1002,9 @@ export class PostgresRepository {
         .where(and(eq(mealLogs.userId, userID), eq(mealLogs.id, mealID)));
 
       if (Array.isArray(patch.items)) {
-        await tx.delete(mealItems).where(and(eq(mealItems.userId, userID), eq(mealItems.mealLogId, mealID)));
+        await tx
+          .delete(mealItems)
+          .where(and(eq(mealItems.userId, userID), eq(mealItems.mealLogId, mealID)));
         if (patch.items.length > 0) {
           await tx.insert(mealItems).values(
             patch.items.map((item, idx) => ({
@@ -986,7 +1031,9 @@ export class PostgresRepository {
               fat: item.fatG,
               source: item.source ?? existing.source,
               needsConfirmation: Boolean(item.needsConfirmation),
-              verificationNotes: Array.isArray(item.verificationNotes) ? item.verificationNotes : [],
+              verificationNotes: Array.isArray(item.verificationNotes)
+                ? item.verificationNotes
+                : [],
             })),
           );
         }
@@ -1008,7 +1055,13 @@ export class PostgresRepository {
     const rows = await this.db
       .select({ id: mealLogs.id })
       .from(mealLogs)
-      .where(and(eq(mealLogs.userId, userID), eq(mealLogs.logDate, logDate), eq(mealLogs.mealSlot, mealSlot)))
+      .where(
+        and(
+          eq(mealLogs.userId, userID),
+          eq(mealLogs.logDate, logDate),
+          eq(mealLogs.mealSlot, mealSlot),
+        ),
+      )
       .limit(1);
     return rows.length > 0;
   }
@@ -1082,12 +1135,7 @@ export class PostgresRepository {
     const rows = await this.db
       .select()
       .from(teamFoods)
-      .where(
-        and(
-          eq(teamFoods.barcode, clean),
-          eq(teamFoods.userId, userID),
-        ),
-      )
+      .where(and(eq(teamFoods.barcode, clean), eq(teamFoods.userId, userID)))
       .orderBy(desc(teamFoods.updatedAt))
       .limit(1);
     if (rows.length === 0) return null;
@@ -1109,7 +1157,10 @@ export class PostgresRepository {
         ediblePct: payload.ediblePct ?? 100,
         porosityClass: payload.porosityClass || "none",
         servingSizeG: payload.servingSizeG ?? 100,
-        servingUnit: String(payload.servingUnit || "份").trim().slice(0, 10) || "份",
+        servingUnit:
+          String(payload.servingUnit || "份")
+            .trim()
+            .slice(0, 10) || "份",
         packageNetG: payload.packageNetG ?? null,
         servingNote: payload.servingNote ? String(payload.servingNote).trim().slice(0, 80) : null,
         kcalPer100g: payload.kcalPer100g,
@@ -1198,10 +1249,9 @@ export class PostgresRepository {
       if (teamHit) {
         return { matchedFood: teamHit, rawFoodFallback: null, yieldFactor: null };
       }
-      const res = await this.pool.query(
-        `SELECT * FROM canonical_foods WHERE id = $1 LIMIT 1`,
-        [String(foodId)],
-      );
+      const res = await this.pool.query(`SELECT * FROM canonical_foods WHERE id = $1 LIMIT 1`, [
+        String(foodId),
+      ]);
       if (res.rows[0]) {
         const yieldFactors = await this.listYieldFactors();
         return {
@@ -1212,8 +1262,9 @@ export class PostgresRepository {
       }
     }
 
-    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 }))
-      .filter((c) => isStrictCanonicalMatch(c, name));
+    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 })).filter(
+      (c) => isStrictCanonicalMatch(c, name),
+    );
     if (exactCandidates[0]) {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
@@ -1326,7 +1377,10 @@ export class PostgresRepository {
     }));
   }
 
-  async upsertWeightLog(userID, { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt }) {
+  async upsertWeightLog(
+    userID,
+    { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt },
+  ) {
     const id = randomUUID();
     const measured = parseSafeDate(measuredAt, new Date(), "measuredAt");
     const rows = await this.db
@@ -1468,7 +1522,9 @@ export class PostgresRepository {
         if (idsToDelete.length > 0) {
           await tx
             .delete(pushSubscriptions)
-            .where(and(eq(pushSubscriptions.userId, userID), inArray(pushSubscriptions.id, idsToDelete)));
+            .where(
+              and(eq(pushSubscriptions.userId, userID), inArray(pushSubscriptions.id, idsToDelete)),
+            );
         }
       }
       return current;
@@ -1486,7 +1542,10 @@ export class PostgresRepository {
   }
 
   async listPushSubscriptions(userID) {
-    const rows = await this.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userID));
+    const rows = await this.db
+      .select()
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, userID));
     return rows.map((r) => ({
       id: r.id,
       userId: r.userId,
@@ -1515,7 +1574,11 @@ export class PostgresRepository {
   }
 
   async getReminderRule(userID) {
-    const rows = await this.db.select().from(reminderRules).where(eq(reminderRules.userId, userID)).limit(1);
+    const rows = await this.db
+      .select()
+      .from(reminderRules)
+      .where(eq(reminderRules.userId, userID))
+      .limit(1);
     if (!rows[0]) {
       await this.db.insert(reminderRules).values({ userId: userID }).onConflictDoNothing();
       return defaultReminderRule(userID);
@@ -1538,7 +1601,8 @@ export class PostgresRepository {
       dinnerTime: patch.dinnerTime ?? existing.dinnerTime,
       quietStart: patch.quietStart ?? existing.quietStart,
       quietEnd: patch.quietEnd ?? existing.quietEnd,
-      skipIfLogged: patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
+      skipIfLogged:
+        patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
       timezone,
       updatedAt: new Date(),
     };
@@ -1627,7 +1691,13 @@ export class PostgresRepository {
     const rows = await this.db
       .select({ result: foodAnalyses.result })
       .from(foodAnalyses)
-      .where(and(eq(foodAnalyses.userId, userID), eq(foodAnalyses.kind, kind), eq(foodAnalyses.inputHash, inputHash)))
+      .where(
+        and(
+          eq(foodAnalyses.userId, userID),
+          eq(foodAnalyses.kind, kind),
+          eq(foodAnalyses.inputHash, inputHash),
+        ),
+      )
       .limit(1);
     return rows[0]?.result || null;
   }
@@ -1710,8 +1780,16 @@ export class PostgresRepository {
     const next = {
       dayType: dayType ?? existing?.dayType ?? "rest",
       eventType: eventType ?? existing?.eventType ?? "normal",
-      bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
-      note: note !== undefined ? String(note ?? "").trim().slice(0, 200) : (existing?.note ?? ""),
+      bufferKcal:
+        bufferKcal !== undefined
+          ? Math.max(0, Math.round(Number(bufferKcal) || 0))
+          : (existing?.bufferKcal ?? 0),
+      note:
+        note !== undefined
+          ? String(note ?? "")
+              .trim()
+              .slice(0, 200)
+          : (existing?.note ?? ""),
       updatedAt: now,
     };
     const rows = await this.db
@@ -1725,7 +1803,10 @@ export class PostgresRepository {
     return mapWeeklyScheduleRow(rows[0]);
   }
 
-  async createMealPlan(userID, { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] }) {
+  async createMealPlan(
+    userID,
+    { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] },
+  ) {
     const id = randomUUID();
     const now = new Date();
     const rows = await this.db
@@ -1826,13 +1907,26 @@ export class PostgresRepository {
       address: payload.address ?? existing?.address ?? "",
       lat: Number(payload.lat ?? existing?.lat ?? 0),
       lng: Number(payload.lng ?? existing?.lng ?? 0),
-      avgCostCny: payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
-      businessHours: payload.businessHours !== undefined ? String(payload.businessHours || "") : (existing?.businessHours || ""),
-      fitnessScore: payload.fitnessScore !== undefined ? Number(payload.fitnessScore) : (existing?.fitnessScore ?? 75),
-      oilRating: payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
-      visitCount: payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
-      note: payload.note !== undefined ? String(payload.note || "") : (existing?.note || ""),
-      lastVisitedAt: payload.lastVisitedAt ? new Date(payload.lastVisitedAt) : (existing?.lastVisitedAt ? new Date(existing.lastVisitedAt) : now),
+      avgCostCny:
+        payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
+      businessHours:
+        payload.businessHours !== undefined
+          ? String(payload.businessHours || "")
+          : existing?.businessHours || "",
+      fitnessScore:
+        payload.fitnessScore !== undefined
+          ? Number(payload.fitnessScore)
+          : (existing?.fitnessScore ?? 75),
+      oilRating:
+        payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
+      visitCount:
+        payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
+      note: payload.note !== undefined ? String(payload.note || "") : existing?.note || "",
+      lastVisitedAt: payload.lastVisitedAt
+        ? new Date(payload.lastVisitedAt)
+        : existing?.lastVisitedAt
+          ? new Date(existing.lastVisitedAt)
+          : now,
       updatedAt: now,
     };
     await this.db
@@ -1902,7 +1996,13 @@ export class PostgresRepository {
     const rows = await this.db
       .select()
       .from(placeDishes)
-      .where(and(eq(placeDishes.userId, userID), eq(placeDishes.poiId, poiId), eq(placeDishes.id, dishId)))
+      .where(
+        and(
+          eq(placeDishes.userId, userID),
+          eq(placeDishes.poiId, poiId),
+          eq(placeDishes.id, dishId),
+        ),
+      )
       .limit(1);
     return rows[0] ? mapPlaceDishRow(rows[0]) : null;
   }
@@ -1910,7 +2010,13 @@ export class PostgresRepository {
   async deletePlaceDish(userID, poiId, dishId) {
     const rows = await this.db
       .delete(placeDishes)
-      .where(and(eq(placeDishes.userId, userID), eq(placeDishes.poiId, poiId), eq(placeDishes.id, dishId)))
+      .where(
+        and(
+          eq(placeDishes.userId, userID),
+          eq(placeDishes.poiId, poiId),
+          eq(placeDishes.id, dishId),
+        ),
+      )
       .returning({ id: placeDishes.id });
     return rows.length > 0;
   }
@@ -2061,14 +2167,22 @@ export class MemoryRepository {
   async initialize() {}
   async close() {}
 
-  async createUser({ id = randomUUID(), username, displayName, passwordHash, timezone = "Asia/Shanghai" }) {
+  async createUser({
+    id = randomUUID(),
+    username,
+    displayName,
+    passwordHash,
+    timezone = "Asia/Shanghai",
+  }) {
     const cleanUsername = String(username).trim().toLowerCase();
     if (this.usersByUsername.has(cleanUsername)) {
       const error = new Error("用户名已存在");
       error.code = "23505";
       throw error;
     }
-    const cleanName = String(displayName || cleanUsername).trim().slice(0, 80);
+    const cleanName = String(displayName || cleanUsername)
+      .trim()
+      .slice(0, 80);
     const now = new Date().toISOString();
     const user = {
       id,
@@ -2087,7 +2201,11 @@ export class MemoryRepository {
   }
 
   async findUserByUsername(username) {
-    const id = this.usersByUsername.get(String(username || "").trim().toLowerCase());
+    const id = this.usersByUsername.get(
+      String(username || "")
+        .trim()
+        .toLowerCase(),
+    );
     return id ? { ...this.users.get(id) } : null;
   }
 
@@ -2198,7 +2316,8 @@ export class MemoryRepository {
 
   async getDayStatus(userID, logDate) {
     const entry = this.dayStatuses.get(`${userID}:${logDate}`);
-    if (!entry) return { date: logDate, dayType: "rest", dayStatus: "complete", note: "", updatedAt: null };
+    if (!entry)
+      return { date: logDate, dayType: "rest", dayStatus: "complete", note: "", updatedAt: null };
     return { ...entry };
   }
 
@@ -2380,7 +2499,10 @@ export class MemoryRepository {
       ediblePct: payload.ediblePct ?? 100,
       porosityClass: payload.porosityClass || "none",
       servingSizeG: payload.servingSizeG ?? 100,
-      servingUnit: String(payload.servingUnit || "份").trim().slice(0, 10) || "份",
+      servingUnit:
+        String(payload.servingUnit || "份")
+          .trim()
+          .slice(0, 10) || "份",
       packageNetG: payload.packageNetG ?? null,
       servingNote: payload.servingNote ? String(payload.servingNote).trim().slice(0, 80) : null,
       kcalPer100g: payload.kcalPer100g,
@@ -2399,9 +2521,7 @@ export class MemoryRepository {
   }
 
   async listTeamFoods(userID) {
-    return [...this.teamFoods.values()]
-      .filter((f) => f.userId === userID)
-      .map(mapTeamFoodRow);
+    return [...this.teamFoods.values()].filter((f) => f.userId === userID).map(mapTeamFoodRow);
   }
 
   async getTeamFoodById(userID, foodID) {
@@ -2460,8 +2580,9 @@ export class MemoryRepository {
       }
     }
 
-    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 }))
-      .filter((c) => isStrictCanonicalMatch(c, name));
+    const exactCandidates = (await this.searchFoods(userID, { q: name, state, limit: 15 })).filter(
+      (c) => isStrictCanonicalMatch(c, name),
+    );
     if (exactCandidates[0]) {
       return { matchedFood: exactCandidates[0], rawFoodFallback: null, yieldFactor: null };
     }
@@ -2540,12 +2661,20 @@ export class MemoryRepository {
 
   async listWeightLogs(userID, { startDate, endDate } = {}) {
     return [...this.weightLogs.values()]
-      .filter((w) => w.userId === userID && (!startDate || w.logDate >= startDate) && (!endDate || w.logDate <= endDate))
+      .filter(
+        (w) =>
+          w.userId === userID &&
+          (!startDate || w.logDate >= startDate) &&
+          (!endDate || w.logDate <= endDate),
+      )
       .sort((a, b) => a.logDate.localeCompare(b.logDate))
       .map(({ userId: _u, ...rest }) => ({ ...rest }));
   }
 
-  async upsertWeightLog(userID, { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt }) {
+  async upsertWeightLog(
+    userID,
+    { logDate, weightKg, bodyFatPct = null, source = "manual", note = "", measuredAt },
+  ) {
     const key = `${userID}:${logDate}`;
     const existing = this.weightLogs.get(key);
     const nowDate = new Date();
@@ -2701,7 +2830,8 @@ export class MemoryRepository {
       dinnerTime: patch.dinnerTime ?? existing.dinnerTime,
       quietStart: patch.quietStart ?? existing.quietStart,
       quietEnd: patch.quietEnd ?? existing.quietEnd,
-      skipIfLogged: patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
+      skipIfLogged:
+        patch.skipIfLogged !== undefined ? Boolean(patch.skipIfLogged) : existing.skipIfLogged,
       timezone,
       updatedAt: new Date().toISOString(),
     };
@@ -2710,9 +2840,7 @@ export class MemoryRepository {
   }
 
   async listEnabledReminderRules() {
-    return [...this.reminderRules.values()]
-      .filter((r) => r.enabled)
-      .map((r) => structuredClone(r));
+    return [...this.reminderRules.values()].filter((r) => r.enabled).map((r) => structuredClone(r));
   }
 
   async recordReminderSent(userID, { date, slot }) {
@@ -2782,7 +2910,12 @@ export class MemoryRepository {
     }
     const next = count + 1;
     this.usage.set(key, next);
-    return { allowed: true, dailyLimit, usedToday: next, remaining: Math.max(0, dailyLimit - next) };
+    return {
+      allowed: true,
+      dailyLimit,
+      usedToday: next,
+      remaining: Math.max(0, dailyLimit - next),
+    };
   }
 
   async peekAIQuota(userID, dailyLimit, _timezone = "UTC") {
@@ -2821,15 +2954,26 @@ export class MemoryRepository {
       planDate,
       dayType: dayType ?? existing?.dayType ?? "rest",
       eventType: eventType ?? existing?.eventType ?? "normal",
-      bufferKcal: bufferKcal !== undefined ? Math.max(0, Math.round(Number(bufferKcal) || 0)) : (existing?.bufferKcal ?? 0),
-      note: note !== undefined ? String(note ?? "").trim().slice(0, 200) : (existing?.note ?? ""),
+      bufferKcal:
+        bufferKcal !== undefined
+          ? Math.max(0, Math.round(Number(bufferKcal) || 0))
+          : (existing?.bufferKcal ?? 0),
+      note:
+        note !== undefined
+          ? String(note ?? "")
+              .trim()
+              .slice(0, 200)
+          : (existing?.note ?? ""),
       updatedAt: now,
     };
     this.weeklySchedules.set(key, entry);
     return mapWeeklyScheduleRow(entry);
   }
 
-  async createMealPlan(userID, { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] }) {
+  async createMealPlan(
+    userID,
+    { weekStartDate, title, summary = null, preferences = {}, days = [], groceryList = [] },
+  ) {
     const id = randomUUID();
     const now = new Date().toISOString();
     const plan = {
@@ -2909,12 +3053,21 @@ export class MemoryRepository {
       address: payload.address ?? existing?.address ?? "",
       lat: Number(payload.lat ?? existing?.lat ?? 0),
       lng: Number(payload.lng ?? existing?.lng ?? 0),
-      avgCostCny: payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
-      businessHours: payload.businessHours !== undefined ? String(payload.businessHours || "") : (existing?.businessHours || ""),
-      fitnessScore: payload.fitnessScore !== undefined ? Number(payload.fitnessScore) : (existing?.fitnessScore ?? 75),
-      oilRating: payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
-      visitCount: payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
-      note: payload.note !== undefined ? String(payload.note || "") : (existing?.note || ""),
+      avgCostCny:
+        payload.avgCostCny !== undefined ? payload.avgCostCny : (existing?.avgCostCny ?? null),
+      businessHours:
+        payload.businessHours !== undefined
+          ? String(payload.businessHours || "")
+          : existing?.businessHours || "",
+      fitnessScore:
+        payload.fitnessScore !== undefined
+          ? Number(payload.fitnessScore)
+          : (existing?.fitnessScore ?? 75),
+      oilRating:
+        payload.oilRating !== undefined ? payload.oilRating : (existing?.oilRating ?? "normal"),
+      visitCount:
+        payload.visitCount !== undefined ? Number(payload.visitCount) : (existing?.visitCount ?? 1),
+      note: payload.note !== undefined ? String(payload.note || "") : existing?.note || "",
       lastVisitedAt: payload.lastVisitedAt || existing?.lastVisitedAt || now,
       createdAt: existing?.createdAt || now,
       updatedAt: now,

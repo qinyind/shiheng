@@ -17,21 +17,25 @@
 ## 2. Color Palette & Roles
 
 ### Primary Foundation
+
 - **Mist Canvas (`#F3F4F6`)**: Root page background across all mobile views.
 - **Pure Ceramic (`#FFFFFF`)**: Borderless elevated cards, meal photo rows, and interactive sheets (`box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04)`).
 - **Soft Pill Fill (`#ECEEF2`)**: Subtle neutral chips, ring tracks, inactive segment fills, and input fields.
 - **Liquid Glass Bar (`rgba(255, 255, 255, 0.86)`)**: Floating bottom pill nav with `backdrop-filter: blur(20px)` and subtle specular rim `1px solid rgba(255, 255, 255, 0.7)`.
 
 ### Accent & Interactive
+
 - **Obsidian Black (`#111214`)**: Primary CTA buttons, main calorie progress ring arc, active floating FAB (`+`), and primary visual anchor.
 - **Obsidian Hover (`#27292E`)**: Pressed state for primary dark buttons.
 
 ### Typography & Text Hierarchy
+
 - **Obsidian Ink (`#111214`)**: Display figures, titles, and primary meal names.
 - **Secondary Slate (`#5C6470`)**: Supporting totals, gram values, and concise 1–2 line AI assistant replies.
 - **Muted Silver (`#8E96A3`)**: Timestamps, captions, and secondary disclosure triggers.
 
 ### Macro & Functional Accents (Used Sparingly)
+
 - **Protein — Emerald Mint (`#10B981`)**: Protein mini-ring, active strength-day indicator, and AI spark icon tint (`#ECFDF5` soft circle).
 - **Carbohydrate — Warm Apricot (`#F59E0B`)**: Carb mini-ring and subtle progress highlight.
 - **Fat — Soft Indigo (`#6366F1`)**: Fat mini-ring.
@@ -43,14 +47,14 @@
 - **Primary UI & Numeral Font**: `"Plus Jakarta Sans", "Inter", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", -apple-system, sans-serif` (NEVER use coding monospace fonts).
 - **Tabular Alignment**: Apply `font-variant-numeric: tabular-nums` to all numeric calories, grams, weights, and timestamps.
 
-| Role | Size / Line-Height | Weight | Notes |
-|---|---|---|---|
-| **Hero Calorie Figure** | `54px / 58px` | `700` | `-0.03em` tracking, Obsidian `#111214`, generous surrounding whitespace |
-| **Screen Title** | `26px / 32px` | `700` | `-0.02em`, paired cleanly with muted date subtitle |
-| **Bento Macro Figure** | `22px / 26px` | `700` | Paired with small muted unit `g` |
-| **Card Title / Meal Name** | `16px / 22px` | `600` | Crisp, single-line wherever possible |
-| **Body & AI Reply** | `14px / 21px` | `400` / `500` | AI assistant replies capped at 2 concise lines above action cards |
-| **Subtle Meta / Chip** | `12px / 16px` | `500` | Plain everyday Chinese (`偏油`, `力训日`, `已同步`) |
+| Role                       | Size / Line-Height | Weight        | Notes                                                                   |
+| -------------------------- | ------------------ | ------------- | ----------------------------------------------------------------------- |
+| **Hero Calorie Figure**    | `54px / 58px`      | `700`         | `-0.03em` tracking, Obsidian `#111214`, generous surrounding whitespace |
+| **Screen Title**           | `26px / 32px`      | `700`         | `-0.02em`, paired cleanly with muted date subtitle                      |
+| **Bento Macro Figure**     | `22px / 26px`      | `700`         | Paired with small muted unit `g`                                        |
+| **Card Title / Meal Name** | `16px / 22px`      | `600`         | Crisp, single-line wherever possible                                    |
+| **Body & AI Reply**        | `14px / 21px`      | `400` / `500` | AI assistant replies capped at 2 concise lines above action cards       |
+| **Subtle Meta / Chip**     | `12px / 16px`      | `500`         | Plain everyday Chinese (`偏油`, `力训日`, `已同步`)                     |
 
 ## 4. Component Stylings
 

@@ -13,7 +13,12 @@ interface EtlModule {
     usdaSrLegacy?: Record<string, unknown>[];
   }) => {
     items: Array<{ nameZh: string; state: string; per100g: { kcal: number } }>;
-    report: { totalInput: number; acceptedCount: number; dedupedCount: number; rejectedCount: number };
+    report: {
+      totalInput: number;
+      acceptedCount: number;
+      dedupedCount: number;
+      rejectedCount: number;
+    };
   };
 }
 
@@ -41,7 +46,9 @@ describe("canonical-foods-seed.json & seedCatalog", () => {
         state: item.state,
       });
       if (!gate.passed) {
-        failures.push(`${item.id} (${item.nameZh}, ${item.state}): ${gate.warnings.map((w) => w.message).join("; ")}`);
+        failures.push(
+          `${item.id} (${item.nameZh}, ${item.state}): ${gate.warnings.map((w) => w.message).join("; ")}`,
+        );
       }
     }
     assert.deepEqual(failures, [], `Seed catalog physical check failures:\n${failures.join("\n")}`);
@@ -56,9 +63,15 @@ describe("canonical-foods-seed.json & seedCatalog", () => {
     assert.ok(byId.get("cfct6-noodles-dry")!.per100g.kcal > 320);
     assert.ok(byId.get("cfct6-noodles-boiled")!.per100g.kcal < 160);
     // Raw chicken breast ~118 vs boiled chicken breast ~158 (water loss)
-    assert.ok(byId.get("usda-chicken-breast-boiled")!.per100g.kcal > byId.get("cfct6-chicken-breast-raw")!.per100g.kcal);
+    assert.ok(
+      byId.get("usda-chicken-breast-boiled")!.per100g.kcal >
+        byId.get("cfct6-chicken-breast-raw")!.per100g.kcal,
+    );
     // Raw beef shank ~118 vs braised beef shank ~188 (water loss)
-    assert.ok(byId.get("cfct6-beef-shank-braised")!.per100g.kcal > byId.get("cfct6-beef-shank-raw")!.per100g.kcal);
+    assert.ok(
+      byId.get("cfct6-beef-shank-braised")!.per100g.kcal >
+        byId.get("cfct6-beef-shank-raw")!.per100g.kcal,
+    );
   });
 
   it("searches with strict state filter and Tier 0 > Tier 1 > Tier 2 ranking", () => {
@@ -128,7 +141,10 @@ describe("scripts/import-food-catalog.mjs ETL", () => {
         foodNutrients: [
           { nutrient: { number: "208", name: "Energy", unitName: "kcal" }, amount: 120 },
           { nutrient: { number: "203", name: "Protein", unitName: "g" }, amount: 22.5 },
-          { nutrient: { number: "205", name: "Carbohydrate, by difference", unitName: "g" }, amount: 0 },
+          {
+            nutrient: { number: "205", name: "Carbohydrate, by difference", unitName: "g" },
+            amount: 0,
+          },
           { nutrient: { number: "204", name: "Total lipid (fat)", unitName: "g" }, amount: 2.6 },
         ],
       },
@@ -138,7 +154,10 @@ describe("scripts/import-food-catalog.mjs ETL", () => {
         foodNutrients: [
           { nutrient: { number: "208", name: "Energy", unitName: "kcal" }, amount: 900 },
           { nutrient: { number: "203", name: "Protein", unitName: "g" }, amount: 5 },
-          { nutrient: { number: "205", name: "Carbohydrate, by difference", unitName: "g" }, amount: 5 },
+          {
+            nutrient: { number: "205", name: "Carbohydrate, by difference", unitName: "g" },
+            amount: 5,
+          },
           { nutrient: { number: "204", name: "Total lipid (fat)", unitName: "g" }, amount: 1 },
         ],
       },

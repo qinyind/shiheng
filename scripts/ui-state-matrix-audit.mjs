@@ -32,7 +32,7 @@ const previewBin = path.join(REPO_ROOT, "node_modules/.bin/vite");
 const server = spawn(
   previewBin,
   ["preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"],
-  { cwd: path.join(REPO_ROOT, "apps/web"), stdio: ["ignore", "pipe", "pipe"] }
+  { cwd: path.join(REPO_ROOT, "apps/web"), stdio: ["ignore", "pipe", "pipe"] },
 );
 
 let browser;
@@ -69,7 +69,8 @@ try {
       const url = route.request().url();
       const json = (data) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
-      if (url.includes("/auth/me")) return json({ user: { id: "u1", username: "audit", displayName: "矩阵" } });
+      if (url.includes("/auth/me"))
+        return json({ user: { id: "u1", username: "audit", displayName: "矩阵" } });
       if (url.includes("/profile")) {
         return json({
           profile: {
@@ -118,7 +119,7 @@ try {
     const m = await page.evaluate(() => ({
       scrollW: document.documentElement.scrollWidth,
       hasChips: ["记今早体重", "排下周计划", "吃超了怎么补救", "附近高蛋白外食"].every((t) =>
-        document.body.innerText.includes(t)
+        document.body.innerText.includes(t),
       ),
     }));
     check(m.scrollW <= 390, `state 1 empty overflow: ${m.scrollW}`);
@@ -155,9 +156,45 @@ try {
             rinsed: false,
             summary: "已按扫码食物库核算",
             items: [
-              { id: "i1", name: "酵母蛋白全麦吐司", grams: 50, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 128.8, proteinG: 7.8, carbsG: 19.1, fatG: 0.9, source: "扫码食物库" },
-              { id: "i2", name: "水煮鸡蛋", grams: 100, state: "cooked_boiled", weightBasis: "edible", ediblePct: 100, kcal: 144, proteinG: 12.8, carbsG: 1.1, fatG: 9.8, source: "cfct" },
-              { id: "i3", name: "全脂灭菌纯牛乳", grams: 250, state: "ready_to_eat", weightBasis: "edible", ediblePct: 100, kcal: 186.5, proteinG: 9, carbsG: 13, fatG: 11, source: "扫码食物库" },
+              {
+                id: "i1",
+                name: "酵母蛋白全麦吐司",
+                grams: 50,
+                state: "ready_to_eat",
+                weightBasis: "edible",
+                ediblePct: 100,
+                kcal: 128.8,
+                proteinG: 7.8,
+                carbsG: 19.1,
+                fatG: 0.9,
+                source: "扫码食物库",
+              },
+              {
+                id: "i2",
+                name: "水煮鸡蛋",
+                grams: 100,
+                state: "cooked_boiled",
+                weightBasis: "edible",
+                ediblePct: 100,
+                kcal: 144,
+                proteinG: 12.8,
+                carbsG: 1.1,
+                fatG: 9.8,
+                source: "cfct",
+              },
+              {
+                id: "i3",
+                name: "全脂灭菌纯牛乳",
+                grams: 250,
+                state: "ready_to_eat",
+                weightBasis: "edible",
+                ediblePct: 100,
+                kcal: 186.5,
+                proteinG: 9,
+                carbsG: 13,
+                fatG: 11,
+                source: "扫码食物库",
+              },
             ],
           },
         },
@@ -168,7 +205,9 @@ try {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
-      const cancelBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "取消");
+      const cancelBtn = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "取消",
+      );
       const newChatBtn = document.querySelector('button[aria-label="开启新对话"]');
       const newChatRect = newChatBtn ? newChatBtn.getBoundingClientRect() : null;
       const form = document.querySelector("form");
@@ -186,7 +225,10 @@ try {
     check(m.scrollW <= 390, `state 3 markdown_draft overflow: ${m.scrollW}`);
     check(!m.hasRawAsterisks, "state 3 raw ** asterisks leaked");
     check(m.strongCount >= 2, `state 3 expected >=2 <strong> nodes, got ${m.strongCount}`);
-    check(m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 3 bottom clearance too small: ${m.clearancePx}px`);
+    check(
+      m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+      `state 3 bottom clearance too small: ${m.clearancePx}px`,
+    );
     check(m.welcomeCardHidden, "state 3 welcome card leaked mid-chat");
     check(m.newChatPinnedTop, "state 3 开启新对话 button not pinned at top while scrolled");
     await page.screenshot({ path: path.join(OUT_DIR, "03-markdown-draft.png") });
@@ -212,9 +254,48 @@ try {
             rinsed: false,
             summary: "盒饭拆解完成",
             items: [
-              { id: "o1", name: "牛肉（炒）", grams: 100, state: "cooked_stirfried", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 200, proteinG: 20, carbsG: 2, fatG: 12, source: "ai_estimate" },
-              { id: "o2", name: "菜苔", grams: 150, state: "cooked_stirfried", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 36, proteinG: 2.7, carbsG: 5.4, fatG: 0.6, source: "ai_estimate" },
-              { id: "o3", name: "米饭", grams: 250, state: "cooked_steamed", weightBasis: "edible", ediblePct: 100, porosityClass: "none", kcal: 290, proteinG: 6.5, carbsG: 64.8, fatG: 0.8, source: "cfct" },
+              {
+                id: "o1",
+                name: "牛肉（炒）",
+                grams: 100,
+                state: "cooked_stirfried",
+                weightBasis: "edible",
+                ediblePct: 100,
+                porosityClass: "none",
+                kcal: 200,
+                proteinG: 20,
+                carbsG: 2,
+                fatG: 12,
+                source: "ai_estimate",
+              },
+              {
+                id: "o2",
+                name: "菜苔",
+                grams: 150,
+                state: "cooked_stirfried",
+                weightBasis: "edible",
+                ediblePct: 100,
+                porosityClass: "none",
+                kcal: 36,
+                proteinG: 2.7,
+                carbsG: 5.4,
+                fatG: 0.6,
+                source: "ai_estimate",
+              },
+              {
+                id: "o3",
+                name: "米饭",
+                grams: 250,
+                state: "cooked_steamed",
+                weightBasis: "edible",
+                ediblePct: 100,
+                porosityClass: "none",
+                kcal: 290,
+                proteinG: 6.5,
+                carbsG: 64.8,
+                fatG: 0.8,
+                source: "cfct",
+              },
             ],
           },
         },
@@ -224,7 +305,11 @@ try {
     await page.waitForSelector('[data-testid="draft-total-kcal"]');
     const readTotals = () =>
       page.evaluate(() => ({
-        kcal: Number(document.querySelector('[data-testid="draft-total-kcal"]')?.textContent?.replace(/,/g, "") || 0),
+        kcal: Number(
+          document
+            .querySelector('[data-testid="draft-total-kcal"]')
+            ?.textContent?.replace(/,/g, "") || 0,
+        ),
         fat: Number(document.querySelector('[data-testid="draft-fat-grams"]')?.textContent || 0),
         note: document.querySelector('[data-testid="oil-note"]')?.textContent || "",
       }));
@@ -234,8 +319,14 @@ try {
     const heavy = await readTotals();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(200);
-    check(heavy.kcal > light.kcal, `state 3c heavy kcal (${heavy.kcal}) must exceed light (${light.kcal})`);
-    check(heavy.fat > light.fat, `state 3c heavy fat (${heavy.fat}) must exceed light (${light.fat})`);
+    check(
+      heavy.kcal > light.kcal,
+      `state 3c heavy kcal (${heavy.kcal}) must exceed light (${light.kcal})`,
+    );
+    check(
+      heavy.fat > light.fat,
+      `state 3c heavy fat (${heavy.fat}) must exceed light (${light.fat})`,
+    );
     await page.screenshot({ path: path.join(OUT_DIR, "03c-heavy-oil-live.png") });
     console.log("STATE_3C_HEAVY_OIL_LIVE:", JSON.stringify({ light, heavy }));
     await ctx.close();
@@ -263,7 +354,12 @@ try {
             servingUnitG: 45,
             netContentG: 450,
             per100g: { kcal: 257.6, proteinG: 15.6, carbsG: 38.2, fatG: 1.8 },
-            atwaterCheck: { declaredKcal: 257.6, calculatedKcal: 231.4, deviationPct: 10.2, passed: true },
+            atwaterCheck: {
+              declaredKcal: 257.6,
+              calculatedKcal: 231.4,
+              deviationPct: 10.2,
+              passed: true,
+            },
             blocked: false,
             warnings: [],
           },
@@ -279,12 +375,21 @@ try {
         scrollW: document.documentElement.scrollWidth,
         hasSpecRow: Boolean(document.querySelector('[data-testid="label-serving-spec"]')),
         hasPerUnitKcal: document.body.innerText.includes("≈ 116 kcal"),
-        clearancePx: card && form ? Math.round(form.getBoundingClientRect().top - card.getBoundingClientRect().bottom) : -1,
+        clearancePx:
+          card && form
+            ? Math.round(form.getBoundingClientRect().top - card.getBoundingClientRect().bottom)
+            : -1,
       };
     });
     check(m.scrollW <= 390, `state 3b food_label_spec overflow: ${m.scrollW}`);
-    check(m.hasSpecRow && m.hasPerUnitKcal, "state 3b missing serving spec row or live per-unit kcal");
-    check(m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 3b bottom clearance too small: ${m.clearancePx}px`);
+    check(
+      m.hasSpecRow && m.hasPerUnitKcal,
+      "state 3b missing serving spec row or live per-unit kcal",
+    );
+    check(
+      m.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+      `state 3b bottom clearance too small: ${m.clearancePx}px`,
+    );
     await page.screenshot({ path: path.join(OUT_DIR, "03b-food-label-spec.png") });
     console.log("STATE_3B_FOOD_LABEL_SPEC:", JSON.stringify(m));
     await ctx.close();
@@ -330,19 +435,27 @@ try {
   await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await demoPage.waitForTimeout(300);
   const m4 = await demoPage.evaluate(() => {
-    const remBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "采用此方案");
+    const remBtn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "采用此方案",
+    );
     const form = document.querySelector("form");
     return {
       scrollW: document.documentElement.scrollWidth,
       bothVisible:
         Boolean(document.querySelector('[data-testid="weight-log-card"]')) &&
         Boolean(document.querySelector('[data-testid="remediation-card"]')),
-      clearancePx: form && remBtn ? Math.round(form.getBoundingClientRect().top - remBtn.getBoundingClientRect().bottom) : -1,
+      clearancePx:
+        form && remBtn
+          ? Math.round(form.getBoundingClientRect().top - remBtn.getBoundingClientRect().bottom)
+          : -1,
     };
   });
   check(m4.scrollW <= 390, `state 4 multi_cards overflow: ${m4.scrollW}`);
   check(m4.bothVisible, "state 4 expected both weight & remediation cards visible");
-  check(m4.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 4 bottom clearance too small: ${m4.clearancePx}px`);
+  check(
+    m4.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+    `state 4 bottom clearance too small: ${m4.clearancePx}px`,
+  );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "04-multi-cards.png") });
   console.log("STATE_4_MULTI_CARDS:", JSON.stringify(m4));
 
@@ -390,9 +503,7 @@ try {
   await demoPage.waitForTimeout(250);
   const m7List = await demoPage.evaluate(() => ({
     scrollW: document.documentElement.scrollWidth,
-    hasEditBtn: Boolean(
-      document.querySelector('button[aria-label="编辑山姆会员店·去皮烤鸡腿肉"]')
-    ),
+    hasEditBtn: Boolean(document.querySelector('button[aria-label="编辑山姆会员店·去皮烤鸡腿肉"]')),
   }));
   check(m7List.scrollW <= 390, `state 7 list overflow: ${m7List.scrollW}`);
   check(m7List.hasEditBtn, "state 7 missing manual edit button");
@@ -410,7 +521,10 @@ try {
     };
   });
   check(m7Edit.scrollW <= 390, `state 7 edit overflow: ${m7Edit.scrollW}`);
-  check(m7Edit.saveBtnBottom <= 884, `state 7 save button clipped below viewport: ${m7Edit.saveBtnBottom}`);
+  check(
+    m7Edit.saveBtnBottom <= 884,
+    `state 7 save button clipped below viewport: ${m7Edit.saveBtnBottom}`,
+  );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "07b-scanned-foods-edit.png") });
   console.log("STATE_7_SCANNED_FOODS_EDIT:", JSON.stringify({ list: m7List, edit: m7Edit }));
 
@@ -442,22 +556,32 @@ try {
   await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await demoPage.waitForTimeout(300);
   const m8Card = await demoPage.evaluate(() => {
-    const btn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "确认启用新基准");
+    const btn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "确认启用新基准",
+    );
     const form = document.querySelector("form");
     return {
       scrollW: document.documentElement.scrollWidth,
-      clearancePx: btn && form ? Math.round(form.getBoundingClientRect().top - btn.getBoundingClientRect().bottom) : -1,
+      clearancePx:
+        btn && form
+          ? Math.round(form.getBoundingClientRect().top - btn.getBoundingClientRect().bottom)
+          : -1,
     };
   });
   check(m8Card.scrollW <= 390, `state 8 card overflow: ${m8Card.scrollW}`);
-  check(m8Card.clearancePx >= MIN_BOTTOM_CLEARANCE_PX, `state 8 card bottom clearance too small: ${m8Card.clearancePx}px`);
+  check(
+    m8Card.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
+    `state 8 card bottom clearance too small: ${m8Card.clearancePx}px`,
+  );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "08a-energy-calibration-card.png") });
   console.log("STATE_8_ENERGY_CALIBRATION:", JSON.stringify({ profile: m8Profile, card: m8Card }));
 
   // State 9: Deterministic remaining-budget recommendation card (2 options + excluded note)
   await demoPage.getByRole("button", { name: "新对话" }).click();
   await demoPage.getByText("一句话或几张图搞定全站").waitFor();
-  await demoPage.getByPlaceholder(/记餐、记体重、改计划/).fill("今天还需要补些什么，从我扫码库里推荐一下");
+  await demoPage
+    .getByPlaceholder(/记餐、记体重、改计划/)
+    .fill("今天还需要补些什么，从我扫码库里推荐一下");
   await demoPage.getByRole("button", { name: "发送", exact: true }).click();
   await demoPage.waitForSelector('[data-testid="budget-recommendation-card"]');
   await demoPage.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -479,7 +603,7 @@ try {
   check(m9.optionBtnCount === 2, `state 9 expected 2 option buttons, got ${m9.optionBtnCount}`);
   check(
     m9.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
-    `state 9 bottom clearance too small: ${m9.clearancePx}px`
+    `state 9 bottom clearance too small: ${m9.clearancePx}px`,
   );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "09-budget-recommendation.png") });
   console.log("STATE_9_BUDGET_RECOMMENDATION:", JSON.stringify(m9));
@@ -487,9 +611,15 @@ try {
   // State 10: On-demand deep-think toggle + AI goal phase plan card + Profile entry
   const toggleBtn = demoPage.getByTestId("deep-think-toggle");
   const initialPressed = await toggleBtn.getAttribute("aria-pressed");
-  check(initialPressed === "false", `state 10 expected deep-think initially false, got ${initialPressed}`);
+  check(
+    initialPressed === "false",
+    `state 10 expected deep-think initially false, got ${initialPressed}`,
+  );
   await toggleBtn.click();
-  check((await toggleBtn.getAttribute("aria-pressed")) === "true", "state 10 toggle failed to turn true");
+  check(
+    (await toggleBtn.getAttribute("aria-pressed")) === "true",
+    "state 10 toggle failed to turn true",
+  );
   await demoPage
     .getByPlaceholder(/深度思考|记餐、记体重、改计划/)
     .fill("我180cm 72kg 感觉肚子肉多，该减脂还是增肌？帮我定个阶段目标计划");
@@ -499,7 +629,7 @@ try {
   await demoPage.waitForTimeout(300);
   const m10Card = await demoPage.evaluate(() => {
     const btn = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "确认启用该阶段计划"
+      (b) => b.textContent?.trim() === "确认启用该阶段计划",
     );
     const form = document.querySelector("form");
     return {
@@ -513,10 +643,13 @@ try {
     };
   });
   check(m10Card.scrollW <= 390, `state 10 card overflow: ${m10Card.scrollW}`);
-  check(m10Card.hasPhaseBox && m10Card.hasConfirmBtn, "state 10 missing phase plan box or confirm button");
+  check(
+    m10Card.hasPhaseBox && m10Card.hasConfirmBtn,
+    "state 10 missing phase plan box or confirm button",
+  );
   check(
     m10Card.clearancePx >= MIN_BOTTOM_CLEARANCE_PX,
-    `state 10 bottom clearance too small: ${m10Card.clearancePx}px`
+    `state 10 bottom clearance too small: ${m10Card.clearancePx}px`,
   );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "10-goal-plan-deep-think.png") });
 
@@ -530,7 +663,10 @@ try {
   check(m10Profile.scrollW <= 390, `state 10b profile overflow: ${m10Profile.scrollW}`);
   check(m10Profile.hasGoalBtn, "state 10b missing AI goal plan entry button");
   await demoPage.screenshot({ path: path.join(OUT_DIR, "10b-profile-goal-entry.png") });
-  console.log("STATE_10_DEEP_THINK_GOAL_PLAN:", JSON.stringify({ card: m10Card, profile: m10Profile }));
+  console.log(
+    "STATE_10_DEEP_THINK_GOAL_PLAN:",
+    JSON.stringify({ card: m10Card, profile: m10Profile }),
+  );
 
   // State 11: Next-day morning adaptive handoff strip on TodayPage (render + one-tap gentle spread)
   await demoPage.goto(`${BASE_URL}/#/`, { waitUntil: "networkidle" });
@@ -554,7 +690,10 @@ try {
     hasRemediationPill: document.body.innerText.includes("温和微调"),
   }));
   check(m11After.scrollW <= 390, `state 11b today handoff applied overflow: ${m11After.scrollW}`);
-  check(m11After.cardGone && m11After.hasRemediationPill, "state 11b expected card dismissed and active remediation pill shown");
+  check(
+    m11After.cardGone && m11After.hasRemediationPill,
+    "state 11b expected card dismissed and active remediation pill shown",
+  );
   await demoPage.screenshot({ path: path.join(OUT_DIR, "11b-morning-handoff-applied.png") });
   console.log("STATE_11_MORNING_HANDOFF:", JSON.stringify({ before: m11Before, after: m11After }));
 
@@ -565,10 +704,13 @@ try {
   ]) {
     await demoPage.setViewportSize({ width: vw, height: vh });
     await demoPage.waitForTimeout(150);
-    const desk = await demoPage.evaluate((expectedW) => ({
-      scrollW: document.documentElement.scrollWidth,
-      fits: document.documentElement.scrollWidth <= expectedW,
-    }), vw);
+    const desk = await demoPage.evaluate(
+      (expectedW) => ({
+        scrollW: document.documentElement.scrollWidth,
+        fits: document.documentElement.scrollWidth <= expectedW,
+      }),
+      vw,
+    );
     check(desk.fits, `desktop ${vw}x${vh} horizontal overflow: ${desk.scrollW}`);
     await demoPage.screenshot({ path: path.join(OUT_DIR, `11c-desktop-${vw}x${vh}.png`) });
   }

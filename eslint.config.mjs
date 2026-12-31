@@ -1,4 +1,5 @@
 import { defineConfig, globalIgnores } from "eslint/config";
+import eslintConfigPrettier from "eslint-config-prettier/flat";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
@@ -26,6 +27,7 @@ const eslintConfig = defineConfig([
       "react-hooks/exhaustive-deps": "error",
     },
   },
+  eslintConfigPrettier,
   globalIgnores([
     "**/node_modules/**",
     "**/dist/**",

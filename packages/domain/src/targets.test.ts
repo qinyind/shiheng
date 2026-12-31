@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { UserProfile } from "./contracts.ts";
-import { calculateBmr, calculateColdStartTdee, calculateDailyTargets, estimateFfmKg, resolveGoalRatePct } from "./targets.ts";
+import {
+  calculateBmr,
+  calculateColdStartTdee,
+  calculateDailyTargets,
+  estimateFfmKg,
+  resolveGoalRatePct,
+} from "./targets.ts";
 
 describe("targets (BMR equations, cold-start TDEE, flexible training/rest split)", () => {
   const baseMale: UserProfile = {
@@ -38,7 +44,11 @@ describe("targets (BMR equations, cold-start TDEE, flexible training/rest split)
     assert.equal(katch.fellBackToMifflin, false);
 
     // Katch-McArdle without bodyFatPct falls back safely to Mifflin-St Jeor
-    const katchFallback = calculateBmr({ ...baseMale, bmrFormula: "katch_mcardle", bodyFatPct: null });
+    const katchFallback = calculateBmr({
+      ...baseMale,
+      bmrFormula: "katch_mcardle",
+      bodyFatPct: null,
+    });
     assert.equal(katchFallback.usedFormula, "mifflin_st_jeor");
     assert.equal(katchFallback.fellBackToMifflin, true);
   });
@@ -75,7 +85,10 @@ describe("targets (BMR equations, cold-start TDEE, flexible training/rest split)
     // Weekly conservation check: 4 * train + 3 * rest ~= 7 * avg
     const weeklySplit = 4 * res.trainingTarget.kcal + 3 * res.restTarget.kcal;
     const weeklyAvg = 7 * res.averageTarget.kcal;
-    assert.ok(Math.abs(weeklySplit - weeklyAvg) <= 10, `Weekly diff too large: ${weeklySplit} vs ${weeklyAvg}`);
+    assert.ok(
+      Math.abs(weeklySplit - weeklyAvg) <= 10,
+      `Weekly diff too large: ${weeklySplit} vs ${weeklyAvg}`,
+    );
 
     // Flexible guidance never bans pre-workout protein
     const lunchGuide = res.flexibleMealGuidance.find((s) => s.slot === "lunch");
@@ -103,6 +116,8 @@ describe("targets (BMR equations, cold-start TDEE, flexible training/rest split)
     assert.ok(res.selectedTarget.kcal >= res.selectedTarget.minKcal);
     assert.ok(res.selectedTarget.kcal >= 1200);
     assert.ok(res.selectedTarget.proteinG >= Math.ceil(52 * 1.8));
-    assert.ok(res.selectedTarget.fatG >= Math.ceil(Math.max(52 * 0.6, (res.selectedTarget.kcal * 0.2) / 9)));
+    assert.ok(
+      res.selectedTarget.fatG >= Math.ceil(Math.max(52 * 0.6, (res.selectedTarget.kcal * 0.2) / 9)),
+    );
   });
 });

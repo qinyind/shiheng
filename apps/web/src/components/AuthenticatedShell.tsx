@@ -5,41 +5,37 @@ import { TodayPage } from "../pages/TodayPage";
 import { Toast } from "./Toast";
 
 const AssistantPage = lazy(() =>
-  import("../pages/AssistantPage").then((m) => ({ default: m.AssistantPage }))
+  import("../pages/AssistantPage").then((m) => ({ default: m.AssistantPage })),
 );
 const RecoveryPage = lazy(() =>
-  import("../pages/RecoveryPage").then((m) => ({ default: m.RecoveryPage }))
+  import("../pages/RecoveryPage").then((m) => ({ default: m.RecoveryPage })),
 );
-const TrendPage = lazy(() =>
-  import("../pages/TrendPage").then((m) => ({ default: m.TrendPage }))
-);
+const TrendPage = lazy(() => import("../pages/TrendPage").then((m) => ({ default: m.TrendPage })));
 const ProfilePage = lazy(() =>
-  import("../pages/ProfilePage").then((m) => ({ default: m.ProfilePage }))
+  import("../pages/ProfilePage").then((m) => ({ default: m.ProfilePage })),
 );
-const PlanPage = lazy(() =>
-  import("../pages/PlanPage").then((m) => ({ default: m.PlanPage }))
-);
+const PlanPage = lazy(() => import("../pages/PlanPage").then((m) => ({ default: m.PlanPage })));
 
 const QuickLogSheet = lazy(() =>
-  import("./QuickLogSheet").then((m) => ({ default: m.QuickLogSheet }))
+  import("./QuickLogSheet").then((m) => ({ default: m.QuickLogSheet })),
 );
 const FoodSearchSheet = lazy(() =>
-  import("./FoodSearchSheet").then((m) => ({ default: m.FoodSearchSheet }))
+  import("./FoodSearchSheet").then((m) => ({ default: m.FoodSearchSheet })),
 );
 const TemplatesSheet = lazy(() =>
-  import("./TemplatesSheet").then((m) => ({ default: m.TemplatesSheet }))
+  import("./TemplatesSheet").then((m) => ({ default: m.TemplatesSheet })),
 );
 const ScannedFoodsSheet = lazy(() =>
-  import("./ScannedFoodsSheet").then((m) => ({ default: m.ScannedFoodsSheet }))
+  import("./ScannedFoodsSheet").then((m) => ({ default: m.ScannedFoodsSheet })),
 );
 const SavedPlacesSheet = lazy(() =>
-  import("./SavedPlacesSheet").then((m) => ({ default: m.SavedPlacesSheet }))
+  import("./SavedPlacesSheet").then((m) => ({ default: m.SavedPlacesSheet })),
 );
 const WeightLogSheet = lazy(() =>
-  import("./WeightLogSheet").then((m) => ({ default: m.WeightLogSheet }))
+  import("./WeightLogSheet").then((m) => ({ default: m.WeightLogSheet })),
 );
 const OnboardingSheet = lazy(() =>
-  import("./OnboardingSheet").then((m) => ({ default: m.OnboardingSheet }))
+  import("./OnboardingSheet").then((m) => ({ default: m.OnboardingSheet })),
 );
 
 function RouteLoadingFallback() {
@@ -80,8 +76,7 @@ export function AuthenticatedShell() {
     enabled: mode === "live",
   });
 
-  const needsOnboarding =
-    mode === "live" && profileData?.profile?.onboardingCompleted === false;
+  const needsOnboarding = mode === "live" && profileData?.profile?.onboardingCompleted === false;
 
   return (
     <div className="min-h-dvh w-full bg-[#F3F4F6]">

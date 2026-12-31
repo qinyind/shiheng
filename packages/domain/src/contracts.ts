@@ -129,7 +129,11 @@ export const ENERGY_UNITS = ["kJ", "kcal", "unknown"] as const;
 export const EnergyUnitSchema = z.enum(ENERGY_UNITS);
 export type EnergyUnit = z.infer<typeof EnergyUnitSchema>;
 
-export const CHAT_CARD_TYPES = ["meal_edit_preview", "weight_insight", "memory_suggestion"] as const;
+export const CHAT_CARD_TYPES = [
+  "meal_edit_preview",
+  "weight_insight",
+  "memory_suggestion",
+] as const;
 export const ChatCardTypeSchema = z.enum(CHAT_CARD_TYPES);
 export type ChatCardType = z.infer<typeof ChatCardTypeSchema>;
 
@@ -205,7 +209,10 @@ export function isValidPhotoUrl(value: string): boolean {
 export const PhotoUrlSchema = z
   .string()
   .trim()
-  .refine(isValidPhotoUrl, "photoUrl must be an HTTPS URL, app-relative path, or bounded JPEG/PNG/WebP data URL");
+  .refine(
+    isValidPhotoUrl,
+    "photoUrl must be an HTTPS URL, app-relative path, or bounded JPEG/PNG/WebP data URL",
+  );
 export type PhotoUrl = z.infer<typeof PhotoUrlSchema>;
 
 export const MealPhotoUrlInputSchema = z.preprocess((raw) => {
@@ -443,8 +450,12 @@ export const UpdateProfileRequestSchema = z.object({
   age: z.coerce.number().int().min(14).max(95).optional(),
   heightCm: z.coerce.number().finite().min(120).max(230).optional(),
   weightKg: z.coerce.number().finite().min(30).max(250).optional(),
-  currentTdeeKcal: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(1000).max(6000)]).optional(),
-  bodyFatPct: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(4).max(60)]).optional(),
+  currentTdeeKcal: z
+    .union([z.literal(""), z.null(), z.coerce.number().finite().min(1000).max(6000)])
+    .optional(),
+  bodyFatPct: z
+    .union([z.literal(""), z.null(), z.coerce.number().finite().min(4).max(60)])
+    .optional(),
   activityLevel: ActivityLevelSchema.optional(),
   goal: z.string().min(1).max(32).optional(),
   goalRatePct: z.coerce.number().finite().min(-25).max(15).optional(),
@@ -1060,7 +1071,9 @@ export const CreateWeightLogRequestSchema = z.object({
   logDate: DateKeySchema.optional(),
   date: DateKeySchema.optional(),
   weightKg: z.coerce.number().finite().min(25).max(300),
-  bodyFatPct: z.union([z.literal(""), z.null(), z.coerce.number().finite().min(3).max(70)]).optional(),
+  bodyFatPct: z
+    .union([z.literal(""), z.null(), z.coerce.number().finite().min(3).max(70)])
+    .optional(),
   source: WeightSourceSchema.default("manual"),
   note: z.string().max(200).nullable().optional(),
   measuredAt: IsoTimestampSchema.optional(),
@@ -1121,7 +1134,9 @@ export const ParseMealRequestSchema = z.object({
   text: z.string().max(2000).optional(),
   mealSlot: MealSlotSchema.optional(),
   oilTier: z.union([OilTierSchema, z.literal("rinsed")]).default("normal"),
-  rinsed: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).default(false),
+  rinsed: z
+    .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
+    .default(false),
   date: DateKeySchema.optional(),
 });
 export type ParseMealRequest = z.infer<typeof ParseMealRequestSchema>;
@@ -1354,11 +1369,22 @@ export const PLACE_OIL_RATINGS = ["light", "normal", "heavy"] as const;
 export const PlaceOilRatingSchema = z.enum(PLACE_OIL_RATINGS);
 export type PlaceOilRating = z.infer<typeof PlaceOilRatingSchema>;
 
-export const PLACE_DISH_SOURCES = ["user_logged", "evergreen_chain", "ai_estimated", "manual"] as const;
+export const PLACE_DISH_SOURCES = [
+  "user_logged",
+  "evergreen_chain",
+  "ai_estimated",
+  "manual",
+] as const;
 export const PlaceDishSourceSchema = z.enum(PLACE_DISH_SOURCES);
 export type PlaceDishSource = z.infer<typeof PlaceDishSourceSchema>;
 
-export const WEEKLY_ADHERENCE_DAY_STATUSES = ["green", "feast", "missed", "unlogged", "upcoming"] as const;
+export const WEEKLY_ADHERENCE_DAY_STATUSES = [
+  "green",
+  "feast",
+  "missed",
+  "unlogged",
+  "upcoming",
+] as const;
 export const WeeklyAdherenceDayStatusSchema = z.enum(WEEKLY_ADHERENCE_DAY_STATUSES);
 export type WeeklyAdherenceDayStatus = z.infer<typeof WeeklyAdherenceDayStatusSchema>;
 
@@ -1375,7 +1401,9 @@ export type HiddenPatternCode = z.infer<typeof HiddenPatternCodeSchema>;
 export const IsoWeekdaySchema = z.number().int().min(1).max(7);
 export type IsoWeekday = z.infer<typeof IsoWeekdaySchema>;
 
-export const IsoWeekKeySchema = z.string().regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/, "Expected YYYY-Www");
+export const IsoWeekKeySchema = z
+  .string()
+  .regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/, "Expected YYYY-Www");
 export type IsoWeekKey = z.infer<typeof IsoWeekKeySchema>;
 
 // 8.1 周训练排班、聚餐提前蓄水与 AI 食谱/采买清单
@@ -1544,9 +1572,14 @@ export const UpdateGroceryChecklistRequestSchema = z
       )
       .optional(),
   })
-  .refine((v) => (v.itemId !== undefined && v.checked !== undefined) || (v.items !== undefined && v.items.length > 0), {
-    message: "Provide { itemId, checked } or non-empty items array",
-  });
+  .refine(
+    (v) =>
+      (v.itemId !== undefined && v.checked !== undefined) ||
+      (v.items !== undefined && v.items.length > 0),
+    {
+      message: "Provide { itemId, checked } or non-empty items array",
+    },
+  );
 export type UpdateGroceryChecklistRequest = z.infer<typeof UpdateGroceryChecklistRequestSchema>;
 
 export const PlanCommandRequestSchema = z.object({
@@ -1856,7 +1889,9 @@ export function normalizeFoodSource(source?: string | null): FoodSource | null {
  * 将 DailyTarget.source 历史值（"calibrated"）归一为权威值（"adaptive"）
  */
 export function normalizeTargetSource(source?: string | null): DailyTargetSource {
-  const lower = String(source ?? "").trim().toLowerCase();
+  const lower = String(source ?? "")
+    .trim()
+    .toLowerCase();
   if (lower === "adaptive" || lower === "calibrated") return "adaptive";
   return "cold_start";
 }
@@ -1864,8 +1899,12 @@ export function normalizeTargetSource(source?: string | null): DailyTargetSource
 /**
  * 将 TDEE 校准状态历史值归一为权威三态（cold_start / locked / active）
  */
-export function normalizeTdeeCalibrationStatus(status?: string | null): CanonicalTdeeCalibrationStatus {
-  const lower = String(status ?? "").trim().toLowerCase();
+export function normalizeTdeeCalibrationStatus(
+  status?: string | null,
+): CanonicalTdeeCalibrationStatus {
+  const lower = String(status ?? "")
+    .trim()
+    .toLowerCase();
   switch (lower) {
     case "cold_start":
     case "cold_start_locked":
@@ -1881,4 +1920,3 @@ export function normalizeTdeeCalibrationStatus(status?: string | null): Canonica
       return "locked";
   }
 }
-

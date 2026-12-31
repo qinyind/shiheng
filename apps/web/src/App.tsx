@@ -4,7 +4,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { Toast } from "./components/Toast";
 
 const AuthenticatedShell = lazy(() =>
-  import("./components/AuthenticatedShell").then((m) => ({ default: m.AuthenticatedShell }))
+  import("./components/AuthenticatedShell").then((m) => ({ default: m.AuthenticatedShell })),
 );
 
 function ShellLoadingFallback() {

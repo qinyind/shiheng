@@ -23,12 +23,12 @@ export const PREFERRED_AUDIO_MIME_TYPES = [
 export function isAudioRecordingSupported(): boolean {
   if (typeof window === "undefined") return false;
   const hasGetUserMedia = Boolean(
-    navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function"
+    navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function",
   );
   if (!hasGetUserMedia) return false;
   const hasAudioCtx = Boolean(
     window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext,
   );
   return hasAudioCtx || typeof MediaRecorder !== "undefined";
 }
@@ -200,7 +200,7 @@ export function startAudioCapture(stream: MediaStream): AudioCaptureHandle {
 }
 
 export function detectSupportedAudioMimeType(
-  isSupportedFn?: (mimeType: string) => boolean
+  isSupportedFn?: (mimeType: string) => boolean,
 ): string | null {
   const probe =
     isSupportedFn ??
@@ -225,7 +225,7 @@ export function resolveAudioExtension(mimeType: string): "wav" | "ogg" | "m4a" |
 }
 
 export function normalizeAudioMimeType(
-  mimeType: string
+  mimeType: string,
 ): "audio/wav" | "audio/ogg" | "audio/mp4" | "audio/webm" {
   const lower = mimeType.toLowerCase();
   if (lower.includes("wav")) return "audio/wav";
@@ -240,7 +240,7 @@ export function normalizeAudioMimeType(
 export function downsampleMono(
   samples: Float32Array,
   fromRate: number,
-  toRate = TARGET_ASR_SAMPLE_RATE
+  toRate = TARGET_ASR_SAMPLE_RATE,
 ): Float32Array {
   if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
     return samples;
@@ -282,7 +282,7 @@ export function downsampleMono(
  */
 export function encodePcm16WavBuffer(
   samples: Float32Array,
-  sampleRate = TARGET_ASR_SAMPLE_RATE
+  sampleRate = TARGET_ASR_SAMPLE_RATE,
 ): ArrayBuffer {
   const numChannels = 1;
   const bitsPerSample = 16;
@@ -314,7 +314,11 @@ export function encodePcm16WavBuffer(
   let offset = 44;
   for (let i = 0; i < samples.length; i++) {
     const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff), true);
+    view.setInt16(
+      offset,
+      clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff),
+      true,
+    );
     offset += 2;
   }
 
@@ -324,10 +328,7 @@ export function encodePcm16WavBuffer(
 /**
  * 纯前端编码标准 16-bit Little-Endian 单声道 PCM WAV Blob。
  */
-export function encodePcm16Wav(
-  samples: Float32Array,
-  sampleRate = TARGET_ASR_SAMPLE_RATE
-): Blob {
+export function encodePcm16Wav(samples: Float32Array, sampleRate = TARGET_ASR_SAMPLE_RATE): Blob {
   return new Blob([encodePcm16WavBuffer(samples, sampleRate)], { type: "audio/wav" });
 }
 
@@ -337,7 +338,7 @@ export function encodePcm16Wav(
  */
 export async function transcodeBlobToWav16k(
   blob: Blob,
-  fallbackMimeType?: string
+  fallbackMimeType?: string,
 ): Promise<{ blob: Blob; mimeType: string }> {
   const originalMime = normalizeAudioMimeType(fallbackMimeType || blob.type || "audio/webm");
   if (originalMime === "audio/wav") {
@@ -398,7 +399,10 @@ export function buildAudioFormData(input: {
 
   const normalizedMime = normalizeAudioMimeType(input.mimeType || input.blob.type || "audio/webm");
   const ext = resolveAudioExtension(normalizedMime);
-  const clampedDuration = Math.max(1, Math.min(MAX_AUDIO_DURATION_SEC, Math.round(input.durationSec)));
+  const clampedDuration = Math.max(
+    1,
+    Math.min(MAX_AUDIO_DURATION_SEC, Math.round(input.durationSec)),
+  );
 
   const form = new FormData();
   const file = new File([input.blob], `meal_voice_${Date.now()}.${ext}`, {

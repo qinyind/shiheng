@@ -140,7 +140,10 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
 
     const mem = await repository.updateMemory(created.id, "Prefers high-protein lunches");
     assert.equal(mem.summaryText, "Prefers high-protein lunches");
-    assert.equal((await repository.getMemory(created.id)).summaryText, "Prefers high-protein lunches");
+    assert.equal(
+      (await repository.getMemory(created.id)).summaryText,
+      "Prefers high-protein lunches",
+    );
 
     const ds = await repository.upsertDayStatus(created.id, "2026-05-01", {
       dayType: "training",
@@ -299,10 +302,15 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.ok(teamSearch.some((f) => f.id === createdFood.id));
 
     const canonicalSearch = await repository.searchFoods(user.id, { q: "鸡胸肉" });
-    assert.ok(canonicalSearch.length > 0, "Expected canonical_foods pg_trgm search to return matches");
+    assert.ok(
+      canonicalSearch.length > 0,
+      "Expected canonical_foods pg_trgm search to return matches",
+    );
 
     // Verify 0004_v2_isolate_team_foods.sql resets shared_with_team to false on re-initialize().
-    await repository.pool.query("UPDATE team_foods SET shared_with_team = true WHERE id = $1", [createdFood.id]);
+    await repository.pool.query("UPDATE team_foods SET shared_with_team = true WHERE id = $1", [
+      createdFood.id,
+    ]);
     await repository.initialize();
     const afterReinit = await repository.getTeamFoodById(user.id, createdFood.id);
     assert.equal(afterReinit?.sharedWithTeam, false);
@@ -373,7 +381,10 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     });
     assert.equal(schedUpdated.bufferKcal, 250);
     assert.equal(schedUpdated.note, "Updated dinner");
-    assert.equal((await repository.listWeeklySchedules(user.id, "2026-05-01", "2026-05-10")).length, 1);
+    assert.equal(
+      (await repository.listWeeklySchedules(user.id, "2026-05-01", "2026-05-10")).length,
+      1,
+    );
 
     // meal_plans
     const plan = await repository.createMealPlan(user.id, {
@@ -385,13 +396,19 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
       groceryList: [{ name: "Chicken Breast", rawGrams: 1000, checked: false }],
     });
     assert.equal(plan.title, "High-Protein Cut Week");
-    assert.equal((await repository.listMealPlans(user.id, { weekStartDate: "2026-05-04" })).length, 1);
+    assert.equal(
+      (await repository.listMealPlans(user.id, { weekStartDate: "2026-05-04" })).length,
+      1,
+    );
 
     const updatedPlan = await repository.updateMealPlanGrocery(user.id, plan.id, [
       { name: "Chicken Breast", rawGrams: 1000, checked: true },
     ]);
     assert.equal(updatedPlan?.groceryList[0].checked, true);
-    assert.equal((await repository.getMealPlanById(user.id, plan.id))?.groceryList[0].checked, true);
+    assert.equal(
+      (await repository.getMealPlanById(user.id, plan.id))?.groceryList[0].checked,
+      true,
+    );
 
     // saved_places & place_dishes
     const poiId = `B000A83${runId}`;
@@ -423,7 +440,10 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
       oilNote: "Sauce on the side",
     });
     assert.ok(dish?.id);
-    assert.equal((await repository.getPlaceDishById(user.id, poiId, dish.id))?.name, "Double Salmon Poke");
+    assert.equal(
+      (await repository.getPlaceDishById(user.id, poiId, dish.id))?.name,
+      "Double Salmon Poke",
+    );
 
     const places = await repository.listSavedPlaces(user.id);
     assert.equal(places.length, 1);
@@ -561,7 +581,10 @@ describe("PostgresRepository integration against PostgreSQL 17", () => {
     assert.equal(await repository.updateTeamFood(bob.id, aliceFood.id, { name: "Hijacked" }), null);
     assert.equal(await repository.deleteTeamFood(bob.id, aliceFood.id), false);
     const bobSearch = await repository.searchFoods(bob.id, { q: `AliceSecretBar_${runId}` });
-    assert.equal(bobSearch.some((f) => f.id === aliceFood.id), false);
+    assert.equal(
+      bobSearch.some((f) => f.id === aliceFood.id),
+      false,
+    );
 
     assert.equal((await repository.listWeightLogs(bob.id)).length, 0);
     assert.equal(await repository.getWeeklySchedule(bob.id, "2026-05-06"), null);

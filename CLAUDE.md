@@ -4,12 +4,12 @@
 
 ## 常用命令（在根目录执行）
 
-- **dev**:         `npm run dev`（Vite 开发服务器 `http://127.0.0.1:5173`，`/api` 默认代理到 `http://127.0.0.1:8080`）
-- **build**:       `npm run build`（构建 PWA 静态产物至 `apps/web/dist/`）
-- **start**:       `npm run start`（本地预览构建产物 `http://127.0.0.1:4173`）
-- **test**:        `npm test`（`packages/domain` 单测 + 覆盖率）；服务端 `npm run test:server`；前端 `npm run test:web`；全仓 `npm run test:all`
-- **lint**:        `npm run lint`（全仓 ESLint）
-- **e2e**:         `npm run test:e2e`（Playwright 390×884 移动视口 Web PWA 冒烟）
+- **dev**: `npm run dev`（Vite 开发服务器 `http://127.0.0.1:5173`，`/api` 默认代理到 `http://127.0.0.1:8080`）
+- **build**: `npm run build`（构建 PWA 静态产物至 `apps/web/dist/`）
+- **start**: `npm run start`（本地预览构建产物 `http://127.0.0.1:4173`）
+- **test**: `npm test`（`packages/domain` 单测 + 覆盖率）；服务端 `npm run test:server`；前端 `npm run test:web`；全仓 `npm run test:all`
+- **lint**: `npm run lint`（全仓 ESLint）
+- **e2e**: `npm run test:e2e`（Playwright 390×884 移动视口 Web PWA 冒烟）
 - **user:create**: `npm --prefix services/server run user:create -- --username <user> --password "<pass>" --name "<name>"`
 
 ## 备注

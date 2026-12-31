@@ -17,7 +17,10 @@ test("Parity 1: Yield factors and raw/edible gram conversions match across @diet
         (row) => row.category === domainEntry.yieldCategory && row.toState === state,
       );
       assert.ok(lookedUp, `domain lookupYieldFactor missing ${domainEntry.yieldCategory}/${state}`);
-      assert.ok(serverRow, `server SEED_YIELD_FACTORS missing ${domainEntry.yieldCategory}/${state}`);
+      assert.ok(
+        serverRow,
+        `server SEED_YIELD_FACTORS missing ${domainEntry.yieldCategory}/${state}`,
+      );
       assert.equal(
         serverRow.yieldFactor,
         lookedUp.yieldFactor,
@@ -141,7 +144,13 @@ test("Parity 2: Baked-oil gating and 2D oil absorption matrix match across @diet
       oilTier,
       rinsed,
     });
-    const s = serverNutrition.calculateAbsorbedOil({ rawEquivGrams: 150, state, porosityClass, oilTier, rinsed });
+    const s = serverNutrition.calculateAbsorbedOil({
+      rawEquivGrams: 150,
+      state,
+      porosityClass,
+      oilTier,
+      rinsed,
+    });
     const w = webCalc.calculateDraftNutrition(
       [
         {
@@ -158,8 +167,16 @@ test("Parity 2: Baked-oil gating and 2D oil absorption matrix match across @diet
       ],
       oilChoice,
     );
-    assert.equal(s.absorbedOilG, domain.round(d.absorbedOilG, 1), `server oil mismatch for ${state}/${porosityClass}/${oilChoice}`);
-    assert.equal(w.items[0].absorbedOilG, domain.round(d.absorbedOilG, 1), `web oil mismatch for ${state}/${porosityClass}/${oilChoice}`);
+    assert.equal(
+      s.absorbedOilG,
+      domain.round(d.absorbedOilG, 1),
+      `server oil mismatch for ${state}/${porosityClass}/${oilChoice}`,
+    );
+    assert.equal(
+      w.items[0].absorbedOilG,
+      domain.round(d.absorbedOilG, 1),
+      `web oil mismatch for ${state}/${porosityClass}/${oilChoice}`,
+    );
   }
 });
 
@@ -213,7 +230,11 @@ test("Parity 4: Boer (1984) FFM and IOC REDs calorie floor match across @diet/do
     femaleProfile.heightCm,
     femaleProfile.bodyFatPct,
   );
-  const domainFloor = domain.computeBaseCalorieFloor(femaleProfile.sex, domainBmr.bmrKcal, domainFfm.ffmKg);
+  const domainFloor = domain.computeBaseCalorieFloor(
+    femaleProfile.sex,
+    domainBmr.bmrKcal,
+    domainFfm.ffmKg,
+  );
   const serverTargets = serverNutrition.calculateDailyTargets(femaleProfile, { dayType: "rest" });
   const serverFloors = serverNutrition.calculateSafetyFloors(femaleProfile, serverTargets.kcal);
   const webTargets = webPreview.estimatePreviewTargets(femaleProfile);
@@ -290,7 +311,10 @@ test("Parity 5: 14-day adaptive TDEE calibration window matches between @diet/do
 
   assert.equal(domainCal.status, "active");
   assert.equal(serverTrend.calibration.status, "calibrated");
-  assert.equal(domain.normalizeTdeeCalibrationStatus(serverTrend.calibration.status), domainCal.status);
+  assert.equal(
+    domain.normalizeTdeeCalibrationStatus(serverTrend.calibration.status),
+    domainCal.status,
+  );
   assert.equal(serverTrend.calibration.observedTdeeKcal, domainCal.observedTdeeKcal);
   assert.equal(serverTrend.calibration.recommendedTdeeKcal, domainCal.recommendedTdeeKcal);
   assert.equal(serverTrend.calibration.weeklyDeltaKcal, domainCal.weeklyDeltaKcal);
@@ -342,6 +366,9 @@ test("Parity 7: Contract enum adapters and ISO week helpers match across @diet/d
     assert.equal(webWeek.getWeekStartIsoDate(date), domain.isoWeekStart(date));
     assert.equal(serverPhase2.getIsoWeekday(date), domain.isoWeekday(date));
     assert.equal(serverPhase2.getIsoWeekKey(date), domain.isoWeekKey(date));
-    assert.deepEqual(webWeek.getWeekDates(domain.isoWeekStart(date)), domain.isoWeekDates(domain.isoWeekStart(date)));
+    assert.deepEqual(
+      webWeek.getWeekDates(domain.isoWeekStart(date)),
+      domain.isoWeekDates(domain.isoWeekStart(date)),
+    );
   }
 });

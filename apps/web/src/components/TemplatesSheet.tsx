@@ -226,7 +226,8 @@ export function TemplatesSheet() {
                           {tpl.name}
                         </div>
                         <div className="text-[12px] font-medium text-[#525B69] tabular-nums">
-                          {formatMealSlotLabel(tpl.mealSlot)} · {formatNumber(tpl.kcal)} kcal · 蛋白 {Math.round(tpl.proteinG)}g
+                          {formatMealSlotLabel(tpl.mealSlot)} · {formatNumber(tpl.kcal)} kcal · 蛋白{" "}
+                          {Math.round(tpl.proteinG)}g
                         </div>
                       </div>
                     </div>

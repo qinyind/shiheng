@@ -83,7 +83,7 @@ async function collectTouchAudit(page: Page, state: string): Promise<TouchAuditR
         violations,
       };
     },
-    { selector: INTERACTIVE_SELECTOR, minPx: MIN_TOUCH_PX, stateLabel: state }
+    { selector: INTERACTIVE_SELECTOR, minPx: MIN_TOUCH_PX, stateLabel: state },
   );
 }
 
@@ -93,15 +93,15 @@ async function assertTouchTargetsCompliant(page: Page, state: string) {
   const report = await collectTouchAudit(page, state);
   expect(
     report.overflowPx,
-    `[${state}] Horizontal overflow detected (${report.overflowPx}px)`
+    `[${state}] Horizontal overflow detected (${report.overflowPx}px)`,
   ).toBeLessThanOrEqual(0);
   expect(
     report.totalControls,
-    `[${state}] Expected interactive controls to be audited`
+    `[${state}] Expected interactive controls to be audited`,
   ).toBeGreaterThan(0);
   expect(
     report.violations,
-    `[${state}] Undersized (<44x44px) interactive controls:\n${JSON.stringify(report.violations, null, 2)}`
+    `[${state}] Undersized (<44x44px) interactive controls:\n${JSON.stringify(report.violations, null, 2)}`,
   ).toEqual([]);
 }
 
@@ -122,7 +122,7 @@ async function assertNoSiblingOverlap(page: Page, selector: string, label: strin
         const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
         if (xOverlap > tolerance && yOverlap > tolerance) {
           found.push(
-            `${rects[i].text} overlaps ${rects[j].text} by ${xOverlap.toFixed(1)}x${yOverlap.toFixed(1)}px`
+            `${rects[i].text} overlaps ${rects[j].text} by ${xOverlap.toFixed(1)}x${yOverlap.toFixed(1)}px`,
           );
         }
       }
@@ -167,7 +167,10 @@ test.describe("Mobile 44x44px Touch-Target Compliance Gate (390x844)", () => {
     }
 
     // 2. MealDetailSheet
-    await page.getByRole("button", { name: /青椒肉丝饭|水煮蛋燕麦牛奶/ }).first().click();
+    await page
+      .getByRole("button", { name: /青椒肉丝饭|水煮蛋燕麦牛奶/ })
+      .first()
+      .click();
     await expect(page.getByRole("heading", { name: "餐次详情" })).toBeVisible();
     await assertTouchTargetsCompliant(page, "2. MealDetailSheet");
     await page.getByRole("button", { name: "关闭餐次详情" }).click();
@@ -225,7 +228,7 @@ test.describe("Mobile 44x44px Touch-Target Compliance Gate (390x844)", () => {
     await assertNoSiblingOverlap(
       page,
       'form button, form input:not([type="hidden"])',
-      "AssistantPage composer bar"
+      "AssistantPage composer bar",
     );
 
     // 10. AssistantPage (gram-edit)
@@ -247,7 +250,9 @@ test.describe("Mobile 44x44px Touch-Target Compliance Gate (390x844)", () => {
     await assertTouchTargetsCompliant(page, "12. ProfilePage");
   });
 
-  test("automatically flags any newly introduced <44x44px interactive control", async ({ page }) => {
+  test("automatically flags any newly introduced <44x44px interactive control", async ({
+    page,
+  }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "演示数据快速预览" }).click();
     await expect(page.getByRole("heading", { name: "今天" })).toBeVisible();

@@ -45,7 +45,9 @@ export function formatMealSlotLabel(slot: "breakfast" | "lunch" | "dinner" | "sn
   }
 }
 
-export function inferCurrentMealSlot(date = new Date()): "breakfast" | "lunch" | "dinner" | "snack" {
+export function inferCurrentMealSlot(
+  date = new Date(),
+): "breakfast" | "lunch" | "dinner" | "snack" {
   const hour = date.getHours();
   if (hour < 10) return "breakfast";
   if (hour < 14) return "lunch";

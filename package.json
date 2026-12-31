@@ -26,7 +26,19 @@
     "typecheck:root": "tsc --noEmit --incremental false",
     "typecheck": "npm run typecheck --workspace @diet/domain && npm run typecheck:root && npm run build:domain && npm run typecheck --workspace @meal-meter/web",
     "test:all": "npm run typecheck && npm run test:domain && npm run test:server && npm run test:web && npm run test:parity && npm run build",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepare": "husky || true"
+  },
+  "lint-staged": {
+    "*.{js,mjs,cjs,ts,tsx}": [
+      "eslint --no-warn-ignored",
+      "prettier --write"
+    ],
+    "*.{json,css,md,yml,yaml,html}": [
+      "prettier --write"
+    ]
   },
   "overrides": {
     "react": "19.3.1",
@@ -41,7 +53,11 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.4",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react-hooks": "7.1.1",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.1",
+    "prettier": "^3.10.3",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.59.3"
   }

@@ -1,4 +1,9 @@
-import type { Gb28050BlockReason, Gb28050CheckResult, Gb28050LabelInput, Macros } from "./contracts.ts";
+import type {
+  Gb28050BlockReason,
+  Gb28050CheckResult,
+  Gb28050LabelInput,
+  Macros,
+} from "./contracts.ts";
 import { round } from "./numbers.ts";
 
 /**
@@ -69,12 +74,27 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
 
   if (!numbersValid) {
     blockReasons.push("INVALID_NUMBER");
-    return buildBlockedResult(basis, servingSizeG, originalUnit, blockReasons, "存在负数或非法数值，请重新核对营养成分表");
+    return buildBlockedResult(
+      basis,
+      servingSizeG,
+      originalUnit,
+      blockReasons,
+      "存在负数或非法数值，请重新核对营养成分表",
+    );
   }
 
-  if (basis === "per_serving" && (servingSizeG === null || !Number.isFinite(servingSizeG) || servingSizeG <= 0)) {
+  if (
+    basis === "per_serving" &&
+    (servingSizeG === null || !Number.isFinite(servingSizeG) || servingSizeG <= 0)
+  ) {
     blockReasons.push("MISSING_SERVING_SIZE");
-    return buildBlockedResult(basis, servingSizeG, originalUnit, blockReasons, "按“每份”标示时必须填写有效的每份克重");
+    return buildBlockedResult(
+      basis,
+      servingSizeG,
+      originalUnit,
+      blockReasons,
+      "按“每份”标示时必须填写有效的每份克重",
+    );
   }
 
   // 在原标示基准（每100g或每份）下对比 17P+17C+37F (kJ) 与 4P+4C+9F (kcal)
@@ -83,17 +103,22 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
     GB28050_KJ_FACTORS.carbs * input.carbsG +
     GB28050_KJ_FACTORS.fat * input.fatG;
   const rawExpectedKjWithFiber =
-    input.fiberG !== undefined ? rawExpectedKjBase + GB28050_KJ_FACTORS.fiber * input.fiberG : rawExpectedKjBase;
+    input.fiberG !== undefined
+      ? rawExpectedKjBase + GB28050_KJ_FACTORS.fiber * input.fiberG
+      : rawExpectedKjBase;
   const rawExpectedKcalBase =
     ATWATER_KCAL_FACTORS.protein * input.proteinG +
     ATWATER_KCAL_FACTORS.carbs * input.carbsG +
     ATWATER_KCAL_FACTORS.fat * input.fatG;
 
-  const errKjBase = Math.abs(input.declaredEnergy - rawExpectedKjBase) / Math.max(rawExpectedKjBase, 80);
-  const errKjFiber = Math.abs(input.declaredEnergy - rawExpectedKjWithFiber) / Math.max(rawExpectedKjWithFiber, 80);
+  const errKjBase =
+    Math.abs(input.declaredEnergy - rawExpectedKjBase) / Math.max(rawExpectedKjBase, 80);
+  const errKjFiber =
+    Math.abs(input.declaredEnergy - rawExpectedKjWithFiber) / Math.max(rawExpectedKjWithFiber, 80);
   const expectedKjRaw = errKjFiber < errKjBase ? rawExpectedKjWithFiber : rawExpectedKjBase;
   const errKj = Math.min(errKjBase, errKjFiber);
-  const errKcal = Math.abs(input.declaredEnergy - rawExpectedKcalBase) / Math.max(rawExpectedKcalBase, 20);
+  const errKcal =
+    Math.abs(input.declaredEnergy - rawExpectedKcalBase) / Math.max(rawExpectedKcalBase, 20);
 
   let detectedUnit: "kJ" | "kcal";
   let convertedFromKj = false;
@@ -114,7 +139,11 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
       detectedUnit = "kcal";
     }
   } else {
-    if (rawExpectedKcalBase > 15 && errKj <= 0.25 && input.declaredEnergy > rawExpectedKcalBase * 2.2) {
+    if (
+      rawExpectedKcalBase > 15 &&
+      errKj <= 0.25 &&
+      input.declaredEnergy > rawExpectedKcalBase * 2.2
+    ) {
       detectedUnit = "kJ";
       convertedFromKj = true;
       unitMismatchCorrected = true;
@@ -124,7 +153,9 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
     }
   }
 
-  const declaredKcalRaw = convertedFromKj ? input.declaredEnergy / KJ_PER_KCAL : input.declaredEnergy;
+  const declaredKcalRaw = convertedFromKj
+    ? input.declaredEnergy / KJ_PER_KCAL
+    : input.declaredEnergy;
 
   const rawMacros: Macros = {
     kcal: round(declaredKcalRaw, 1),
@@ -137,14 +168,21 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
 
   const scaleTo100 = basis === "per_serving" && servingSizeG ? 100 / servingSizeG : 1;
   const per100g = scaleTo100 === 1 ? rawMacros : scaleMacros(rawMacros, scaleTo100);
-  const perServing = basis === "per_serving" ? rawMacros : servingSizeG ? scaleMacros(per100g, servingSizeG / 100) : null;
+  const perServing =
+    basis === "per_serving"
+      ? rawMacros
+      : servingSizeG
+        ? scaleMacros(per100g, servingSizeG / 100)
+        : null;
 
   const expectedKjPer100g = round(expectedKjRaw * scaleTo100, 1);
   const calculatedKcal = round(
     ATWATER_KCAL_FACTORS.protein * per100g.proteinG +
       ATWATER_KCAL_FACTORS.carbs * per100g.carbsG +
       ATWATER_KCAL_FACTORS.fat * per100g.fatG +
-      (per100g.fiberG !== undefined && errKjFiber < errKjBase ? (GB28050_KJ_FACTORS.fiber / KJ_PER_KCAL) * per100g.fiberG : 0),
+      (per100g.fiberG !== undefined && errKjFiber < errKjBase
+        ? (GB28050_KJ_FACTORS.fiber / KJ_PER_KCAL) * per100g.fiberG
+        : 0),
     1,
   );
 
@@ -165,7 +203,10 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
   if (per100g.kcal <= ZERO_ENERGY_TOLERANCE_KCAL && calculatedKcal <= ZERO_ENERGY_TOLERANCE_KCAL) {
     deviationPct = 0;
   } else {
-    deviationPct = round((Math.abs(per100g.kcal - calculatedKcal) / Math.max(calculatedKcal, 20)) * 100, 1);
+    deviationPct = round(
+      (Math.abs(per100g.kcal - calculatedKcal) / Math.max(calculatedKcal, 20)) * 100,
+      1,
+    );
   }
   const atwaterPassed = deviationPct <= GB28050_BLOCK_DEVIATION_PCT && per100g.kcal <= 920;
 
@@ -174,7 +215,9 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
   }
 
   const blocked = blockReasons.length > 0;
-  const blockReason = blocked ? formatBlockReason(blockReasons, deviationPct, round(macroSum100g, 1)) : null;
+  const blockReason = blocked
+    ? formatBlockReason(blockReasons, deviationPct, round(macroSum100g, 1))
+    : null;
 
   return {
     basis,
@@ -199,7 +242,11 @@ export function verifyGb28050Label(input: Gb28050LabelInput): Gb28050CheckResult
   };
 }
 
-function formatBlockReason(reasons: Gb28050BlockReason[], deviationPct: number, macroSum100g: number): string {
+function formatBlockReason(
+  reasons: Gb28050BlockReason[],
+  deviationPct: number,
+  macroSum100g: number,
+): string {
   const parts: string[] = [];
   if (reasons.includes("MACRO_SUM_EXCEEDS_100G") || reasons.includes("POSSIBLE_COLUMN_SHIFT")) {
     parts.push(`疑似 OCR 串列或把 NRV%/钠读入克重（每100g 三大营养素之和达 ${macroSum100g}g）`);

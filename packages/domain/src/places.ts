@@ -134,7 +134,16 @@ export function haversineDistanceM(lat1: number, lng1: number, lat2: number, lng
   if (![lat1, lng1, lat2, lng2].every(Number.isFinite)) {
     throw new RangeError("coordinates must be finite numbers");
   }
-  if (lat1 < -90 || lat1 > 90 || lat2 < -90 || lat2 > 90 || lng1 < -180 || lng1 > 180 || lng2 < -180 || lng2 > 180) {
+  if (
+    lat1 < -90 ||
+    lat1 > 90 ||
+    lat2 < -90 ||
+    lat2 > 90 ||
+    lng1 < -180 ||
+    lng1 > 180 ||
+    lng2 < -180 ||
+    lng2 > 180
+  ) {
     throw new RangeError("coordinates out of valid WGS-84 range");
   }
   if (lat1 === lat2 && lng1 === lng2) return 0;
@@ -337,7 +346,18 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-chicken-breast-100g",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "美宜佳", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "美宜佳",
+      "便利店",
+    ],
     name: "即食鸡胸肉（原味/黑椒 100g）",
     category: "便利店",
     grams: 100,
@@ -352,7 +372,18 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-tea-egg",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "美宜佳", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "美宜佳",
+      "便利店",
+    ],
     name: "茶叶蛋/卤蛋（1颗去壳约 50g）",
     category: "便利店",
     grams: 50,
@@ -367,7 +398,18 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-tuna-onigiri",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "美宜佳", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "美宜佳",
+      "便利店",
+    ],
     name: "金枪鱼/三文鱼饭团（1个）",
     category: "便利店",
     grams: 110,
@@ -382,7 +424,17 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-oden-radish-konjac",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "便利店",
+    ],
     name: "关东煮白萝卜 + 魔芋丝组合",
     category: "便利店",
     grams: 220,
@@ -397,7 +449,17 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-oden-protein-combo",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "便利店",
+    ],
     name: "关东煮卤蛋 + 北豆腐 + 白萝卜组合",
     category: "便利店",
     grams: 250,
@@ -412,7 +474,17 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-grilled-drumstick-skinless",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "便利店",
+    ],
     name: "便利店奥尔良烤鸡腿（去皮净肉）",
     category: "便利店",
     grams: 110,
@@ -427,7 +499,18 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-cvs-unsweetened-soymilk",
     brand: "便利店（全家/罗森/7-11）",
-    brandKeywords: ["全家", "familymart", "罗森", "lawson", "7-11", "7-eleven", "711", "便利蜂", "美宜佳", "便利店"],
+    brandKeywords: [
+      "全家",
+      "familymart",
+      "罗森",
+      "lawson",
+      "7-11",
+      "7-eleven",
+      "711",
+      "便利蜂",
+      "美宜佳",
+      "便利店",
+    ],
     name: "无糖鲜豆浆（300ml）",
     category: "便利店",
     grams: 300,
@@ -600,7 +683,19 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-salad-chicken-quinoa-bowl",
     brand: "轻食沙拉（Wagas/沙野/超能鹿等）",
-    brandKeywords: ["轻食", "沙拉", "salad", "wagas", "沙野", "超能鹿", "大开沙界", "好色派", "gaga", "能量碗", "波奇"],
+    brandKeywords: [
+      "轻食",
+      "沙拉",
+      "salad",
+      "wagas",
+      "沙野",
+      "超能鹿",
+      "大开沙界",
+      "好色派",
+      "gaga",
+      "能量碗",
+      "波奇",
+    ],
     name: "香煎鸡胸藜麦能量碗（油醋汁另放）",
     category: "轻食沙拉",
     grams: 380,
@@ -615,7 +710,18 @@ export const EVERGREEN_CHAIN_ITEMS: readonly EvergreenChainCatalogEntry[] = [
   {
     id: "chain-salad-beef-soba-bowl",
     brand: "轻食沙拉（Wagas/沙野/超能鹿等）",
-    brandKeywords: ["轻食", "沙拉", "salad", "wagas", "沙野", "超能鹿", "大开沙界", "好色派", "能量碗", "波奇"],
+    brandKeywords: [
+      "轻食",
+      "沙拉",
+      "salad",
+      "wagas",
+      "沙野",
+      "超能鹿",
+      "大开沙界",
+      "好色派",
+      "能量碗",
+      "波奇",
+    ],
     name: "低温慢煮瘦牛肉荞麦面碗（少酱）",
     category: "轻食沙拉",
     grams: 390,
@@ -928,7 +1034,9 @@ export function estimatePlaceFitness(params: {
   // 连锁基准库命中加分（营养透明度高）
   if (chainMatches.length > 0) {
     baseScore += 8;
-    recommendedDishes = chainMatches.slice(0, 3).map((c) => `${c.name}（约 ${c.kcal} kcal / 蛋白 ${c.proteinG}g）`);
+    recommendedDishes = chainMatches
+      .slice(0, 3)
+      .map((c) => `${c.name}（约 ${c.kcal} kcal / 蛋白 ${c.proteinG}g）`);
     avoidTips = [chainMatches[0].tip];
     summary = `命中连锁基准库（${chainMatches[0].brand}），热量与蛋白透明可控，推荐优先从基准单品点餐。`;
   }
@@ -979,10 +1087,16 @@ export interface RankNearbyPlacesResult {
 }
 
 function normalizePlaceName(name: string): string {
-  return name.trim().toLowerCase().replace(/[\s()（）·\-_]/g, "");
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[\s()（）·\-_]/g, "");
 }
 
-function bestFitScoreFromDishes(dishes: readonly Pick<PlaceDish, "kcal" | "proteinG" | "carbsG" | "fatG">[], remaining: MacroBudget): number | null {
+function bestFitScoreFromDishes(
+  dishes: readonly Pick<PlaceDish, "kcal" | "proteinG" | "carbsG" | "fatG">[],
+  remaining: MacroBudget,
+): number | null {
   if (dishes.length === 0) return null;
   let best = 0;
   for (const dish of dishes) {
@@ -1009,7 +1123,11 @@ export function rankNearbyPlaces(input: RankNearbyPlacesInput): RankNearbyPlaces
   const discoveredOut: NearbyPlace[] = [];
   const consumedSavedIds = new Set<string>();
 
-  const buildVisitedEntry = (sp: SavedPlace, distanceM: number, poiOverride?: RawNearbyPoi): NearbyPlace => {
+  const buildVisitedEntry = (
+    sp: SavedPlace,
+    distanceM: number,
+    poiOverride?: RawNearbyPoi,
+  ): NearbyPlace => {
     const chainMatches = matchEvergreenChainItems(sp.name, sp.category);
     const dishBest = bestFitScoreFromDishes(sp.dishes, input.remainingBudget);
     const chainBest = bestFitScoreFromDishes(chainMatches, input.remainingBudget);
@@ -1021,14 +1139,18 @@ export function rankNearbyPlaces(input: RankNearbyPlacesInput): RankNearbyPlaces
       sp.dishes.length > 0
         ? {
             summary: `已沉淀 ${sp.dishes.length} 道实测菜品，可直接一键复点记账。`,
-            recommendedDishes: sp.dishes.slice(0, 3).map((d) => `${d.name}（${d.kcal} kcal / 蛋白 ${d.proteinG}g）`),
+            recommendedDishes: sp.dishes
+              .slice(0, 3)
+              .map((d) => `${d.name}（${d.kcal} kcal / 蛋白 ${d.proteinG}g）`),
             avoidTips: sp.note ? [sp.note] : [],
             source: "rule_fallback",
           }
         : chainMatches.length > 0
           ? {
               summary: `已收藏门店，命中 ${chainMatches[0].brand} 连锁基准单品。`,
-              recommendedDishes: chainMatches.slice(0, 3).map((c) => `${c.name}（${c.kcal} kcal / 蛋白 ${c.proteinG}g）`),
+              recommendedDishes: chainMatches
+                .slice(0, 3)
+                .map((c) => `${c.name}（${c.kcal} kcal / 蛋白 ${c.proteinG}g）`),
               avoidTips: [chainMatches[0].tip],
               source: "chain_db",
             }

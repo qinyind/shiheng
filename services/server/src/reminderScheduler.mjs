@@ -1,6 +1,10 @@
 import { sendNotification, setVapidDetails } from "web-push";
 import { formatDateInTimeZone } from "./nutritionDomain.mjs";
-import { DEFAULT_PUSH_DNS_TIMEOUT_MS, DEFAULT_PUSH_TIMEOUT_MS, validatePushEndpoint } from "./pushSecurity.mjs";
+import {
+  DEFAULT_PUSH_DNS_TIMEOUT_MS,
+  DEFAULT_PUSH_TIMEOUT_MS,
+  validatePushEndpoint,
+} from "./pushSecurity.mjs";
 
 const MAX_DAILY_REMINDERS_HARD_CAP = 2;
 const REMINDER_WINDOW_MINUTES = 20;
@@ -57,7 +61,8 @@ export function createWebPushSender({
     return null;
   }
   setVapidDetailsImpl(vapidSubject || "mailto:admin@example.com", vapidPublicKey, vapidPrivateKey);
-  const boundedTimeoutMs = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PUSH_TIMEOUT_MS;
+  const boundedTimeoutMs =
+    Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PUSH_TIMEOUT_MS;
   return async (subscription, payload) => {
     await validatePushEndpoint(subscription?.endpoint, {
       allowedHosts,
@@ -95,11 +100,14 @@ export class ReminderScheduler {
 
   start(intervalMs = 60_000) {
     if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.tick().catch((error) => {
-        this.logger?.error?.("ReminderScheduler tick failed:", error);
-      });
-    }, Math.max(5_000, Number(intervalMs) || 60_000));
+    this.timer = setInterval(
+      () => {
+        this.tick().catch((error) => {
+          this.logger?.error?.("ReminderScheduler tick failed:", error);
+        });
+      },
+      Math.max(5_000, Number(intervalMs) || 60_000),
+    );
     if (typeof this.timer.unref === "function") this.timer.unref();
   }
 
@@ -111,7 +119,14 @@ export class ReminderScheduler {
   }
 
   async tick(now = new Date()) {
-    const summary = { checked: 0, sent: 0, skippedLogged: 0, skippedLimit: 0, skippedQuiet: 0, cleanedSubscriptions: 0 };
+    const summary = {
+      checked: 0,
+      sent: 0,
+      skippedLogged: 0,
+      skippedLimit: 0,
+      skippedQuiet: 0,
+      cleanedSubscriptions: 0,
+    };
     if (!this.pushSender) return summary;
 
     const rules = await this.repository.listEnabledReminderRules();
@@ -124,10 +139,14 @@ export class ReminderScheduler {
         continue;
       }
 
-      const maxPerDay = Math.min(MAX_DAILY_REMINDERS_HARD_CAP, Math.max(0, Number(rule.maxPerDay) || 0));
+      const maxPerDay = Math.min(
+        MAX_DAILY_REMINDERS_HARD_CAP,
+        Math.max(0, Number(rule.maxPerDay) || 0),
+      );
       const sameDay = rule.lastSentDate === clock.dateStr;
       let sentToday = sameDay ? Number(rule.sentCountToday || 0) : 0;
-      const sentSlots = sameDay && Array.isArray(rule.sentSlotsToday) ? new Set(rule.sentSlotsToday) : new Set();
+      const sentSlots =
+        sameDay && Array.isArray(rule.sentSlotsToday) ? new Set(rule.sentSlotsToday) : new Set();
 
       if (sentToday >= maxPerDay) {
         summary.skippedLimit += 1;
@@ -135,8 +154,18 @@ export class ReminderScheduler {
       }
 
       const candidates = [
-        { slot: "lunch", hhmm: rule.lunchTime, title: "午餐记一笔", body: "拍张照或说一句，3 秒看清今日剩余热量与蛋白。" },
-        { slot: "dinner", hhmm: rule.dinnerTime, title: "晚餐轻提醒", body: "还没记晚餐？点开「此刻吃什么」按剩余预算轻松收尾。" },
+        {
+          slot: "lunch",
+          hhmm: rule.lunchTime,
+          title: "午餐记一笔",
+          body: "拍张照或说一句，3 秒看清今日剩余热量与蛋白。",
+        },
+        {
+          slot: "dinner",
+          hhmm: rule.dinnerTime,
+          title: "晚餐轻提醒",
+          body: "还没记晚餐？点开「此刻吃什么」按剩余预算轻松收尾。",
+        },
       ];
 
       for (const candidate of candidates) {
@@ -147,10 +176,15 @@ export class ReminderScheduler {
         if (sentSlots.has(candidate.slot)) continue;
         const targetMin = parseHhMmToMinutes(candidate.hhmm);
         if (targetMin == null) continue;
-        if (clock.minutes < targetMin || clock.minutes >= targetMin + REMINDER_WINDOW_MINUTES) continue;
+        if (clock.minutes < targetMin || clock.minutes >= targetMin + REMINDER_WINDOW_MINUTES)
+          continue;
 
         if (rule.skipIfLogged) {
-          const alreadyLogged = await this.repository.hasMealLoggedForSlot(rule.userId, clock.dateStr, candidate.slot);
+          const alreadyLogged = await this.repository.hasMealLoggedForSlot(
+            rule.userId,
+            clock.dateStr,
+            candidate.slot,
+          );
           if (alreadyLogged) {
             summary.skippedLogged += 1;
             continue;
@@ -183,7 +217,10 @@ export class ReminderScheduler {
         }
 
         if (deliveredToAny) {
-          await this.repository.recordReminderSent(rule.userId, { date: clock.dateStr, slot: candidate.slot });
+          await this.repository.recordReminderSent(rule.userId, {
+            date: clock.dateStr,
+            slot: candidate.slot,
+          });
           sentToday += 1;
           sentSlots.add(candidate.slot);
           summary.sent += 1;

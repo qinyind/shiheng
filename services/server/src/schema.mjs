@@ -28,7 +28,9 @@ export const deviceTokens = pgTable(
   "device_tokens",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     deviceName: text("device_name").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -39,7 +41,9 @@ export const deviceTokens = pgTable(
 );
 
 export const profiles = pgTable("profiles", {
-  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
   sex: text("sex").notNull().default("male"),
   age: integer("age").notNull().default(28),
   heightCm: doublePrecision("height_cm").notNull().default(175),
@@ -61,7 +65,9 @@ export const profiles = pgTable("profiles", {
 });
 
 export const userMemories = pgTable("user_memories", {
-  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
   content: text("content").notNull().default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -70,7 +76,9 @@ export const weightLogs = pgTable(
   "weight_logs",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     logDate: text("log_date").notNull(),
     weightKg: doublePrecision("weight_kg").notNull(),
     bodyFatPct: doublePrecision("body_fat_pct"),
@@ -121,14 +129,18 @@ export const cookingYieldFactors = pgTable(
     yieldFactor: doublePrecision("yield_factor").notNull(),
     source: text("source").notNull().default("Bognar 2002 / USDA Cooking Yields"),
   },
-  (table) => [uniqueIndex("uq_cooking_yield_cat_states").on(table.category, table.fromState, table.toState)],
+  (table) => [
+    uniqueIndex("uq_cooking_yield_cat_states").on(table.category, table.fromState, table.toState),
+  ],
 );
 
 export const teamFoods = pgTable(
   "team_foods",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     brand: text("brand").notNull().default(""),
     barcode: text("barcode"),
@@ -156,7 +168,9 @@ export const teamFoods = pgTable(
 export const dayStatuses = pgTable(
   "day_statuses",
   {
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     logDate: text("log_date").notNull(),
     dayType: text("day_type").notNull().default("rest"),
     dayStatus: text("day_status").notNull().default("complete"),
@@ -170,7 +184,9 @@ export const mealLogs = pgTable(
   "meal_logs",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     logDate: text("log_date").notNull(),
     mealSlot: text("meal_slot").notNull().default("lunch"),
     title: text("title").notNull(),
@@ -196,8 +212,12 @@ export const mealItems = pgTable(
   "meal_items",
   {
     id: uuid("id").primaryKey(),
-    mealLogId: uuid("meal_log_id").notNull().references(() => mealLogs.id, { onDelete: "cascade" }),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    mealLogId: uuid("meal_log_id")
+      .notNull()
+      .references(() => mealLogs.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     sortOrder: integer("sort_order").notNull().default(0),
     name: text("name").notNull(),
     foodId: uuid("food_id"),
@@ -231,7 +251,9 @@ export const mealTemplates = pgTable(
   "meal_templates",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     mealSlot: text("meal_slot").notNull().default("lunch"),
     items: jsonb("items").notNull().default([]),
@@ -244,14 +266,18 @@ export const mealTemplates = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("idx_meal_templates_user_use").on(table.userId, table.useCount, table.updatedAt)],
+  (table) => [
+    index("idx_meal_templates_user_use").on(table.userId, table.useCount, table.updatedAt),
+  ],
 );
 
 export const remediationPlans = pgTable(
   "remediation_plans",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     triggerDate: text("trigger_date").notNull(),
     excessKcal: doublePrecision("excess_kcal").notNull(),
     optionCode: text("option_code").notNull(),
@@ -263,14 +289,18 @@ export const remediationPlans = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("idx_remediation_plans_user_status").on(table.userId, table.status, table.createdAt)],
+  (table) => [
+    index("idx_remediation_plans_user_status").on(table.userId, table.status, table.createdAt),
+  ],
 );
 
 export const pushSubscriptions = pgTable(
   "push_subscriptions",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     endpoint: text("endpoint").notNull(),
     p256dh: text("p256dh").notNull(),
     auth: text("auth").notNull(),
@@ -282,7 +312,9 @@ export const pushSubscriptions = pgTable(
 );
 
 export const reminderRules = pgTable("reminder_rules", {
-  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(false),
   maxPerDay: integer("max_per_day").notNull().default(2),
   lunchTime: text("lunch_time").notNull().default("12:30"),
@@ -301,7 +333,9 @@ export const aiConversations = pgTable(
   "ai_conversations",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").notNull(),
     mode: text("mode").notNull().default("chat"),
     content: text("content").notNull(),
@@ -315,19 +349,25 @@ export const foodAnalyses = pgTable(
   "food_analyses",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind").notNull().default("parse_meal"),
     inputHash: text("input_hash").notNull(),
     result: jsonb("result").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [uniqueIndex("uq_food_analyses_user_kind_hash").on(table.userId, table.kind, table.inputHash)],
+  (table) => [
+    uniqueIndex("uq_food_analyses_user_kind_hash").on(table.userId, table.kind, table.inputHash),
+  ],
 );
 
 export const aiUserDailyUsage = pgTable(
   "ai_user_daily_usage",
   {
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     usageDate: text("usage_date").notNull(),
     requestCount: integer("request_count").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -343,7 +383,9 @@ export const weeklySchedules = pgTable(
   "weekly_schedules",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     planDate: text("plan_date").notNull(),
     dayType: text("day_type").notNull().default("rest"),
     eventType: text("event_type").notNull().default("normal"),
@@ -361,7 +403,9 @@ export const mealPlans = pgTable(
   "meal_plans",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     weekStartDate: text("week_start_date").notNull(),
     title: text("title").notNull(),
     summary: text("summary"),
@@ -371,14 +415,18 @@ export const mealPlans = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("idx_meal_plans_user_week").on(table.userId, table.weekStartDate, table.updatedAt)],
+  (table) => [
+    index("idx_meal_plans_user_week").on(table.userId, table.weekStartDate, table.updatedAt),
+  ],
 );
 
 export const savedPlaces = pgTable(
   "saved_places",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     poiId: text("poi_id").notNull(),
     name: text("name").notNull(),
     category: text("category").notNull().default(""),
@@ -405,8 +453,12 @@ export const placeDishes = pgTable(
   "place_dishes",
   {
     id: uuid("id").primaryKey(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    placeId: uuid("place_id").notNull().references(() => savedPlaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    placeId: uuid("place_id")
+      .notNull()
+      .references(() => savedPlaces.id, { onDelete: "cascade" }),
     poiId: text("poi_id").notNull(),
     name: text("name").notNull(),
     grams: doublePrecision("grams").notNull().default(100),
@@ -440,7 +492,9 @@ export const amapPoiCache = pgTable(
 export const insightDismissals = pgTable(
   "insight_dismissals",
   {
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
     weekKey: text("week_key").notNull(),
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -78,7 +78,7 @@ export function FoodSearchSheet() {
 
   const basketTotals = useMemo(
     () => calculateDraftNutrition(basket, oilChoice),
-    [basket, oilChoice]
+    [basket, oilChoice],
   );
 
   const addMealMutation = useMutation({
@@ -126,7 +126,10 @@ export function FoodSearchSheet() {
     mutationFn: () => {
       if (basket.length === 0) throw new Error("请先添加食材");
       const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
-      const title = basket.map((i) => i.name).slice(0, 3).join(" + ");
+      const title = basket
+        .map((i) => i.name)
+        .slice(0, 3)
+        .join(" + ");
       return api.createMeal({
         date: selectedDate,
         mealSlot,
@@ -292,7 +295,10 @@ export function FoodSearchSheet() {
                   <div className="flex items-center flex-wrap gap-1 px-1">
                     {[0.5, 1, 1.5, 2].map((mult) => {
                       const unitLabel = selectedFood.servingUnit || "份";
-                      const targetG = Math.max(5, Math.round((selectedFood.servingSizeG || 100) * mult));
+                      const targetG = Math.max(
+                        5,
+                        Math.round((selectedFood.servingSizeG || 100) * mult),
+                      );
                       return (
                         <TouchPillButton
                           key={mult}
@@ -345,7 +351,11 @@ export function FoodSearchSheet() {
                     className="w-full h-[50px] rounded-2xl bg-[#111214] text-white text-[15px] font-semibold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{addMealMutation.isPending ? "记录中…" : `记入${formatMealSlotLabel(mealSlot)}`}</span>
+                    <span>
+                      {addMealMutation.isPending
+                        ? "记录中…"
+                        : `记入${formatMealSlotLabel(mealSlot)}`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -392,7 +402,7 @@ export function FoodSearchSheet() {
                             ? Math.round(food.servingSizeG)
                             : food.state === "dried"
                               ? 50
-                              : 150
+                              : 150,
                         );
                       }}
                       className="w-full rounded-[22px] bg-white p-4 diffuse-shadow flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"

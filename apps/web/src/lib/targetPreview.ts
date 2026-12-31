@@ -3,11 +3,7 @@ import {
   calculateBmr,
   computeBaseCalorieFloor,
 } from "@diet/domain/targets";
-import type {
-  ActivityLevel,
-  BmrFormula,
-  Goal as GoalType,
-} from "@diet/domain";
+import type { ActivityLevel, BmrFormula, Goal as GoalType } from "@diet/domain";
 
 export type { ActivityLevel };
 
@@ -73,7 +69,9 @@ export function estimatePreviewTargets(input: PreviewTargetInput): PreviewTarget
   const heightCm = clamp(Number(input.heightCm) || 175, 120, 230);
   const age = clamp(Number(input.age) || 28, 14, 95);
   const bodyFatPct =
-    input.bodyFatPct !== undefined && input.bodyFatPct !== null && Number.isFinite(Number(input.bodyFatPct))
+    input.bodyFatPct !== undefined &&
+    input.bodyFatPct !== null &&
+    Number.isFinite(Number(input.bodyFatPct))
       ? Number(input.bodyFatPct)
       : null;
 
@@ -124,10 +122,18 @@ export function estimatePreviewTargets(input: PreviewTargetInput): PreviewTarget
   const trainingKcal = Math.max(minKcal, avgBaseKcal + trainBonus);
   const restKcal = Math.max(minKcal, avgBaseKcal - restDrop);
   const dayType = input.dayType ?? "rest";
-  const kcal = input.trainingDayCarbSplit ? (dayType === "training" ? trainingKcal : restKcal) : avgBaseKcal;
+  const kcal = input.trainingDayCarbSplit
+    ? dayType === "training"
+      ? trainingKcal
+      : restKcal
+    : avgBaseKcal;
 
   const minProteinG = Math.round(weightKg * (input.goal === "cut" ? 1.8 : 1.6));
-  const proteinPerKg = clamp(Number(input.proteinGPerKg) || 2.0, input.goal === "cut" ? 1.8 : 1.6, 3.0);
+  const proteinPerKg = clamp(
+    Number(input.proteinGPerKg) || 2.0,
+    input.goal === "cut" ? 1.8 : 1.6,
+    3.0,
+  );
   const proteinG = Math.max(minProteinG, Math.round(weightKg * proteinPerKg));
 
   const minFatRegularG = Math.round(Math.max(weightKg * 0.6, (avgBaseKcal * 0.2) / 9));

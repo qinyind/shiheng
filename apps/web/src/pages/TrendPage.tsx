@@ -4,7 +4,12 @@ import { Bookmark, Check, MapPin, ScanBarcode, Sparkles, X } from "lucide-react"
 import { useApp } from "../state/AppContext";
 import { FloatingNav } from "../components/FloatingNav";
 import { TouchIconButton, TouchPillButton } from "../components/TouchPrimitives";
-import { formatNumber, formatSigned, parseMemorySummary, serializeMemorySummary } from "../lib/format";
+import {
+  formatNumber,
+  formatSigned,
+  parseMemorySummary,
+  serializeMemorySummary,
+} from "../lib/format";
 import type { TrendPoint, WeeklyInsightsResponse } from "../api/types";
 
 const ISO_WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"] as const;
@@ -14,7 +19,7 @@ function buildSmoothSvgChart(series: TrendPoint[]) {
     .map((pt, idx) => ({ pt, idx }))
     .filter(
       (entry): entry is { pt: TrendPoint & { emaWeightKg: number }; idx: number } =>
-        typeof entry.pt.emaWeightKg === "number" && Number.isFinite(entry.pt.emaWeightKg)
+        typeof entry.pt.emaWeightKg === "number" && Number.isFinite(entry.pt.emaWeightKg),
     );
 
   if (validEmaEntries.length === 0) {
@@ -172,8 +177,7 @@ export function TrendPage() {
   });
 
   const dismissInsightsMutation = useMutation({
-    mutationFn: () =>
-      api.dismissWeeklyInsights({ weekKey: insights?.weekKey, date: selectedDate }),
+    mutationFn: () => api.dismissWeeklyInsights({ weekKey: insights?.weekKey, date: selectedDate }),
     onSuccess: () => {
       setInsightsDismissedLocal(true);
       void queryClient.invalidateQueries({ queryKey: ["weekly-insights", selectedDate] });
@@ -201,7 +205,7 @@ export function TrendPage() {
 
   const parsedMemory = useMemo(
     () => parseMemorySummary(memory?.summaryText ?? ""),
-    [memory?.summaryText]
+    [memory?.summaryText],
   );
   const chart = useMemo(() => buildSmoothSvgChart(trend?.series ?? []), [trend?.series]);
   const avatarChar = (profile?.profile.displayName || user?.displayName || "我").slice(0, 1);
@@ -331,7 +335,7 @@ export function TrendPage() {
                   </g>
                 ) : (
                   <circle key={dot.date} cx={dot.x} cy={dot.y} r="3.2" fill="#CBD5E1" />
-                )
+                ),
               )}
 
               {chart.linePath && (
@@ -427,130 +431,131 @@ export function TrendPage() {
         insights.patternAnalysis &&
         !insights.dismissed &&
         !insightsDismissedLocal && (
-        <section
-          data-testid="weekly-insights-card"
-          className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-col gap-1 min-w-0">
-              <h2 className="text-[16px] font-bold text-[#111214]">本周节奏与发现</h2>
-              <span
-                className={`inline-flex items-center self-start rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
-                  insights.adherence.achieved
-                    ? "bg-[#ECFDF5] text-[#047857]"
-                    : "bg-[#F3F4F6] text-[#525B69]"
-                }`}
-              >
-                {insights.adherence.headline}
-              </span>
-            </div>
-
-            <TouchIconButton
-              variant="muted"
-              visualSize="sm"
-              disabled={dismissInsightsMutation.isPending}
-              onClick={() => dismissInsightsMutation.mutate()}
-              aria-label="忽略本周复盘"
-              className="-mr-1.5 -mt-1.5"
-            >
-              <X className="w-3.5 h-3.5" />
-            </TouchIconButton>
-          </div>
-
-          {/* 7 Minimalist Flexible Adherence Dots (Mon..Sun, non-punitive feast amber) */}
-          <div className="grid grid-cols-7 gap-1 pt-0.5" aria-label="本周弹性达标七日点阵">
-            {insights.adherence.days.slice(0, 7).map((day, idx) => {
-              const label = ISO_WEEKDAY_LABELS[(day.weekday || idx + 1) - 1] ?? ISO_WEEKDAY_LABELS[idx];
-              const dotClass =
-                day.status === "green"
-                  ? "bg-[#10B981]"
-                  : day.status === "feast"
-                    ? "bg-[#F59E0B]"
-                    : day.status === "missed"
-                      ? "bg-[#CBD5E1]"
-                      : "bg-[#E5E7EB]";
-              const statusText =
-                day.status === "green"
-                  ? "达标"
-                  : day.status === "feast"
-                    ? "聚餐翻篇"
-                    : day.status === "missed"
-                      ? "小幅偏离"
-                      : "未记录";
-              return (
-                <div
-                  key={day.date || idx}
-                  title={`周${label} · ${statusText}`}
-                  className="flex flex-col items-center gap-1.5"
-                >
-                  <span className="text-[11px] font-medium text-[#525B69]">{label}</span>
-                  <span className={`w-3.5 h-3.5 rounded-full ${dotClass}`} />
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Cross-Week Deterministic Insights OR 14-Day Gentle Unlock Bar */}
-          {insights.patternAnalysis.status === "insufficient_data" ? (
-            <div className="rounded-[18px] bg-[#F3F4F6] px-3.5 py-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between text-[12px] font-semibold text-[#525B69] tabular-nums">
-                <span>跨周隐形漏洞归因</span>
-                <span>
-                  已累计 {insights.patternAnalysis.daysTracked}/
-                  {insights.patternAnalysis.minRequiredDays} 天，满两周自动开启
-                </span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-[#E5E7EB] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#111214] transition-all"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        (insights.patternAnalysis.daysTracked /
-                          Math.max(1, insights.patternAnalysis.minRequiredDays)) *
-                          100
-                      )
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : insights.patternAnalysis.patterns.length > 0 ? (
-            <div className="flex flex-col gap-2">
-              {insights.patternAnalysis.patterns.slice(0, 2).map((pattern) => (
-                <div
-                  key={pattern.code}
-                  className={`rounded-[18px] px-3.5 py-3 flex flex-col gap-1 ${
-                    pattern.severity === "warning" ? "bg-[#FEF7EC]" : "bg-[#F7F8FA]"
+          <section
+            data-testid="weekly-insights-card"
+            className="rounded-[26px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-col gap-1 min-w-0">
+                <h2 className="text-[16px] font-bold text-[#111214]">本周节奏与发现</h2>
+                <span
+                  className={`inline-flex items-center self-start rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                    insights.adherence.achieved
+                      ? "bg-[#ECFDF5] text-[#047857]"
+                      : "bg-[#F3F4F6] text-[#525B69]"
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        pattern.severity === "warning" ? "text-[#B45309]" : "text-[#10B981]"
-                      }`}
-                    />
-                    <span className="text-[13px] font-bold text-[#111214]">{pattern.title}</span>
-                  </div>
-                  <p className="text-[12px] leading-relaxed text-[#525B69]">{pattern.detail}</p>
-                  {pattern.suggestion && (
-                    <p className="text-[11px] font-semibold text-[#111214] pt-0.5">
-                      下周建议：{pattern.suggestion}
-                    </p>
-                  )}
-                </div>
-              ))}
+                  {insights.adherence.headline}
+                </span>
+              </div>
+
+              <TouchIconButton
+                variant="muted"
+                visualSize="sm"
+                disabled={dismissInsightsMutation.isPending}
+                onClick={() => dismissInsightsMutation.mutate()}
+                aria-label="忽略本周复盘"
+                className="-mr-1.5 -mt-1.5"
+              >
+                <X className="w-3.5 h-3.5" />
+              </TouchIconButton>
             </div>
-          ) : (
-            insights.summaryLines.length > 0 && (
-              <p className="rounded-[18px] bg-[#F7F8FA] px-3.5 py-2.5 text-[12px] leading-relaxed text-[#525B69]">
-                {insights.summaryLines[0]}
-              </p>
-            )
-          )}
-        </section>
-      )}
+
+            {/* 7 Minimalist Flexible Adherence Dots (Mon..Sun, non-punitive feast amber) */}
+            <div className="grid grid-cols-7 gap-1 pt-0.5" aria-label="本周弹性达标七日点阵">
+              {insights.adherence.days.slice(0, 7).map((day, idx) => {
+                const label =
+                  ISO_WEEKDAY_LABELS[(day.weekday || idx + 1) - 1] ?? ISO_WEEKDAY_LABELS[idx];
+                const dotClass =
+                  day.status === "green"
+                    ? "bg-[#10B981]"
+                    : day.status === "feast"
+                      ? "bg-[#F59E0B]"
+                      : day.status === "missed"
+                        ? "bg-[#CBD5E1]"
+                        : "bg-[#E5E7EB]";
+                const statusText =
+                  day.status === "green"
+                    ? "达标"
+                    : day.status === "feast"
+                      ? "聚餐翻篇"
+                      : day.status === "missed"
+                        ? "小幅偏离"
+                        : "未记录";
+                return (
+                  <div
+                    key={day.date || idx}
+                    title={`周${label} · ${statusText}`}
+                    className="flex flex-col items-center gap-1.5"
+                  >
+                    <span className="text-[11px] font-medium text-[#525B69]">{label}</span>
+                    <span className={`w-3.5 h-3.5 rounded-full ${dotClass}`} />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Cross-Week Deterministic Insights OR 14-Day Gentle Unlock Bar */}
+            {insights.patternAnalysis.status === "insufficient_data" ? (
+              <div className="rounded-[18px] bg-[#F3F4F6] px-3.5 py-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between text-[12px] font-semibold text-[#525B69] tabular-nums">
+                  <span>跨周隐形漏洞归因</span>
+                  <span>
+                    已累计 {insights.patternAnalysis.daysTracked}/
+                    {insights.patternAnalysis.minRequiredDays} 天，满两周自动开启
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#E5E7EB] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#111214] transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (insights.patternAnalysis.daysTracked /
+                            Math.max(1, insights.patternAnalysis.minRequiredDays)) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : insights.patternAnalysis.patterns.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {insights.patternAnalysis.patterns.slice(0, 2).map((pattern) => (
+                  <div
+                    key={pattern.code}
+                    className={`rounded-[18px] px-3.5 py-3 flex flex-col gap-1 ${
+                      pattern.severity === "warning" ? "bg-[#FEF7EC]" : "bg-[#F7F8FA]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          pattern.severity === "warning" ? "text-[#B45309]" : "text-[#10B981]"
+                        }`}
+                      />
+                      <span className="text-[13px] font-bold text-[#111214]">{pattern.title}</span>
+                    </div>
+                    <p className="text-[12px] leading-relaxed text-[#525B69]">{pattern.detail}</p>
+                    {pattern.suggestion && (
+                      <p className="text-[11px] font-semibold text-[#111214] pt-0.5">
+                        下周建议：{pattern.suggestion}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              insights.summaryLines.length > 0 && (
+                <p className="rounded-[18px] bg-[#F7F8FA] px-3.5 py-2.5 text-[12px] leading-relaxed text-[#525B69]">
+                  {insights.summaryLines[0]}
+                </p>
+              )
+            )}
+          </section>
+        )}
 
       {/* 3. Second Section: 饮食记忆 */}
       <section className="rounded-[24px] bg-white p-5 diffuse-shadow flex flex-col gap-3.5">

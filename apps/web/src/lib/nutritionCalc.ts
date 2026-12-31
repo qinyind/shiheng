@@ -23,12 +23,7 @@ import {
   normalizeOilInput,
 } from "@diet/domain/oilMatrix";
 import { toEdibleGrams, toRawEquivalentGrams } from "@diet/domain/yieldFactors";
-import type {
-  FoodState,
-  OilQuickOption,
-  OilTier,
-  PorosityClass,
-} from "@diet/domain";
+import type { FoodState, OilQuickOption, OilTier, PorosityClass } from "@diet/domain";
 
 export type { FoodState, PorosityClass, OilTier };
 export type OilUiChoice = OilQuickOption;
@@ -93,7 +88,7 @@ export function getOilBaseRate(
   porosityClass: PorosityClass,
   state: FoodState,
   itemName = "",
-  brushedOilOnBake = false
+  brushedOilOnBake = false,
 ): number {
   if (!OIL_COOKING_STATES.has(state)) return 0;
   const isPureOil = /油/.test(itemName) && porosityClass === "none";
@@ -191,7 +186,7 @@ export function mapDomainOilToChoice(oilTier: OilTier, rinsed: boolean): OilUiCh
 
 export function calculateDraftNutrition(
   items: EditableDraftItem[],
-  oilChoice: OilUiChoice
+  oilChoice: OilUiChoice,
 ): ComputedDraftTotals {
   const { oilTier, rinsed } = mapOilChoiceToDomain(oilChoice);
   const multiplier = getOilChoiceMultiplier(oilChoice);
@@ -228,7 +223,10 @@ export function calculateDraftNutrition(
       };
     }
 
-    const safeEdiblePct = Math.min(100, Math.max(1, Number.isFinite(item.ediblePct) ? item.ediblePct : 100));
+    const safeEdiblePct = Math.min(
+      100,
+      Math.max(1, Number.isFinite(item.ediblePct) ? item.ediblePct : 100),
+    );
     const edibleGrams = toEdibleGrams(safeGrams, item.weightBasis, safeEdiblePct);
     const scale = edibleGrams / 100;
     const yieldFactor = item.yieldFactor > 0 ? item.yieldFactor : 1;
@@ -304,7 +302,11 @@ export function formatFoodStateLabel(state: FoodState): string {
   return labels[state] ?? "熟重";
 }
 
-export function formatOilNote(oilChoice: OilUiChoice, absorbedOilG: number, oilKcal: number): string {
+export function formatOilNote(
+  oilChoice: OilUiChoice,
+  absorbedOilG: number,
+  oilKcal: number,
+): string {
   if (oilChoice === "rinsed") {
     return `已过水去油，约 ${absorbedOilG}g (+${oilKcal} kcal)`;
   }

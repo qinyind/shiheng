@@ -450,7 +450,11 @@ export {
   IOC_EA_KCAL_PER_KG_FFM,
   resolveGoalRatePct,
 } from "./targets.ts";
-export type { BmrCalculationResult, DailyTargetCalculationResult, FlexibleMealSplitSlot } from "./targets.ts";
+export type {
+  BmrCalculationResult,
+  DailyTargetCalculationResult,
+  FlexibleMealSplitSlot,
+} from "./targets.ts";
 
 export {
   ADAPTIVE_WINDOW_DAYS,

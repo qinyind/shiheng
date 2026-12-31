@@ -53,7 +53,7 @@ test.describe("Meal Meter v2 Web PWA Smoke", () => {
     await expect(page.getByText("安全与数据")).toBeVisible();
 
     const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth
+      () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
@@ -116,7 +116,10 @@ test.describe("Meal Meter v2 Web PWA Smoke", () => {
     await expect(page.getByText(/麦当劳/).first()).toBeVisible();
     await assertNoOverflowOrForbiddenCopy();
 
-    await page.getByRole("button", { name: /去过了 · 记录实测菜/ }).first().click();
+    await page
+      .getByRole("button", { name: /去过了 · 记录实测菜/ })
+      .first()
+      .click();
     await expect(page.getByText("记录实测菜品", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "绑定至该门店白名单" }).click();
     await expect(page.getByText("记录实测菜品", { exact: true })).toHaveCount(0);

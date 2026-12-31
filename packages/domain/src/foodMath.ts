@@ -65,7 +65,8 @@ type EnvelopeStateBucket = "raw" | "dried" | "cooked_wet" | "cooked_oil" | "read
 function bucketForState(state: FoodState): EnvelopeStateBucket {
   if (state === "raw") return "raw";
   if (state === "dried") return "dried";
-  if (state === "cooked_boiled" || state === "cooked_steamed" || state === "cooked_baked") return "cooked_wet";
+  if (state === "cooked_boiled" || state === "cooked_steamed" || state === "cooked_baked")
+    return "cooked_wet";
   if (state === "cooked_stirfried" || state === "cooked_fried") return "cooked_oil";
   return "ready_to_eat";
 }
@@ -201,7 +202,9 @@ export const CATEGORY_DENSITY_ENVELOPES: Readonly<
   },
 };
 
-export function expectedAtwaterKcal(macros: Pick<Macros, "proteinG" | "carbsG" | "fatG" | "fiberG">): number {
+export function expectedAtwaterKcal(
+  macros: Pick<Macros, "proteinG" | "carbsG" | "fatG" | "fiberG">,
+): number {
   return round(4 * macros.proteinG + 4 * macros.carbsG + 9 * macros.fatG, 1);
 }
 
@@ -209,7 +212,9 @@ export function expectedAtwaterKcal(macros: Pick<Macros, "proteinG" | "carbsG" |
  * FAO (2003) 膳食纤维净碳水产热估算：可发酵膳食纤维约 2 kcal/g (8 kJ/g)
  * 当营养表中的 carbsG 为“总碳水（含纤维）”时，同时对比总碳水与扣纤维净碳水的 Atwater 理论值，避免误伤香菇/魔芋/奇亚籽等高纤天然食材。
  */
-function expectedAtwaterKcalFiberAdjusted(macros: Pick<Macros, "proteinG" | "carbsG" | "fatG" | "fiberG">): number {
+function expectedAtwaterKcalFiberAdjusted(
+  macros: Pick<Macros, "proteinG" | "carbsG" | "fatG" | "fiberG">,
+): number {
   const fiber = Math.min(macros.carbsG, Math.max(0, macros.fiberG ?? 0));
   const availableCarbs = macros.carbsG - fiber;
   return round(4 * macros.proteinG + 4 * availableCarbs + 2 * fiber + 9 * macros.fatG, 1);
@@ -291,7 +296,10 @@ export function runPhysicalGates(input: PhysicalGateInput): PhysicalGateResult {
 
   let atwaterDeviationPct = 0;
   if (input.macros.kcal > 10 || atwaterExpected > 10) {
-    atwaterDeviationPct = round((Math.abs(input.macros.kcal - atwaterExpected) / Math.max(atwaterExpected, 20)) * 100, 1);
+    atwaterDeviationPct = round(
+      (Math.abs(input.macros.kcal - atwaterExpected) / Math.max(atwaterExpected, 20)) * 100,
+      1,
+    );
   }
   if (atwaterDeviationPct > ATWATER_DEVIATION_WARN_PCT) {
     warnings.push({
@@ -304,7 +312,8 @@ export function runPhysicalGates(input: PhysicalGateInput): PhysicalGateResult {
   }
 
   // Gate 2: Category energy density envelope
-  const densityKcalPer100g = input.edibleGrams > 0 ? round((input.macros.kcal / input.edibleGrams) * 100, 1) : 0;
+  const densityKcalPer100g =
+    input.edibleGrams > 0 ? round((input.macros.kcal / input.edibleGrams) * 100, 1) : 0;
   let densityEnvelope: { min: number; max: number } | undefined;
   if (input.category && input.edibleGrams > 0) {
     const bucket = bucketForState(input.state);
@@ -346,7 +355,10 @@ export function runPhysicalGates(input: PhysicalGateInput): PhysicalGateResult {
         severity: "warning",
         message: `每 100g 干物质合计 ${dryMacroPer100g}g，含水率低于水煮/清蒸食物物理下限，疑似将干重热量误标为熟态`,
         measured: dryMacroPer100g,
-        expected: input.state === "cooked_boiled" ? MAX_DRY_MACRO_G_PER_100G_BOILED : MAX_DRY_MACRO_G_PER_100G_STEAMED,
+        expected:
+          input.state === "cooked_boiled"
+            ? MAX_DRY_MACRO_G_PER_100G_BOILED
+            : MAX_DRY_MACRO_G_PER_100G_STEAMED,
       });
       needsConfirmation = true;
     }
@@ -354,9 +366,16 @@ export function runPhysicalGates(input: PhysicalGateInput): PhysicalGateResult {
 
   // Gate 3: Dual-track cross-check (deterministic table calculation vs independent AI estimate)
   let dualTrackDivergencePct: number | null = null;
-  if (input.aiEstimateKcal !== undefined && input.aiEstimateKcal !== null && Number.isFinite(input.aiEstimateKcal)) {
+  if (
+    input.aiEstimateKcal !== undefined &&
+    input.aiEstimateKcal !== null &&
+    Number.isFinite(input.aiEstimateKcal)
+  ) {
     const denom = Math.max(input.macros.kcal, input.aiEstimateKcal, 50);
-    dualTrackDivergencePct = round((Math.abs(input.macros.kcal - input.aiEstimateKcal) / denom) * 100, 1);
+    dualTrackDivergencePct = round(
+      (Math.abs(input.macros.kcal - input.aiEstimateKcal) / denom) * 100,
+      1,
+    );
     if (dualTrackDivergencePct > DUAL_TRACK_DIVERGENCE_PCT) {
       needsConfirmation = true;
       warnings.push({
@@ -395,13 +414,21 @@ function textMatchScore(queryNorm: string, food: CanonicalFood): number {
   const enNorm = food.nameEn ? normalizeQuery(food.nameEn) : "";
   const aliasesNorm = food.aliases.map(normalizeQuery);
 
-  if (nameNorm === queryNorm || aliasesNorm.includes(queryNorm) || (enNorm && enNorm === queryNorm)) {
+  if (
+    nameNorm === queryNorm ||
+    aliasesNorm.includes(queryNorm) ||
+    (enNorm && enNorm === queryNorm)
+  ) {
     return 100;
   }
   if (nameNorm.startsWith(queryNorm) || aliasesNorm.some((a) => a.startsWith(queryNorm))) {
     return 80;
   }
-  if (nameNorm.includes(queryNorm) || aliasesNorm.some((a) => a.includes(queryNorm)) || (enNorm && enNorm.includes(queryNorm))) {
+  if (
+    nameNorm.includes(queryNorm) ||
+    aliasesNorm.some((a) => a.includes(queryNorm)) ||
+    (enNorm && enNorm.includes(queryNorm))
+  ) {
     return 60;
   }
   if (queryNorm.includes(nameNorm) && nameNorm.length >= 2) {
@@ -438,9 +465,19 @@ export function matchFoodStrictly(params: {
     const exactById = params.catalog.find((f) => f.id === params.preferredFoodId);
     if (exactById) {
       if (exactById.state === params.state) {
-        return { matched: true, conversionMode: "direct", food: exactById, yieldFactor: 1, yieldSource: null };
+        return {
+          matched: true,
+          conversionMode: "direct",
+          food: exactById,
+          yieldFactor: 1,
+          yieldSource: null,
+        };
       }
-      if (isCookedState(params.state) && (exactById.state === "raw" || exactById.state === "dried") && exactById.yieldCategory) {
+      if (
+        isCookedState(params.state) &&
+        (exactById.state === "raw" || exactById.state === "dried") &&
+        exactById.yieldCategory
+      ) {
         const yf = lookupYieldFactor(exactById.yieldCategory, params.state, exactById.state);
         if (yf) {
           return {
@@ -452,7 +489,14 @@ export function matchFoodStrictly(params: {
           };
         }
       }
-      return { matched: false, conversionMode: "none", food: null, yieldFactor: 1, yieldSource: null, reason: "STATE_MISMATCH" };
+      return {
+        matched: false,
+        conversionMode: "none",
+        food: null,
+        yieldFactor: 1,
+        yieldSource: null,
+        reason: "STATE_MISMATCH",
+      };
     }
   }
 
@@ -461,7 +505,14 @@ export function matchFoodStrictly(params: {
     .filter((entry) => entry.score > 0);
 
   if (textCandidates.length === 0) {
-    return { matched: false, conversionMode: "none", food: null, yieldFactor: 1, yieldSource: null, reason: "NOT_FOUND" };
+    return {
+      matched: false,
+      conversionMode: "none",
+      food: null,
+      yieldFactor: 1,
+      yieldSource: null,
+      reason: "NOT_FOUND",
+    };
   }
 
   const sortRanked = <T extends { food: CanonicalFood; score: number }>(list: T[]): T[] =>
@@ -473,7 +524,9 @@ export function matchFoodStrictly(params: {
     });
 
   // 1. 完全同态匹配
-  const exactStateCandidates = sortRanked(textCandidates.filter((c) => c.food.state === params.state));
+  const exactStateCandidates = sortRanked(
+    textCandidates.filter((c) => c.food.state === params.state),
+  );
   if (exactStateCandidates.length > 0) {
     return {
       matched: true,
@@ -488,10 +541,17 @@ export function matchFoodStrictly(params: {
   if (isCookedState(params.state)) {
     const yieldBridges = sortRanked(
       textCandidates
-        .filter((c) => (c.food.state === "raw" || c.food.state === "dried") && Boolean(c.food.yieldCategory))
+        .filter(
+          (c) =>
+            (c.food.state === "raw" || c.food.state === "dried") && Boolean(c.food.yieldCategory),
+        )
         .map((c) => ({
           ...c,
-          yf: lookupYieldFactor(c.food.yieldCategory!, params.state, c.food.state as "raw" | "dried"),
+          yf: lookupYieldFactor(
+            c.food.yieldCategory!,
+            params.state,
+            c.food.state as "raw" | "dried",
+          ),
         }))
         .filter((c): c is typeof c & { yf: NonNullable<typeof c.yf> } => c.yf !== null),
     );
@@ -587,8 +647,12 @@ export function calculateMealItem(input: CalculateMealItemInput): CalculateMealI
         proteinG: round(baseProtein, 1),
         carbsG: round(baseCarbs, 1),
         fatG: round(baseFat + oil.addedFatG, 1),
-        ...(food.per100g.fiberG !== undefined ? { fiberG: round(food.per100g.fiberG * scale, 1) } : {}),
-        ...(food.per100g.sodiumMg !== undefined ? { sodiumMg: round(food.per100g.sodiumMg * scale, 1) } : {}),
+        ...(food.per100g.fiberG !== undefined
+          ? { fiberG: round(food.per100g.fiberG * scale, 1) }
+          : {}),
+        ...(food.per100g.sodiumMg !== undefined
+          ? { sodiumMg: round(food.per100g.sodiumMg * scale, 1) }
+          : {}),
       };
 
       const gateResult = runPhysicalGates({
@@ -658,8 +722,12 @@ export function calculateMealItem(input: CalculateMealItemInput): CalculateMealI
       proteinG: round(food.per100g.proteinG * scale, 1),
       carbsG: round(food.per100g.carbsG * scale, 1),
       fatG: round(adjustedFat, 1),
-      ...(food.per100g.fiberG !== undefined ? { fiberG: round(food.per100g.fiberG * scale, 1) } : {}),
-      ...(food.per100g.sodiumMg !== undefined ? { sodiumMg: round(food.per100g.sodiumMg * scale, 1) } : {}),
+      ...(food.per100g.fiberG !== undefined
+        ? { fiberG: round(food.per100g.fiberG * scale, 1) }
+        : {}),
+      ...(food.per100g.sodiumMg !== undefined
+        ? { sodiumMg: round(food.per100g.sodiumMg * scale, 1) }
+        : {}),
     };
 
     const gateResult = runPhysicalGates({

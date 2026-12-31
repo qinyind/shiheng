@@ -1,7 +1,10 @@
 import type { FoodState, OilInput, OilTier, PorosityClass } from "./contracts.ts";
 import { round } from "./numbers.ts";
 
-export function normalizeOilInput(input?: Partial<OilInput>): { oilTier: OilTier; rinsed: boolean } {
+export function normalizeOilInput(input?: Partial<OilInput>): {
+  oilTier: OilTier;
+  rinsed: boolean;
+} {
   const rawTier = input?.oilTier ?? "normal";
   if (rawTier === "rinsed") {
     return { oilTier: "normal", rinsed: true };

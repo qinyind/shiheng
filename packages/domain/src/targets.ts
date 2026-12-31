@@ -42,7 +42,9 @@ export const ACTIVITY_PAL_MULTIPLIERS: Readonly<Record<ActivityLevel, number>> =
  *   (Barakat et al. 2020, Strength Cond J 42(5):7-21)
  * - 维持 0，增肌 +5..+15（默认 +10）
  */
-export const GOAL_RATE_BOUNDS: Readonly<Record<Goal, { min: number; max: number; defaultRate: number }>> = {
+export const GOAL_RATE_BOUNDS: Readonly<
+  Record<Goal, { min: number; max: number; defaultRate: number }>
+> = {
   cut: { min: -25, max: -5, defaultRate: -20 },
   maintain: { min: 0, max: 0, defaultRate: 0 },
   gain: { min: 5, max: 15, defaultRate: 10 },
@@ -73,7 +75,13 @@ export function estimateFfmKg(
   heightCm: number,
   bodyFatPct?: number | null,
 ): { ffmKg: number; source: "body_fat_pct" | "boer_1984" } {
-  if (bodyFatPct !== undefined && bodyFatPct !== null && Number.isFinite(bodyFatPct) && bodyFatPct >= 3 && bodyFatPct <= 65) {
+  if (
+    bodyFatPct !== undefined &&
+    bodyFatPct !== null &&
+    Number.isFinite(bodyFatPct) &&
+    bodyFatPct >= 3 &&
+    bodyFatPct <= 65
+  ) {
     return {
       ffmKg: round(weightKg * (1 - bodyFatPct / 100), 2),
       source: "body_fat_pct",
@@ -107,7 +115,12 @@ export function calculateBmr(input: {
   bmrFormula?: BmrFormula;
 }): BmrCalculationResult {
   const requestedFormula: BmrFormula = input.bmrFormula ?? "mifflin_st_jeor";
-  const { ffmKg, source: ffmSource } = estimateFfmKg(input.sex, input.weightKg, input.heightCm, input.bodyFatPct);
+  const { ffmKg, source: ffmSource } = estimateFfmKg(
+    input.sex,
+    input.weightKg,
+    input.heightCm,
+    input.bodyFatPct,
+  );
 
   if (requestedFormula === "tinsley_bw") {
     // Tinsley et al. (2019) 纯体重力训方程: 24.8 * BW + 10
@@ -132,7 +145,8 @@ export function calculateBmr(input: {
   }
 
   // Mifflin-St Jeor (1990) 默认方程
-  const mifflin = 10 * input.weightKg + 6.25 * input.heightCm - 5 * input.age + (input.sex === "male" ? 5 : -161);
+  const mifflin =
+    10 * input.weightKg + 6.25 * input.heightCm - 5 * input.age + (input.sex === "male" ? 5 : -161);
   return {
     bmrKcal: round(mifflin, 0),
     requestedFormula,
@@ -143,7 +157,10 @@ export function calculateBmr(input: {
 }
 
 export function calculateColdStartTdee(
-  profile: Pick<UserProfile, "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "activityLevel">,
+  profile: Pick<
+    UserProfile,
+    "sex" | "age" | "heightCm" | "weightKg" | "bodyFatPct" | "bmrFormula" | "activityLevel"
+  >,
 ): { bmrKcal: number; tdeeKcal: number; pal: number; usedFormula: BmrFormula; ffmKg: number } {
   const bmr = calculateBmr(profile);
   const pal = ACTIVITY_PAL_MULTIPLIERS[profile.activityLevel ?? "moderate"];
@@ -201,9 +218,12 @@ export function calculateDailyTargets(input: {
   const { profile } = input;
   const coldStart = calculateColdStartTdee(profile);
   const hasAdaptiveTdee =
-    profile.currentTdeeKcal !== undefined && Number.isFinite(profile.currentTdeeKcal) && profile.currentTdeeKcal > 0;
+    profile.currentTdeeKcal !== undefined &&
+    Number.isFinite(profile.currentTdeeKcal) &&
+    profile.currentTdeeKcal > 0;
   const tdeeKcal = hasAdaptiveTdee ? round(profile.currentTdeeKcal!, 0) : coldStart.tdeeKcal;
-  const source: "cold_start" | "adaptive" = input.tdeeSource ?? (hasAdaptiveTdee ? "adaptive" : "cold_start");
+  const source: "cold_start" | "adaptive" =
+    input.tdeeSource ?? (hasAdaptiveTdee ? "adaptive" : "cold_start");
 
   const minKcal = computeBaseCalorieFloor(profile.sex, coldStart.bmrKcal, coldStart.ffmKg);
   const goalRatePct = resolveGoalRatePct(profile.goal, profile.goalRatePct);
@@ -213,12 +233,20 @@ export function calculateDailyTargets(input: {
   // 蛋白底线：常规 >= 1.6 g/kg，减脂 >= 1.8 g/kg（默认减脂 2.0，维持/增肌 1.8）
   const minProteinG = Math.ceil(profile.weightKg * (profile.goal === "cut" ? 1.8 : 1.6));
   const defaultProteinPerKg = profile.goal === "cut" ? 2.0 : 1.8;
-  const proteinG = Math.max(minProteinG, round(profile.weightKg * (profile.proteinGPerKg ?? defaultProteinPerKg), 0));
+  const proteinG = Math.max(
+    minProteinG,
+    round(profile.weightKg * (profile.proteinGPerKg ?? defaultProteinPerKg), 0),
+  );
 
   // 脂肪底线：max(0.6 g/kg, 20% kcal / 9)，默认 max(0.75 g/kg 或用户设置, 25% kcal / 9)
-  const fatFloorFor = (kcal: number) => Math.ceil(Math.max(profile.weightKg * 0.6, (kcal * 0.2) / 9));
+  const fatFloorFor = (kcal: number) =>
+    Math.ceil(Math.max(profile.weightKg * 0.6, (kcal * 0.2) / 9));
 
-  const buildDayTarget = (dayType: DayType, baseKcalRaw: number, deltaKcal: number): DailyTarget => {
+  const buildDayTarget = (
+    dayType: DayType,
+    baseKcalRaw: number,
+    deltaKcal: number,
+  ): DailyTarget => {
     const baseKcal = Math.max(minKcal, round(baseKcalRaw, 0));
     const appliedDelta = deltaKcal < 0 ? deltaKcal : -Math.abs(deltaKcal);
     const kcal = Math.max(minKcal, round(baseKcal + appliedDelta, 0));
@@ -226,8 +254,13 @@ export function calculateDailyTargets(input: {
 
     const minFatRegularG = fatFloorFor(kcal);
     const fatRate = profile.fatGPerKg ?? 0.75;
-    const defaultFatG = Math.max(minFatRegularG, round(Math.max(profile.weightKg * fatRate, (kcal * 0.25) / 9), 0));
-    const maxFatForCarbRoom = Math.floor(Math.max(minFatRegularG, (kcal - proteinG * 4 - 50 * 4) / 9));
+    const defaultFatG = Math.max(
+      minFatRegularG,
+      round(Math.max(profile.weightKg * fatRate, (kcal * 0.25) / 9), 0),
+    );
+    const maxFatForCarbRoom = Math.floor(
+      Math.max(minFatRegularG, (kcal - proteinG * 4 - 50 * 4) / 9),
+    );
     const fatG = Math.max(minFatRegularG, Math.min(defaultFatG, maxFatForCarbRoom));
     const carbsG = Math.max(0, round((kcal - proteinG * 4 - fatG * 9) / 4, 0));
 
@@ -269,7 +302,11 @@ export function calculateDailyTargets(input: {
 
   const adj = input.remediationDeltaKcal ?? 0;
   const averageTarget = buildDayTarget(input.dayType, avgTargetKcal, 0);
-  const trainingTarget = buildDayTarget("training", trainBaseKcal, input.dayType === "training" ? adj : 0);
+  const trainingTarget = buildDayTarget(
+    "training",
+    trainBaseKcal,
+    input.dayType === "training" ? adj : 0,
+  );
   const restTarget = buildDayTarget("rest", restBaseKcal, input.dayType === "rest" ? adj : 0);
   const selectedTarget = input.dayType === "training" ? trainingTarget : restTarget;
 
@@ -287,16 +324,80 @@ function buildFlexibleMealGuidance(target: DailyTarget, dayType: DayType): Flexi
   const shares =
     dayType === "training"
       ? [
-          { slot: "breakfast" as const, labelZh: "早餐", kcalShare: 0.22, carbShare: 0.22, pShare: 0.25, fShare: 0.25, note: "优质蛋白 + 复合碳水，按作息自由搭配" },
-          { slot: "lunch" as const, labelZh: "午餐", kcalShare: 0.34, carbShare: 0.36, pShare: 0.3, fShare: 0.35, note: "主餐补足碳水与蛋白，练前正常摄入蛋白无禁忌" },
-          { slot: "dinner" as const, labelZh: "晚餐", kcalShare: 0.32, carbShare: 0.3, pShare: 0.3, fShare: 0.3, note: "训练后优先补齐蛋白与糖原" },
-          { slot: "snack" as const, labelZh: "加餐", kcalShare: 0.12, carbShare: 0.12, pShare: 0.15, fShare: 0.1, note: "灵活填补剩余蛋白或练前后易消化碳水" },
+          {
+            slot: "breakfast" as const,
+            labelZh: "早餐",
+            kcalShare: 0.22,
+            carbShare: 0.22,
+            pShare: 0.25,
+            fShare: 0.25,
+            note: "优质蛋白 + 复合碳水，按作息自由搭配",
+          },
+          {
+            slot: "lunch" as const,
+            labelZh: "午餐",
+            kcalShare: 0.34,
+            carbShare: 0.36,
+            pShare: 0.3,
+            fShare: 0.35,
+            note: "主餐补足碳水与蛋白，练前正常摄入蛋白无禁忌",
+          },
+          {
+            slot: "dinner" as const,
+            labelZh: "晚餐",
+            kcalShare: 0.32,
+            carbShare: 0.3,
+            pShare: 0.3,
+            fShare: 0.3,
+            note: "训练后优先补齐蛋白与糖原",
+          },
+          {
+            slot: "snack" as const,
+            labelZh: "加餐",
+            kcalShare: 0.12,
+            carbShare: 0.12,
+            pShare: 0.15,
+            fShare: 0.1,
+            note: "灵活填补剩余蛋白或练前后易消化碳水",
+          },
         ]
       : [
-          { slot: "breakfast" as const, labelZh: "早餐", kcalShare: 0.25, carbShare: 0.25, pShare: 0.25, fShare: 0.25, note: "均衡蛋白与蔬果" },
-          { slot: "lunch" as const, labelZh: "午餐", kcalShare: 0.38, carbShare: 0.4, pShare: 0.35, fShare: 0.4, note: "全天主力饱腹餐" },
-          { slot: "dinner" as const, labelZh: "晚餐", kcalShare: 0.3, carbShare: 0.28, pShare: 0.3, fShare: 0.28, note: "高蛋白配足量蔬菜，控油稳预算" },
-          { slot: "snack" as const, labelZh: "加餐", kcalShare: 0.07, carbShare: 0.07, pShare: 0.1, fShare: 0.07, note: "按需补充，不必强求吃满" },
+          {
+            slot: "breakfast" as const,
+            labelZh: "早餐",
+            kcalShare: 0.25,
+            carbShare: 0.25,
+            pShare: 0.25,
+            fShare: 0.25,
+            note: "均衡蛋白与蔬果",
+          },
+          {
+            slot: "lunch" as const,
+            labelZh: "午餐",
+            kcalShare: 0.38,
+            carbShare: 0.4,
+            pShare: 0.35,
+            fShare: 0.4,
+            note: "全天主力饱腹餐",
+          },
+          {
+            slot: "dinner" as const,
+            labelZh: "晚餐",
+            kcalShare: 0.3,
+            carbShare: 0.28,
+            pShare: 0.3,
+            fShare: 0.28,
+            note: "高蛋白配足量蔬菜，控油稳预算",
+          },
+          {
+            slot: "snack" as const,
+            labelZh: "加餐",
+            kcalShare: 0.07,
+            carbShare: 0.07,
+            pShare: 0.1,
+            fShare: 0.07,
+            note: "按需补充，不必强求吃满",
+          },
         ];
 
   return shares.map((s) => ({

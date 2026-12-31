@@ -65,7 +65,10 @@ function buildMultipartPayload({ fields = {}, file = null }) {
   const chunks = [];
   for (const [k, v] of Object.entries(fields)) {
     chunks.push(
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`, "utf8"),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+        "utf8",
+      ),
     );
   }
   if (file) {
@@ -103,19 +106,23 @@ function makeJsonToolCallResponse(toolCallId, name, argsObj) {
       id: `chatcmpl-tc-${toolCallId}`,
       object: "chat.completion",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            id: toolCallId,
-            type: "function",
-            function: { name, arguments: JSON.stringify(argsObj) },
-          }],
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: toolCallId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(argsObj) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
-        finish_reason: "tool_calls",
-      }],
+      ],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -155,7 +162,10 @@ function makeWeeklyRecipeAiResponse() {
   );
 }
 
-function buildWavBuffer(durationSec, { sampleRate = 16000, channels = 1, bitsPerSample = 16, payloadBytes = null } = {}) {
+function buildWavBuffer(
+  durationSec,
+  { sampleRate = 16000, channels = 1, bitsPerSample = 16, payloadBytes = null } = {},
+) {
   const byteRate = sampleRate * channels * (bitsPerSample / 8);
   const dataSize = Math.round(durationSec * byteRate);
   const actualPayload = payloadBytes ?? Math.min(dataSize, 4096);
@@ -248,8 +258,14 @@ function buildWebmBuffer(durationSec, { clusterOnly = false } = {}) {
     const tsElem = Buffer.concat([Buffer.from([0xe7, 0x84]), tsBuf]);
     const simpleBlock = Buffer.from([0xa3, 0x85, 0x81, 0x00, 0x00, 0x80, 0x00]);
     const clusterPayload = Buffer.concat([tsElem, simpleBlock]);
-    const cluster = Buffer.concat([Buffer.from([0x1f, 0x43, 0xb6, 0x75, 0x80 | clusterPayload.length]), clusterPayload]);
-    const segment = Buffer.concat([Buffer.from([0x18, 0x53, 0x80, 0x67, 0x80 | cluster.length]), cluster]);
+    const cluster = Buffer.concat([
+      Buffer.from([0x1f, 0x43, 0xb6, 0x75, 0x80 | clusterPayload.length]),
+      clusterPayload,
+    ]);
+    const segment = Buffer.concat([
+      Buffer.from([0x18, 0x53, 0x80, 0x67, 0x80 | cluster.length]),
+      cluster,
+    ]);
     return Buffer.concat([ebml, segment]);
   }
   const durVal = Buffer.alloc(8);
@@ -257,7 +273,10 @@ function buildWebmBuffer(durationSec, { clusterOnly = false } = {}) {
   const tsScale = Buffer.from([0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40]);
   const durElem = Buffer.concat([Buffer.from([0x44, 0x89, 0x88]), durVal]);
   const infoPayload = Buffer.concat([tsScale, durElem]);
-  const info = Buffer.concat([Buffer.from([0x15, 0x49, 0xa9, 0x66, 0x80 | infoPayload.length]), infoPayload]);
+  const info = Buffer.concat([
+    Buffer.from([0x15, 0x49, 0xa9, 0x66, 0x80 | infoPayload.length]),
+    infoPayload,
+  ]);
   const segment = Buffer.concat([Buffer.from([0x18, 0x53, 0x80, 0x67, 0x80 | info.length]), info]);
   return Buffer.concat([ebml, segment]);
 }
@@ -308,7 +327,10 @@ test("config & agentKernel: 校验 maxOutputTokens 默认值、环境变量覆�
   assert.equal(customCfg.aiAgentMaxOutputTokens, 1536);
   assert.equal(customCfg.aiAgentDeepThinkMaxOutputTokens, 3072);
   assert.equal(customCfg.aiAgentRetryMaxOutputTokens, 768);
-  assert.throws(() => readConfig({ AI_AGENT_MAX_OUTPUT_TOKENS: "32" }), /AI_AGENT_MAX_OUTPUT_TOKENS/);
+  assert.throws(
+    () => readConfig({ AI_AGENT_MAX_OUTPUT_TOKENS: "32" }),
+    /AI_AGENT_MAX_OUTPUT_TOKENS/,
+  );
 
   assert.deepEqual(resolveAgentMaxOutputTokens({ deepThink: false }), {
     stepMaxOutputTokens: 2048,
@@ -331,7 +353,10 @@ test("config & agentKernel: 校验 maxOutputTokens 默认值、环境变量覆�
       return makeJsonTextResponse("已生成预览卡，核对确认后即可生效！");
     }
     if (mode === "retry_second") {
-      return makeJsonToolCallResponse("tc-retry-1", "preview_remediation", { excessKcal: 450, spreadDays: 3 });
+      return makeJsonToolCallResponse("tc-retry-1", "preview_remediation", {
+        excessKcal: 450,
+        spreadDays: 3,
+      });
     }
     return makeJsonTextResponse("今天蛋白质摄入很稳。");
   };
@@ -407,9 +432,10 @@ test("preview_weekly_recipes: 扣减额外每日额度、额度耗尽时拒绝�
     const toolMessages = (body.messages || []).filter((m) => m.role === "tool");
     const lastToolMsg = toolMessages[toolMessages.length - 1];
     if (lastToolMsg) {
-      secondToolOutput = typeof lastToolMsg.content === "string"
-        ? JSON.parse(lastToolMsg.content)
-        : lastToolMsg.content;
+      secondToolOutput =
+        typeof lastToolMsg.content === "string"
+          ? JSON.parse(lastToolMsg.content)
+          : lastToolMsg.content;
     }
     return makeJsonTextResponse("已为你生成本周食谱预览卡。");
   };
@@ -460,9 +486,10 @@ test("preview_weekly_recipes: 扣减额外每日额度、额度耗尽时拒绝�
     const toolMessages = (body.messages || []).filter((m) => m.role === "tool");
     const lastToolMsg = toolMessages[toolMessages.length - 1];
     if (lastToolMsg) {
-      quotaToolOutput = typeof lastToolMsg.content === "string"
-        ? JSON.parse(lastToolMsg.content)
-        : lastToolMsg.content;
+      quotaToolOutput =
+        typeof lastToolMsg.content === "string"
+          ? JSON.parse(lastToolMsg.content)
+          : lastToolMsg.content;
     }
     return makeJsonTextResponse("今日 AI 额度已用完，暂时无法生成周食谱。");
   };
@@ -503,14 +530,21 @@ test("并发安全: 4 路并发 agent turn 同时触发 preview_weekly_recipes �
       return makeWeeklyRecipeAiResponse();
     }
     const userMsg = (body.messages || []).find((m) => m.role === "user");
-    const key = typeof userMsg?.content === "string" ? userMsg.content : JSON.stringify(userMsg?.content || "");
+    const key =
+      typeof userMsg?.content === "string"
+        ? userMsg.content
+        : JSON.stringify(userMsg?.content || "");
     const nextStep = (stepByTurn.get(key) || 0) + 1;
     stepByTurn.set(key, nextStep);
     if (nextStep === 1) {
-      return makeJsonToolCallResponse(`tc-${nextStep}-${Math.random().toString(16).slice(2, 6)}`, "preview_weekly_recipes", {
-        weekTarget: "this_week",
-        daysCount: 5,
-      });
+      return makeJsonToolCallResponse(
+        `tc-${nextStep}-${Math.random().toString(16).slice(2, 6)}`,
+        "preview_weekly_recipes",
+        {
+          weekTarget: "this_week",
+          daysCount: 5,
+        },
+      );
     }
     return makeJsonTextResponse("并发周食谱已生成。");
   };
@@ -645,15 +679,24 @@ test("audioParser: 纯 JS 解析 WAV / Ogg Opus / MP4 / WebM / MP3 时长，并�
   assert.equal(webmInfo.container, "webm");
   assert.ok(Math.abs(webmInfo.durationSec - 14.3) < 0.05);
 
-  const webmCluster = inspectAudioBuffer(buildWebmBuffer(22.1, { clusterOnly: true }), "audio/webm");
+  const webmCluster = inspectAudioBuffer(
+    buildWebmBuffer(22.1, { clusterOnly: true }),
+    "audio/webm",
+  );
   assert.equal(webmCluster.container, "webm");
   assert.ok(Math.abs(webmCluster.durationSec - 22.1) < 0.05);
 
-  const mp3Xing = inspectAudioBuffer(buildMp3Buffer(15.0, { withId3: true, useXing: true }), "audio/mpeg");
+  const mp3Xing = inspectAudioBuffer(
+    buildMp3Buffer(15.0, { withId3: true, useXing: true }),
+    "audio/mpeg",
+  );
   assert.equal(mp3Xing.container, "mp3");
   assert.ok(Math.abs(mp3Xing.durationSec - 15.0) < 0.1);
 
-  const mp3Cbr = inspectAudioBuffer(buildMp3Buffer(2.0, { withId3: false, useXing: false }), "audio/mp3");
+  const mp3Cbr = inspectAudioBuffer(
+    buildMp3Buffer(2.0, { withId3: false, useXing: false }),
+    "audio/mp3",
+  );
   assert.equal(mp3Cbr.container, "mp3");
   assert.ok(Math.abs(mp3Cbr.durationSec - 2.0) < 0.1);
 
@@ -709,7 +752,11 @@ test("parse-audio & transcribe-audio: 服务端阻断 31s 音频（省略或伪�
       headers: { ...alice.headers, ...mpOmitted.headers },
       payload: mpOmitted.payload,
     });
-    assert.equal(resOmitted.statusCode, 400, `${endpoint} should reject 31s WAV when durationSec omitted`);
+    assert.equal(
+      resOmitted.statusCode,
+      400,
+      `${endpoint} should reject 31s WAV when durationSec omitted`,
+    );
 
     // 2) 31s audio with spoofed durationSec=5 -> 400 before upstream
     const mpSpoofed = buildMultipartPayload({
@@ -722,10 +769,17 @@ test("parse-audio & transcribe-audio: 服务端阻断 31s 音频（省略或伪�
       headers: { ...alice.headers, ...mpSpoofed.headers },
       payload: mpSpoofed.payload,
     });
-    assert.equal(resSpoofed.statusCode, 400, `${endpoint} should reject 31s Ogg even when durationSec=5`);
+    assert.equal(
+      resSpoofed.statusCode,
+      400,
+      `${endpoint} should reject 31s Ogg even when durationSec=5`,
+    );
 
     // 3) Compressed audio > 512 KiB -> 413 before upstream
-    const oversizedOgg = Buffer.concat([buildOggOpusBuffer(10), Buffer.alloc(MAX_COMPRESSED_AUDIO_UPLOAD_BYTES + 64, 0)]);
+    const oversizedOgg = Buffer.concat([
+      buildOggOpusBuffer(10),
+      Buffer.alloc(MAX_COMPRESSED_AUDIO_UPLOAD_BYTES + 64, 0),
+    ]);
     const mpBigCompressed = buildMultipartPayload({
       fields: { durationSec: "10" },
       file: { field: "audio", filename: "big.ogg", mime: "audio/ogg", buffer: oversizedOgg },
@@ -736,7 +790,11 @@ test("parse-audio & transcribe-audio: 服务端阻断 31s 音频（省略或伪�
       headers: { ...alice.headers, ...mpBigCompressed.headers },
       payload: mpBigCompressed.payload,
     });
-    assert.equal(resBigCompressed.statusCode, 413, `${endpoint} should reject >512KiB compressed audio`);
+    assert.equal(
+      resBigCompressed.statusCode,
+      413,
+      `${endpoint} should reject >512KiB compressed audio`,
+    );
 
     // 4) Mismatched magic bytes -> 400 before upstream
     const mpMismatch = buildMultipartPayload({

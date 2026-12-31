@@ -13,7 +13,10 @@ function createAudioValidationError(message, statusCode = 400) {
 }
 
 export function normalizeBaseAudioMime(mime) {
-  return String(mime || "").split(";")[0].trim().toLowerCase();
+  return String(mime || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
 }
 
 export function isWavAudioMime(mime) {
@@ -120,7 +123,10 @@ function parseOggDuration(buffer) {
     if (payloadEnd > buffer.length) break;
 
     if (sampleRate === 0 && payloadSize >= 16) {
-      if (buffer.toString("ascii", payloadStart, payloadStart + 8) === "OpusHead" && payloadSize >= 12) {
+      if (
+        buffer.toString("ascii", payloadStart, payloadStart + 8) === "OpusHead" &&
+        payloadSize >= 12
+      ) {
         sampleRate = 48_000;
         preSkip = buffer.readUInt16LE(payloadStart + 10);
       } else if (
@@ -380,7 +386,8 @@ function parseWebmDuration(buffer) {
         const childSize = readEbmlVint(buffer, segPos, elemEnd, false);
         if (!childSize) break;
         segPos += childSize.length;
-        const childEnd = childSize.value === null ? elemEnd : Math.min(elemEnd, segPos + childSize.value);
+        const childEnd =
+          childSize.value === null ? elemEnd : Math.min(elemEnd, segPos + childSize.value);
         if (childId.value === 0x1549a966) {
           parseInfo(segPos, childEnd);
         } else if (childId.value === 0x1f43b675) {
@@ -409,7 +416,7 @@ const MPEG_BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128,
 const MPEG_SAMPLE_RATES = {
   3: [44_100, 48_000, 32_000], // MPEG 1
   2: [22_050, 24_000, 16_000], // MPEG 2
-  0: [11_025, 12_000, 8_000],  // MPEG 2.5
+  0: [11_025, 12_000, 8_000], // MPEG 2.5
 };
 
 function parseMpegFrameHeader(buffer, offset) {
@@ -432,7 +439,8 @@ function parseMpegFrameHeader(buffer, offset) {
   if (bitrateIdx === 0 || bitrateIdx === 15 || sampleRateIdx === 3) return null;
 
   const sampleRate = MPEG_SAMPLE_RATES[versionBits]?.[sampleRateIdx];
-  const bitrateKbps = versionBits === 3 ? MPEG_BITRATES_V1_L3[bitrateIdx] : MPEG_BITRATES_V2_L3[bitrateIdx];
+  const bitrateKbps =
+    versionBits === 3 ? MPEG_BITRATES_V1_L3[bitrateIdx] : MPEG_BITRATES_V2_L3[bitrateIdx];
   if (!sampleRate || !bitrateKbps) return null;
 
   const samplesPerFrame = versionBits === 3 ? 1152 : 576;
@@ -515,7 +523,9 @@ export function inspectAudioBuffer(buffer, declaredMime) {
   }
   const family = getAudioContainerFamily(declaredMime);
   if (!family) {
-    throw createAudioValidationError("音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式");
+    throw createAudioValidationError(
+      "音频仅支持 audio/mp4、audio/webm、audio/ogg、audio/wav 或 audio/mpeg 格式",
+    );
   }
 
   let durationSec = 0;

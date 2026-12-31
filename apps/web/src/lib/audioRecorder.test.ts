@@ -19,10 +19,10 @@ afterEach(() => {
 describe("audioRecorder", () => {
   it("prefers audio/mp4 for iOS Safari compatibility and falls back to audio/webm", () => {
     expect(detectSupportedAudioMimeType((m) => m === "audio/mp4" || m === "audio/webm")).toBe(
-      "audio/mp4"
+      "audio/mp4",
     );
     expect(detectSupportedAudioMimeType((m) => m === "audio/webm;codecs=opus")).toBe(
-      "audio/webm;codecs=opus"
+      "audio/webm;codecs=opus",
     );
     expect(detectSupportedAudioMimeType(() => false)).toBeNull();
   });
@@ -79,7 +79,7 @@ describe("audioRecorder", () => {
 
     const hugeBlob = new Blob([new Uint8Array(MAX_AUDIO_BYTES + 1)], { type: "audio/wav" });
     expect(() =>
-      buildAudioFormData({ blob: hugeBlob, mimeType: "audio/wav", durationSec: 12 })
+      buildAudioFormData({ blob: hugeBlob, mimeType: "audio/wav", durationSec: 12 }),
     ).toThrow(/2MB/);
   });
 
@@ -93,7 +93,9 @@ describe("audioRecorder", () => {
   it("captures direct 16kHz PCM WAV via AudioContext without MediaRecorder (iOS PWA fix)", async () => {
     const trackStop = vi.fn();
     const fakeStream = { getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream;
-    type AudioProcessHandler = (ev: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void;
+    type AudioProcessHandler = (ev: {
+      inputBuffer: { getChannelData: (c: number) => Float32Array };
+    }) => void;
     const holder: { handler: AudioProcessHandler | null } = { handler: null };
     const closeSpy = vi.fn().mockResolvedValue(undefined);
 

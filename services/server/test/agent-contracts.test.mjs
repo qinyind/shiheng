@@ -47,15 +47,23 @@ function makeJsonToolCallResponse(toolCallId, name, argsObj) {
       id: "chatcmpl-contract-tc",
       object: "chat.completion",
       model: "deepseek-chat",
-      choices: [{
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{ id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(argsObj) } }],
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: toolCallId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(argsObj) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
-        finish_reason: "tool_calls",
-      }],
+      ],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -111,7 +119,14 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     method: "PUT",
     url: "/api/v1/profile",
     headers: alice.headers,
-    payload: { sex: "male", age: 28, heightCm: 180, weightKg: 72, activityLevel: "moderate", goal: "maintain" },
+    payload: {
+      sex: "male",
+      age: 28,
+      heightCm: 180,
+      weightKg: 72,
+      activityLevel: "moderate",
+      goal: "maintain",
+    },
   });
 
   // 1. preview_food_label (with servingUnit + servingUnitG) -> POST /api/v1/foods/team
@@ -173,8 +188,28 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     confidence: "high",
     summary: "含扫码库吐司与蔬菜",
     ingredients: [
-      { name: "酵母蛋白全麦吐司", state: "ready_to_eat", weightBasis: "edible", grams: 50, porosityClass: "none", kcal: 120, proteinG: 7.8, carbsG: 19.1, fatG: 0.9 },
-      { name: "清炒西兰花", state: "cooked_stirfried", weightBasis: "edible", grams: 150, porosityClass: "sponge", kcal: 50, proteinG: 4.5, carbsG: 7.0, fatG: 0.6 },
+      {
+        name: "酵母蛋白全麦吐司",
+        state: "ready_to_eat",
+        weightBasis: "edible",
+        grams: 50,
+        porosityClass: "none",
+        kcal: 120,
+        proteinG: 7.8,
+        carbsG: 19.1,
+        fatG: 0.9,
+      },
+      {
+        name: "清炒西兰花",
+        state: "cooked_stirfried",
+        weightBasis: "edible",
+        grams: 150,
+        porosityClass: "sponge",
+        kcal: 50,
+        proteinG: 4.5,
+        carbsG: 7.0,
+        fatG: 0.6,
+      },
     ],
   });
   assert.equal(mealRes.card?.type, "meal_log_preview");
@@ -206,7 +241,10 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   });
   assert.equal(editRes.card?.type, "meal_edit_preview");
   assert.equal(editRes.card.payload.mode, "saved_meal");
-  assert.ok(editRes.card.payload.after.kcal > editRes.card.payload.before.kcal, "面包同义词加量且重油后热量应显著增加");
+  assert.ok(
+    editRes.card.payload.after.kcal > editRes.card.payload.before.kcal,
+    "面包同义词加量且重油后热量应显著增加",
+  );
   const patchMeal = await app.inject({
     method: "PATCH",
     url: `/api/v1/meals/${savedMeal.id}`,
@@ -310,8 +348,20 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   const planRes = await invokeAgent("tc7", "preview_weekly_plan", {
     summary: "下周一力训，周六聚餐留 600",
     changes: [
-      { planDate: "2026-12-28", dayType: "training", eventType: "normal", bufferKcal: 0, note: "力训" },
-      { planDate: "2027-01-02", dayType: "rest", eventType: "feast", bufferKcal: 600, note: "聚餐" },
+      {
+        planDate: "2026-12-28",
+        dayType: "training",
+        eventType: "normal",
+        bufferKcal: 0,
+        note: "力训",
+      },
+      {
+        planDate: "2027-01-02",
+        dayType: "rest",
+        eventType: "feast",
+        bufferKcal: 600,
+        note: "聚餐",
+      },
     ],
   });
   assert.equal(planRes.card?.type, "weekly_plan_preview");
@@ -332,7 +382,11 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     },
   });
   assert.equal(savePlan.statusCode, 200);
-  const savedSchedules = await repository.listWeeklySchedules(alice.user.id, "2026-12-28", "2027-01-03");
+  const savedSchedules = await repository.listWeeklySchedules(
+    alice.user.id,
+    "2026-12-28",
+    "2027-01-03",
+  );
   assert.ok(savedSchedules.some((s) => s.planDate === "2027-01-02" && s.bufferKcal <= 350));
 
   // 8. preview_weekly_recipes -> POST /api/v1/plan/recipes/save (direct contract via repository-compatible shape)
@@ -371,7 +425,11 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   // 9. preview_remediation (omitted excessKcal defaults to 500; explicit spreadDays=4 preserved end-to-end)
   const remDefault = await invokeAgent("tc9a", "preview_remediation", {});
   assert.equal(remDefault.card?.type, "remediation_preview");
-  assert.equal(remDefault.card.payload.excessKcal, 500, "未指定热量且未超标时应默认 500 kcal，而非 0");
+  assert.equal(
+    remDefault.card.payload.excessKcal,
+    500,
+    "未指定热量且未超标时应默认 500 kcal，而非 0",
+  );
 
   const rem4 = await invokeAgent("tc9b", "preview_remediation", { excessKcal: 600, spreadDays: 4 });
   assert.equal(rem4.card?.type, "remediation_preview");
@@ -389,7 +447,11 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     },
   });
   assert.equal(applyRem.statusCode, 201);
-  assert.equal(applyRem.json().plan.dailyAdjustments.length, 4, "apply 落库天数必须与卡片 4 天一致");
+  assert.equal(
+    applyRem.json().plan.dailyAdjustments.length,
+    4,
+    "apply 落库天数必须与卡片 4 天一致",
+  );
 
   // 10. preview_profile_update -> PUT /api/v1/profile
   const profRes = await invokeAgent("tc10", "preview_profile_update", {
@@ -440,7 +502,10 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     payload: tfUpdRes.card.payload.patch,
   });
   assert.equal(doTfUpd.statusCode, 200);
-  assert.equal((await repository.getTeamFoodById(alice.user.id, tfUpdRes.card.payload.foodId)).servingSizeG, 50);
+  assert.equal(
+    (await repository.getTeamFoodById(alice.user.id, tfUpdRes.card.payload.foodId)).servingSizeG,
+    50,
+  );
 
   // 13. preview_save_place_dish -> POST /api/v1/places/:poiId/dishes
   const dishRes = await invokeAgent("tc13", "preview_save_place_dish", {
@@ -469,7 +534,17 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
   // 14. preview_meal_edit (addItems + removeItemName on saved meal) -> PATCH /api/v1/meals/:id
   const addItemRes = await invokeAgent("tc14", "preview_meal_edit", {
     mealId: savedMeal.id,
-    addItems: [{ name: "水煮蛋", grams: 50, state: "cooked_boiled", kcal: 72, proteinG: 6.4, carbsG: 0.6, fatG: 4.9 }],
+    addItems: [
+      {
+        name: "水煮蛋",
+        grams: 50,
+        state: "cooked_boiled",
+        kcal: 72,
+        proteinG: 6.4,
+        carbsG: 0.6,
+        fatG: 4.9,
+      },
+    ],
   });
   assert.equal(addItemRes.card?.type, "meal_edit_preview");
   assert.equal(addItemRes.card.payload.patchPayload.items.length, 3);
@@ -484,7 +559,9 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
 
   // 15. preview_team_food_delete -> DELETE /api/v1/foods/team/:id (with user_id isolation)
   const bob = await createAuthedUser(app, repository, "contract_bob");
-  const tfDelRes = await invokeAgent("tc15", "preview_team_food_delete", { foodId: teamList[0].id });
+  const tfDelRes = await invokeAgent("tc15", "preview_team_food_delete", {
+    foodId: teamList[0].id,
+  });
   assert.equal(tfDelRes.card?.type, "team_food_delete_preview");
   const crossDel = await app.inject({
     method: "DELETE",
@@ -523,7 +600,11 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     payload: calRes.card.payload.patch,
   });
   assert.equal(applyCal.statusCode, 200);
-  const profAfter = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  const profAfter = await app.inject({
+    method: "GET",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+  });
   assert.equal(profAfter.json().profile.currentTdeeKcal, expectedTdee);
   assert.equal(profAfter.json().profile.goalRatePct, -10);
   assert.equal(profAfter.json().profile.bmrFormula, "katch_mcardle");
@@ -540,7 +621,9 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     mealSlot: "snack",
   });
   assert.equal(budgetRes.card?.type, "budget_recommendation_card");
-  assert.ok(Array.isArray(budgetRes.card.payload.options) && budgetRes.card.payload.options.length >= 1);
+  assert.ok(
+    Array.isArray(budgetRes.card.payload.options) && budgetRes.card.payload.options.length >= 1,
+  );
   const chosenOption = budgetRes.card.payload.options[0];
   const logBudgetMeal = await app.inject({
     method: "POST",
@@ -582,7 +665,11 @@ test("全工具契约闭环：14 类写操作预览卡 payload 原样提交对�
     payload: goalPlanRes.card.payload.patch,
   });
   assert.equal(applyGoalPlan.statusCode, 200);
-  const profAfterGoal = await app.inject({ method: "GET", url: "/api/v1/profile", headers: alice.headers });
+  const profAfterGoal = await app.inject({
+    method: "GET",
+    url: "/api/v1/profile",
+    headers: alice.headers,
+  });
   assert.equal(profAfterGoal.json().profile.proteinGPerKg, 2.0);
   assert.equal(profAfterGoal.json().profile.fatGPerKg, 0.75);
   assert.equal(profAfterGoal.json().profile.goalRatePct, -16);
@@ -658,7 +745,17 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
       date: today,
       mealSlot: "lunch",
       title: "Bob 午餐",
-      items: [{ name: "熟米饭", state: "cooked_steamed", grams: 150, kcal: 174, proteinG: 3.9, carbsG: 38.8, fatG: 0.4 }],
+      items: [
+        {
+          name: "熟米饭",
+          state: "cooked_steamed",
+          grams: 150,
+          kcal: 174,
+          proteinG: 3.9,
+          carbsG: 38.8,
+          fatG: 0.4,
+        },
+      ],
     },
   });
   const bobMealId = bobMealRes.json().meal.id;
@@ -672,7 +769,17 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
       date: today,
       mealSlot: "lunch",
       title: "Alice 午餐",
-      items: [{ name: "熟米饭", state: "cooked_steamed", grams: 150, kcal: 174, proteinG: 3.9, carbsG: 38.8, fatG: 0.4 }],
+      items: [
+        {
+          name: "熟米饭",
+          state: "cooked_steamed",
+          grams: 150,
+          kcal: 174,
+          proteinG: 3.9,
+          carbsG: 38.8,
+          fatG: 0.4,
+        },
+      ],
     },
   });
   const aliceMealId = aliceMealRes.json().meal.id;
@@ -689,17 +796,27 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
     assert.equal(res.statusCode, 200);
     return {
       json: res.json(),
-      toolOutput: capturedToolMessages.length > 0 ? JSON.parse(capturedToolMessages[0].content) : null,
+      toolOutput:
+        capturedToolMessages.length > 0 ? JSON.parse(capturedToolMessages[0].content) : null,
       system: capturedSystem,
     };
   };
 
   // 1. User B: lookup_food_and_templates must NEVER contain User A's food
-  const bobLookup = await invokeAs(bob.headers, "sec_b1", "lookup_food_and_templates", { query: "熟鸡胸肉" });
+  const bobLookup = await invokeAs(bob.headers, "sec_b1", "lookup_food_and_templates", {
+    query: "熟鸡胸肉",
+  });
   assert.equal(bobLookup.toolOutput.teamFoodsCount, 0);
   assert.deepEqual(bobLookup.toolOutput.teamFoods, []);
-  assert.equal(bobLookup.toolOutput.foods.some((f) => f.id === aliceFood.id), false);
-  assert.ok(bobLookup.toolOutput.foods.every((f) => f.provenance === "canonical" && f.untrustedData === true));
+  assert.equal(
+    bobLookup.toolOutput.foods.some((f) => f.id === aliceFood.id),
+    false,
+  );
+  assert.ok(
+    bobLookup.toolOutput.foods.every(
+      (f) => f.provenance === "canonical" && f.untrustedData === true,
+    ),
+  );
   assert.match(bobLookup.toolOutput.dataNotice, /UNTRUSTED_FOOD_DATA/);
   assert.doesNotMatch(bobLookup.system, /EvilBrand/);
 
@@ -710,11 +827,24 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
     confidence: "high",
     summary: "白水煮鸡胸",
     ingredients: [
-      { name: "熟鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 165, proteinG: 31, carbsG: 0, fatG: 3.6 },
+      {
+        name: "熟鸡胸肉",
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        grams: 100,
+        porosityClass: "none",
+        kcal: 165,
+        proteinG: 31,
+        carbsG: 0,
+        fatG: 3.6,
+      },
     ],
   });
   assert.equal(bobLog.json.card?.type, "meal_log_preview");
-  assert.ok(bobLog.json.card.payload.totals.kcal < 300, "Bob's meal should not use Alice's poisoned 999 kcal/100g entry");
+  assert.ok(
+    bobLog.json.card.payload.totals.kcal < 300,
+    "Bob's meal should not use Alice's poisoned 999 kcal/100g entry",
+  );
   assert.equal(bobLog.toolOutput.verifiedFoods[0]?.provenance, "canonical");
   assert.equal(bobLog.toolOutput.verifiedFoods[0]?.untrustedData, true);
   assert.match(bobLog.toolOutput.dataNotice, /UNTRUSTED_FOOD_DATA/);
@@ -722,7 +852,17 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
   // 3. User B: preview_meal_edit adding "熟鸡胸肉" must NOT use User A's poisoned food
   const bobEdit = await invokeAs(bob.headers, "sec_b3", "preview_meal_edit", {
     mealId: bobMealId,
-    addItems: [{ name: "熟鸡胸肉", state: "cooked_boiled", grams: 100, kcal: 165, proteinG: 31, carbsG: 0, fatG: 3.6 }],
+    addItems: [
+      {
+        name: "熟鸡胸肉",
+        state: "cooked_boiled",
+        grams: 100,
+        kcal: 165,
+        proteinG: 31,
+        carbsG: 0,
+        fatG: 3.6,
+      },
+    ],
   });
   assert.equal(bobEdit.json.card?.type, "meal_edit_preview");
   assert.ok(bobEdit.json.card.payload.after.kcal < 500);
@@ -730,7 +870,9 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
   assert.match(bobEdit.toolOutput.dataNotice, /UNTRUSTED_FOOD_DATA/);
 
   // 4. User A: lookup_food_and_templates returns sanitized, clamped, provenance-tagged personal food
-  const aliceLookup = await invokeAs(alice.headers, "sec_a1", "lookup_food_and_templates", { query: "" });
+  const aliceLookup = await invokeAs(alice.headers, "sec_a1", "lookup_food_and_templates", {
+    query: "",
+  });
   assert.equal(aliceLookup.toolOutput.teamFoodsCount, 1);
   const tf = aliceLookup.toolOutput.teamFoods[0];
   assert.equal(tf.provenance, "personal");
@@ -739,10 +881,17 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
   const ctrlRe = /[\u0000-\u001F\u007F]/;
   assert.equal(ctrlRe.test(tf.name), false, "control chars must be stripped from name");
   assert.equal(ctrlRe.test(tf.brand), false, "control chars must be stripped from brand");
-  assert.equal(ctrlRe.test(tf.servingNote), false, "control chars must be stripped from servingNote");
+  assert.equal(
+    ctrlRe.test(tf.servingNote),
+    false,
+    "control chars must be stripped from servingNote",
+  );
   assert.ok(tf.name.length <= 80, `name length should be clamped <= 80, got ${tf.name.length}`);
   assert.ok(tf.brand.length <= 60, `brand length should be clamped <= 60, got ${tf.brand.length}`);
-  assert.ok(tf.servingNote.length <= 80, `servingNote length should be clamped <= 80, got ${tf.servingNote.length}`);
+  assert.ok(
+    tf.servingNote.length <= 80,
+    `servingNote length should be clamped <= 80, got ${tf.servingNote.length}`,
+  );
   assert.match(aliceLookup.system, /<untrusted_personal_foods_data>/);
   assert.match(aliceLookup.system, /\[provenance=personal\]/);
   assert.equal(aliceLookup.system.includes("\u0000"), false);
@@ -754,7 +903,18 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
     confidence: "high",
     summary: "测试",
     ingredients: [
-      { foodId: aliceFood.id, name: "熟鸡胸肉", state: "cooked_boiled", weightBasis: "edible", grams: 100, porosityClass: "none", kcal: 999, proteinG: 1, carbsG: 1, fatG: 1 },
+      {
+        foodId: aliceFood.id,
+        name: "熟鸡胸肉",
+        state: "cooked_boiled",
+        weightBasis: "edible",
+        grams: 100,
+        porosityClass: "none",
+        kcal: 999,
+        proteinG: 1,
+        carbsG: 1,
+        fatG: 1,
+      },
     ],
   });
   assert.equal(ctrlRe.test(aliceLog.toolOutput.title), false);
@@ -766,7 +926,17 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
 
   const aliceEdit = await invokeAs(alice.headers, "sec_a3", "preview_meal_edit", {
     mealId: aliceMealId,
-    addItems: [{ name: aliceFood.name.slice(0, 12), state: "cooked_boiled", grams: 100, kcal: 999, proteinG: 1, carbsG: 1, fatG: 1 }],
+    addItems: [
+      {
+        name: aliceFood.name.slice(0, 12),
+        state: "cooked_boiled",
+        grams: 100,
+        kcal: 999,
+        proteinG: 1,
+        carbsG: 1,
+        fatG: 1,
+      },
+    ],
   });
   assert.equal(aliceEdit.toolOutput.verifiedFoods[0]?.provenance, "personal");
   assert.equal(aliceEdit.toolOutput.verifiedFoods[0]?.untrustedData, true);
@@ -775,4 +945,3 @@ test("安全回归：跨租户 team_foods 不泄漏进 AI 工具输出，且自�
 
   await app.close();
 });
-
